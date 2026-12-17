@@ -1,27 +1,34 @@
-# AutoBookForge · Rust 核心编译管线（M1 + M2）
+# AutoBookForge · Rust 核心编译管线（M1 + M2 + M3）
 
-> Item #19（M1）/ Item #21（M2）。M1：确定性、零 AI 的 TXT/MD/EPUB → Book IR →
+> Item #19（M1）/ #21（M2）/ M3。M1：确定性、零 AI 的 TXT/MD/EPUB → Book IR →
 > EPUB 3.3 / PDF 编译管线。M2 Phase A：在管线之上叠加完整视觉能力（美术指导 + 全套
-> 外壳组件 + 位图精加工）与 Asset Registry 三级视觉成本路由。
-> ONNX 端侧模型 / LLM Skills / WASM 插件 / Tauri Studio 留 M3-M4，本仓库不含。
+> 外壳组件 + 位图精加工）与 Asset Registry 三级视觉成本路由。M3：四层漏斗精校引擎
+> （abf-proofread）+ 出版前体检中心（abf-preflight）+ Editorial Skills 引擎（abf-skills）
+> + MCP Server（abf-mcp），始终坚持「AI 不得直写原文 / 直出 HTML」的铁律：
+> Skill 只输出经 Schema 校验与幻觉防火墙放行的结构化指令，交由底层确定性管线执行。
+> WASM/Rhai 插件市场与 ONNX 端侧模型留 M4，本仓库不含。
 
-## Workspace（9 crate）
+## Workspace（13 crate）
 
 ```
 crates/
-├── abf-ir       # Book IR：双层隔离 + Span + Overlay + Undo/Redo + blake3 指纹
-├── abf-project  # Bookfile.toml schema/解析/校验 + EditSession + 增量缓存
-├── abf-ingest   # TXT/MD 摄取、编码探测、结构重建、EPUB 方言归一化
-├── abf-layout   # Design Tokens + Safe CSS Subset + CJK/竖排/注音/双语
-├── abf-visual   # 美术指导(Visual Style Sheet) + 封面/卷首/章头/分隔/尾花 SVG + 位图精加工
-├── abf-export   # EPUB 3.3（Reflowable）+ Typst/浏览器 PDF
-├── abf-assets   # 资产登记 + 三级视觉成本路由(L0/L1/L2) + 资产源/许可红线 + 博物馆 CC0
-├── abf-pipeline # 编排 ingest→layout→visual→export + Blake3 增量缓存（含视觉资产输出）
-└── abf-cli      # Headless CLI：build / convert / info / visual / assets / clean
+├── abf-ir        # Book IR：双层隔离 + Span + Overlay + Undo/Redo + blake3 指纹
+├── abf-project   # Bookfile.toml schema/解析/校验 + EditSession + 增量缓存
+├── abf-ingest    # TXT/MD 摄取、编码探测、结构重建、EPUB 方言归一化
+├── abf-layout    # Design Tokens + Safe CSS Subset + CJK/竖排/注音/双语
+├── abf-visual    # 美术指导(Visual Style Sheet) + 封面/卷首/章头/分隔/尾花 SVG + 位图精加工
+├── abf-export    # EPUB 3.3（Reflowable）+ Typst/浏览器 PDF
+├── abf-assets    # 资产登记 + 三级视觉成本路由(L0/L1/L2) + 资产源/许可红线 + 博物馆 CC0
+├── abf-pipeline  # 编排 ingest→layout→visual→export + Blake3 增量缓存（含视觉资产输出）
+├── abf-proofread # M3 四层漏斗精校（L1 清洗 / L2 词典统计 / L3 端侧模型 / L4 LLM 分级路由）+ 幻觉防火墙 + Git 风格 Diff 审校台
+├── abf-preflight # M3 出版前体检中心：Diagnostic & Fix Bus，error 归零才签发
+├── abf-skills    # M3 Editorial Skills 引擎：SKILL.md 声明式技能 + Schema 校验 + 幻觉防火墙
+├── abf-mcp       # M3 MCP Server（stdio JSON-RPC 2.0），供外部 AI Agent 调用
+└── abf-cli       # Headless CLI：build/convert/info/visual/assets/proofread/preflight/skills/run-skill/diff/clean
 ```
 
 依赖：serde/toml/thiserror、encoding_rs（编码）、regex（章节）、zip+quick-xml（EPUB）、
-blake3（指纹）、clap（CLI）、criterion（基线）。
+blake3（指纹）、clap（CLI）、criterion（基线）；M3 新增 unicode-normalization（NFC 归一化）。
 
 ## 各引擎要点
 
@@ -92,6 +99,12 @@ emit_artwork = true        # 随构建输出卷首/章头/分隔/尾花（M2）
 formats = ["epub", "pdf"]
 inject_typography = true
 
+[proofread]
+levels = ["L1", "L2"]      # ∈ L1|L2|L3|L4（M3，默认 L1+L2）
+terms = ["山海经", "烛龙"]   # 专有名词表（L2 一致性校验）
+protect_regions = ["poetry", "code", "ascii_table"]
+l4 = false                 # L4 云端分级路由，默认关闭按需触发（M3）
+
 [[chapters]]
 source = "txt/ch01.txt"
 title = "第一章"
@@ -101,10 +114,11 @@ title = "第一章"
 
 ```bash
 cargo build --workspace
-cargo test  --workspace          # 累计 119 passed（M1 86 + M2 Phase A 33）
+cargo test  --workspace          # 累计 166 passed（含 M3 三新 crate 41 项）
 cargo test  -p abf-studio-core   # Phase B 服务层 6 passed（独立于 Tauri）
 cargo clippy --workspace --all-targets
-cargo bench -p abf-pipeline      # 百万字 TXT→EPUB：~74ms
+cargo bench -p abf-pipeline      # 百万字 TXT→EPUB：~39ms
+cargo bench -p abf-proofread     # 600KB 文本 L1+L2 精校：~70ms
 ```
 
 ## M2 视觉与资产能力（Phase A）
@@ -169,3 +183,62 @@ Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_co
   Preflight）；`src/ipc.ts` 在 Tauri 环境走 `@tauri-apps/api`，浏览器环境回退内置 mock；
   `npm run build`（tsc + vite）与 `npm test`（vitest 13 例）均通过。详见 `STUDIO.md`。
 - **M2 边界**：ONNX 端侧模型、LLM Skills、WASM 插件延后至 M3–M4，本阶段不引入。
+
+## M3：精校 · 审校 · 编辑部技能 · 体检 · MCP
+
+设计铁律贯穿 M3：**底层 Rust 确定性管线永远在线、零幻觉；上层 LLM/Skill 只产出结构化
+指令（JSON Patch / 结构化 Schema），绝不直写原文、绝不直出 HTML**。所有 LLM 输出先经
+`abf-proofread::firewall` 的幻觉防火墙（HTML 特征探测 + Levenshtein 编辑比 + bigram 语义
+相似度 + 增长比），超阈值即降级待人工审校或被拒绝。
+
+- **abf-proofread（四层漏斗精校引擎）**
+  - 数据模型：`ProofPatch`（`Review` 替换 / `Strip` 剥离，带 `span`、`original`、
+    `replacement`、`level`、`reason`、`confidence`、`status`），`ProofreadReport` 汇总
+    `ProofreadStats.{by_level,total,scanned_bytes,protected_bytes}`；`apply(&AuthorSource)`
+    仅合成 **已采纳** 补丁 → 新文本（原文不变，经 `abf-ir::Overlay`）。
+  - L1 `cleaning`：整行 NFC 归一化（分解序列合并）+ 隐形/零宽/控制符剥离 + Mojibake 反解。
+  - L2 `dictionary`：离线词典统计匹配——成语错字、叠字、叠标点、ABAB 叠词、
+    专有名词一致性（Levenshtein=1 且首字同）。
+  - L3 `model`：`LocalModel` trait + `NoopLocalModel`（端侧轻量纠错模型挂载点）。
+  - L4 `llm`：`LlmProvider`/`LlmRouter` 双模型分级路由（`Light` 初筛 + `Flagship` 深度，
+    `escalate_below` 阈值升级），`sliding_windows` 滑动窗口切片 + `build_glossary` 动态
+    术语表 + `parse_patch_json` 强制 JSON Patch；默认 **按需触发**（`enable_l4=false`）。
+  - `ProofreadEngine::run(&AuthorSource, &cfg, Option<&dyn LocalModel>, Option<&LlmRouter>)`；
+    `ProofreadConfig::parse_levels("L1,L2,…")` 由 `[proofread]` 段组装。
+  - `ReviewConsole` + `diff_lines`/`unified_diff`：Git 风格统一 diff 审校台，支持
+    accept/reject/revert/accept_all/reject_all/strip_all 逐条或多条回滚/剥离。
+- **abf-skills（Editorial Skills 引擎）**
+  - `SKILL.md` = YAML frontmatter（`name`/`domain`/`requires`/`output_schema`）+ Markdown
+    规范正文；`parse_skill_md` 解析，`Skill::prompt_for` 渲染注入。
+  - `Schema` 递归校验器（Object/Array/String/Number/Bool/Any，含必填与 `forbid` 禁字段）；
+    内置 schema：`art-direction`（产出 `VisualStyleSheet`）、`semantic-chapter`、
+    `format-normalizer`；`firewall_check` 复用精校同一 HTML 判据，拦截直写原文/直出 HTML。
+  - `SkillEngine::apply(name, llm_json) -> SkillOutput`：Schema 校验 + 防火墙双层把关后，
+    只回结构化 `Value`；`style_sheet_from_output` 把美指 Skill 输出转回 `VisualStyleSheet`，
+    与 M2 确定性 `StyleSheetProvider` 共用同一输出契约。
+- **abf-preflight（出版前体检中心 · Diagnostic & Fix Bus）**
+  - `Diagnostic{severity,code,message,location{doc,span,node},auto_fixable,suggested_fixes}`，
+    code 覆盖 `EmptyBook/MissingTitle/EmptyChapter/HeadingSkip/EncodingReplacement/
+    HalfwidthPunct/LongParagraph/LicenseTier/ProofreadResidual`。
+  - `PreflightCenter::run(&Book,&opts) -> GateReport`（`GateSummary` + `ready = errors==0`）；
+    `FixBus::plan/auto_applicable`（risk=low 可自动修）。**绿灯全亮（error 归零）才签发**。
+- **abf-mcp（MCP Server）**
+  - stdio 换行分隔的 JSON-RPC 2.0：`initialize`（protocolVersion `2024-11-05`）/`ping`/
+    `tools/list`/`tools/call`，notification 无 id 不回包。工具：`proofread`/`preflight`/
+    `run_skill`/`list_skills`/`diff_review`/`info`/`build`，供外部 AI Agent 直接调用底层
+    确定性能力。
+- **CLI 扩展**：`abf proofread <input> [--levels L1,L2] [--terms …] [--l4] [--out diff]`、
+  `abf preflight <input> [--commercial]`（红门返回非零）、`abf skills`、
+  `abf run-skill <name> --json <file>`、`abf diff <original> <revised>`。
+- **Bookfile `[proofread]` 段**：`levels = ["L1","L2"]`（∈L1..L4 校验）、`terms`（专名表）、
+  `protect_regions`（poetry/code/ascii_table）、`l4`（默认关闭）。
+
+### M3 自测
+- `cargo test --workspace`：累计 166 passed（abf-proofread 23 / abf-skills 9 /
+  abf-preflight 9 等），0 failed。
+- `cargo bench -p abf-proofread`：600KB 文本 L1+L2 精校 ~70ms；`-p abf-pipeline` 百万字
+  TXT→EPUB ~39ms（均远优于目标）。
+- 端到端冒烟：`abf proofread` 检出 BOM U+FEFF / 零宽 U+200B 并给出统一 diff；
+  `abf preflight` 对半角标点给自动修复建议且绿灯签发；`abf run-skill art-direction`
+  回结构化 StyleSheet，注入 `html` 字段被幻觉防火墙拦截；`abf-mcp` 完成
+  initialize/tools/list/tools/call（proofread）往返。

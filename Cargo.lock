@@ -17,10 +17,15 @@ dependencies = [
  "abf-assets",
  "abf-export",
  "abf-ingest",
+ "abf-ir",
  "abf-pipeline",
+ "abf-preflight",
  "abf-project",
+ "abf-proofread",
+ "abf-skills",
  "abf-visual",
  "clap",
+ "serde_json",
 ]
 
 [[package]]
@@ -67,6 +72,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "abf-mcp"
+version = "0.1.0"
+dependencies = [
+ "abf-ingest",
+ "abf-ir",
+ "abf-pipeline",
+ "abf-preflight",
+ "abf-proofread",
+ "abf-skills",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "abf-pipeline"
 version = "0.1.0"
 dependencies = [
@@ -85,6 +104,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "abf-preflight"
+version = "0.1.0"
+dependencies = [
+ "abf-ir",
+ "abf-proofread",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "abf-project"
 version = "0.1.0"
 dependencies = [
@@ -94,6 +124,29 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "abf-proofread"
+version = "0.1.0"
+dependencies = [
+ "abf-ir",
+ "criterion",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "abf-skills"
+version = "0.1.0"
+dependencies = [
+ "abf-proofread",
+ "abf-visual",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -913,6 +966,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "toml"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -958,6 +1017,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "utf8parse"

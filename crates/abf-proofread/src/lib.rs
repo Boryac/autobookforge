@@ -1,0 +1,38 @@
+//! # abf-proofread —— 四层漏斗精校引擎
+//!
+//! ## 铁律
+//! AI 永远**不得直写原文**，也**不得直出 HTML**。任何一层（尤其 L3/L4）都只产出以原文
+//! 字节区间为坐标的**结构化补丁** [`ProofPatch`]，经[幻觉防火墙](firewall)校验后，由
+//! [`abf_ir::Overlay`] 叠加生效；原文 [`abf_ir::AuthorSource`] 始终只读，可审校 / 回滚 /
+//! 一键剥离。
+//!
+//! ## 四层漏斗
+//! - **L1** [`cleaning`]：NFC 归一化、零宽/控制字符剥离、Mojibake 反向修复（确定性、零 AI）；
+//! - **L2** [`dictionary`]：内置词典 + 专有名词一致性 + 高频冗余（离线统计）；
+//! - **L3** [`model`]：端侧轻量模型（可插拔接口，默认空实现）；
+//! - **L4** [`llm`]：云端 LLM 分级路由（滑动窗口 + 动态术语表 + 强制 JSON Patch）。
+//!
+//! [`engine::ProofreadEngine`] 负责编排；[`review::ReviewConsole`] 提供 Git 风格审校台。
+
+pub mod cleaning;
+pub mod dictionary;
+pub mod engine;
+pub mod firewall;
+pub mod llm;
+pub mod model;
+pub mod patch;
+pub mod review;
+pub mod util;
+
+pub use engine::{detect_protect_regions, ProofreadConfig, ProofreadEngine};
+pub use firewall::{FirewallPolicy, Verdict};
+pub use llm::{LlmProvider, LlmRequest, LlmRouter, LlmSuggestion, LlmTier};
+pub use model::{LocalModel, ModelSuggestion, NoopLocalModel};
+pub use patch::{PatchKind, PatchStatus, ProofLevel, ProofPatch, ProofreadReport, ProofreadStats};
+pub use review::{diff_lines, unified_diff, DiffLine, DiffTag, ReviewConsole};
+
+/// 便捷：对一段原始文本执行默认（L1+L2）精校，返回报告。
+pub fn proofread_text(text: &str, cfg: &ProofreadConfig) -> ProofreadReport {
+    let src = abf_ir::AuthorSource::new(text);
+    ProofreadEngine::run(&src, cfg, None, None)
+}
