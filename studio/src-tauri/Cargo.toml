@@ -1,0 +1,18 @@
+[package]
+name = "abf-studio"
+version = "0.1.0"
+edition = "2021"
+description = "AutoBookForge Studio —— Tauri v2 桌面工作台（薄包装 abf-studio-core）"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+abf-studio-core = { path = "../../crates/abf-studio-core" }
+
+# 独立 workspace：隔离 Tauri 重依赖，避免污染根 workspace。
+[workspace]

@@ -14,9 +14,12 @@ dependencies = [
 name = "abf-cli"
 version = "0.1.0"
 dependencies = [
+ "abf-assets",
  "abf-export",
  "abf-ingest",
  "abf-pipeline",
+ "abf-project",
+ "abf-visual",
  "clap",
 ]
 
@@ -91,6 +94,23 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "abf-studio-core"
+version = "0.1.0"
+dependencies = [
+ "abf-assets",
+ "abf-export",
+ "abf-ingest",
+ "abf-ir",
+ "abf-layout",
+ "abf-pipeline",
+ "abf-project",
+ "abf-visual",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

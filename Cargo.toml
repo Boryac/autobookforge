@@ -16,7 +16,10 @@ members = [
     "crates/abf-assets",
     "crates/abf-pipeline",
     "crates/abf-cli",
+    "crates/abf-studio-core",
 ]
+# studio/src-tauri 为独立 workspace（Tauri 重依赖隔离），从根 workspace 排除。
+exclude = ["studio/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

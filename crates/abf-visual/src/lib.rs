@@ -1,13 +1,44 @@
-//! # abf-visual —— 参数化封面排版 + 程序化矢量资产
+//! # abf-visual —— 完整视觉引擎（M2）
 //!
-//! [`render_cover`] 依据 [`BookMeta`] 与 [`CoverOptions`] 确定性生成 SVG 封面：
-//! 背景 + 程序化几何纹样（geo_pattern 风格，确定性伪随机）+ 标题（自动换行）+
-//! 作者 + 装饰线。
+//! 确定性、零 AI 的书本全套视觉产出，由三部分组成：
+//!
+//! - [`render_cover`]：参数化封面（背景 + 程序化纹样 + 标题 + 作者 + 装饰线），
+//!   输出 SVG 并锁定 `preserveAspectRatio` 等比缩放；
+//! - [`chrome`]：书籍「外壳」视觉组件 —— 卷首过渡页、章节头图（Chapter Banner）、
+//!   场景分隔纹样（Scene Divider）、章末尾花（Endpiece）；
+//! - [`stylesheet`]：全书美术指导 [`VisualStyleSheet`]，由 [`style_sheet`] 确定性地
+//!   从题材 / 配色推导；[`StyleSheetProvider`] 为后续接 LLM 美指 Skill 预留的接口
+//!   （M3 接入，本阶段仅留接口 + 确定性实现）。
+//!
+//! - [`raster`]：位图精加工 —— Luminance-to-Alpha 抠图、边缘羽化、自适应融合、
+//!   矢量化（输出 `currentColor` 的 SVG 路径）。
 //!
 //! 外部资产（shan-shui-inf / roughr / geo_pattern）为可选接入点：当前内置
 //! [`PatternKind::Geo`] 确定性实现，其余风格回退到 Geo，保证零外部依赖可编译。
 
+pub mod chrome;
+pub mod raster;
+pub mod stylesheet;
+
 use abf_ir::BookMeta;
+
+pub use chrome::{
+    render_book_artwork, render_chapter_banner, render_endpiece, render_scene_divider,
+    render_volume_opening, ArtworkKind, BannerOptions, BookArtwork, DividerOptions,
+    EndpieceOptions, OpeningOptions,
+};
+pub use raster::{
+    feather_alpha, fuse_adaptive, luminance_to_alpha, trace_to_svg, AlphaOptions, FeatherOptions,
+    FuseOptions, VectorizeOptions, Vectorizer,
+};
+pub use stylesheet::{
+    style_sheet, ArtBrief, DeterministicStyleSheet, Motif, StyleSheetProvider, Typography,
+    VisualStyleSheet,
+};
+
+/// 所有 SVG 输出统一采用的等比缩放策略：中置、完整容纳、保持宽高比。
+/// 禁止拉伸变形，供 EPUB / 印刷 / 前端统一引用。
+pub const SVG_PRESERVE_ASPECT: &str = "xMidYMid meet";
 
 /// 封面纹样类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,12 +103,12 @@ impl Default for CoverOptions {
 }
 
 /// 确定性伪随机数（FNV-1a 播种 + xorshift64）。
-struct Rng {
+pub(crate) struct Rng {
     state: u64,
 }
 
 impl Rng {
-    fn new(seed_text: &str) -> Self {
+    pub(crate) fn new(seed_text: &str) -> Self {
         let hash = blake3::hash(seed_text.as_bytes());
         let mut bytes = [0u8; 8];
         bytes.copy_from_slice(&hash.as_bytes()[..8]);
@@ -103,7 +134,7 @@ impl Rng {
     }
 }
 
-fn xml_escape(s: &str) -> String {
+pub(crate) fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -238,7 +269,7 @@ pub fn render_cover(meta: &BookMeta, opts: &CoverOptions) -> String {
 
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n\
+<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" preserveAspectRatio=\"{par}\">\n\
 <rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n\
 {pattern}\
 <line x1=\"{lx1}\" y1=\"{ay:.1}\" x2=\"{lx2}\" y2=\"{ay:.1}\" stroke=\"{accent}\" stroke-width=\"3\"/>\n\
@@ -247,6 +278,7 @@ pub fn render_cover(meta: &BookMeta, opts: &CoverOptions) -> String {
 </svg>\n",
         w = w,
         h = h,
+        par = SVG_PRESERVE_ASPECT,
         bg = opts.palette.background,
         pattern = render_pattern(opts.pattern, opts, &seed),
         lx1 = w / 4,

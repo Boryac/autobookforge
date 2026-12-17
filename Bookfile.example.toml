@@ -25,6 +25,11 @@ width = 1600
 height = 2560
 palette = 0
 pattern = "geo"          # geo | shanshui | rough
+art_direction = "仙侠"    # 题材提示，驱动 Visual Style Sheet（M2）
+cost_tier = "L0"         # L0 | L1 | L2（M2）
+commercial = false       # 商用则强制排除 CC BY-NC 资产（M2）
+allow_noncommercial = false
+emit_artwork = true      # 输出卷首/章头/分隔/尾花（M2）
 
 [export]
 formats = ["epub", "pdf"]
