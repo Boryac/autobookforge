@@ -298,7 +298,7 @@ fn source_kind_str(kind: abf_ingest::SourceKind) -> &'static str {
 pub fn ingest_book(path: &str) -> Result<BookAst, String> {
     let out = ingest(path).map_err(|e| e.to_string())?;
     let enc = out.encoding.as_ref().map(|g| g.label.to_string());
-    let conf = out.encoding.as_ref().map(|g| g.confidence as f32);
+    let conf = out.encoding.as_ref().map(|g| g.confidence);
     Ok(book_to_ast(&out.book, source_kind_str(out.source), enc, conf))
 }
 
@@ -674,7 +674,7 @@ pub fn preflight(ast: &BookAst, opts: &BuildOptions) -> PreflightReport {
     let has_author = ast.author.as_ref().map(|a| !a.trim().is_empty()).unwrap_or(false);
     push(&mut checks, "meta.author", "作者",
         if has_author { Severity::Ok } else { Severity::Info },
-        if has_author { format!("{}", ast.author.clone().unwrap_or_default()) } else { "未填写作者（非阻断）。".into() },
+        if has_author { ast.author.clone().unwrap_or_default().to_string() } else { "未填写作者（非阻断）。".into() },
         if has_author { None } else { Some("建议补充作者署名。") });
 
     // 4. 替换字符（乱码）检测。
