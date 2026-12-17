@@ -1,0 +1,243 @@
+//! Safe CSS Subset 白名单与确定性样式编译器。
+
+use crate::tokens::DesignTokens;
+use crate::{CssError, LayoutSettings};
+
+/// 允许的 CSS 属性白名单（刻意收敛，避免任意样式注入）。
+pub const SAFE_PROPERTIES: &[&str] = &[
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-variant",
+    "line-height",
+    "color",
+    "background",
+    "background-color",
+    "text-align",
+    "text-indent",
+    "text-justify",
+    "text-autospace",
+    "text-orientation",
+    "letter-spacing",
+    "word-spacing",
+    "word-break",
+    "line-break",
+    "hyphens",
+    "white-space",
+    "margin",
+    "margin-top",
+    "margin-right",
+    "margin-bottom",
+    "margin-left",
+    "padding",
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
+    "border-left",
+    "border-color",
+    "orphans",
+    "widows",
+    "break-inside",
+    "break-before",
+    "break-after",
+    "page-break-inside",
+    "page-break-before",
+    "page-break-after",
+    "max-width",
+    "min-width",
+    "width",
+    "height",
+    "max-height",
+    "display",
+    "vertical-align",
+    "writing-mode",
+    "ruby-position",
+    "ruby-align",
+    "quotes",
+    "list-style",
+    "list-style-type",
+    "columns",
+    "column-count",
+];
+
+/// 判断属性是否在白名单内（CSS 自定义属性 `--*` 一律允许）。
+pub fn is_safe_property(prop: &str) -> bool {
+    let p = prop.trim();
+    if p.starts_with("--") {
+        return true;
+    }
+    SAFE_PROPERTIES.contains(&p)
+}
+
+/// 判断属性值是否安全（拒绝脚本与外部 url 注入）。
+pub fn is_safe_value(value: &str) -> bool {
+    let v = value.to_ascii_lowercase();
+    !(v.contains("expression(") || v.contains("javascript:") || v.contains("url(http"))
+}
+
+/// 粗略校验一段 CSS 文本：逐行检查声明（以 `;` 结尾的行）。
+pub fn validate_css(css: &str) -> Result<(), Vec<CssError>> {
+    let mut errors = Vec::new();
+    for line in css.lines() {
+        let trimmed = line.trim();
+        if !trimmed.ends_with(';') {
+            continue; // 选择器 / 花括号 / 注释 / at-rule 行
+        }
+        let Some(colon) = trimmed.find(':') else {
+            continue;
+        };
+        let prop = &trimmed[..colon];
+        let value = &trimmed[colon + 1..trimmed.len() - 1];
+        if !is_safe_property(prop) {
+            errors.push(CssError::UnsafeProperty(prop.trim().to_string()));
+        }
+        if !is_safe_value(value) {
+            errors.push(CssError::UnsafeValue(prop.trim().to_string()));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// 编译后的样式产物。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledStyles {
+    /// 完整 CSS 文本。
+    pub css: String,
+    /// 应施加在 `<body>` 上的文档级 class（CJK / 竖排 / 双语）。
+    pub body_class: String,
+    /// 生成的特殊块 class 清单。
+    pub class_names: Vec<String>,
+}
+
+/// 确定性样式编译器。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StyleCompiler;
+
+impl StyleCompiler {
+    /// 依据令牌与布局设置编译 CSS。
+    pub fn compile(
+        &self,
+        tokens: &DesignTokens,
+        settings: &LayoutSettings,
+    ) -> Result<CompiledStyles, Vec<CssError>> {
+        let vars = tokens.css_variables();
+
+        let mut css = String::new();
+        css.push_str(":root {\n  ");
+        css.push_str(&vars);
+        css.push_str("\n}\n");
+
+        // 基础与排印约束（Reflowable，不硬控分页）。
+        css.push_str(
+            "html {\n  font-size: var(--abf-base-size);\n}\n\
+body {\n  margin: 0;\n  color: var(--abf-color-text);\n  background-color: var(--abf-color-bg);\n  font-family: var(--abf-font-serif);\n  line-height: var(--abf-line-height);\n  text-align: justify;\n}\n\
+p {\n  margin: 0 0 var(--abf-para-space) 0;\n  text-indent: var(--abf-indent);\n  line-break: strict;\n  word-break: normal;\n  text-justify: inter-ideograph;\n  hyphens: auto;\n  orphans: 2;\n  widows: 2;\n  break-inside: auto;\n}\n\
+h1 {\n  font-size: var(--abf-size-h1);\n  font-weight: bold;\n  line-height: 1.3;\n  margin: 1.2em 0 0.6em 0;\n  text-align: center;\n  break-after: avoid;\n}\n\
+h2 {\n  font-size: var(--abf-size-h2);\n  font-weight: bold;\n  line-height: 1.35;\n  margin: 1em 0 0.5em 0;\n  break-after: avoid;\n}\n\
+h3, h4, h5, h6 {\n  font-size: var(--abf-size-large);\n  font-weight: bold;\n  margin: 0.8em 0 0.4em 0;\n  break-after: avoid;\n}\n\
+blockquote, .abf-quote {\n  margin: 0.8em 2em 0.8em 2em;\n  color: var(--abf-color-muted);\n  font-style: italic;\n}\n\
+.abf-separator {\n  margin: 1em 0 1em 0;\n  text-align: center;\n  color: var(--abf-color-muted);\n  letter-spacing: 0.5em;\n}\n\
+img {\n  max-width: 100%;\n  height: auto;\n}\n\
+.abf-ruby rt {\n  font-size: 0.5em;\n  line-height: 1;\n  ruby-position: over;\n}\n\
+.abf-bilingual .abf-translation {\n  display: block;\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-small);\n  margin-top: 0.2em;\n}\n\
+.abf-special {\n  margin: 0.6em 0 0.6em 0;\n  padding-left: 0.8em;\n  border-left: 3px solid var(--abf-color-accent);\n  color: var(--abf-color-muted);\n}\n\
+.abf-vertical {\n  writing-mode: vertical-rl;\n  text-orientation: upright;\n}\n",
+        );
+
+        // CJK 版面增强。
+        css.push_str(
+            ".abf-cjk p {\n  text-autospace: ideograph-alpha ideograph-numeric;\n}\n",
+        );
+
+        // 打印约束（Reflowable 的软约束，交由阅读器分页）。
+        css.push_str(
+            "@media print {\n  body {\n    margin: 0;\n  }\n  h1, h2, h3 {\n    break-after: avoid;\n  }\n  p {\n    orphans: 2;\n    widows: 2;\n  }\n}\n",
+        );
+
+        validate_css(&css)?;
+
+        let mut classes = vec![
+            "abf-quote".to_string(),
+            "abf-separator".to_string(),
+            "abf-ruby".to_string(),
+            "abf-bilingual".to_string(),
+            "abf-translation".to_string(),
+            "abf-special".to_string(),
+            "abf-vertical".to_string(),
+        ];
+
+        let mut body_classes = vec!["abf-cjk".to_string()];
+        if settings.vertical {
+            body_classes.push("abf-vertical".to_string());
+            classes.push("abf-vertical".to_string());
+        }
+        if settings.enable_bilingual {
+            body_classes.push("abf-bilingual".to_string());
+        }
+
+        Ok(CompiledStyles {
+            css,
+            body_class: body_classes.join(" "),
+            class_names: classes,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whitelist_accepts_known_and_custom() {
+        assert!(is_safe_property("orphans"));
+        assert!(is_safe_property("--abf-base-size"));
+        assert!(!is_safe_property("behavior"));
+        assert!(!is_safe_property("position"));
+    }
+
+    #[test]
+    fn value_rejects_script() {
+        assert!(!is_safe_value("expression(alert(1))"));
+        assert!(!is_safe_value("url(http://evil)"));
+        assert!(is_safe_value("var(--abf-color-text)"));
+    }
+
+    #[test]
+    fn compiled_css_has_typographic_constraints() {
+        let t = DesignTokens::default_simple();
+        let s = LayoutSettings::default();
+        let out = StyleCompiler.compile(&t, &s).expect("应编译通过");
+        assert!(out.css.contains("orphans: 2;"));
+        assert!(out.css.contains("widows: 2;"));
+        assert!(out.css.contains("break-inside"));
+        assert!(out.css.contains("line-break: strict;"));
+        assert!(out.body_class.contains("abf-cjk"));
+    }
+
+    #[test]
+    fn vertical_adds_body_class() {
+        let t = DesignTokens::default_simple();
+        let s = LayoutSettings {
+            vertical: true,
+            enable_ruby: true,
+            enable_bilingual: true,
+        };
+        let out = StyleCompiler.compile(&t, &s).unwrap();
+        assert!(out.body_class.contains("abf-vertical"));
+        assert!(out.body_class.contains("abf-bilingual"));
+    }
+
+    #[test]
+    fn all_generated_declarations_are_safe() {
+        let t = DesignTokens::from_preset("classic");
+        let s = LayoutSettings::default();
+        let out = StyleCompiler.compile(&t, &s).unwrap();
+        assert!(validate_css(&out.css).is_ok());
+    }
+}

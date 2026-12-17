@@ -53,6 +53,8 @@ name = "abf-layout"
 version = "0.1.0"
 dependencies = [
  "abf-ir",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]
