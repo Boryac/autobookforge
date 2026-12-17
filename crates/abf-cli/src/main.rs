@@ -14,7 +14,11 @@ use abf_assets::sources::{GenreCatalog, LicensePolicy};
 use abf_visual::{render_book_artwork, style_sheet, ArtBrief};
 
 #[derive(Parser)]
-#[command(name = "abf", version, about = "AutoBookForge 无头构建 CLI（确定性、零 AI）")]
+#[command(
+    name = "abf",
+    version,
+    about = "AutoBookForge 无头构建 CLI（确定性、零 AI）"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -77,6 +81,40 @@ enum Cmd {
         #[arg(short, long, default_value = "output")]
         out: PathBuf,
     },
+    /// 四层漏斗精校（默认 L1+L2），输出补丁与统一 diff
+    Proofread {
+        input: PathBuf,
+        /// 逗号分隔层级：L1,L2,L3,L4
+        #[arg(short, long, default_value = "L1,L2")]
+        levels: String,
+        /// 逗号分隔专有名词表
+        #[arg(long)]
+        terms: Option<String>,
+        /// 将统一 diff 写入文件（缺省打印到标准输出）
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// 启用 L4 云端分级路由（需外部 LLM Provider）
+        #[arg(long)]
+        l4: bool,
+    },
+    /// 出版前体检（Diagnostic & Fix Bus），绿灯才签发
+    Preflight {
+        input: PathBuf,
+        /// 商用语境（额外提示许可红线）
+        #[arg(long)]
+        commercial: bool,
+    },
+    /// 列出内置 Editorial Skills
+    Skills,
+    /// 执行技能：读取 LLM 返回的 JSON 并做 Schema + 幻觉防火墙校验
+    RunSkill {
+        name: String,
+        /// 含 LLM 输出的 JSON 文件
+        #[arg(short, long)]
+        json: PathBuf,
+    },
+    /// 生成两段文本的统一 diff（审校台）
+    Diff { original: PathBuf, revised: PathBuf },
 }
 
 fn parse_formats(s: &str) -> Vec<ExportFormat> {
@@ -248,7 +286,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 require_attribution: true,
             };
             let (ok, nc) = policy.partition(cat.all());
-            println!("开源资产  : {} 可用 / {} 被隔离（CC BY-NC 红线）", ok.len(), nc.len());
+            println!(
+                "开源资产  : {} 可用 / {} 被隔离（CC BY-NC 红线）",
+                ok.len(),
+                nc.len()
+            );
             let prov = StaticMuseumProvider::new();
             println!(
                 "博物馆CC0 : {} 条精选（provider={}）",
@@ -257,6 +299,120 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
             let idx = CuratedIndex::curated();
             println!("精选索引  : {} 条全部 CC0", idx.all().len());
+        }
+        Cmd::Proofread {
+            input,
+            levels,
+            terms,
+            out,
+            l4,
+        } => {
+            let text = std::fs::read_to_string(&input)?;
+            let cfg = abf_proofread::ProofreadConfig {
+                levels: abf_proofread::ProofreadConfig::parse_levels(&levels),
+                terms: terms
+                    .map(|t| {
+                        t.split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                enable_l4: l4,
+                ..Default::default()
+            };
+            let src = abf_ir::AuthorSource::new(text.clone());
+            let mut report = abf_proofread::ProofreadEngine::run(&src, &cfg, None, None);
+            println!("文件      : {}", input.display());
+            println!("扫描字节  : {}", report.stats.scanned_bytes);
+            println!("保护区字节: {}", report.stats.protected_bytes);
+            println!("补丁总数  : {}", report.stats.total);
+            let names = ["L1", "L2", "L3", "L4"];
+            for (i, n) in names.iter().enumerate() {
+                println!("  {n}        : {}", report.stats.by_level[i]);
+            }
+            for p in &report.patches {
+                let preview: String = p.original.chars().take(16).collect();
+                println!(
+                    "  #{} [{}] {}{} :: {:?}",
+                    p.id,
+                    p.level.as_str(),
+                    p.kind.as_str(),
+                    if p.replacement.is_some() { "→" } else { "" },
+                    p.reason
+                );
+                println!("      原文: {preview:?}");
+            }
+            // CLI 预览：全部采纳后展示最终 diff（交互式逐条审校在 Studio 审校台）。
+            for p in report.patches.iter_mut() {
+                p.status = abf_proofread::PatchStatus::Accepted;
+            }
+            let revised = report.apply(&src)?;
+            let diff = abf_proofread::unified_diff(&text, &revised, 3);
+            if let Some(path) = out {
+                std::fs::write(&path, &diff)?;
+                println!("diff 已写入: {}", path.display());
+            } else if !diff.is_empty() {
+                print!("{diff}");
+            } else {
+                println!("无差异（未产生改动）");
+            }
+        }
+        Cmd::Preflight { input, commercial } => {
+            let o = abf_ingest::ingest(&input)?;
+            let opts = abf_preflight::PreflightOptions {
+                commercial,
+                ..Default::default()
+            };
+            let gate = abf_preflight::PreflightCenter::run(&o.book, &opts);
+            println!("文件      : {}", input.display());
+            for d in &gate.diagnostics {
+                println!("[{}] {:<18} {}", d.severity.as_str(), d.code, d.message);
+            }
+            println!(
+                "错误/警告/提示: {}/{}/{}",
+                gate.summary.errors, gate.summary.warnings, gate.summary.infos
+            );
+            println!("可自动修复: {}", gate.summary.auto_fixable);
+            for f in abf_preflight::FixBus::auto_applicable(&gate.diagnostics) {
+                println!("  fix: {}（风险 {}）", f.action, f.risk);
+            }
+            if gate.ready {
+                println!("签发门    : 绿灯（可签发）");
+            } else {
+                return Err("体检未通过：存在 error 级诊断，禁止签发".into());
+            }
+        }
+        Cmd::Skills => {
+            let engine = abf_skills::SkillEngine::with_builtins();
+            println!("内置 Editorial Skills: {}", engine.skills().len());
+            for s in engine.skills() {
+                println!(
+                    "- {:<22} domain={:<10} schema={:<18} requires={:?}",
+                    s.manifest.name,
+                    s.manifest.domain,
+                    s.manifest.output_schema,
+                    s.manifest.requires
+                );
+            }
+        }
+        Cmd::RunSkill { name, json } => {
+            let payload = std::fs::read_to_string(&json)?;
+            let engine = abf_skills::SkillEngine::with_builtins();
+            match engine.apply(&name, &payload) {
+                Ok(out) => println!("{}", serde_json::to_string_pretty(&out)?),
+                Err(e) => return Err(format!("技能执行失败: {e}").into()),
+            }
+        }
+        Cmd::Diff { original, revised } => {
+            let a = std::fs::read_to_string(&original)?;
+            let b = std::fs::read_to_string(&revised)?;
+            let d = abf_proofread::unified_diff(&a, &b, 3);
+            if d.is_empty() {
+                println!("两文件无差异");
+            } else {
+                print!("{d}");
+            }
         }
         Cmd::Clean { out } => {
             if out.exists() {

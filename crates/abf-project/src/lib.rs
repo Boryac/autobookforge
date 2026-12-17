@@ -10,8 +10,8 @@ pub mod cache;
 pub mod editing;
 
 pub use bookfile::{
-    AssetsSection, BookSection, Bookfile, ChapterEntry, ExportSection, LayoutSection, StylePreset,
-    StyleSection, ValidationError, VisualSection,
+    AssetsSection, BookSection, Bookfile, ChapterEntry, ExportSection, LayoutSection,
+    ProofreadSection, StylePreset, StyleSection, ValidationError, VisualSection,
 };
 pub use cache::{CacheEntry, IncrementalCache, CACHE_FILE};
 pub use editing::EditSession;

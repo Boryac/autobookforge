@@ -30,6 +30,9 @@ pub struct Bookfile {
     /// 导出设置（可选段）。
     #[serde(default)]
     pub export: ExportSection,
+    /// 精校设置（可选段）。
+    #[serde(default)]
+    pub proofread: ProofreadSection,
     /// 章节清单（可空）。
     #[serde(default)]
     pub chapters: Vec<ChapterEntry>,
@@ -209,6 +212,38 @@ pub struct ChapterEntry {
     pub title: Option<String>,
 }
 
+/// `[proofread]` 段：四层漏斗精校设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofreadSection {
+    /// 启用的层级：L1 / L2 / L3 / L4（默认 L1+L2）。
+    #[serde(default = "default_proofread_levels")]
+    pub levels: Vec<String>,
+    /// 专有名词表。
+    #[serde(default)]
+    pub terms: Vec<String>,
+    /// 受保护区类型：poetry / code / ascii_table。
+    #[serde(default)]
+    pub protect_regions: Vec<String>,
+    /// 是否启用 L4 云端分级路由（默认关闭，按需触发）。
+    #[serde(default)]
+    pub l4: bool,
+}
+
+fn default_proofread_levels() -> Vec<String> {
+    vec!["L1".to_string(), "L2".to_string()]
+}
+
+impl Default for ProofreadSection {
+    fn default() -> Self {
+        Self {
+            levels: default_proofread_levels(),
+            terms: Vec::new(),
+            protect_regions: Vec::new(),
+            l4: false,
+        }
+    }
+}
+
 /// 单条校验错误。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
@@ -255,7 +290,10 @@ impl Bookfile {
         }
         if let Some(lang) = &self.book.language {
             if lang.trim().is_empty() {
-                errors.push(ValidationError::new("book.language", "语言标识不可为空（留空请删除该字段）"));
+                errors.push(ValidationError::new(
+                    "book.language",
+                    "语言标识不可为空（留空请删除该字段）",
+                ));
             }
         }
         if self.style.base_font_size == 0 {
@@ -295,9 +333,7 @@ impl Bookfile {
                 "纹样必须是 geo / shanshui / rough",
             ));
         }
-        if !["l0", "l1", "l2"]
-            .contains(&self.visual.cost_tier.to_ascii_lowercase().as_str())
-        {
+        if !["l0", "l1", "l2"].contains(&self.visual.cost_tier.to_ascii_lowercase().as_str()) {
             errors.push(ValidationError::new(
                 "visual.cost_tier",
                 "成本档位必须是 L0 / L1 / L2",
@@ -317,6 +353,16 @@ impl Bookfile {
                 errors.push(ValidationError::new(
                     format!("export.formats[{i}]"),
                     format!("不支持的导出格式: {f}"),
+                ));
+            }
+        }
+
+        // 精校设置校验。
+        for (i, lv) in self.proofread.levels.iter().enumerate() {
+            if !["L1", "L2", "L3", "L4"].contains(&lv.to_ascii_uppercase().as_str()) {
+                errors.push(ValidationError::new(
+                    format!("proofread.levels[{i}]"),
+                    format!("未知精校层级: {lv}（应为 L1/L2/L3/L4）"),
                 ));
             }
         }
