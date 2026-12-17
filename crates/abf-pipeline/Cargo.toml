@@ -1,0 +1,19 @@
+[package]
+name = "abf-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AutoBookForge M1 编译管线编排（确定性、无 AI）"
+
+[dependencies]
+abf-ir.workspace = true
+abf-project.workspace = true
+abf-ingest.workspace = true
+abf-layout.workspace = true
+abf-visual.workspace = true
+abf-export.workspace = true
+abf-assets.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+blake3.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "abf-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AutoBookForge Headless CLI（CI/CD 批量构建）"
+
+[[bin]]
+name = "abf"
+path = "src/main.rs"
+
+[dependencies]
+abf-pipeline.workspace = true
+clap.workspace = true

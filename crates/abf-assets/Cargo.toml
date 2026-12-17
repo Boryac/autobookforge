@@ -3,6 +3,8 @@ name = "abf-assets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "AutoBookForge 字体 / 图片资源管理（M1 骨架）"
+description = "AutoBookForge 字体 / 样式 / 矢量资产引用与校验"
 
 [dependencies]
+serde.workspace = true
+thiserror.workspace = true
