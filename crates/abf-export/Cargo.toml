@@ -1,0 +1,13 @@
+[package]
+name = "abf-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AutoBookForge EPUB 3.3（Reflowable）与 PDF 导出"
+
+[dependencies]
+abf-ir.workspace = true
+abf-layout.workspace = true
+blake3.workspace = true
+zip.workspace = true
+thiserror.workspace = true
