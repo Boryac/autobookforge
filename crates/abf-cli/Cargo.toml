@@ -11,4 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 abf-pipeline.workspace = true
+abf-ingest.workspace = true
+abf-export.workspace = true
 clap.workspace = true

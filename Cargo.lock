@@ -14,6 +14,8 @@ dependencies = [
 name = "abf-cli"
 version = "0.1.0"
 dependencies = [
+ "abf-export",
+ "abf-ingest",
  "abf-pipeline",
  "clap",
 ]
@@ -73,6 +75,7 @@ dependencies = [
  "abf-project",
  "abf-visual",
  "blake3",
+ "criterion",
  "serde",
  "serde_json",
  "thiserror",
