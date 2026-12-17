@@ -1,27 +1,63 @@
-//! # abf-export —— EPUB / MOBI / AZW3 导出
+//! # abf-export —— EPUB 3.3（Reflowable）与 PDF 导出
 //!
-//! **M1 骨架**：定义导出接口契约。具体打包（EPUB3 结构、Calibre 调用等）由
-//! 后续 export 引擎 worker 实现。
+//! - [`EpubExporter`]：合法 EPUB 3 容器（mimetype 首条 Stored、container.xml、
+//!   OPF 3.0、Navigation Document、章节 XHTML、样式与封面）。
+//! - [`PdfExporter`]：生成 Typst 源并优先用 `typst` 编译；无 typst 时回退
+//!   Chrome / Edge headless 打印同一份 Reflowable HTML。
+//!
+//! EPUB 与 PDF 共用 [`abf_layout::StyleCompiler`] 产出的、受白名单约束的 CSS，
+//! 其中注入 `orphans` / `widows` / `break-inside` / `line-break` 等排印约束
+//! （Reflowable 软约束，不做硬分页）。
 
-use std::path::Path;
+pub mod epub;
+pub mod html;
+pub mod pdf;
 
-use abf_ir::Book;
+pub use epub::{EpubExporter, EpubReport};
+pub use html::{escape_html, render_chapters, render_print_html, RenderedDoc};
+pub use pdf::{detect_engine, render_typst, EngineProbe, PdfEngine, PdfExporter, PdfReport};
+
+use thiserror::Error;
+
+/// 导出错误。
+#[derive(Debug, Error)]
+pub enum ExportError {
+    /// IO 错误。
+    #[error("IO 错误: {0}")]
+    Io(#[from] std::io::Error),
+    /// ZIP 容器错误。
+    #[error("ZIP 错误: {0}")]
+    Zip(String),
+    /// 样式错误。
+    #[error("样式错误: {0}")]
+    Layout(String),
+    /// 无可用 PDF 引擎。
+    #[error("无可用 PDF 引擎（typst / chrome / edge 均未找到）")]
+    NoPdfEngine,
+    /// 外部进程失败。
+    #[error("外部进程失败: {0}")]
+    Process(String),
+}
+
+impl From<zip::result::ZipError> for ExportError {
+    fn from(e: zip::result::ZipError) -> Self {
+        ExportError::Zip(e.to_string())
+    }
+}
 
 /// 导出格式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
     Epub,
-    Mobi,
-    Azw3,
+    Pdf,
 }
 
 impl ExportFormat {
-    /// 默认文件扩展名。
+    /// 文件扩展名。
     pub fn extension(&self) -> &'static str {
         match self {
             ExportFormat::Epub => "epub",
-            ExportFormat::Mobi => "mobi",
-            ExportFormat::Azw3 => "azw3",
+            ExportFormat::Pdf => "pdf",
         }
     }
 }
@@ -30,6 +66,4 @@ impl ExportFormat {
 pub trait Exporter {
     /// 导出格式。
     fn format(&self) -> ExportFormat;
-    /// 将 Book IR 导出到目录，返回产物路径。
-    fn export(&self, book: &Book, out_dir: &Path) -> std::io::Result<std::path::PathBuf>;
 }

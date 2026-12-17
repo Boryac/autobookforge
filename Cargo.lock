@@ -23,6 +23,10 @@ name = "abf-export"
 version = "0.1.0"
 dependencies = [
  "abf-ir",
+ "abf-layout",
+ "blake3",
+ "thiserror",
+ "zip",
 ]
 
 [[package]]
