@@ -101,7 +101,8 @@ title = "第一章"
 
 ```bash
 cargo build --workspace
-cargo test  --workspace          # 累计 119 passed（M1 86 + M2 新增 33）
+cargo test  --workspace          # 累计 119 passed（M1 86 + M2 Phase A 33）
+cargo test  -p abf-studio-core   # Phase B 服务层 6 passed（独立于 Tauri）
 cargo clippy --workspace --all-targets
 cargo bench -p abf-pipeline      # 百万字 TXT→EPUB：~74ms
 ```
@@ -152,3 +153,19 @@ Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_co
 - 不实现广告/水印清洗与元信息摘除（属后续文本清洗阶段）；脏文本按原样保留。
 - PDF 当前用 Chrome/Edge headless 渲染（环境无 typst CLI）；Typst 源已生成，装 typst 即用。
 - 竖排/双语为文档级 CSS 开关；复杂注音/双栏为启发式。
+
+## M2 Phase B：Tauri Studio（`crates/abf-studio-core` + `studio/`）
+
+- **abf-studio-core**（无 UI 服务层，零 tauri 依赖，6 项单测）
+  - DTO：`BookAst` / `ChapterDto` / `BlockDto`（由 `abf-ir::Book` 序列化）、`BuildOptions`、
+    `BuildReportDto`、`AssetsReportDto`、`VisualPreviewDto`、`PreflightReport`、`DiffPart`。
+  - 9 个命令：`ingest_book`、`build_from_input`、`build_from_bookfile`、`build_from_ast`、
+    `plan_assets`、`visual_preview`、`render_preview_html`、`preflight`、`diff_text`。
+  - `preflight` 十项体检（空书/元信息/U+FFFD/空章/超长段/标题层级/CJK 半角标点/许可红线和
+    tier）；`diff_text` 为字符级 LCS，输出 `equal|insert|delete` 供 Git 风格审校台消费。
+  - 该 crate 由根 workspace 统一管理；`studio/src-tauri` 用独立 `[workspace]` 并已被根
+    `exclude`，故 `cargo test --workspace` 不会拉入 Tauri 重依赖。
+- **studio/（React + TS + Vite）**：Quick 3 步向导、Studio 三栏（大纲树 / 多端预览 / Diff +
+  Preflight）；`src/ipc.ts` 在 Tauri 环境走 `@tauri-apps/api`，浏览器环境回退内置 mock；
+  `npm run build`（tsc + vite）与 `npm test`（vitest 13 例）均通过。详见 `STUDIO.md`。
+- **M2 边界**：ONNX 端侧模型、LLM Skills、WASM 插件延后至 M3–M4，本阶段不引入。
