@@ -13,4 +13,7 @@ path = "src/main.rs"
 abf-pipeline.workspace = true
 abf-ingest.workspace = true
 abf-export.workspace = true
+abf-project.workspace = true
+abf-visual.workspace = true
+abf-assets.workspace = true
 clap.workspace = true

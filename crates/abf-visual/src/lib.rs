@@ -23,8 +23,9 @@ pub mod stylesheet;
 use abf_ir::BookMeta;
 
 pub use chrome::{
-    render_chapter_banner, render_endpiece, render_scene_divider, render_volume_opening,
-    ArtworkKind, BannerOptions, BookArtwork, DividerOptions, EndpieceOptions, OpeningOptions,
+    render_book_artwork, render_chapter_banner, render_endpiece, render_scene_divider,
+    render_volume_opening, ArtworkKind, BannerOptions, BookArtwork, DividerOptions,
+    EndpieceOptions, OpeningOptions,
 };
 pub use raster::{
     feather_alpha, fuse_adaptive, luminance_to_alpha, trace_to_svg, AlphaOptions, FeatherOptions,

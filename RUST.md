@@ -1,7 +1,9 @@
-# AutoBookForge · M1 Rust 核心编译管线
+# AutoBookForge · Rust 核心编译管线（M1 + M2）
 
-> Item #19。M1 MVP：确定性、零 AI 的 TXT/MD/EPUB → Book IR → EPUB 3.3 / PDF 编译管线。
-> GUI / ONNX / LLM Skills / WASM 留 M2-M4，本仓库不含。
+> Item #19（M1）/ Item #21（M2）。M1：确定性、零 AI 的 TXT/MD/EPUB → Book IR →
+> EPUB 3.3 / PDF 编译管线。M2 Phase A：在管线之上叠加完整视觉能力（美术指导 + 全套
+> 外壳组件 + 位图精加工）与 Asset Registry 三级视觉成本路由。
+> ONNX 端侧模型 / LLM Skills / WASM 插件 / Tauri Studio 留 M3-M4，本仓库不含。
 
 ## Workspace（9 crate）
 
@@ -11,11 +13,11 @@ crates/
 ├── abf-project  # Bookfile.toml schema/解析/校验 + EditSession + 增量缓存
 ├── abf-ingest   # TXT/MD 摄取、编码探测、结构重建、EPUB 方言归一化
 ├── abf-layout   # Design Tokens + Safe CSS Subset + CJK/竖排/注音/双语
-├── abf-visual   # 参数化封面 SVG + 程序化几何纹样
+├── abf-visual   # 美术指导(Visual Style Sheet) + 封面/卷首/章头/分隔/尾花 SVG + 位图精加工
 ├── abf-export   # EPUB 3.3（Reflowable）+ Typst/浏览器 PDF
-├── abf-assets   # 字体/样式/矢量/图片资产登记与校验
-├── abf-pipeline # 编排 ingest→layout→visual→export + Blake3 增量缓存
-└── abf-cli      # Headless CLI：build / convert / info / clean
+├── abf-assets   # 资产登记 + 三级视觉成本路由(L0/L1/L2) + 资产源/许可红线 + 博物馆 CC0
+├── abf-pipeline # 编排 ingest→layout→visual→export + Blake3 增量缓存（含视觉资产输出）
+└── abf-cli      # Headless CLI：build / convert / info / visual / assets / clean
 ```
 
 依赖：serde/toml/thiserror、encoding_rs（编码）、regex（章节）、zip+quick-xml（EPUB）、
@@ -80,6 +82,11 @@ width = 1600
 height = 2560
 palette = 0
 pattern = "geo"            # geo|shanshui|rough
+art_direction = "仙侠"      # 题材提示，驱动 Visual Style Sheet（M2）
+cost_tier = "L0"           # L0 零生图费 / L1 混合省钱 / L2 全量 AI 典藏（M2）
+commercial = false         # 商用则强制排除 CC BY-NC 资产（M2）
+allow_noncommercial = false
+emit_artwork = true        # 随构建输出卷首/章头/分隔/尾花（M2）
 
 [export]
 formats = ["epub", "pdf"]
@@ -94,10 +101,43 @@ title = "第一章"
 
 ```bash
 cargo build --workspace
-cargo test  --workspace          # 86 passed
+cargo test  --workspace          # 累计 119 passed（M1 86 + M2 新增 33）
 cargo clippy --workspace --all-targets
 cargo bench -p abf-pipeline      # 百万字 TXT→EPUB：~74ms
 ```
+
+## M2 视觉与资产能力（Phase A）
+
+- **abf-visual（完整视觉）**
+  - `VisualStyleSheet`（配色 / 字体气质 / 母题 / 线宽 / 密度）由 `style_sheet(&ArtBrief)`
+    确定性推导；`StyleSheetProvider` 为 M3 的 LLM 美指 Skill 预留同一输出契约接口。
+  - 外壳组件：`render_volume_opening`（卷首过渡页）、`render_chapter_banner`（章节头图）、
+    `render_scene_divider`（场景分隔纹样）、`render_endpiece`（章末尾花）；
+    `render_book_artwork` 一次性产出全套。
+  - 所有 SVG 锁定 `preserveAspectRatio="xMidYMid meet"` 等比缩放，禁止变形。
+  - 位图精加工：`luminance_to_alpha`（Luminance-to-Alpha 抠图）、`feather_alpha`
+    （自适应边缘羽化）、`fuse_adaptive`（按亮度自适应融合）、`Vectorizer`/
+    `BuiltinVectorizer`（零依赖边界描摹，输出 `currentColor` 描边 SVG；M3 可替换为 vtracer）。
+- **abf-assets（Asset Registry 三级成本路由）**
+  - `routing`：`CostTier` L0 零生图费智能策展 / L1 混合省钱 / L2 全量 AI 典藏，按
+    封面·卷首·章头·分隔·尾花槽位规划 `GenerationMode` 并估算成本；L2 生图仅规划不执行。
+  - `sources`：程序化矢量引擎（shan-shui-inf / roughr / geo_pattern）+ 分体裁开源矢量 /
+    装饰字体目录；`LicensePolicy` 强制 CC BY-NC 红线隔离，商用永不静默混入。
+  - `museum`：免 Key 公版博物馆 `MuseumProvider` 接口 + `CuratedIndex` 精选索引 +
+    `MuseumCache` 本地缓存（CC0）。
+
+### 前端 / CLI 接口面（供 Tauri Studio 接入）
+
+```bash
+abf build --bookfile Bookfile.toml        # 构建，附带输出 output/visual/ 全套视觉资产
+abf visual --title "山海异闻" --genre 仙侠 --tier L1 --chapters 12 --out output/visual
+abf assets --tier L2 --chapters 12 --commercial   # 检视成本路由 / 资产源 / 许可红线
+```
+
+Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_cover}`、
+`abf_assets::routing::plan`、`abf_assets::sources::{GenreCatalog, LicensePolicy}`、
+`abf_assets::museum::{MuseumProvider, CuratedIndex, MuseumCache}`。
+
 
 ## 验收实测（Windows, release）
 

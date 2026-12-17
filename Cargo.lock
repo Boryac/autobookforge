@@ -14,9 +14,12 @@ dependencies = [
 name = "abf-cli"
 version = "0.1.0"
 dependencies = [
+ "abf-assets",
  "abf-export",
  "abf-ingest",
  "abf-pipeline",
+ "abf-project",
+ "abf-visual",
  "clap",
 ]
 

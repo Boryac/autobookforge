@@ -14,7 +14,11 @@ use abf_ingest::{ingest, IngestError};
 use abf_ir::{Book, BookMeta};
 use abf_layout::{DesignTokens, LayoutSettings, StyleCompiler};
 use abf_project::{Bookfile, IncrementalCache, ProjectError, StylePreset};
-use abf_visual::{render_cover, CoverOptions, CoverPalette, PatternKind};
+use abf_visual::{
+    render_book_artwork, render_cover, style_sheet, ArtBrief, CoverOptions, CoverPalette,
+    PatternKind,
+};
+use abf_assets::routing::{plan as route_plan, CostTier, RouteRequest};
 use thiserror::Error;
 
 /// 管线错误。
@@ -51,6 +55,16 @@ pub struct BuildRequest {
     pub cover_w: u32,
     pub cover_h: u32,
     pub pattern: PatternKind,
+    /// 美术指导题材提示（驱动 Visual Style Sheet）。
+    pub art_direction: Option<String>,
+    /// 视觉成本档位（L0 / L1 / L2）。
+    pub cost_tier: String,
+    /// 是否商用（强制排除 CC BY-NC 资产）。
+    pub commercial: bool,
+    /// 是否允许 CC BY-NC 资产。
+    pub allow_noncommercial: bool,
+    /// 是否输出全套视觉外壳资产。
+    pub emit_artwork: bool,
     pub inject_typography: bool,
     pub source_encoding: Option<String>,
     pub chapters_ingested: usize,
@@ -73,6 +87,11 @@ impl Default for BuildRequest {
             cover_w: 1600,
             cover_h: 2560,
             pattern: PatternKind::Geo,
+            art_direction: None,
+            cost_tier: "L0".into(),
+            commercial: false,
+            allow_noncommercial: false,
+            emit_artwork: true,
             inject_typography: true,
             source_encoding: None,
             chapters_ingested: 0,
@@ -91,6 +110,12 @@ pub struct BuildReport {
     pub cache_hit: bool,
     pub changed_chapters: usize,
     pub cover: Option<PathBuf>,
+    /// 全套视觉外壳资产路径（卷首 / 章头 / 分隔 / 尾花）。
+    pub artworks: Vec<PathBuf>,
+    /// 生效的成本档位。
+    pub cost_tier: String,
+    /// 视觉成本估算（微单位）。
+    pub estimated_cost_micros: u64,
     pub epub: Option<PathBuf>,
     pub pdf: Option<PathBuf>,
     pub elapsed_ms: u128,
@@ -113,8 +138,13 @@ fn safe_name(title: &str) -> String {
     s
 }
 
-fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {
-    let mut s = String::new();
+fn write_svg(dir: &Path, name: &str, svg: &str) -> std::io::Result<PathBuf> {
+    let path = dir.join(name);
+    std::fs::write(&path, svg)?;
+    Ok(path)
+}
+
+fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {    let mut s = String::new();
     s.push_str(&ch.title);
     for b in &ch.blocks {
         s.push('\u{1}');
@@ -177,6 +207,39 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     let cover_path = req.out_dir.join(format!("{base}.cover.svg"));
     std::fs::write(&cover_path, &cover_svg)?;
 
+    // 全书美术指导 + 三级成本路由 + 全套外壳视觉资产。
+    let sheet = style_sheet(&ArtBrief {
+        title: req.book.meta.title.clone(),
+        author: req.book.meta.author.clone(),
+        genre: req.art_direction.clone(),
+        palette_index: req.palette,
+    });
+    let tier = CostTier::parse(&req.cost_tier).unwrap_or(CostTier::L0);
+    let route = route_plan(&RouteRequest {
+        tier,
+        chapter_count: req.book.chapters.len(),
+        commercial: req.commercial,
+        allow_noncommercial: req.allow_noncommercial,
+    });
+
+    let mut artworks: Vec<PathBuf> = Vec::new();
+    if req.emit_artwork {
+        let visual_dir = req.out_dir.join("visual");
+        std::fs::create_dir_all(&visual_dir)?;
+        let titles: Vec<String> = req.book.chapters.iter().map(|c| c.title.clone()).collect();
+        let art = render_book_artwork(&sheet, None, None, &titles);
+        artworks.push(write_svg(&visual_dir, "volume-opening.svg", &art.volume_opening)?);
+        for (i, svg) in art.banners.iter().enumerate() {
+            artworks.push(write_svg(&visual_dir, &format!("banner-{i:03}.svg"), svg)?);
+        }
+        for (i, svg) in art.dividers.iter().enumerate() {
+            artworks.push(write_svg(&visual_dir, &format!("divider-{i}.svg"), svg)?);
+        }
+        for (i, svg) in art.endpieces.iter().enumerate() {
+            artworks.push(write_svg(&visual_dir, &format!("endpiece-{i}.svg"), svg)?);
+        }
+    }
+
     let mut report = BuildReport {
         book_title: req.book.meta.title.clone(),
         chapters: req.book.chapters.len(),
@@ -186,6 +249,9 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
         cache_hit: fresh,
         changed_chapters: if fresh { 0 } else { fps.len() },
         cover: Some(cover_path.clone()),
+        artworks,
+        cost_tier: tier.as_str().to_string(),
+        estimated_cost_micros: route.total_cost_micros,
         epub: need_epub.then(|| epub_path.clone()),
         pdf: need_pdf.then(|| pdf_path.clone()),
         elapsed_ms: 0,
@@ -310,6 +376,11 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
         cover_w: bf.visual.width,
         cover_h: bf.visual.height,
         pattern: parse_pattern(&bf.visual.pattern),
+        art_direction: bf.visual.art_direction.clone(),
+        cost_tier: bf.visual.cost_tier.clone(),
+        commercial: bf.visual.commercial,
+        allow_noncommercial: bf.visual.allow_noncommercial,
+        emit_artwork: bf.visual.emit_artwork,
         inject_typography: bf.export.inject_typography,
         source_encoding: encoding,
         chapters_ingested: ingested,
@@ -406,6 +477,30 @@ mod tests {
         assert_eq!(r.chapters, 2);
         assert!(r.epub.unwrap().is_file());
         let _ = std::fs::remove_file(&input);
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn emits_visual_artwork_and_cost_route() {
+        let out = temp_out("artwork");
+        let req = BuildRequest {
+            book: sample_book(),
+            formats: vec![ExportFormat::Epub],
+            out_dir: out.clone(),
+            cost_tier: "L1".into(),
+            art_direction: Some("仙侠".into()),
+            ..BuildRequest::default()
+        };
+        let r = build_book(&req).expect("应构建");
+        assert_eq!(r.cost_tier, "L1");
+        assert_eq!(r.estimated_cost_micros, 0); // L1 主视觉用 CC0 典藏，零成本
+        assert!(!r.artworks.is_empty());
+        assert!(r.artworks.iter().all(|p| p.is_file()));
+        // 卷首 + 至少一张章头 + 分隔 + 尾花。
+        assert!(out.join("visual/volume-opening.svg").is_file());
+        assert!(out.join("visual/banner-000.svg").is_file());
+        assert!(out.join("visual/divider-0.svg").is_file());
+        assert!(out.join("visual/endpiece-0.svg").is_file());
         let _ = std::fs::remove_dir_all(&out);
     }
 }
