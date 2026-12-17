@@ -116,7 +116,7 @@ fn default_true() -> bool {
     true
 }
 
-/// `[visual]` 段：封面设置。
+/// `[visual]` 段：视觉 / 封面 / 美术指导设置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisualSection {
     #[serde(default = "default_cover_w")]
@@ -129,6 +129,21 @@ pub struct VisualSection {
     /// 纹样：geo / shanshui / rough。
     #[serde(default = "default_pattern")]
     pub pattern: String,
+    /// 美术指导题材提示（如「仙侠 / 言情 / 悬疑」），驱动 Visual Style Sheet。
+    #[serde(default)]
+    pub art_direction: Option<String>,
+    /// 视觉成本档位：L0 / L1 / L2。
+    #[serde(default = "default_cost_tier")]
+    pub cost_tier: String,
+    /// 是否商用（商用强制排除 CC BY-NC 资产）。
+    #[serde(default)]
+    pub commercial: bool,
+    /// 是否允许 CC BY-NC 资产（商用语境下恒被忽略）。
+    #[serde(default)]
+    pub allow_noncommercial: bool,
+    /// 是否随构建输出全套视觉外壳资产（卷首 / 章头 / 分隔 / 尾花）。
+    #[serde(default = "default_true")]
+    pub emit_artwork: bool,
 }
 
 fn default_cover_w() -> u32 {
@@ -140,6 +155,9 @@ fn default_cover_h() -> u32 {
 fn default_pattern() -> String {
     "geo".to_string()
 }
+fn default_cost_tier() -> String {
+    "L0".to_string()
+}
 
 impl Default for VisualSection {
     fn default() -> Self {
@@ -148,6 +166,11 @@ impl Default for VisualSection {
             height: default_cover_h(),
             palette: 0,
             pattern: default_pattern(),
+            art_direction: None,
+            cost_tier: default_cost_tier(),
+            commercial: false,
+            allow_noncommercial: false,
+            emit_artwork: true,
         }
     }
 }
@@ -270,6 +293,14 @@ impl Bookfile {
             errors.push(ValidationError::new(
                 "visual.pattern",
                 "纹样必须是 geo / shanshui / rough",
+            ));
+        }
+        if !["l0", "l1", "l2"]
+            .contains(&self.visual.cost_tier.to_ascii_lowercase().as_str())
+        {
+            errors.push(ValidationError::new(
+                "visual.cost_tier",
+                "成本档位必须是 L0 / L1 / L2",
             ));
         }
 

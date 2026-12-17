@@ -1,0 +1,19 @@
+[package]
+name = "abf-studio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AutoBookForge M2 Studio 无 UI 核心：把 Phase A 管线（ingest/visual/assets/preflight/diff）封装为可序列化的 IPC 服务层（供 Tauri Studio 与测试复用）"
+
+[dependencies]
+abf-ir.workspace = true
+abf-ingest.workspace = true
+abf-layout.workspace = true
+abf-visual.workspace = true
+abf-export.workspace = true
+abf-assets.workspace = true
+abf-project.workspace = true
+abf-pipeline.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
