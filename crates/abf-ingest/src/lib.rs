@@ -1,62 +1,141 @@
-//! # abf-ingest —— TXT 载入与编码探测
+//! # abf-ingest —— TXT / Markdown 摄取、编码探测、结构重建与 EPUB 方言归一化
 //!
-//! **M1 骨架**：仅定义编码探测接口契约，实际探测逻辑（BOM 嗅探 + 多级 fallback，
-//! 基于 [`encoding_rs`]）由后续 ingest 引擎 worker 实现。
+//! 统一入口 [`ingest`]：
+//! - `.txt` / `.text` / `.md` / `.markdown`：编码探测 → 解码 → 行级启发式结构重建；
+//! - `.epub`：ZIP 解包 → OPF 解析 → XHTML 语义块抽取（剥离多看 / Kindle / Calibre
+//!   私有标签与呈现包装）。
 //!
-//! 后续 worker 应：实现 [`detect_encoding`] 与 [`decode`]，并把结果送入
-//! `abf-ir` 的 [`abf_ir::AuthorSource`]。
+//! 输出统一为 [`abf_ir::Book`]。
 
+pub mod encoding;
+pub mod epub;
+pub mod structure;
+
+pub use encoding::{decode, detect_encoding, EncodingGuess};
+pub use structure::{StructureStats};
+
+use std::path::Path;
+
+use abf_ir::Book;
 use thiserror::Error;
 
-/// 编码探测结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EncodingGuess {
-    /// encoding_rs 规范名（如 "UTF-8"、"GBK"、"GB18030"、"Big5"、"UTF-16LE"）。
-    pub label: &'static str,
-    /// 是否带 BOM。
-    pub had_bom: bool,
-}
-
-/// ingest 阶段错误。
+/// 摄取错误。
 #[derive(Debug, Error)]
 pub enum IngestError {
-    /// 编码无法识别。
-    #[error("无法识别文本编码")]
-    UnknownEncoding,
+    /// IO 错误。
+    #[error("IO 错误: {0}")]
+    Io(#[from] std::io::Error),
+    /// 不支持的文件类型。
+    #[error("不支持的文件类型: .{0}")]
+    Unsupported(String),
+    /// EPUB 处理失败。
+    #[error("EPUB 处理失败: {0}")]
+    Epub(String),
     /// 解码失败。
     #[error("解码失败: {0}")]
     Decode(String),
-    /// IO 错误。
-    #[error("读取失败: {0}")]
-    Io(#[from] std::io::Error),
 }
 
-/// 编码探测（占位）。
-///
-/// M1 返回 `None`，后续实现基于 [`encoding_rs`] 的探测逻辑。
-pub fn detect_encoding(_bytes: &[u8]) -> Option<EncodingGuess> {
-    None
+/// 源文件类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceKind {
+    Txt,
+    Markdown,
+    Epub,
 }
 
-/// 将字节解码为 UTF-8 文本（占位）。
-///
-/// M1 直接以 UTF-8 宽松解码，避免 panic；真实实现须先调用 [`detect_encoding`]。
-pub fn decode(bytes: &[u8]) -> Result<String, IngestError> {
-    Ok(String::from_utf8_lossy(bytes).into_owned())
+/// 摄取结果。
+#[derive(Debug, Clone)]
+pub struct IngestedBook {
+    /// 归一化后的 Book IR。
+    pub book: Book,
+    /// 编码探测结果（EPUB 为 `None`）。
+    pub encoding: Option<EncodingGuess>,
+    /// 源类型。
+    pub source: SourceKind,
+    /// 结构重建统计（EPUB 为默认值）。
+    pub stats: StructureStats,
+}
+
+/// 摄取入口：按扩展名分派。
+pub fn ingest(path: impl AsRef<Path>) -> Result<IngestedBook, IngestError> {
+    let p = path.as_ref();
+    let ext = p
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let stem = p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("未命名")
+        .to_string();
+
+    match ext.as_str() {
+        "txt" | "text" => {
+            let bytes = std::fs::read(p)?;
+            let (text, guess) = encoding::decode(&bytes);
+            let (book, stats) = structure::reconstruct(&text, &stem);
+            Ok(IngestedBook {
+                book,
+                encoding: Some(guess),
+                source: SourceKind::Txt,
+                stats,
+            })
+        }
+        "md" | "markdown" => {
+            let bytes = std::fs::read(p)?;
+            let (text, guess) = encoding::decode(&bytes);
+            let (book, stats) = structure::reconstruct(&text, &stem);
+            Ok(IngestedBook {
+                book,
+                encoding: Some(guess),
+                source: SourceKind::Markdown,
+                stats,
+            })
+        }
+        "epub" => {
+            let book = epub::normalize_epub(p)?;
+            Ok(IngestedBook {
+                book,
+                encoding: None,
+                source: SourceKind::Epub,
+                stats: StructureStats::default(),
+            })
+        }
+        other => Err(IngestError::Unsupported(other.to_string())),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
-    fn decode_utf8_skeleton() {
-        let text = "第一章 正文";
-        assert_eq!(decode(text.as_bytes()).unwrap(), text);
+    fn ingest_txt_end_to_end() {
+        let mut p = std::env::temp_dir();
+        p.push(format!("abf_ingest_{}.txt", std::process::id()));
+        let mut f = std::fs::File::create(&p).unwrap();
+        f.write_all("第一章 开始\n正文一。\n第二章 继续\n正文二。\n".as_bytes())
+            .unwrap();
+        drop(f);
+
+        let out = ingest(&p).expect("应摄取成功");
+        assert_eq!(out.source, SourceKind::Txt);
+        assert_eq!(out.encoding.as_ref().unwrap().label, "utf-8");
+        assert_eq!(out.book.chapters.len(), 2);
+        assert_eq!(out.stats.paragraphs, 2);
+
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]
-    fn detect_is_stub() {
-        assert!(detect_encoding(b"anything").is_none());
+    fn ingest_unsupported() {
+        let mut p = std::env::temp_dir();
+        p.push(format!("abf_ingest_{}.docx", std::process::id()));
+        std::fs::write(&p, b"x").unwrap();
+        assert!(matches!(ingest(&p), Err(IngestError::Unsupported(_))));
+        let _ = std::fs::remove_file(&p);
     }
 }

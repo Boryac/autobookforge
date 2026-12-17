@@ -3,8 +3,12 @@ name = "abf-ingest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "AutoBookForge TXT 载入与编码探测（M1 骨架）"
+description = "AutoBookForge TXT/MD 摄取、编码探测、结构重建与 EPUB 方言归一化"
 
 [dependencies]
+abf-ir.workspace = true
 encoding_rs.workspace = true
+regex.workspace = true
+zip.workspace = true
+quick-xml.workspace = true
 thiserror.workspace = true
