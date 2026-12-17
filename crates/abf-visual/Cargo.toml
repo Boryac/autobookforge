@@ -3,7 +3,8 @@ name = "abf-visual"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "AutoBookForge 封面与视觉（M1 骨架）"
+description = "AutoBookForge 参数化封面排版与开源程序化矢量资产"
 
 [dependencies]
 abf-ir.workspace = true
+blake3.workspace = true
