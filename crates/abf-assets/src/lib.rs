@@ -1,10 +1,24 @@
-//! # abf-assets —— 字体 / 样式 / 矢量资产管理
+//! # abf-assets —— 资产登记 + 三级视觉成本路由（M2）
 //!
-//! 统一的资源登记表 [`AssetRegistry`]：按稳定 id 登记字体、样式表、矢量 / 图片
-//! 资源，提供路径解析（[`AssetRegistry::resolve`]）与完整性校验
-//! （[`AssetRegistry::validate`]：文件存在、扩展名合法、id 不重复）。
+//! 两层能力：
+//! - [`AssetRegistry`]：按稳定 id 登记字体 / 样式 / 矢量 / 图片资源，提供路径解析
+//!   （[`AssetRegistry::resolve`]）与完整性校验（[`AssetRegistry::validate`]）。
+//! - 视觉成本路由：[`routing`] 三级成本档（L0 零生图费 / L1 混合省钱 / L2 全量典藏），
+//!   [`sources`] 三类资产源（程序化矢量引擎 / 分体裁开源矢量与字体含 CC BY-NC 红线 /
+//!   公版博物馆 CC0），[`museum`] 免 Key 公版博物馆接口 + 精选索引 + 本地缓存。
 //!
 //! 所有路径都以 [`AssetRegistry::root`] 为基准，便于工程随 Bookfile 整体迁移。
+
+pub mod museum;
+pub mod routing;
+pub mod sources;
+
+pub use museum::{CuratedIndex, MuseumCache, MuseumItem, MuseumProvider, StaticMuseumProvider};
+pub use routing::{CostRoute, CostTier, GenerationMode, RouteRequest, SlotPlan, VisualSlot};
+pub use sources::{
+    GenreCatalog, License, LicenseError, LicensePolicy, OpenSourceAsset, ProceduralEngine,
+    ProceduralEngines,
+};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
