@@ -17,6 +17,10 @@ members = [
     "crates/abf-pipeline",
     "crates/abf-cli",
     "crates/abf-studio-core",
+    "crates/abf-proofread",
+    "crates/abf-skills",
+    "crates/abf-preflight",
+    "crates/abf-mcp",
 ]
 # studio/src-tauri 为独立 workspace（Tauri 重依赖隔离），从根 workspace 排除。
 exclude = ["studio/src-tauri"]
@@ -38,6 +42,10 @@ abf-visual = { path = "crates/abf-visual" }
 abf-export = { path = "crates/abf-export" }
 abf-assets = { path = "crates/abf-assets" }
 abf-pipeline = { path = "crates/abf-pipeline" }
+abf-studio-core = { path = "crates/abf-studio-core" }
+abf-proofread = { path = "crates/abf-proofread" }
+abf-skills = { path = "crates/abf-skills" }
+abf-preflight = { path = "crates/abf-preflight" }
 
 # 序列化 / 错误
 serde = { version = "1", features = ["derive"] }
@@ -50,6 +58,9 @@ encoding_rs = "0.8"
 
 # 章节级增量缓存指纹
 blake3 = "1"
+
+# L1 精校：Unicode NFC 归一化（纯 Rust，无系统依赖）
+unicode-normalization = "0.1"
 
 # 标记解析 / 压缩容器
 regex = "1"
