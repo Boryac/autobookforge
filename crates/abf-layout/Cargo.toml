@@ -1,0 +1,9 @@
+[package]
+name = "abf-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AutoBookForge 精排布局（M1 骨架）"
+
+[dependencies]
+abf-ir.workspace = true

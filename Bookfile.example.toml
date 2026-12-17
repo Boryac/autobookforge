@@ -1,0 +1,24 @@
+# AutoBookForge 工程文件示例（Bookfile.toml）
+# schema 定义见 crates/abf-project/src/bookfile.rs
+
+[book]
+title = "示例书名"
+author = "某作者"
+language = "zh-CN"
+description = "这是一本用 AutoBookForge 精排的电子书。"
+
+[style]
+preset = "simple"       # simple | literary | business | classic
+base_font_size = 16
+
+[assets]
+cover = "assets/cover.png"
+fonts = ["assets/fonts/SourceHanSerif.ttf"]
+
+[[chapters]]
+source = "txt/ch01.txt"
+title = "第一章"
+
+[[chapters]]
+source = "txt/ch02.txt"
+title = "第二章"

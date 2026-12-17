@@ -1,0 +1,10 @@
+[package]
+name = "abf-ingest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AutoBookForge TXT 载入与编码探测（M1 骨架）"
+
+[dependencies]
+encoding_rs.workspace = true
+thiserror.workspace = true

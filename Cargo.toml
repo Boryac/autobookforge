@@ -1,0 +1,47 @@
+# AutoBookForge —— M1 Rust 核心编译管线（Phase 1：Workspace 骨架 + Book IR）
+# 严格范围：本阶段只落地 workspace 骨架、Book IR（双层隔离）与 Bookfile 工程规范；
+# ingest / layout / visual / export / assets 仅提供最小可编译骨架与接口契约，供后续引擎 worker 接入。
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/abf-project",
+    "crates/abf-ingest",
+    "crates/abf-ir",
+    "crates/abf-layout",
+    "crates/abf-visual",
+    "crates/abf-export",
+    "crates/abf-assets",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["AutoBookForge"]
+rust-version = "1.75"
+
+[workspace.dependencies]
+# 内部 crate
+abf-project = { path = "crates/abf-project" }
+abf-ingest = { path = "crates/abf-ingest" }
+abf-ir = { path = "crates/abf-ir" }
+abf-layout = { path = "crates/abf-layout" }
+abf-visual = { path = "crates/abf-visual" }
+abf-export = { path = "crates/abf-export" }
+abf-assets = { path = "crates/abf-assets" }
+
+# 序列化 / 错误
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+
+# 编码探测（abf-ingest 后续接入）
+encoding_rs = "0.8"
+
+# 章节级增量缓存指纹（blake3）
+blake3 = "1"
+
+# 性能基线（占位，后续引擎接入）
+criterion = "0.5"
