@@ -1,78 +1,114 @@
 # AutoBookForge · M1 Rust 核心编译管线
 
-> Item #19 / Phase 1：Workspace 骨架 + Book IR。本阶段只落地基础设施与 IR，
-> 实际引擎（ingest / layout / visual / export）由后续 worker 在此接口上实现。
+> Item #19。M1 MVP：确定性、零 AI 的 TXT/MD/EPUB → Book IR → EPUB 3.3 / PDF 编译管线。
+> GUI / ONNX / LLM Skills / WASM 留 M2-M4，本仓库不含。
 
-## Workspace 布局
+## Workspace（9 crate）
 
 ```
-Cargo.toml                # workspace 根（resolver = "2"）
 crates/
-├── abf-project/          # Bookfile.toml schema、解析与校验            ✅ 已落地
-├── abf-ir/               # Book IR（双层隔离）+ Span + Overlay + Undo/Redo  ✅ 已落地
-├── abf-ingest/           # TXT 载入 / 编码探测                        🧩 骨架
-├── abf-layout/           # 精排布局（消费 Book IR）                    🧩 骨架
-├── abf-visual/           # 封面与视觉                                 🧩 骨架
-├── abf-export/           # EPUB / MOBI / AZW3 导出                    🧩 骨架
-└── abf-assets/           # 字体 / 图片资源管理                        🧩 骨架
+├── abf-ir       # Book IR：双层隔离 + Span + Overlay + Undo/Redo + blake3 指纹
+├── abf-project  # Bookfile.toml schema/解析/校验 + EditSession + 增量缓存
+├── abf-ingest   # TXT/MD 摄取、编码探测、结构重建、EPUB 方言归一化
+├── abf-layout   # Design Tokens + Safe CSS Subset + CJK/竖排/注音/双语
+├── abf-visual   # 参数化封面 SVG + 程序化几何纹样
+├── abf-export   # EPUB 3.3（Reflowable）+ Typst/浏览器 PDF
+├── abf-assets   # 字体/样式/矢量/图片资产登记与校验
+├── abf-pipeline # 编排 ingest→layout→visual→export + Blake3 增量缓存
+└── abf-cli      # Headless CLI：build / convert / info / clean
 ```
 
-## abf-ir：双层隔离 Book IR
+依赖：serde/toml/thiserror、encoding_rs（编码）、regex（章节）、zip+quick-xml（EPUB）、
+blake3（指纹）、clap（CLI）、criterion（基线）。
 
-- **Author Source Layer（`AuthorSource`）** —— 只读原稿文本；所有定位经由
-  `Span { start, end }`（UTF-8 字节区间，须落在字符边界）。永不回写。
-- **Editorial Overlay Layer（`Overlay`）** —— 以 `OverlayOp` 叠加编辑：
-  - `Review { span, replacement }` 审校：替换区间原文
-  - `Strip  { span }` 剥离：删除区间（广告 / 水印 / 元信息残留）
-  - `Insert { at, text }` 插入：零宽点插入
-  - `Overlay::apply(&AuthorSource) -> Result<String, OverlayError>`
-    要求各操作区间互不重叠，返回“生效文本”。
-  - 回滚 = `Overlay::remove(i)` / `pop()`；剥离 = 丢弃 `Overlay` 还原原稿。
-- **Command Pattern（`CommandStack` + `Command` / `AddOverlayOp`）** ——
-  `execute` / `undo` / `redo` / `can_undo` / `can_redo`，标准编辑栈语义（新命令清空 redo）。
-- **Book 数据模型（`Book → Chapter → Block`）** —— `BlockKind` 含
-  `Heading{level}` / `Paragraph` / `Quote` / `Separator`；章与块可选携带原始 `Span`。
-- **`fingerprint`** —— `text_fingerprint` / `content_fingerprint`（blake3），
-  供后续章节级增量缓存判断内容是否变化。
+## 各引擎要点
 
-## abf-project：Bookfile.toml
+- **abf-ingest**
+  - 编码探测：BOM → 合法 UTF-8 → GB18030/Big5 打分（CJK 占比 − 替换字符惩罚）。
+  - 结构重建：中文 `第X章/回/节/卷/篇/部/集`、特殊章名、Markdown `#` 标题；
+    **折行合并**：非句末标点结尾的行并入同段，句末标点/空行/标题/全角缩进断段。
+  - EPUB 归一化：ZIP→container/OPF（manifest/spine/dc:title/creator）→ 仅抽取
+    `p/h1-h6` 语义块，剥离多看/Kindle/Calibre 私有标签与呈现包装。
+- **abf-layout**：`DesignTokens`（simple/literary/business/classic 预设）→
+  `StyleCompiler` 编译为白名单校验的 CSS，注入 `orphans/widows/break-inside/
+  line-break/text-justify` 等 Reflowable 排印约束；块分类 标题/正文/引文/分隔符/
+  注音(ruby)/特殊块；文档级 CJK/竖排/双语 class。
+- **abf-visual**：`render_cover` 以 blake3 播种 xorshift 生成确定性几何纹样，
+  标题 CJK 自动换行、作者、装饰线，默认 1600×2560 SVG；6 套配色。
+- **abf-export**：
+  - EPUB 3.3：mimetype 首条 Stored + container.xml + OPF3.0(manifest/spine/nav/
+    cover-image) + Navigation Document + 章节 XHTML + style.css，确定性 urn:uuid。
+  - PDF：生成 Typst 源；有 `typst` 则编译，否则回退 Chrome/Edge headless
+    `--print-to-pdf` 渲染同一份 Reflowable HTML（CJK 与排印约束一致）。
+- **abf-assets**：`AssetRegistry`（resolve/by_kind/validate：存在性/扩展名/id 唯一）。
+- **abf-project**：`Bookfile.toml`（`[book][style][assets][layout][visual][export]
+  [[chapters]]`）解析+校验；`EditSession` 接入 IR 的 Command Undo/Redo；
+  `IncrementalCache`（abf-cache.json + blake3 指纹）。
+- **abf-pipeline**：`build_book`/`build_from_bookfile`/`build_from_input`；
+  章节级指纹聚合判定缓存命中，命中则跳过重编。
+- **abf-cli**：
+  ```bash
+  abf build --bookfile Bookfile.toml
+  abf convert input.txt --out output --preset literary --formats epub,pdf
+  abf info input.txt
+  abf clean --out output
+  ```
+
+## Bookfile.toml
 
 ```toml
 [book]
-title = "示例书"           # 必填、非空
-author = "某作者"          # 可选
-language = "zh-CN"         # 可选
-description = "简介"       # 可选
+title = "示例书"           # 必填非空
+author = "某作者"
+language = "zh-CN"
 
 [style]
-preset = "simple"          # simple | literary | business | classic
-base_font_size = 16        # > 0
+preset = "simple"          # simple|literary|business|classic
+base_font_size = 16
 
 [assets]
 cover = "assets/cover.png"
 fonts = ["assets/fonts/A.ttf"]
 
+[layout]
+vertical = false
+enable_ruby = true
+enable_bilingual = false
+
+[visual]
+width = 1600
+height = 2560
+palette = 0
+pattern = "geo"            # geo|shanshui|rough
+
+[export]
+formats = ["epub", "pdf"]
+inject_typography = true
+
 [[chapters]]
-source = "txt/ch01.txt"    # 必填、非空、不可重复
-title = "第一章"           # 可选
+source = "txt/ch01.txt"
+title = "第一章"
 ```
 
-API：`Bookfile::parse` / `load`（仅结构解析）、`validate`（语义校验，返回全部错误）、
-`parse_validated` / `load_validated`（解析 + 校验）、`resolve_chapter_path`。
-
-## 依赖
-
-| 依赖 | 用途 | 归属 |
-| --- | --- | --- |
-| `serde` / `toml` / `thiserror` | 序列化 / 配置 / 错误 | 全局 |
-| `encoding_rs` | 编码探测（后续实现） | abf-ingest |
-| `blake3` | 章节级增量缓存指纹 | abf-ir |
-| `criterion`（dev） | 性能基线占位 | abf-ir |
-
-## 构建与验证
+## 构建 / 测试 / 基线
 
 ```bash
 cargo build --workspace
-cargo test  --workspace
-cargo bench --workspace --no-run   # criterion 基线占位可编译
+cargo test  --workspace          # 86 passed
+cargo clippy --workspace --all-targets
+cargo bench -p abf-pipeline      # 百万字 TXT→EPUB：~74ms
 ```
+
+## 验收实测（Windows, release）
+
+- 存量样本 `凡人小传.txt`(UTF-8) / `凡人小传_GBK.txt`(GB18030) / `山海经异闻.txt`：
+  编码正确、章节/段落重建合理，EPUB+PDF 产出，视觉折行合并正确。
+- 百万字脏 TXT（1,073,265 字符，153 章）：`abf convert --formats epub`
+  pipeline 耗时 ~62ms、进程 wall ~223ms；criterion 74ms/次（目标 < 1.5s）。
+- EPUB 结构：mimetype 首条 Stored、OPF version=3.0、nav/cover-image、153 spine 项；
+  CSS 含 orphans/widows/break-inside/line-break。二次构建缓存命中（跳过重编）。
+
+## 已知边界（M1）
+- 不实现广告/水印清洗与元信息摘除（属后续文本清洗阶段）；脏文本按原样保留。
+- PDF 当前用 Chrome/Edge headless 渲染（环境无 typst CLI）；Typst 源已生成，装 typst 即用。
+- 竖排/双语为文档级 CSS 开关；复杂注音/双栏为启发式。

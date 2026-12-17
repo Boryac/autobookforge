@@ -15,6 +15,21 @@ base_font_size = 16
 cover = "assets/cover.png"
 fonts = ["assets/fonts/SourceHanSerif.ttf"]
 
+[layout]
+vertical = false
+enable_ruby = true
+enable_bilingual = false
+
+[visual]
+width = 1600
+height = 2560
+palette = 0
+pattern = "geo"          # geo | shanshui | rough
+
+[export]
+formats = ["epub", "pdf"]
+inject_typography = true
+
 [[chapters]]
 source = "txt/ch01.txt"
 title = "第一章"
