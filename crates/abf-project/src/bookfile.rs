@@ -21,6 +21,15 @@ pub struct Bookfile {
     /// 资源引用（可选段）。
     #[serde(default)]
     pub assets: AssetsSection,
+    /// 布局设置（可选段）。
+    #[serde(default)]
+    pub layout: LayoutSection,
+    /// 视觉 / 封面设置（可选段）。
+    #[serde(default)]
+    pub visual: VisualSection,
+    /// 导出设置（可选段）。
+    #[serde(default)]
+    pub export: ExportSection,
     /// 章节清单（可空）。
     #[serde(default)]
     pub chapters: Vec<ChapterEntry>,
@@ -87,6 +96,84 @@ pub struct AssetsSection {
     /// 字体文件相对路径列表。
     #[serde(default)]
     pub fonts: Vec<String>,
+}
+
+/// `[layout]` 段：布局设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct LayoutSection {
+    /// 竖排。
+    #[serde(default)]
+    pub vertical: bool,
+    /// 启用注音（ruby）。
+    #[serde(default = "default_true")]
+    pub enable_ruby: bool,
+    /// 启用双语对照。
+    #[serde(default)]
+    pub enable_bilingual: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// `[visual]` 段：封面设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisualSection {
+    #[serde(default = "default_cover_w")]
+    pub width: u32,
+    #[serde(default = "default_cover_h")]
+    pub height: u32,
+    /// 配色索引（0..=5）。
+    #[serde(default)]
+    pub palette: usize,
+    /// 纹样：geo / shanshui / rough。
+    #[serde(default = "default_pattern")]
+    pub pattern: String,
+}
+
+fn default_cover_w() -> u32 {
+    1600
+}
+fn default_cover_h() -> u32 {
+    2560
+}
+fn default_pattern() -> String {
+    "geo".to_string()
+}
+
+impl Default for VisualSection {
+    fn default() -> Self {
+        Self {
+            width: default_cover_w(),
+            height: default_cover_h(),
+            palette: 0,
+            pattern: default_pattern(),
+        }
+    }
+}
+
+/// `[export]` 段：导出设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportSection {
+    /// 导出格式清单：epub / pdf。
+    #[serde(default = "default_formats")]
+    pub formats: Vec<String>,
+    /// 是否注入排印 CSS 约束。
+    #[serde(default = "default_true")]
+    pub inject_typography: bool,
+}
+
+fn default_formats() -> Vec<String> {
+    vec!["epub".to_string()]
+}
+
+impl Default for ExportSection {
+    fn default() -> Self {
+        Self {
+            formats: default_formats(),
+            inject_typography: true,
+        }
+    }
 }
 
 /// `[[chapters]]` 数组元素：一个章节来源。
@@ -171,6 +258,34 @@ impl Bookfile {
                 errors.push(ValidationError::new(
                     format!("chapters[{i}].source"),
                     format!("章节来源重复: {src}"),
+                ));
+            }
+        }
+
+        // 视觉设置校验。
+        if self.visual.width == 0 || self.visual.height == 0 {
+            errors.push(ValidationError::new("visual", "封面宽高必须大于 0"));
+        }
+        if !["geo", "shanshui", "rough"].contains(&self.visual.pattern.as_str()) {
+            errors.push(ValidationError::new(
+                "visual.pattern",
+                "纹样必须是 geo / shanshui / rough",
+            ));
+        }
+
+        // 导出设置校验。
+        if self.export.formats.is_empty() {
+            errors.push(ValidationError::new(
+                "export.formats",
+                "至少指定一种导出格式",
+            ));
+        }
+        for (i, f) in self.export.formats.iter().enumerate() {
+            let fl = f.to_ascii_lowercase();
+            if fl != "epub" && fl != "pdf" {
+                errors.push(ValidationError::new(
+                    format!("export.formats[{i}]"),
+                    format!("不支持的导出格式: {f}"),
                 ));
             }
         }
@@ -267,6 +382,58 @@ source = "txt/ch02.txt"
         assert_eq!(bf.chapters.len(), 2);
         assert_eq!(bf.chapters[0].title.as_deref(), Some("第一章"));
         assert!(bf.validate().is_ok());
+    }
+
+    #[test]
+    fn full_with_new_sections() {
+        let toml = r#"
+[book]
+title = "含新段"
+[layout]
+vertical = true
+enable_bilingual = true
+[visual]
+width = 1200
+height = 1800
+palette = 2
+pattern = "shanshui"
+[export]
+formats = ["epub", "pdf"]
+inject_typography = true
+"#;
+        let bf = Bookfile::parse(toml).expect("应解析");
+        assert!(bf.layout.vertical);
+        assert!(bf.layout.enable_ruby); // 默认 true
+        assert!(bf.layout.enable_bilingual);
+        assert_eq!(bf.visual.width, 1200);
+        assert_eq!(bf.visual.pattern, "shanshui");
+        assert_eq!(bf.export.formats, vec!["epub", "pdf"]);
+        assert!(bf.validate().is_ok());
+    }
+
+    #[test]
+    fn defaults_for_optional_sections() {
+        let bf = Bookfile::parse("[book]\ntitle=\"x\"\n").unwrap();
+        assert_eq!(bf.visual.width, 1600);
+        assert_eq!(bf.visual.height, 2560);
+        assert_eq!(bf.visual.pattern, "geo");
+        assert_eq!(bf.export.formats, vec!["epub".to_string()]);
+        assert!(bf.export.inject_typography);
+        assert!(!bf.layout.vertical);
+    }
+
+    #[test]
+    fn invalid_export_format_fails() {
+        let bf = Bookfile::parse("[book]\ntitle=\"x\"\n[export]\nformats=[\"docx\"]\n").unwrap();
+        let errs = bf.validate().expect_err("应报错");
+        assert!(errs.iter().any(|e| e.field.starts_with("export.formats")));
+    }
+
+    #[test]
+    fn invalid_pattern_fails() {
+        let bf = Bookfile::parse("[book]\ntitle=\"x\"\n[visual]\npattern=\"plasma\"\n").unwrap();
+        let errs = bf.validate().expect_err("应报错");
+        assert!(errs.iter().any(|e| e.field == "visual.pattern"));
     }
 
     #[test]

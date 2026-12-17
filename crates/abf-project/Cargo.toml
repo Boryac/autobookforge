@@ -6,6 +6,9 @@ license.workspace = true
 description = "AutoBookForge 工程规范：Bookfile.toml 的 schema 定义、解析与校验"
 
 [dependencies]
+abf-ir.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+blake3.workspace = true

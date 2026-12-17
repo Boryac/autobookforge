@@ -82,7 +82,10 @@ dependencies = [
 name = "abf-project"
 version = "0.1.0"
 dependencies = [
+ "abf-ir",
+ "blake3",
  "serde",
+ "serde_json",
  "thiserror",
  "toml",
 ]

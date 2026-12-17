@@ -1,17 +1,20 @@
 //! # abf-project —— AutoBookForge 工程规范
 //!
-//! 定义 [`Bookfile.toml`](bookfile) 的工程 schema：书籍元信息、排版样式、
-//! 资源引用（封面 / 字体）与章节清单，并提供解析（[`Bookfile::parse`] /
-//! [`Bookfile::load`]）与校验（[`Bookfile::validate`]）。
-//!
-//! > 状态：M1 Phase 1。schema 与校验已实现并有单元测试覆盖。后续引擎 worker
-//! > 依此结构读取工程配置，不应改变字段语义。
+//! - [`bookfile`]：`Bookfile.toml` schema（书籍 / 样式 / 资源 / 布局 / 视觉 / 导出 /
+//!   章节），解析与校验。
+//! - [`editing`]：编辑会话，把 `abf-ir` 的 Command Pattern Undo/Redo 接入工程层。
+//! - [`cache`]：Blake3 章节级增量编译缓存。
 
 pub mod bookfile;
+pub mod cache;
+pub mod editing;
 
 pub use bookfile::{
-    AssetsSection, BookSection, Bookfile, ChapterEntry, StylePreset, StyleSection, ValidationError,
+    AssetsSection, BookSection, Bookfile, ChapterEntry, ExportSection, LayoutSection, StylePreset,
+    StyleSection, ValidationError, VisualSection,
 };
+pub use cache::{CacheEntry, IncrementalCache, CACHE_FILE};
+pub use editing::EditSession;
 
 use thiserror::Error;
 
@@ -27,4 +30,7 @@ pub enum ProjectError {
     /// 校验失败（聚合多条错误信息）。
     #[error("Bookfile 校验失败: {0}")]
     Validation(String),
+    /// 缓存读写失败。
+    #[error("缓存错误: {0}")]
+    Cache(String),
 }
