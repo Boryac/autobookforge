@@ -3,6 +3,13 @@
 **/*.rs.bk
 *.pdb
 
+# 构建 / 上架包产物
+output/
+dist/
+**/.abf-cache/
+examples/**/output/
+examples/**/dist/
+
 # 编辑器
 .idea/
 .vscode/

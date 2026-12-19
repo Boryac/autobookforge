@@ -6,6 +6,7 @@ version = 4
 name = "abf-a11y"
 version = "0.1.0"
 dependencies = [
+ "abf-export",
  "abf-ir",
  "abf-layout",
  "serde",
@@ -26,18 +27,23 @@ dependencies = [
 name = "abf-cli"
 version = "0.1.0"
 dependencies = [
+ "abf-a11y",
  "abf-assets",
  "abf-export",
  "abf-ingest",
  "abf-ir",
+ "abf-layout",
  "abf-pipeline",
+ "abf-plugins",
  "abf-preflight",
  "abf-project",
  "abf-proofread",
+ "abf-skillreg",
  "abf-skills",
  "abf-visual",
  "clap",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -47,6 +53,7 @@ dependencies = [
  "abf-ir",
  "abf-layout",
  "blake3",
+ "serde",
  "thiserror",
  "zip",
 ]

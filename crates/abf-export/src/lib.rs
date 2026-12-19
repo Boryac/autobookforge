@@ -9,10 +9,12 @@
 //! 其中注入 `orphans` / `widows` / `break-inside` / `line-break` 等排印约束
 //! （Reflowable 软约束，不做硬分页）。
 
+pub mod a11y_meta;
 pub mod epub;
 pub mod html;
 pub mod pdf;
 
+pub use a11y_meta::AccessibilityMetadata;
 pub use epub::{EpubExporter, EpubReport};
 pub use html::{escape_html, render_chapters, render_print_html, RenderedDoc};
 pub use pdf::{detect_engine, render_typst, EngineProbe, PdfEngine, PdfExporter, PdfReport};
