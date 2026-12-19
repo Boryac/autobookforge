@@ -10,4 +10,5 @@ export const SAMPLES: SampleInfo[] = [
   { id: 'shanhai', title: '山海异闻录', author: '青梧' },
   { id: 'fanren', title: '凡人小传', author: '沈遇' },
   { id: 'shici', title: '山行小集', author: '临溪' },
+  { id: 'kewen', title: '山行讲义', author: '讲义编写组' },
 ];

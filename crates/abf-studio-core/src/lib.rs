@@ -274,6 +274,11 @@ fn block_kind_str(kind: &BlockKind) -> (&'static str, Option<u8>) {
         BlockKind::Quote => ("quote", None),
         BlockKind::Separator => ("separator", None),
         BlockKind::Verse => ("verse", None),
+        BlockKind::Dialogue => ("dialogue", None),
+        BlockKind::StageDirection => ("stage_direction", None),
+        BlockKind::Exercise => ("exercise", None),
+        BlockKind::KnowledgeBox => ("knowledge", None),
+        BlockKind::Sidebar => ("sidebar", None),
     }
 }
 
@@ -334,6 +339,11 @@ fn block_from_dto(dto: &BlockDto) -> Block {
             s
         }
         "verse" => Block::verse(dto.text.lines()),
+        "dialogue" => Block::dialogue(dto.text.clone()),
+        "stage_direction" => Block::stage_direction(dto.text.clone()),
+        "exercise" => Block::exercise(dto.text.clone()),
+        "knowledge" => Block::knowledge(dto.text.clone()),
+        "sidebar" => Block::sidebar(dto.text.clone()),
         _ => Block::paragraph(dto.text.clone()),
     };
     if let Some(t) = &dto.translation {
@@ -441,6 +451,20 @@ const SAMPLES: &[Sample] = &[
                 "一位旅人在山路与灯下写下的短诗小集：山雨、夜泊、灯花，与一路的风声。".into(),
             ),
             subject: Some("诗集 · 原创示例".into()),
+            ..Default::default()
+        },
+    },
+    Sample {
+        id: "kewen",
+        text: include_str!("../../../samples/shanxing-jiangyi.txt"),
+        meta: || BookMeta {
+            title: "山行讲义".into(),
+            author: Some("讲义编写组".into()),
+            language: Some("zh-CN".into()),
+            description: Some(
+                "一页课堂讲义示例：知识点框、例题与习题、舞台指示与师生对白，演示教材与剧本语义块。".into(),
+            ),
+            subject: Some("教材 · 讲义示例".into()),
             ..Default::default()
         },
     },
@@ -1219,10 +1243,37 @@ mod sample_tests {
     #[test]
     fn catalog_lists_embedded_samples() {
         let cat = sample_catalog();
-        assert_eq!(cat.len(), 3);
+        assert_eq!(cat.len(), 4);
         assert_eq!(cat[0].title, "山海异闻录");
         assert_eq!(cat[0].author.as_deref(), Some("青梧"));
         assert_eq!(cat[2].id, "shici");
+        assert_eq!(cat[3].id, "kewen");
+    }
+
+    #[test]
+    fn teaching_sample_keeps_semantic_blocks() {
+        let ast = ingest_sample("kewen").expect("应导入讲义示例");
+        assert_eq!(ast.title, "山行讲义");
+        let kinds: Vec<&str> = ast
+            .chapters
+            .iter()
+            .flat_map(|c| c.blocks.iter())
+            .map(|b| b.kind.as_str())
+            .collect();
+        assert!(kinds.contains(&"knowledge"), "应含知识点框");
+        assert!(kinds.contains(&"exercise"), "应含例题/习题");
+        assert!(kinds.contains(&"sidebar"), "应含旁注");
+        assert!(kinds.contains(&"stage_direction"), "应含舞台指示");
+        assert!(kinds.iter().filter(|k| **k == "dialogue").count() >= 3, "应含连续对白块");
+        // AST → Book IR 往返后语义块类型保持。
+        let book = ast_to_book(&ast);
+        let roundtrip = book
+            .chapters
+            .iter()
+            .flat_map(|c| c.blocks.iter())
+            .filter(|b| b.kind == BlockKind::Dialogue)
+            .count();
+        assert_eq!(roundtrip, kinds.iter().filter(|k| **k == "dialogue").count());
     }
 
     #[test]

@@ -43,10 +43,30 @@ function pageCapacity(device: LayoutTokens['device'], fontSize: number, lineHeig
 const SEPARATOR_RE = /^[＊*※·・•━—－=＝~～]{1,4}(?:[\s　]*[＊*※·・•━—－=＝~～]{1,4})*$/;
 const NOTE_RE = /^注[：:]/;
 
-/** 展示语义：真实摄取区分标题 / 段落 / 诗行组；分隔符与「注：」在排版时识别。 */
-function displayKind(b: BlockDto): 'separator' | 'note' | 'verse' | 'paragraph' {
+/** 展示语义：真实摄取区分标题 / 段落 / 诗行组 / 语义块；分隔符与「注：」在排版时识别。 */
+type DisplayKind =
+  | 'separator'
+  | 'note'
+  | 'verse'
+  | 'dialogue'
+  | 'stage_direction'
+  | 'exercise'
+  | 'knowledge'
+  | 'sidebar'
+  | 'paragraph';
+
+function displayKind(b: BlockDto): DisplayKind {
   if (b.kind === 'separator') return 'separator';
   if (b.kind === 'verse') return 'verse';
+  if (
+    b.kind === 'dialogue' ||
+    b.kind === 'stage_direction' ||
+    b.kind === 'exercise' ||
+    b.kind === 'knowledge' ||
+    b.kind === 'sidebar'
+  ) {
+    return b.kind;
+  }
   const text = b.text.trim();
   if (SEPARATOR_RE.test(text)) return 'separator';
   if (b.kind === 'quote' || NOTE_RE.test(text)) return 'note';
@@ -60,9 +80,16 @@ function paginate(blocks: BlockDto[], capacity: number): BlockDto[][] {
   let used = 0;
   for (const b of blocks) {
     if (b.kind === 'heading') continue;
-    // 花饰与脚注药丸的留白折算为等效字符数；诗行按行数放宽。
+    // 花饰、脚注药丸与语义框的留白折算为等效字符数；诗行按行数放宽。
     const kind = displayKind(b);
-    const extra = kind === 'separator' ? 40 : kind === 'note' ? 24 : kind === 'verse' ? b.text.split('\n').length * 8 : 10;
+    const extra =
+      kind === 'separator' ? 40
+        : kind === 'note' ? 24
+          : kind === 'verse' ? b.text.split('\n').length * 8
+            : kind === 'exercise' || kind === 'knowledge' ? 30
+              : kind === 'sidebar' ? 16
+                : kind === 'stage_direction' ? 12
+                  : 10;
     const cost = Array.from(b.text).length + extra;
     if (current.length > 0 && used + cost > capacity) {
       pages.push(current);
@@ -76,7 +103,7 @@ function paginate(blocks: BlockDto[], capacity: number): BlockDto[][] {
   return pages;
 }
 
-/** 章首首段下沉首字，其余段落首行缩进；诗行组按行居中排布。 */
+/** 章首首段下沉首字，其余段落首行缩进；诗行组按行居中排布；语义块按专用版式渲染。 */
 function renderBlocks(blocks: BlockDto[], dropCap: boolean, indent: number) {
   let capUsed = false;
   return blocks.map((b, i) => {
@@ -91,6 +118,11 @@ function renderBlocks(blocks: BlockDto[], dropCap: boolean, indent: number) {
         </p>
       );
     }
+    if (kind === 'dialogue') return <p className="book-dialogue" key={i}>{b.text}</p>;
+    if (kind === 'stage_direction') return <p className="book-stage-direction" key={i}>{b.text}</p>;
+    if (kind === 'exercise') return <div className="book-box book-exercise" key={i}>{b.text}</div>;
+    if (kind === 'knowledge') return <div className="book-box book-knowledge" key={i}>{b.text}</div>;
+    if (kind === 'sidebar') return <aside className="book-sidebar" key={i}>{b.text}</aside>;
     if (kind === 'note') return <div key={i}><span className="footnote-pill">{b.text}</span></div>;
     if (dropCap && !capUsed) {
       capUsed = true;

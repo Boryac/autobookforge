@@ -1,6 +1,16 @@
 // IPC 契约类型 —— 与 crates/abf-studio-core 的 DTO 一一对应（serde 字段为 snake_case）。
 
-export type BlockKindName = 'heading' | 'paragraph' | 'quote' | 'separator' | 'verse';
+export type BlockKindName =
+  | 'heading'
+  | 'paragraph'
+  | 'quote'
+  | 'separator'
+  | 'verse'
+  | 'dialogue'
+  | 'stage_direction'
+  | 'exercise'
+  | 'knowledge'
+  | 'sidebar';
 
 export interface BlockDto {
   kind: BlockKindName;

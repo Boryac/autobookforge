@@ -127,6 +127,16 @@ pub enum BlockKind {
     Separator,
     /// 诗行组：`text` 以 `\n` 分隔各行，按行渲染（不合并折行、不首行缩进）。
     Verse,
+    /// 剧本角色台词（`角色：台词` 或 `角色　台词`），不首行缩进、左缩进排版。
+    Dialogue,
+    /// 舞台指示（`【舞台】……`），居中弱化显示。
+    StageDirection,
+    /// 教材习题 / 例题 / 答案块（`【习题】……`），带强调边线的独立框。
+    Exercise,
+    /// 知识点提要框（`【知识点】……`）。
+    KnowledgeBox,
+    /// 侧边栏 / 边注（`【旁注】……`），小字号弱化显示。
+    Sidebar,
 }
 
 /// 文本块。`span` 指向该块在 Author Source 中的原始区间。
@@ -170,6 +180,40 @@ impl Block {
             span: None,
             translation: None,
         }
+    }
+
+    fn of_kind(kind: BlockKind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            span: None,
+            translation: None,
+        }
+    }
+
+    /// 剧本角色台词块。
+    pub fn dialogue(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::Dialogue, text)
+    }
+
+    /// 舞台指示块。
+    pub fn stage_direction(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::StageDirection, text)
+    }
+
+    /// 教材习题 / 例题块。
+    pub fn exercise(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::Exercise, text)
+    }
+
+    /// 知识点提要框块。
+    pub fn knowledge(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::KnowledgeBox, text)
+    }
+
+    /// 侧边栏 / 边注块。
+    pub fn sidebar(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::Sidebar, text)
     }
 
     /// 附加原始定位。

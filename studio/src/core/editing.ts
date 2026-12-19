@@ -338,6 +338,11 @@ export function mockPreviewHtml(ast: BookAst, options: BuildOptions): string {
               const lines = b.text.split('\n').map((l) => escapeHtml(l)).join('<br/>');
               return `<p class="abf-verse">${lines}</p>`;
             }
+            if (b.kind === 'dialogue') return `<p class="abf-dialogue">${escapeHtml(b.text)}</p>`;
+            if (b.kind === 'stage_direction') return `<p class="abf-stage-direction">${escapeHtml(b.text)}</p>`;
+            if (b.kind === 'exercise') return `<div class="abf-exercise">${escapeHtml(b.text)}</div>`;
+            if (b.kind === 'knowledge') return `<div class="abf-knowledge">${escapeHtml(b.text)}</div>`;
+            if (b.kind === 'sidebar') return `<aside class="abf-sidebar">${escapeHtml(b.text)}</aside>`;
             const tr = b.translation ? `<span class="abf-translation">${escapeHtml(b.translation)}</span>` : '';
             return `<p>${escapeHtml(b.text)}${tr}</p>`;
           })
@@ -355,6 +360,10 @@ blockquote{border-left:3px solid #999;margin-left:0;padding-left:1em;color:#555;
 p{text-indent:2em;margin:.4em 0;}
 p.sep{text-indent:0;text-align:center;color:#888;}
 p.abf-verse{text-indent:0;text-align:center;line-height:1.9;margin:.8em 0;}
+p.abf-dialogue{text-indent:0;margin:.3em 0 .3em 1.5em;}
+p.abf-stage-direction{text-indent:0;text-align:center;color:#777;font-style:italic;}
+div.abf-exercise,div.abf-knowledge{text-indent:0;border-left:3px solid #c0392b;padding:.4em .7em;margin:.6em 0;break-inside:avoid;}
+aside.abf-sidebar{text-indent:0;color:#666;font-size:.9em;border-left:2px solid #bbb;padding-left:.6em;margin:.5em 0 .5em 1em;}
 .abf-translation{display:block;color:#666;font-size:.92em;margin-top:.2em;}
 </style></head>
 <body class="${options.preset}">

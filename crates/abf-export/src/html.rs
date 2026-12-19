@@ -218,6 +218,21 @@ pub fn block_to_html_in(block: &Block, settings: &LayoutSettings, chapter_index:
                 .collect();
             format!("<p class=\"{cls}\">{}</p>", lines.join("<br/>"))
         }
+        BlockClass::Dialogue => {
+            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class, chapter_index))
+        }
+        BlockClass::StageDirection => {
+            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class, chapter_index))
+        }
+        BlockClass::Exercise => {
+            format!("<div class=\"{cls}\">{}</div>", inline_content(block, &class, chapter_index))
+        }
+        BlockClass::KnowledgeBox => {
+            format!("<div class=\"{cls}\">{}</div>", inline_content(block, &class, chapter_index))
+        }
+        BlockClass::Sidebar => {
+            format!("<aside class=\"{cls}\">{}</aside>", inline_content(block, &class, chapter_index))
+        }
         BlockClass::Ruby => {
             format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class, chapter_index))
         }

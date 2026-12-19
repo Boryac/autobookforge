@@ -162,6 +162,18 @@ pub fn render_typst(book: &Book, tokens: &DesignTokens, _settings: &LayoutSettin
                     lines.push_str("\n\n");
                     out.push_str(&lines);
                 }
+                BlockKind::Dialogue => {
+                    out.push_str(&format!("#pad(left: 1.5em)[{}]\n\n", escape_typst(&block.text)));
+                }
+                BlockKind::StageDirection => {
+                    out.push_str(&format!(
+                        "#align(center)[#emph[{}]]\n\n",
+                        escape_typst(&block.text)
+                    ));
+                }
+                BlockKind::Exercise | BlockKind::KnowledgeBox | BlockKind::Sidebar => {
+                    out.push_str(&format!("#quote(block: true)[{}]\n\n", escape_typst(&block.text)));
+                }
                 BlockKind::Paragraph => {
                     out.push_str(&escape_typst(&block.text));
                     out.push_str("\n\n");

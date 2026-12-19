@@ -13,7 +13,8 @@ import { computePreflight } from './core/preflight';
 import { mockApplyPatches, mockAutoFix, mockPreviewHtml, mockProofread, mockSearchReplace } from './core/editing';
 
 // 与 samples/*.txt（abf-studio-core 内嵌示例）同构的样例书稿，供浏览器 mock 模式演示。
-// 块类型与真实摄取一致：标题 / 段落 / 诗行组（注 / 分隔符由视图在展示时识别）。
+// 块类型与真实摄取一致：标题 / 段落 / 诗行组 / 语义块（对话 / 舞台指示 / 习题 / 知识点 / 旁注）。
+type MockBlock = string | { verse: string[] } | { kind: import('./types').BlockKindName; text: string };
 interface SampleDef {
   id: string;
   title: string;
@@ -21,7 +22,7 @@ interface SampleDef {
   description: string;
   subject: string;
   series?: [string, string];
-  chapters: Array<[string, Array<string | { verse: string[] }>]>;
+  chapters: Array<[string, MockBlock[]]>;
 }
 
 const SAMPLES: SampleDef[] = [
@@ -100,9 +101,34 @@ const SAMPLES: SampleDef[] = [
       ]],
     ],
   },
+  {
+    id: 'kewen',
+    title: '山行讲义',
+    author: '讲义编写组',
+    description: '一页课堂讲义示例：知识点框、例题与习题、舞台指示与师生对白，演示教材与剧本语义块。',
+    subject: '教材 · 讲义示例',
+    chapters: [
+      ['第一讲　读诗的方法', [
+        { kind: 'knowledge', text: '【知识点】读古诗先看题目与作者，再逐句找出写景与抒情的词。' },
+        { kind: 'sidebar', text: '【旁注】本讲选自课堂讲义第一册。' },
+        { kind: 'exercise', text: '【例题】「停车坐爱枫林晚」中的「坐」是什么意思？' },
+        { kind: 'exercise', text: '【习题】用自己的话说说「霜叶红于二月花」的画面。' },
+        { kind: 'exercise', text: '【答案】经霜的枫叶比二月的春花还要红艳。' },
+        '课堂片段',
+        { kind: 'stage_direction', text: '【舞台】上课铃响，先生执书走上讲台，学生起立。' },
+        { kind: 'dialogue', text: '先生：今天我们一起读杜牧的《山行》。' },
+        { kind: 'dialogue', text: '学生：老师，题目里的「山行」是什么意思？' },
+        { kind: 'dialogue', text: '先生：是在山间行走的意思。' },
+        { kind: 'dialogue', text: '先生：请大家先读第一句。' },
+        { kind: 'dialogue', text: '学生：远上寒山石径斜。' },
+        { kind: 'knowledge', text: '【知识点】「斜」在这里读 xiá，与「家」「花」押韵。' },
+      ]],
+    ],
+  },
 ];
 
 function toAst(def: SampleDef, sourceKind: string): BookAst {
+  const textOf = (p: MockBlock): string => (typeof p === 'string' ? p : 'verse' in p ? p.verse.join('') : p.text);
   const chapters: ChapterDto[] = def.chapters.map(([title, paras], i) => ({
     id: `ch${String(i + 1).padStart(3, '0')}`,
     title,
@@ -111,13 +137,12 @@ function toAst(def: SampleDef, sourceKind: string): BookAst {
       ...paras.map((p) =>
         typeof p === 'string'
           ? ({ kind: 'paragraph' as const, text: p })
-          : ({ kind: 'verse' as const, text: p.verse.join('\n') }),
+          : 'verse' in p
+            ? ({ kind: 'verse' as const, text: p.verse.join('\n') })
+            : ({ kind: p.kind, text: p.text }),
       ),
     ],
-    word_count: paras.reduce(
-      (s, p) => s + Array.from(typeof p === 'string' ? p : p.verse.join('')).length,
-      0,
-    ),
+    word_count: paras.reduce((s, p) => s + Array.from(textOf(p)).length, 0),
   }));
   return {
     title: def.title,

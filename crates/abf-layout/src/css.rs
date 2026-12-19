@@ -179,6 +179,15 @@ img {\n  max-width: 100%;\n  height: auto;\n}\n\
 \n.abf-title-page-subtitle {\n  text-indent: 0;\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-large);\n  margin-top: 0.4em;\n}\n",
         );
 
+        // 语义块：剧本对白 / 舞台指示 / 教材组件 / 侧边注。
+        css.push_str(
+            ".abf-dialogue {\n  margin: 0.35em 0 0.35em 0;\n  text-indent: 0;\n}\n\
+             .abf-stage-direction {\n  margin: 0.4em 0 0.4em 0;\n  text-indent: 0;\n  text-align: center;\n  color: var(--abf-color-muted);\n  font-style: italic;\n}\n\
+             .abf-exercise {\n  margin: 0.8em 0 0.8em 0;\n  padding: 0.5em 0.8em 0.5em 0.8em;\n  border-left: 3px solid var(--abf-color-accent);\n  text-indent: 0;\n  break-inside: avoid;\n}\n\
+             .abf-knowledge {\n  margin: 0.8em 0 0.8em 0;\n  padding: 0.5em 0.8em 0.5em 0.8em;\n  border-left: 3px solid var(--abf-color-accent);\n  text-indent: 0;\n  break-inside: avoid;\n}\n\
+             .abf-sidebar {\n  margin: 0.6em 0 0.6em 1.2em;\n  padding-left: 0.6em;\n  border-left: 2px solid var(--abf-color-muted);\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-small);\n  text-indent: 0;\n}\n",
+        );
+
         // 品类专属块样式（作用域为 body.abf-cat-<id>）。
         if !bundle.css.is_empty() {
             css.push('\n');
@@ -201,6 +210,11 @@ img {\n  max-width: 100%;\n  height: auto;\n}\n\
             "abf-quote".to_string(),
             "abf-separator".to_string(),
             "abf-verse".to_string(),
+            "abf-dialogue".to_string(),
+            "abf-stage-direction".to_string(),
+            "abf-exercise".to_string(),
+            "abf-knowledge".to_string(),
+            "abf-sidebar".to_string(),
             "abf-ruby".to_string(),
             "abf-bilingual".to_string(),
             "abf-translation".to_string(),
