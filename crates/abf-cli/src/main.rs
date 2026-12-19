@@ -5,8 +5,11 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use abf_export::ExportFormat;
-use abf_layout::{Category, TemplateDef, TemplateFamily};
+use abf_export::{
+    accessibility_report, check_channel, render_a11y_markdown, render_review_package, summarize_channel,
+    Channel, ExportFormat, IssueSeverity, ReviewNote,
+};
+use abf_layout::{Category, DesignTokens, TemplateDef, TemplateFamily};
 use abf_pipeline::{build_from_bookfile, build_from_input, BuildReport};
 
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
@@ -48,7 +51,41 @@ enum Cmd {
         /// 精排模板 id（40 套内置模板之一，优先于品类；`abf templates` 查看列表）
         #[arg(short = 't', long)]
         template: Option<String>,
+        /// 发行渠道预设：kdp / apple-books / wechat-read / jd-read / dangdang / publisher
+        #[arg(long)]
+        channel: Option<String>,
+        /// 试读样章：仅导出前 N 章并追加试读尾页
+        #[arg(long)]
+        sample: Option<usize>,
     },
+    /// 列出内置发行渠道预设（Channel Profiles）
+    Channels,
+    /// 按渠道规则检查书稿元数据（导出前预检）
+    ChannelCheck {
+        input: PathBuf,
+        #[arg(long)]
+        channel: String,
+    },
+    /// 生成无障碍合规报告（EAA / WCAG 2.1），输出 Markdown
+    A11y {
+        input: PathBuf,
+        #[arg(short, long, default_value = "classic")]
+        preset: String,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// 生成审阅交付包（自包含 HTML，含精校批注对比）
+    Review {
+        input: PathBuf,
+        #[arg(short, long, default_value = "L1,L2")]
+        levels: String,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// 查看输出目录的导出历史与快照
+    History { out: PathBuf },
+    /// 回滚到指定快照（恢复该次导出的产物）
+    Rollback { out: PathBuf, snapshot: String },
     /// 列出内置精排模板（40 套，按家族分组）与品类模板包
     Templates {
         /// 仅列出指定家族：classic / academic / genre / practical
@@ -205,6 +242,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             formats,
             category,
             template,
+            channel,
+            sample,
         } => {
             let category = parse_category(&category)?;
             let template = match &template {
@@ -216,8 +255,182 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => None,
             };
-            let r = build_from_input(&input, &out, parse_formats(&formats), &preset, category, template)?;
+            let channel = match &channel {
+                Some(c) => Some(
+                    Channel::parse(c)
+                        .ok_or_else(|| format!("未知渠道: {c}（可用 `abf channels` 查看内置渠道）"))?,
+                ),
+                None => None,
+            };
+            if let Some(ch) = channel {
+                let ingested = abf_ingest::ingest(&input)?;
+                let issues = check_channel(&ingested.book, ch);
+                let (errors, warns, _infos) = summarize_channel(&issues);
+                println!(
+                    "渠道检查  : {}（{} 错误 / {} 警告）",
+                    ch.name().0,
+                    errors,
+                    warns
+                );
+                for i in issues.iter().filter(|i| i.severity != IssueSeverity::Info) {
+                    println!("  - {:?}: {}", i.severity, i.message);
+                }
+                if errors > 0 {
+                    return Err(format!("{} 渠道元数据检查未通过（{} 项错误）", ch.name().0, errors).into());
+                }
+            }
+            let r = build_from_input(
+                &input,
+                &out,
+                parse_formats(&formats),
+                &preset,
+                category,
+                template,
+                channel,
+                sample,
+            )?;
             print_report(&r);
+        }
+        Cmd::Channels => {
+            println!("内置发行渠道预设: {} 个", Channel::ALL.len());
+            for c in Channel::ALL {
+                let (zh, en) = c.name();
+                let (blurb_zh, _) = c.blurb();
+                println!(
+                    "- {:<12} {} / {}  格式={:?}  必填={:?}",
+                    c.id(),
+                    zh,
+                    en,
+                    c.formats(),
+                    c.required_fields()
+                );
+                println!("    {blurb_zh}");
+            }
+        }
+        Cmd::ChannelCheck { input, channel } => {
+            let ch = Channel::parse(&channel)
+                .ok_or_else(|| format!("未知渠道: {channel}（可用 `abf channels` 查看内置渠道）"))?;
+            let ingested = abf_ingest::ingest(&input)?;
+            let issues = check_channel(&ingested.book, ch);
+            let (errors, warns, infos) = summarize_channel(&issues);
+            println!("渠道      : {} ({})", ch.name().0, ch.id());
+            println!("结果      : {} 错误 / {} 警告 / {} 提示", errors, warns, infos);
+            for i in &issues {
+                let tag = match i.severity {
+                    IssueSeverity::Error => "错误",
+                    IssueSeverity::Warn => "警告",
+                    IssueSeverity::Info => "提示",
+                };
+                println!("  [{tag}] {} : {}", i.field, i.message);
+            }
+            if errors > 0 {
+                std::process::exit(2);
+            }
+        }
+        Cmd::A11y { input, preset, out } => {
+            let ingested = abf_ingest::ingest(&input)?;
+            let tokens = DesignTokens::from_preset(&preset);
+            let lang = ingested
+                .book
+                .meta
+                .language
+                .clone()
+                .unwrap_or_else(|| "zh-CN".into());
+            let report = accessibility_report(&ingested.book, &tokens, &lang);
+            println!(
+                "无障碍检查: {} 通过 / {} 改进 / {} 阻断（{}）",
+                report.passed, report.warnings, report.failures, report.standard
+            );
+            for p in &report.contrast {
+                println!(
+                    "  对比度 {:<6}: {:.2}:1  {}  {} on {}",
+                    p.label, p.ratio, p.level, p.fg, p.bg
+                );
+            }
+            let md = render_a11y_markdown(&ingested.book.meta.title, &report);
+            if let Some(path) = out {
+                std::fs::write(&path, &md)?;
+                println!("报告已写入: {}", path.display());
+            } else {
+                print!("{md}");
+            }
+        }
+        Cmd::Review { input, levels, out } => {
+            let ingested = abf_ingest::ingest(&input)?;
+            let book = &ingested.book;
+            let mut text = String::new();
+            struct Anchor {
+                chapter: usize,
+                block: usize,
+                start: usize,
+                len: usize,
+            }
+            let mut anchors: Vec<Anchor> = Vec::new();
+            for (ci, ch) in book.chapters.iter().enumerate() {
+                for (bi, b) in ch.blocks.iter().enumerate() {
+                    anchors.push(Anchor {
+                        chapter: ci,
+                        block: bi,
+                        start: text.len(),
+                        len: b.text.len(),
+                    });
+                    text.push_str(&b.text);
+                    text.push('\n');
+                }
+            }
+            let cfg = abf_proofread::ProofreadConfig {
+                levels: abf_proofread::ProofreadConfig::parse_levels(&levels),
+                ..Default::default()
+            };
+            let src = abf_ir::AuthorSource::new(text);
+            let report = abf_proofread::ProofreadEngine::run(&src, &cfg, None, None);
+            let mut notes: Vec<ReviewNote> = Vec::new();
+            for p in &report.patches {
+                if let Some(a) = anchors
+                    .iter()
+                    .find(|a| p.span.start >= a.start && p.span.end <= a.start + a.len)
+                {
+                    notes.push(ReviewNote {
+                        chapter_index: a.chapter,
+                        block_index: a.block,
+                        original: p.original.clone(),
+                        replacement: p.replacement.clone(),
+                        reason: p.reason.clone(),
+                        level: p.level.as_str().to_string(),
+                    });
+                }
+            }
+            let lang = book.meta.language.clone().unwrap_or_else(|| "zh-CN".into());
+            let html = render_review_package(book, &notes, &lang);
+            std::fs::write(&out, &html)?;
+            println!("审阅交付包: {}（{} 章 / {} 条批注）", out.display(), book.chapters.len(), notes.len());
+        }
+        Cmd::History { out } => {
+            let hist = abf_project::history::load_history(&out);
+            if hist.entries.is_empty() {
+                println!("暂无导出历史: {}", out.display());
+            } else {
+                println!("导出历史（{} 条，最新在前）:", hist.entries.len());
+                for e in &hist.entries {
+                    println!(
+                        "- {}  {}  格式={:?}  {} 章 / {} 块  {} 文件 [{}]",
+                        &e.snapshot[..e.snapshot.len().min(12)],
+                        e.timestamp,
+                        e.formats,
+                        e.chapters,
+                        e.blocks,
+                        e.files.len(),
+                        e.title
+                    );
+                }
+            }
+        }
+        Cmd::Rollback { out, snapshot } => {
+            let restored = abf_project::history::restore_snapshot(&out, &snapshot)?;
+            println!("已回滚快照 {}，恢复 {} 个文件:", snapshot, restored.len());
+            for p in restored {
+                println!("  - {}", p.display());
+            }
         }
         Cmd::Templates { family } => {
             let filter = match &family {

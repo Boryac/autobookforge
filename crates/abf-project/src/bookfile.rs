@@ -229,6 +229,12 @@ pub struct ExportSection {
     /// 是否生成标准版权页（EPUB 正文末尾）。
     #[serde(default)]
     pub colophon: bool,
+    /// 发行渠道预设：kdp / apple-books / wechat-read / jd-read / dangdang / publisher。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// 试读样章：仅导出前 N 章并追加试读尾页（`None` = 完整导出）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_chapters: Option<usize>,
 }
 
 fn default_formats() -> Vec<String> {
@@ -241,6 +247,8 @@ impl Default for ExportSection {
             formats: default_formats(),
             inject_typography: true,
             colophon: false,
+            channel: None,
+            sample_chapters: None,
         }
     }
 }
@@ -404,6 +412,23 @@ impl Bookfile {
                 errors.push(ValidationError::new(
                     format!("export.formats[{i}]"),
                     format!("不支持的导出格式: {f}"),
+                ));
+            }
+        }
+        if let Some(ch) = &self.export.channel {
+            const KNOWN: &[&str] = &["kdp", "apple-books", "wechat-read", "jd-read", "dangdang", "publisher"];
+            if !KNOWN.contains(&ch.trim().to_ascii_lowercase().as_str()) {
+                errors.push(ValidationError::new(
+                    "export.channel",
+                    format!("未知发行渠道: {ch}（可选 {}）", KNOWN.join(" / ")),
+                ));
+            }
+        }
+        if let Some(n) = self.export.sample_chapters {
+            if n == 0 {
+                errors.push(ValidationError::new(
+                    "export.sample_chapters",
+                    "试读样章章数必须大于 0（完整导出请删除该字段）",
                 ));
             }
         }

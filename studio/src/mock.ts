@@ -357,6 +357,30 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'search_replace':
       return mockSearchReplace(args.ast as BookAst, args.request as import('./types').SearchRequest) as unknown as T;
 
+    case 'a11y_report': {
+      const ast = args.ast as BookAst;
+      const report: import('./types').A11yReport = {
+        standard: 'EAA (EU 2019/882) / WCAG 2.1 AA',
+        checks: [
+          { id: 'doc.lang', label: '文档语言', status: ast.language ? 'pass' : 'fail', detail: ast.language ?? '未声明语言' },
+          { id: 'doc.title', label: '书名 / 文档标题', status: ast.title ? 'pass' : 'fail', detail: ast.title },
+          { id: 'structure.chapters', label: '章节结构', status: ast.chapters.length ? 'pass' : 'fail', detail: `${ast.chapters.length} 章 / ${ast.total_blocks} 块` },
+        ],
+        contrast: [],
+        passed: ast.title && ast.language && ast.chapters.length ? 3 : 1,
+        warnings: 0,
+        failures: ast.title && ast.language && ast.chapters.length ? 0 : 2,
+        compliant: !!(ast.title && ast.language && ast.chapters.length),
+      };
+      const markdown = `# 无障碍合规报告 · ${ast.title}\n\n- 标准：${report.standard}\n- 结论：${report.compliant ? '通过（无阻断项）' : '未通过'}\n\n> 浏览器 mock 预览；桌面端由 Rust 规则引擎生成。\n`;
+      return { report, markdown } as unknown as T;
+    }
+
+    case 'export_review_package': {
+      const ast = args.ast as BookAst;
+      return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>审阅交付包 · ${ast.title}</title></head><body><h1>${ast.title}</h1><p>审阅交付包（浏览器 mock 预览；桌面端包含精校批注对比）</p></body></html>` as unknown as T;
+    }
+
     default:
       throw new Error(`未知 mock 命令：${cmd}`);
   }

@@ -1,5 +1,6 @@
 // IPC 桥接：Tauri 运行时走 @tauri-apps/api invoke，否则回退 mock.ts，保证浏览器可跑。
 import type {
+  A11yReportDto,
   ApplyPatchesResult,
   AssetsReportDto,
   AutoFixResult,
@@ -83,6 +84,14 @@ export const api = {
   /** 全文检索替换（replace=false 仅预览命中）。 */
   searchReplace: (ast: BookAst, request: SearchRequest) =>
     call<SearchReport>('search_replace', { ast, request }),
+
+  /** 无障碍合规报告（EAA / WCAG 2.1）：结构化结果 + 归档 Markdown。 */
+  a11yReport: (ast: BookAst, options: BuildOptions) =>
+    call<A11yReportDto>('a11y_report', { ast, options }),
+
+  /** 审阅交付包（自包含 HTML，含精校批注对比）。 */
+  exportReviewPackage: (ast: BookAst, options: ProofreadOptions) =>
+    call<string>('export_review_package', { ast, options }),
 };
 
 export type { BlockDto };

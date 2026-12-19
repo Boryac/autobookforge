@@ -35,6 +35,8 @@ pub struct EpubExporter {
     pub colophon: bool,
     /// 是否在正文前生成扉页。
     pub title_page: bool,
+    /// 发行渠道（注入渠道专属 OPF 元数据）；`None` 为通用输出。
+    pub channel: Option<crate::channel::Channel>,
 }
 
 /// 导出报告。
@@ -63,8 +65,15 @@ fn uuid_from(book: &Book) -> String {
     )
 }
 
-fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> String {
+fn build_opf(
+    book: &Book,
+    docs: &[RenderedDoc],
+    has_cover: bool,
+    lang: &str,
+    channel: Option<crate::channel::Channel>,
+) -> String {
     let uid = uuid_from(book);
+    let channel_meta = channel.map(|c| c.opf_meta()).unwrap_or("");
     let mut manifest = String::new();
     manifest.push_str("    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n");
     manifest.push_str("    <item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n");
@@ -165,7 +174,7 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
     <dc:identifier id=\"pub-id\">urn:uuid:{uid}</dc:identifier>\n\
     <dc:title>{title}</dc:title>\n\
     <dc:language>{lang}</dc:language>\n\
-{creator}{description}{publisher}{date}{subject}{rights}{isbn}{series}\
+{creator}{description}{publisher}{date}{subject}{rights}{isbn}{series}{channel_meta}\
     <meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>\n\
   </metadata>\n\
   <manifest>\n{manifest}  </manifest>\n\
@@ -182,6 +191,7 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
         rights = rights,
         isbn = isbn,
         series = series,
+        channel_meta = channel_meta,
         manifest = manifest,
         spine = spine
     )
@@ -223,7 +233,14 @@ impl EpubExporter {
             language: language.into(),
             colophon: false,
             title_page: false,
+            channel: None,
         }
+    }
+
+    /// 设置发行渠道（注入渠道专属 OPF 元数据）。
+    pub fn with_channel(mut self, channel: Option<crate::channel::Channel>) -> Self {
+        self.channel = channel;
+        self
     }
 
     /// 开启标准版权页（元数据齐备时生效）。
@@ -273,7 +290,7 @@ impl EpubExporter {
         }
 
         zw.start_file("OEBPS/content.opf", deflate)?;
-        zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language).as_bytes())?;
+        zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language, self.channel).as_bytes())?;
 
         zw.start_file("OEBPS/nav.xhtml", deflate)?;
         zw.write_all(build_nav(book, &docs, &self.language).as_bytes())?;

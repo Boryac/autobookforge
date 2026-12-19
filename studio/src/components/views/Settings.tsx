@@ -58,6 +58,15 @@ const FAMILIES: Array<{ id: string; name: [string, string] }> = [
 ];
 const FONT_SIZES = [13, 14, 15, 16, 17, 18];
 const FORMATS: Array<[string, I18nKey]> = [['epub', 'tgt_epub'], ['pdf', 'tgt_pdf'], ['web', 'tgt_web']];
+/** 发行渠道预设（与 abf-export Channel::ALL 一致）。 */
+const CHANNELS: Array<{ id: string; name: string }> = [
+  { id: 'kdp', name: 'Amazon KDP' },
+  { id: 'apple-books', name: 'Apple Books' },
+  { id: 'wechat-read', name: '微信读书 · WeChat Read' },
+  { id: 'jd-read', name: '京东读书 · JD Read' },
+  { id: 'dangdang', name: '当当阅读 · Dangdang' },
+  { id: 'publisher', name: '出版社渠道 · Publisher' },
+];
 const ONLINE_LEVELS = ['L1', 'L2'];
 const OFFLINE_LEVELS = ['L3', 'L4'];
 const PROTECTS: Array<[string, I18nKey]> = [
@@ -120,6 +129,8 @@ function buildToml(ast: BookAst | null, o: BuildOptions, p: ProofreadOptions): T
   sec('export');
   key('formats', list(o.formats));
   key('colophon', String(o.colophon));
+  key('channel', str(o.channel), true);
+  key('sample_chapters', o.sample_chapters && o.sample_chapters > 0 ? String(o.sample_chapters) : null);
 
   sec('proofread');
   key('levels', list(p.levels.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)));
@@ -409,6 +420,37 @@ export function SettingsCanvas() {
               </div>
             </div>
             <ToggleRow label={t('set_f_colophon')} checked={!!options.colophon} hint={t('set_f_colophon_hint')} onChange={(v) => { setOptions({ colophon: v }); mark('colophon'); }} />
+            <div className="field-group">
+              <label className="field-label" htmlFor="set-channel">{t('set_f_channel')}</label>
+              <select
+                id="set-channel"
+                className="field-input"
+                value={options.channel ?? ''}
+                onChange={(e) => { setOptions({ channel: e.target.value || null }); mark('channel'); }}
+              >
+                <option value="">{t('set_f_channel_none')}</option>
+                {CHANNELS.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <div style={{ fontSize: 11, marginTop: 6, color: 'var(--slate-light)' }}>{t('set_f_channel_hint')}</div>
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="set-sample">{t('set_f_sample')}</label>
+              <input
+                id="set-sample"
+                className="field-input"
+                type="number"
+                min={1}
+                step={1}
+                value={options.sample_chapters ?? ''}
+                placeholder={t('set_f_sample_ph')}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  setOptions({ sample_chapters: Number.isFinite(n) && n > 0 ? Math.floor(n) : null });
+                  mark('sample_chapters');
+                }}
+              />
+              <div style={{ fontSize: 11, marginTop: 6, color: 'var(--slate-light)' }}>{t('set_f_sample_hint')}</div>
+            </div>
             <ToggleRow label={t('set_f_commercial')} checked={options.commercial} onChange={(v) => { setOptions({ commercial: v }); mark('commercial'); }} />
             <div className="field-group">
               <label className="field-label" htmlFor="set-out-dir">{t('set_f_out_dir')}</label>

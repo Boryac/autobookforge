@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use abf_export::{EpubExporter, ExportError, ExportFormat, PdfExporter};
+use abf_export::{Channel, EpubExporter, ExportError, ExportFormat, PdfExporter};
 use abf_ingest::{ingest, IngestError};
 use abf_ir::{Book, BookMeta};
 use abf_layout::{resolve_bundle, Category, DesignTokens, LayoutSettings, StyleCompiler};
@@ -74,6 +74,10 @@ pub struct BuildRequest {
     pub inject_typography: bool,
     /// 是否生成标准版权页（EPUB 正文末尾，元数据驱动）。
     pub colophon: bool,
+    /// 发行渠道预设（注入渠道专属 OPF 元数据）；`None` 为通用输出。
+    pub channel: Option<Channel>,
+    /// 试读样章：仅导出前 N 章并追加试读尾页；`None` 为完整导出。
+    pub sample_chapters: Option<usize>,
     pub source_encoding: Option<String>,
     pub chapters_ingested: usize,
 }
@@ -105,6 +109,8 @@ impl Default for BuildRequest {
             emit_artwork: true,
             inject_typography: true,
             colophon: false,
+            channel: None,
+            sample_chapters: None,
             source_encoding: None,
             chapters_ingested: 0,
         }
@@ -166,6 +172,28 @@ fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {
     abf_ir::text_fingerprint(&s)
 }
 
+/// 试读样章切片：仅取前 N 章并追加「试读结束」尾页（不修改原书）。
+fn sample_slice(req: &BuildRequest) -> Option<Book> {
+    let n = req.sample_chapters?;
+    if n == 0 || n >= req.book.chapters.len() {
+        return None;
+    }
+    let mut book = Book::new(req.book.meta.clone());
+    for ch in req.book.chapters.iter().take(n) {
+        book.push(ch.clone());
+    }
+    let mut tail = abf_ir::Chapter::new("sample-tail", "试读结束");
+    tail.push(abf_ir::Block::heading(2, "试读结束"));
+    tail.push(abf_ir::Block::paragraph(format!(
+        "以上为《{}》试读样章（前 {} 章）。完整版共 {} 章，敬请阅读正版。",
+        req.book.meta.title,
+        n,
+        req.book.chapters.len()
+    )));
+    book.push(tail);
+    Some(book)
+}
+
 /// 执行一次构建。
 pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     let start = Instant::now();
@@ -174,7 +202,15 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     }
 
     std::fs::create_dir_all(&req.out_dir)?;
-    let base = safe_name(&req.book.meta.title);
+
+    // 试读样章切片：仅前 N 章 + 试读尾页，产物名加 `-sample` 后缀。
+    let sampled = sample_slice(req);
+    let book: &Book = sampled.as_ref().unwrap_or(&req.book);
+    let base = if sampled.is_some() {
+        format!("{}-sample", safe_name(&book.meta.title))
+    } else {
+        safe_name(&book.meta.title)
+    };
 
     // 预设令牌 → 用户基准字号 → （精排模板或品类）模板覆盖；默认品类（novel）不改变任何产物。
     let bundle = resolve_bundle(req.template.as_deref(), req.category);
@@ -204,14 +240,16 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     let epub_path = req.out_dir.join(format!("{base}.epub"));
     let pdf_path = req.out_dir.join(format!("{base}.pdf"));
 
-    // 章节级指纹与聚合指纹：正文 + 编译后的样式（涵盖预设 / 字号 / 品类 / 版面）+
+    // 章节级指纹与聚合指纹：正文 + 编译后的样式（涵盖预设 / 字号 / 品类 / 模板 / 版面）+
     // 影响产物的开关，任一变化都不命中旧缓存。
-    let fps: Vec<String> = req.book.chapters.iter().map(chapter_fingerprint).collect();
+    let fps: Vec<String> = book.chapters.iter().map(chapter_fingerprint).collect();
     let ty_tag = if req.inject_typography { "ty1" } else { "ty0" };
     let style_fp = abf_ir::content_fingerprint(compiled.css.as_bytes());
+    let channel_tag = req.channel.map(|c| c.id()).unwrap_or("none");
+    let sample_tag = req.sample_chapters.unwrap_or(0);
     let combined = abf_ir::content_fingerprint(
         format!(
-            "{ty_tag}|{style_fp}|{}|{}|{}|{}",
+            "{ty_tag}|{style_fp}|{}|{}|{}|{channel_tag}|{sample_tag}|{}",
             req.colophon, title_page, req.language, fps.join("|")
         )
         .as_bytes(),
@@ -227,7 +265,7 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     let fresh = cache.is_fresh("book", &combined) && outputs_ok;
 
     let cover_svg = render_cover(
-        &req.book.meta,
+        &book.meta,
         &CoverOptions {
             width: req.cover_w,
             height: req.cover_h,
@@ -241,15 +279,15 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
 
     // 全书美术指导 + 三级成本路由 + 全套外壳视觉资产。
     let sheet = style_sheet(&ArtBrief {
-        title: req.book.meta.title.clone(),
-        author: req.book.meta.author.clone(),
+        title: book.meta.title.clone(),
+        author: book.meta.author.clone(),
         genre: req.art_direction.clone(),
         palette_index: req.palette,
     });
     let tier = CostTier::parse(&req.cost_tier).unwrap_or(CostTier::L0);
     let route = route_plan(&RouteRequest {
         tier,
-        chapter_count: req.book.chapters.len(),
+        chapter_count: book.chapters.len(),
         commercial: req.commercial,
         allow_noncommercial: req.allow_noncommercial,
     });
@@ -258,7 +296,7 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     if req.emit_artwork {
         let visual_dir = req.out_dir.join("visual");
         std::fs::create_dir_all(&visual_dir)?;
-        let titles: Vec<String> = req.book.chapters.iter().map(|c| c.title.clone()).collect();
+        let titles: Vec<String> = book.chapters.iter().map(|c| c.title.clone()).collect();
         let art = render_book_artwork(&sheet, None, None, &titles);
         artworks.push(write_svg(&visual_dir, "volume-opening.svg", &art.volume_opening)?);
         for (i, svg) in art.banners.iter().enumerate() {
@@ -273,9 +311,9 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     }
 
     let mut report = BuildReport {
-        book_title: req.book.meta.title.clone(),
-        chapters: req.book.chapters.len(),
-        blocks: req.book.total_blocks(),
+        book_title: book.meta.title.clone(),
+        chapters: book.chapters.len(),
+        blocks: book.total_blocks(),
         chapters_ingested: req.chapters_ingested,
         source_encoding: req.source_encoding.clone(),
         cache_hit: fresh,
@@ -303,7 +341,8 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
         );
         exp.with_colophon(req.colophon)
             .with_title_page(title_page)
-            .export(&req.book, Some(&cover_svg), &epub_path)?;
+            .with_channel(req.channel)
+            .export(book, Some(&cover_svg), &epub_path)?;
     }
     if need_pdf {
         let exp = PdfExporter::new(
@@ -314,7 +353,7 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
             req.language.clone(),
         )
         .with_title_page(title_page);
-        exp.export(&req.book, &pdf_path)?;
+        exp.export(book, &pdf_path)?;
     }
 
     // 记录章节级与聚合指纹（幂等）。
@@ -328,6 +367,32 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     };
     cache.mark("book", &combined, primary);
     cache.save()?;
+
+    // 导出历史 + 不可变快照（失败不影响构建结果）。
+    let mut files: Vec<PathBuf> = vec![cover_path.clone()];
+    let mut formats: Vec<String> = Vec::new();
+    if need_epub {
+        files.push(epub_path.clone());
+        formats.push("epub".into());
+    }
+    if need_pdf {
+        files.push(pdf_path.clone());
+        formats.push("pdf".into());
+    }
+    let entry = abf_project::history::HistoryEntry {
+        snapshot: combined.clone(),
+        timestamp: 0,
+        title: book.meta.title.clone(),
+        formats,
+        files: files
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .collect(),
+        chapters: book.chapters.len(),
+        blocks: book.total_blocks(),
+        elapsed_ms: start.elapsed().as_millis() as u64,
+    };
+    let _ = abf_project::history::record_export(&req.out_dir, entry, &files);
 
     report.elapsed_ms = start.elapsed().as_millis();
     Ok(report)
@@ -434,6 +499,12 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
         emit_artwork: bf.visual.emit_artwork,
         inject_typography: bf.export.inject_typography,
         colophon: bf.export.colophon,
+        channel: bf
+            .export
+            .channel
+            .as_deref()
+            .and_then(Channel::parse),
+        sample_chapters: bf.export.sample_chapters,
         source_encoding: encoding,
         chapters_ingested: ingested,
     };
@@ -441,6 +512,7 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
 }
 
 /// 单文件快速构建。
+#[allow(clippy::too_many_arguments)]
 pub fn build_from_input(
     input: &Path,
     out_dir: &Path,
@@ -448,6 +520,8 @@ pub fn build_from_input(
     preset: &str,
     category: Category,
     template: Option<&str>,
+    channel: Option<Channel>,
+    sample_chapters: Option<usize>,
 ) -> Result<BuildReport, PipelineError> {
     let out = ingest(input)?;
     let encoding = out.encoding.as_ref().map(|g| g.label.to_string());
@@ -459,6 +533,8 @@ pub fn build_from_input(
         language: "zh-CN".into(),
         formats,
         out_dir: out_dir.to_path_buf(),
+        channel,
+        sample_chapters,
         source_encoding: encoding,
         chapters_ingested: 1,
         ..BuildRequest::default()
@@ -530,7 +606,7 @@ mod tests {
         input.push(format!("abf_pipe_in_{}.txt", std::process::id()));
         std::fs::write(&input, "第一章 开始\n正文内容。\n第二章 继续\n正文二。\n").unwrap();
         let out = temp_out("input");
-        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple", Category::Novel, None)
+        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple", Category::Novel, None, None, None)
             .expect("应构建");
         assert_eq!(r.chapters, 2);
         assert!(r.epub.unwrap().is_file());
@@ -589,6 +665,64 @@ mod tests {
         assert!(css.contains("#1F4E79"), "模板配色应写入令牌变量");
         assert!(ch.contains("abf-tpl-iwanami-vertical"));
         assert!(ch.contains("abf-vertical"), "竖排模板应启用 vertical-rl");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn channel_meta_is_injected_and_history_recorded() {
+        let out = temp_out("channel");
+        let req = BuildRequest {
+            book: sample_book(),
+            out_dir: out.clone(),
+            formats: vec![ExportFormat::Epub],
+            channel: Some(Channel::Kdp),
+            ..BuildRequest::default()
+        };
+        let r = build_book(&req).expect("构建");
+        let f = std::fs::File::open(r.epub.unwrap()).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        let mut opf = String::new();
+        use std::io::Read;
+        archive.by_name("OEBPS/content.opf").unwrap().read_to_string(&mut opf).unwrap();
+        assert!(opf.contains("name=\"cover\" content=\"cover\""), "KDP 应注入封面 meta");
+        let hist = abf_project::history::load_history(&out);
+        assert_eq!(hist.entries.len(), 1);
+        assert_eq!(hist.entries[0].title, "管线测试");
+        let snap = out
+            .join(abf_project::history::SNAPSHOT_DIR)
+            .join(&hist.entries[0].snapshot);
+        assert!(snap.is_dir(), "应归档快照目录");
+        assert!(snap.join("管线测试.epub").is_file(), "快照应包含产物");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn sample_slicing_truncates_and_appends_tail() {
+        let out = temp_out("sample");
+        let mut book = sample_book();
+        for (id, title) in [("c1", "第二章"), ("c2", "第三章")] {
+            let mut ch = Chapter::new(id, title);
+            ch.blocks = vec![Block::heading(2, title), Block::paragraph("正文。")];
+            book.push(ch);
+        }
+        let req = BuildRequest {
+            book,
+            out_dir: out.clone(),
+            formats: vec![ExportFormat::Epub],
+            sample_chapters: Some(2),
+            ..BuildRequest::default()
+        };
+        let r = build_book(&req).expect("样章构建");
+        assert_eq!(r.chapters, 3, "前 2 章 + 试读结束尾页");
+        let epub = r.epub.unwrap();
+        assert!(epub.file_name().unwrap().to_string_lossy().contains("-sample"));
+        let f = std::fs::File::open(&epub).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        let mut tail = String::new();
+        use std::io::Read;
+        archive.by_name("OEBPS/text/chapter-002.xhtml").unwrap().read_to_string(&mut tail).unwrap();
+        assert!(tail.contains("试读结束"));
+        assert!(!archive.by_name("OEBPS/text/chapter-003.xhtml").is_ok(), "第 3 章不应进入样章");
         let _ = std::fs::remove_dir_all(&out);
     }
 

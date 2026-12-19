@@ -70,6 +70,41 @@ export interface BuildOptions {
   colophon?: boolean;
   /** 是否生成扉页；缺省沿用品类模板的默认值。 */
   title_page?: boolean | null;
+  /** 发行渠道预设：kdp / apple-books / wechat-read / jd-read / dangdang / publisher；null 为通用。 */
+  channel?: string | null;
+  /** 试读样章：仅导出前 N 章并追加试读尾页；null 为完整导出。 */
+  sample_chapters?: number | null;
+}
+
+/** 无障碍合规报告（EAA / WCAG 2.1）。 */
+export interface A11yCheck {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface ContrastPair {
+  label: string;
+  fg: string;
+  bg: string;
+  ratio: number;
+  level: string;
+}
+
+export interface A11yReport {
+  standard: string;
+  checks: A11yCheck[];
+  contrast: ContrastPair[];
+  passed: number;
+  warnings: number;
+  failures: number;
+  compliant: boolean;
+}
+
+export interface A11yReportDto {
+  report: A11yReport;
+  markdown: string;
 }
 
 /** 品类 / 精排模板目录项（template_catalog / category_catalog）。 */

@@ -9,11 +9,16 @@
 //! 其中注入 `orphans` / `widows` / `break-inside` / `line-break` 等排印约束
 //! （Reflowable 软约束，不做硬分页）。
 
+pub mod a11y;
+pub mod channel;
 pub mod colophon;
 pub mod epub;
 pub mod html;
 pub mod pdf;
+pub mod review;
 
+pub use a11y::{accessibility_report, contrast_ratio, render_a11y_markdown, A11yCheck, A11yReport, ContrastPair};
+pub use channel::{check_channel, summarize as summarize_channel, Channel, ChannelIssue, IssueSeverity};
 pub use colophon::render_colophon;
 pub use epub::{EpubExporter, EpubReport};
 pub use html::{
@@ -21,6 +26,7 @@ pub use html::{
     render_print_html_with, render_title_page, substitute_noterefs, title_page_fragment, RenderedDoc,
 };
 pub use pdf::{detect_engine, render_typst, EngineProbe, PdfEngine, PdfExporter, PdfReport};
+pub use review::{render_review_package, ReviewNote};
 
 use thiserror::Error;
 

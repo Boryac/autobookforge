@@ -321,6 +321,14 @@ const D = {
   prf_layer: ['层级：', 'Layer: '],
   prf_status: ['状态：', 'Status: '],
   prf_accept_patch: ['采纳补丁', 'Accept Patch'],
+  prf_review: ['导出审阅包', 'Export Review Package'],
+  toast_review_done: ['审阅交付包已生成（{n} 条批注）', 'Review package generated ({n} notes)'],
+  toast_export_fail: ['导出失败：{msg}', 'Export failed: {msg}'],
+  pre_a11y: ['导出无障碍报告', 'Export Accessibility Report'],
+  toast_a11y_done: [
+    '无障碍报告：{passed} 通过 / {warn} 改进 / {fail} 阻断',
+    'Accessibility report: {passed} passed / {warn} improved / {fail} blocked',
+  ],
   prf_skip: ['跳过', 'Skip'],
   prf_add_glossary: ['加入术语库', 'Add to Glossary'],
   stamp_approved: ['补丁已采纳', 'PATCH APPROVED'],
@@ -470,6 +478,18 @@ const D = {
   set_f_colophon_hint: [
     '生成标准版权页（建议填写出版社 / ISBN）',
     'Generate a standard colophon page (publisher / ISBN recommended)',
+  ],
+  set_f_channel: ['发行渠道预设', 'Distribution Channel'],
+  set_f_channel_none: ['通用导出（不注入渠道元数据）', 'Generic export (no channel metadata)'],
+  set_f_channel_hint: [
+    '按渠道规则注入 OPF 元数据并做导出前检查',
+    'Injects channel OPF metadata and runs a channel pre-check',
+  ],
+  set_f_sample: ['试读样章章数', 'Sample Chapters'],
+  set_f_sample_ph: ['留空 = 完整导出', 'Empty = full export'],
+  set_f_sample_hint: [
+    '仅导出前 N 章并追加试读尾页，产物名加 -sample 后缀',
+    'Exports the first N chapters plus a sample tail; file name gets a -sample suffix',
   ],
   set_f_preset: ['排版预设', 'Typeset Preset'],
   set_f_category: ['内容品类（模板包）', 'Category (Template Bundle)'],

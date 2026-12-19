@@ -95,6 +95,16 @@ fn category_catalog() -> Vec<core::TemplateInfoDto> {
     core::category_catalog()
 }
 
+#[tauri::command]
+fn a11y_report(ast: BookAst, options: BuildOptions) -> core::A11yReportDto {
+    core::a11y_report(&ast, &options)
+}
+
+#[tauri::command]
+fn export_review_package(ast: BookAst, options: editing::ProofreadOptionsDto) -> String {
+    core::export_review_package(&ast, &options)
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -102,6 +112,8 @@ fn main() {
             ingest_sample,
             template_catalog,
             category_catalog,
+            a11y_report,
+            export_review_package,
             build_from_input,
             build_from_bookfile,
             build_from_ast,

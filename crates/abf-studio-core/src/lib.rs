@@ -157,6 +157,12 @@ pub struct BuildOptions {
     /// 是否生成扉页；缺省沿用品类模板的默认值。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_page: Option<bool>,
+    /// 发行渠道预设：kdp / apple-books / wechat-read / jd-read / dangdang / publisher。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// 试读样章：仅导出前 N 章并追加试读尾页；`None` 为完整导出。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_chapters: Option<usize>,
 }
 
 fn default_preset() -> String {
@@ -220,6 +226,8 @@ impl Default for BuildOptions {
             colophon: false,
             title_page: None,
             template: None,
+            channel: None,
+            sample_chapters: None,
         }
     }
 }
@@ -617,6 +625,11 @@ fn make_request(book: Book, opts: &BuildOptions) -> BuildRequest {
         emit_artwork: opts.emit_artwork,
         inject_typography: true,
         colophon: opts.colophon,
+        channel: opts
+            .channel
+            .as_deref()
+            .and_then(abf_export::Channel::parse),
+        sample_chapters: opts.sample_chapters.filter(|n| *n > 0),
         source_encoding: None,
         chapters_ingested: 0,
     }
@@ -866,6 +879,48 @@ pub fn render_preview_html(ast: &BookAst, opts: &BuildOptions) -> Result<String,
         "zh-CN",
         opts.title_page.unwrap_or(bundle.title_page),
     ))
+}
+
+/// 无障碍合规报告（EAA / WCAG 2.1）与可归档 Markdown。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct A11yReportDto {
+    pub report: abf_export::A11yReport,
+    pub markdown: String,
+}
+
+/// 生成无障碍合规报告（与构建同源的令牌：预设 → 字号 → 模板/品类覆盖）。
+pub fn a11y_report(ast: &BookAst, opts: &BuildOptions) -> A11yReportDto {
+    let book = ast_to_book(ast);
+    let bundle = resolve_bundle(opts.template.as_deref(), Category::parse(&opts.category).unwrap_or_default());
+    let mut tokens = DesignTokens::from_preset(&opts.preset);
+    if let Some(bs) = opts.base_font_size {
+        tokens.base_font_size = bs;
+    }
+    let tokens = tokens.with_overrides(&bundle.tokens);
+    let lang = book.meta.language.clone().unwrap_or_else(|| "zh-CN".into());
+    let report = abf_export::accessibility_report(&book, &tokens, &lang);
+    let markdown = abf_export::render_a11y_markdown(&book.meta.title, &report);
+    A11yReportDto { report, markdown }
+}
+
+/// 生成审阅交付包（自包含 HTML）：运行精校得到批注并映射到块坐标后渲染。
+pub fn export_review_package(ast: &BookAst, opts: &editing::ProofreadOptionsDto) -> String {
+    let dto = editing::run_proofread(ast, opts);
+    let book = ast_to_book(ast);
+    let notes: Vec<abf_export::ReviewNote> = dto
+        .patches
+        .iter()
+        .map(|p| abf_export::ReviewNote {
+            chapter_index: p.chapter_index,
+            block_index: p.block_index,
+            original: p.original.clone(),
+            replacement: p.replacement.clone(),
+            reason: p.reason.clone(),
+            level: p.level.clone(),
+        })
+        .collect();
+    let lang = book.meta.language.clone().unwrap_or_else(|| "zh-CN".into());
+    abf_export::render_review_package(&book, &notes, &lang)
 }
 
 // ============================================================================
@@ -1383,5 +1438,19 @@ mod sample_tests {
             assert!(rel.is_absolute(), "相对输出目录应解析为绝对路径：{}", rel.display());
             assert!(rel.ends_with("books/demo"));
         }
+    }
+
+    #[test]
+    fn a11y_report_and_review_package_from_ast() {
+        let ast = ingest_sample("shanhai").expect("应导入示例");
+        let dto = a11y_report(&ast, &BuildOptions::default());
+        assert!(dto.report.compliant, "默认示例应通过无障碍检查：{:?}", dto.report.checks);
+        assert!(dto.markdown.contains("无障碍合规报告"));
+        assert!(dto.markdown.contains("WCAG 2.1"));
+
+        let html = export_review_package(&ast, &editing::ProofreadOptionsDto::default());
+        assert!(html.contains("审阅交付包"));
+        assert!(html.contains("批注总览"));
+        assert!(html.contains("山海异闻录"));
     }
 }

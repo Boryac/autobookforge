@@ -11,4 +11,5 @@ abf-layout.workspace = true
 regex.workspace = true
 blake3.workspace = true
 zip.workspace = true
+serde.workspace = true
 thiserror.workspace = true

@@ -1,6 +1,8 @@
 // 模块 4：四层校对与差异审阅。上下文 = 层级过滤 + 补丁队列；画布 = 双栏 Diff（真实引擎补丁）+ 采纳印章。
 import { useEffect, useRef, useState } from 'react';
 import { useStudio, type ProofItem, type ProofStatus, type ProofTag } from '../../state/store';
+import { api } from '../../ipc';
+import { downloadText } from '../../download';
 import { anchorOf, replayClass, shootSightline } from '../fx';
 import { Book, Check, Skip, X } from '../icons';
 import { stagger } from '../stagger';
@@ -116,8 +118,20 @@ export function ProofreadContext() {
 }
 
 export function ProofreadCanvas() {
-  const { t, proof, proofSelectedId, setProofSelectedId, decidePatch, acceptL12, toast } = useStudio();
+  const { t, ast, proof, proofOpts, proofSelectedId, setProofSelectedId, decidePatch, acceptL12, toast } = useStudio();
   const activeItem = proof.find((x) => x.id === proofSelectedId) ?? proof[0] ?? null;
+
+  async function exportReview() {
+    if (!ast) return;
+    try {
+      const html = await api.exportReviewPackage(ast, proofOpts);
+      downloadText(`${ast.title || 'book'}-review.html`, html, 'text/html;charset=utf-8');
+      const pending = proof.filter((x) => x.status === 'Proposed').length;
+      toast(t('toast_review_done', { n: pending }), '#12B76A');
+    } catch (e) {
+      toast(t('toast_export_fail', { msg: (e as Error).message }), '#F04438');
+    }
+  }
   const [stamp, setStamp] = useState<{ status: Exclude<ProofStatus, 'Proposed'>; key: number } | null>(null);
   const stampRef = useRef<HTMLDivElement>(null);
   const stampKey = stamp?.key ?? 0;
@@ -168,6 +182,9 @@ export function ProofreadCanvas() {
           {t('prf_diff_review', { ch: activeItem.ch })}<span style={{ color: 'var(--vermilion)' }}>{activeItem.to ?? t('prf_strip')}</span>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} disabled={!ast} onClick={() => void exportReview()}>
+            <Book size={13} /> {t('prf_review')}
+          </button>
           <button className="btn-secondary" style={{ color: '#067647', borderColor: 'rgba(18,183,106,0.4)' }} onClick={() => decide(activeItem, 'Approved')}>
             <Check size={13} /> {t('prf_approve')} <kbd className="mono" style={{ fontSize: 10, opacity: 0.7 }}>A</kbd>
           </button>

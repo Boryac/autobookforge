@@ -4,10 +4,12 @@
 //!   章节），解析与校验。
 //! - [`editing`]：编辑会话，把 `abf-ir` 的 Command Pattern Undo/Redo 接入工程层。
 //! - [`cache`]：Blake3 章节级增量编译缓存。
+//! - [`history`]：导出历史与不可变快照（记录 / 回滚）。
 
 pub mod bookfile;
 pub mod cache;
 pub mod editing;
+pub mod history;
 
 pub use abf_layout::Category;
 pub use bookfile::{
@@ -16,6 +18,7 @@ pub use bookfile::{
 };
 pub use cache::{CacheEntry, IncrementalCache, CACHE_FILE};
 pub use editing::EditSession;
+pub use history::{ExportHistory, HistoryEntry};
 
 use thiserror::Error;
 

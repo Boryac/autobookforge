@@ -95,6 +95,8 @@ export const DEFAULT_OPTIONS: BuildOptions = {
   out_dir: 'AutoBookForge',
   colophon: true,
   title_page: null,
+  channel: null,
+  sample_chapters: null,
 };
 
 export const DEFAULT_LAYOUT: LayoutTokens = {

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useStudio } from '../../state/store';
 import { api } from '../../ipc';
+import { downloadText } from '../../download';
 import { anchorOf, replayClass, shootSightline } from '../fx';
 import { AlertTriangle, Bolt, Check, ShieldCheck } from '../icons';
 import { stagger } from '../stagger';
@@ -133,13 +134,27 @@ export function PreflightCanvas() {
   const issueCount = rep ? rep.summary.errors + rep.summary.warns : 0;
   const checks = (rep?.checks ?? []).filter((c) => filter === 'all' || isIssue(c.severity));
 
+  async function exportA11y() {
+    if (!ast) return;
+    try {
+      const dto = await api.a11yReport(ast, options);
+      downloadText(`${ast.title || 'book'}-a11y.md`, dto.markdown, 'text/markdown;charset=utf-8');
+      toast(t('toast_a11y_done', { passed: dto.report.passed, warn: dto.report.warnings, fail: dto.report.failures }), dto.report.compliant ? '#12B76A' : '#F04438');
+    } catch (e) {
+      toast(t('toast_export_fail', { msg: (e as Error).message }), '#F04438');
+    }
+  }
+
   return (
     <>
       <div className="stagger-item" style={stagger(0, { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 10, flexWrap: 'wrap' })}>
         <div style={{ fontSize: 19, fontWeight: 700 }}>{t('pre_diag')}</div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className={`tag-pill ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>{t('pre_filter_all', { n: rep?.checks.length ?? 0 })}</button>
           <button className={`tag-pill ${filter === 'issues' ? 'active' : ''}`} onClick={() => setFilter('issues')}>{t('pre_filter_issues', { n: issueCount })}</button>
+          <button className="btn-secondary" style={{ padding: '5px 12px', fontSize: 11.5, marginLeft: 4 }} disabled={!ast} onClick={() => void exportA11y()}>
+            {t('pre_a11y')}
+          </button>
         </div>
       </div>
 
