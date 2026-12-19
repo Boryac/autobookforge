@@ -1,15 +1,16 @@
 # cargo-deny 配置：许可证允许清单 + 安全公告 + 依赖来源。
 # 说明：AutoBookForge 采用 MIT 许可，底层依赖以 MIT / Apache-2.0 等宽松许可为主；
-# 生产依赖禁用 copyleft（GPL/AGPL）以保持闭源分发能力。
+# 生产依赖不引入 copyleft（GPL/AGPL）以保持闭源分发能力。
+# 采用 cargo-deny 当前 licenses v2 schema（未列入 allow 的许可证一律拒绝）。
 
 [graph]
 targets = []
 
 [advisories]
-# 存在未修复安全公告时拒绝（CI 红门）。
 ignore = []
 
 [licenses]
+version = 2
 # 允许的许可证（覆盖 Rust 生态常见宽松许可）。
 allow = [
     "MIT",
@@ -27,11 +28,7 @@ allow = [
     "CDLA-Permissive-2.0",
     "BSL-1.0",
 ]
-# 未能识别许可证即拒绝。
-unlicensed = "deny"
-# copyleft 许可证默认警告（M1–M4 自身不引入）。
-copyleft = "warn"
-# 允许的例外（如需按 crate 指定，可在此补充）。
+confidence-threshold = 0.8
 
 [bans]
 multiple-versions = "warn"
