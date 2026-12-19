@@ -1,0 +1,55 @@
+# AutoBookForge CI —— Git Push / Pull Request 触发
+# 全链路：fmt(best-effort) → build → test → clippy(-D warnings) → cargo deny
+#          → abf ci（Preflight 红门 + 构建 + 无障碍报告 + 出上架包）→ 上传 artifact
+name: abf-ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build-test-deny-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build (workspace, all targets)
+        run: cargo build --workspace --all-targets
+
+      - name: Test (workspace)
+        run: cargo test --workspace
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: cargo deny（许可证 / 公告 / 重复 / 来源）
+        run: cargo deny check
+
+      - name: Preflight + 构建 + 无障碍 + 出上架包
+        run: cargo run -q -p abf-cli -- ci --bookfile examples/m4-demo/Bookfile.toml --out dist
+
+      - name: 上传上架包 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: abf-release
+          path: dist/
+          if-no-files-found: error

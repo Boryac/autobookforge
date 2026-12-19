@@ -1,14 +1,15 @@
-# AutoBookForge · Rust 核心编译管线（M1 + M2 + M3）
+# AutoBookForge · Rust 核心编译管线（M1 + M2 + M3 + M4）
 
-> Item #19（M1）/ #21（M2）/ M3。M1：确定性、零 AI 的 TXT/MD/EPUB → Book IR →
+> Item #19（M1）/ #21（M2）/ M3 / #25（M4）。M1：确定性、零 AI 的 TXT/MD/EPUB → Book IR →
 > EPUB 3.3 / PDF 编译管线。M2 Phase A：在管线之上叠加完整视觉能力（美术指导 + 全套
 > 外壳组件 + 位图精加工）与 Asset Registry 三级视觉成本路由。M3：四层漏斗精校引擎
 > （abf-proofread）+ 出版前体检中心（abf-preflight）+ Editorial Skills 引擎（abf-skills）
-> + MCP Server（abf-mcp），始终坚持「AI 不得直写原文 / 直出 HTML」的铁律：
+> + MCP Server（abf-mcp）。M4：WASM/Rhai 插件市场（abf-plugins）+ 社区 Editorial Skills
+> 仓库（abf-skillreg）+ 无障碍合规认证套件（abf-a11y）+ GitHub Action 上架流水线；
+> ONNX 端侧模型仍留后续。始终坚持「AI 不得直写原文 / 直出 HTML」的铁律：
 > Skill 只输出经 Schema 校验与幻觉防火墙放行的结构化指令，交由底层确定性管线执行。
-> WASM/Rhai 插件市场与 ONNX 端侧模型留 M4，本仓库不含。
 
-## Workspace（13 crate）
+## Workspace（16 crate）
 
 ```
 crates/
@@ -17,14 +18,17 @@ crates/
 ├── abf-ingest    # TXT/MD 摄取、编码探测、结构重建、EPUB 方言归一化
 ├── abf-layout    # Design Tokens + Safe CSS Subset + CJK/竖排/注音/双语
 ├── abf-visual    # 美术指导(Visual Style Sheet) + 封面/卷首/章头/分隔/尾花 SVG + 位图精加工
-├── abf-export    # EPUB 3.3（Reflowable）+ Typst/浏览器 PDF
+├── abf-export    # EPUB 3.3（Reflowable）+ Typst/浏览器 PDF + 可达性发现元数据
 ├── abf-assets    # 资产登记 + 三级视觉成本路由(L0/L1/L2) + 资产源/许可红线 + 博物馆 CC0
 ├── abf-pipeline  # 编排 ingest→layout→visual→export + Blake3 增量缓存（含视觉资产输出）
 ├── abf-proofread # M3 四层漏斗精校（L1 清洗 / L2 词典统计 / L3 端侧模型 / L4 LLM 分级路由）+ 幻觉防火墙 + Git 风格 Diff 审校台
 ├── abf-preflight # M3 出版前体检中心：Diagnostic & Fix Bus，error 归零才签发
 ├── abf-skills    # M3 Editorial Skills 引擎：SKILL.md 声明式技能 + Schema 校验 + 幻觉防火墙
 ├── abf-mcp       # M3 MCP Server（stdio JSON-RPC 2.0），供外部 AI Agent 调用
-└── abf-cli       # Headless CLI：build/convert/info/visual/assets/proofread/preflight/skills/run-skill/diff/clean
+├── abf-plugins   # M4 插件市场：WASM/Rhai 插件包格式 + 沙箱权限 + 市场索引 + 许可自动嵌入
+├── abf-skillreg  # M4 社区技能仓库：技能包标准 + 双闸门校验 + 提交/审核状态机 + 索引
+├── abf-a11y      # M4 无障碍合规：EPUB A11y 1.1 / EAA / WCAG 2.1 规则引擎 + 可归档报告
+└── abf-cli       # Headless CLI：build/convert/info/visual/assets/proofread/preflight/skills/run-skill/diff/clean + M4 plugin/skills-repo/a11y/ci
 ```
 
 依赖：serde/toml/thiserror、encoding_rs（编码）、regex（章节）、zip+quick-xml（EPUB）、
@@ -242,3 +246,39 @@ Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_co
   `abf preflight` 对半角标点给自动修复建议且绿灯签发；`abf run-skill art-direction`
   回结构化 StyleSheet，注入 `html` 字段被幻觉防火墙拦截；`abf-mcp` 完成
   initialize/tools/list/tools/call（proofread）往返。
+
+## M4：插件市场 · 社区技能 · 无障碍 · CI 上架
+
+M4 契约见 `DESIGN.md`。铁律不变：底层确定性管线永远在线；Editorial Skills 经
+「Schema + 幻觉防火墙」双闸门，绝不直写原文 / 直出 HTML。依赖方向单向，无环。
+
+- **abf-plugins（WASM/Rhai 插件市场 · 声明式治理）**
+  - 包格式：ZIP（`plugin.toml` + `<entry>.wasm|.rhai` + `LICENSE`），`LICENSE` 强制自动嵌入。
+  - `PluginManifest`（id/version/kind/entry/license/permissions）解析 + 语义校验（semver、反向域名、扩展名匹配）。
+  - `SandboxPolicy::marketplace()` 默认拒绝网络/子进程/env，内存 64MB / CPU 1s、路径限定；`Sandbox::authorize(Operation)` 逐操作鉴权。
+  - 许可：SPDX 映射复用 `abf-assets::sources::License`；`PluginLicensePolicy` 执行 NC/专有黑名单；`ThirdPartyNotices` 自动汇总 `NOTICE`。
+  - `PluginIndex`（`index.json`）+ 版本解析 + `install` 三重闸门（校验和→结构→许可/沙箱）。
+  - 执行期字节码沙箱留后续 milestone（本 crate 只做可校验/可分发/可审计）。
+- **abf-skillreg（社区 Editorial Skills 仓库）**
+  - 技能包：`pack.toml` + `SKILL.md` + 可选 `schema.json` + `fixtures/*.json` + `LICENSE`。
+  - `validate_pack`：复用 `abf-skills` 的 `parse_skill_md`/`schema_for`/`firewall_check` 双闸门；支持 JSON 化自定义 Schema（object/array/string/number/bool/any）。
+  - `SubmissionState` 状态机（Draft→Submitted→InReview→ChangesRequested/Approved→Published/Rejected，带守卫与留痕）+ `ReviewChecklist`；`CommunityIndex` 检索 + 校验和校验。
+  - 示例：`skills/examples/art-direction-plus/`。
+- **abf-a11y（无障碍合规认证套件）**
+  - 规则：WCAG 1.4.3 对比度**实算**、1.3.1 标题层级、1.1.1 图片 alt、2.4.2 页面标题、3.1.1 语言、EPUB 阅读顺序/导航、EPUB A11y 1.1 发现元数据、3.1.2 局部语言（人工）。
+  - `EpubProbe` 解包 `.epub` 抽取事实；`A11yReport` 逐标准（EPUB A11y 1.1 / EAA / WCAG 2.1）判定，输出 JSON + 可归档 Markdown（内容指纹替代时间戳）。
+  - `abf-export` 新增 `AccessibilityMetadata` 并在 OPF 注入 `schema:accessMode`/`accessibilityFeature`/`accessibilitySummary`/`dcterms:conformsTo`；pipeline 自动携带。
+- **GitHub Action + 上架包**
+  - `.github/workflows/abf-ci.yml`：push / pull_request 触发 → build → test → clippy(-D warnings) → cargo deny（`deny.toml`）→ `abf ci`（Preflight 红门 + build + a11y + 上架包）→ 上传 artifact。
+  - `abf ci --bookfile … --out dist`：产出 `dist/{*.epub, cover.svg, a11y-report.md/.json, NOTICE, manifest.json}` 并打包 ZIP。示例 `examples/m4-demo/`。
+- **CLI 扩展**：`abf plugin market|list|inspect|verify|install`、`abf skills-repo validate|index|review`、
+  `abf a11y <epub|txt|md> [--preset] [--level A|AA|AAA] [--out]`、`abf ci --bookfile --out`。
+
+### M4 自测
+- `cargo test --workspace` 全绿（新增 abf-plugins 17 / abf-skillreg 11 / abf-a11y 14 等），0 failed。
+- `cargo clippy --workspace --all-targets` 零警告。
+- 端到端：`abf plugin install com.autobookforge.artpack` 过三重闸门；
+  `abf skills-repo review skills/examples/art-direction-plus` 完成双闸门并发布；
+  `abf ci --bookfile examples/m4-demo/Bookfile.toml --out dist` Preflight 绿灯、a11y 100%、产出上架包。
+- GitHub Action 运行需在远端 CI 验证（本机无法执行云端 runner）；`cargo deny` 依赖工具安装。
+
