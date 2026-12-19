@@ -54,7 +54,11 @@ impl EpubProbe {
         let mut archive =
             ZipArchive::new(file).map_err(|e| A11yError::Epub(e.to_string()))?;
 
-        let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+        let names: Vec<String> = archive
+            .file_names()
+            .filter_map(|r| r.ok())
+            .map(|c| c.into_owned())
+            .collect();
 
         let opf_name = names
             .iter()

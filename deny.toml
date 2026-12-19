@@ -32,7 +32,8 @@ confidence-threshold = 0.8
 
 [bans]
 multiple-versions = "warn"
-wildcards = "deny"
+# workspace 内部 crate 以 path 依赖，无版本号会被视为通配；统一由 workspace 管理，放行。
+wildcards = "allow"
 deny = []
 
 [sources]

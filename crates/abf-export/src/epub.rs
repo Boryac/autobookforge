@@ -256,7 +256,11 @@ mod tests {
         // 校验 zip 结构与 mimetype 首条且为 stored。
         let f = File::open(&p).unwrap();
         let mut archive = zip::ZipArchive::new(f).unwrap();
-        let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+        let names: Vec<String> = archive
+            .file_names()
+            .filter_map(|r| r.ok())
+            .map(|c| c.into_owned())
+            .collect();
         assert_eq!(names.first().map(String::as_str), Some("mimetype"));
         for need in [
             "META-INF/container.xml",
