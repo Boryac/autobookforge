@@ -381,6 +381,9 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>审阅交付包 · ${ast.title}</title></head><body><h1>${ast.title}</h1><p>审阅交付包（浏览器 mock 预览；桌面端包含精校批注对比）</p></body></html>` as unknown as T;
     }
 
+    case 'book_bi':
+      return mockBookBi(args.ast as BookAst) as unknown as T;
+
     default:
       throw new Error(`未知 mock 命令：${cmd}`);
   }
@@ -439,5 +442,78 @@ function fakeAssets(tier: string, chapters: number, commercial: boolean): Assets
     isolated_ids: commercial ? ['font.kaiti-hand', 'vec.han-border'] : [],
     museum,
     curated_count: 6,
+  };
+}
+
+// 浏览器 mock 版书稿体检 BI（与 abf-bi 同口径的简化统计）。
+function mockBookBi(ast: BookAst): import('./types').BookBiReport {
+  const isEnd = (c: string) => '。！？!?；;…'.includes(c);
+  const sentences = (t: string) => {
+    const n = Array.from(t).filter(isEnd).length;
+    return n === 0 && t.trim() ? 1 : n;
+  };
+  const quoted = (t: string) => {
+    let depth = 0;
+    let n = 0;
+    for (const c of Array.from(t)) {
+      if ('「『“'.includes(c)) depth++;
+      else if ('」』”'.includes(c)) { if (depth > 0) depth--; }
+      else if (c === '"') { if (depth > 0) depth--; else depth++; }
+      else if (depth > 0) n++;
+    }
+    return n;
+  };
+  const readability = (avg: number) => Math.max(0, Math.min(100, Math.round(100 - Math.max(0, avg - 8) * 2.5)));
+  const chapters = ast.chapters.map((ch, index) => {
+    let chars = 0;
+    let paragraphs = 0;
+    let dialogueChars = 0;
+    let sents = 0;
+    let headings = 0;
+    for (const b of ch.blocks) {
+      const n = Array.from(b.text).length;
+      chars += n;
+      if (b.kind === 'heading') { headings++; continue; }
+      if (b.kind === 'separator') continue;
+      paragraphs++;
+      if (b.kind === 'dialogue') dialogueChars += n;
+      else if (b.kind === 'paragraph') dialogueChars += quoted(b.text);
+      sents += sentences(b.text);
+    }
+    const avg = sents > 0 ? chars / sents : 0;
+    return {
+      index,
+      title: ch.title,
+      chars,
+      paragraphs,
+      dialogue_ratio: chars > 0 ? dialogueChars / chars : 0,
+      avg_sentence_len: Math.round(avg * 10) / 10,
+      readability: readability(avg),
+      headings,
+    };
+  });
+  const totalChars = chapters.reduce((s, c) => s + c.chars, 0);
+  const totalSentences = ast.chapters.reduce(
+    (s, ch) => s + ch.blocks.filter((b) => b.kind !== 'heading' && b.kind !== 'separator').reduce((x, b) => x + sentences(b.text), 0),
+    0,
+  );
+  const overallAvg = totalSentences > 0 ? totalChars / totalSentences : 0;
+  const dialogueChars = ast.chapters.reduce(
+    (s, ch) => s + ch.blocks.reduce((x, b) => x + (b.kind === 'dialogue' ? Array.from(b.text).length : b.kind === 'paragraph' ? quoted(b.text) : 0), 0),
+    0,
+  );
+  const max = Math.max(1, ...chapters.map((c) => c.chars));
+  const min = Math.max(1, Math.min(...chapters.map((c) => c.chars)));
+  const rhythm = chapters.length >= 2 ? (max / min > 3 ? '篇幅失衡' : max / min < 1.4 ? '节奏均衡' : '节奏平稳') : '节奏平稳';
+  return {
+    title: ast.title,
+    chapters,
+    total_chars: totalChars,
+    total_paragraphs: chapters.reduce((s, c) => s + c.paragraphs, 0),
+    dialogue_ratio: totalChars > 0 ? Math.round((dialogueChars / totalChars) * 1000) / 1000 : 0,
+    readability: readability(overallAvg),
+    rhythm,
+    repeated_paragraphs: [],
+    suggestions: [],
   };
 }

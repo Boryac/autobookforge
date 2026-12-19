@@ -86,6 +86,12 @@ enum Cmd {
     History { out: PathBuf },
     /// 回滚到指定快照（恢复该次导出的产物）
     Rollback { out: PathBuf, snapshot: String },
+    /// 书稿体检 BI 报告（章节节奏 / 可读性 / 对白占比 / 重复段 / 结构建议）
+    Bi {
+        input: PathBuf,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
     /// 列出内置精排模板（40 套，按家族分组）与品类模板包
     Templates {
         /// 仅列出指定家族：classic / academic / genre / practical
@@ -430,6 +436,42 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("已回滚快照 {}，恢复 {} 个文件:", snapshot, restored.len());
             for p in restored {
                 println!("  - {}", p.display());
+            }
+        }
+        Cmd::Bi { input, out } => {
+            let ingested = abf_ingest::ingest(&input)?;
+            let report = abf_bi::analyze(&ingested.book);
+            println!("书名      : {}", report.title);
+            println!(
+                "全书      : {} 字 / {} 段 / 对白占比 {:.1}% / 可读性 {:.0}/100 / {}",
+                report.total_chars,
+                report.total_paragraphs,
+                report.dialogue_ratio * 100.0,
+                report.readability,
+                report.rhythm
+            );
+            for c in &report.chapters {
+                println!(
+                    "  {:>2}. {:<16} {:>6} 字  段 {:>3}  对白 {:>3.0}%  句长 {:>4.1}  可读性 {:>3.0}",
+                    c.index + 1,
+                    c.title,
+                    c.chars,
+                    c.paragraphs,
+                    c.dialogue_ratio * 100.0,
+                    c.avg_sentence_len,
+                    c.readability
+                );
+            }
+            if !report.repeated_paragraphs.is_empty() {
+                println!("重复段落  : {} 处", report.repeated_paragraphs.len());
+            }
+            for s in &report.suggestions {
+                println!("  建议 [{}] {}", s.kind, s.message);
+            }
+            let md = abf_bi::render_markdown(&report);
+            if let Some(path) = out {
+                std::fs::write(&path, &md)?;
+                println!("报告已写入: {}", path.display());
             }
         }
         Cmd::Templates { family } => {

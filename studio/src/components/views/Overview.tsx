@@ -1,5 +1,5 @@
-// 模块 1：项目总览。上下文栏 = 项目状态 / 书架；画布 = 快速锻造 + 章节遥测 + 模板。
-import { useMemo, useState } from 'react';
+// 模块 1：项目总览。上下文栏 = 项目状态 / 书架；画布 = 快速锻造 + 章节遥测 + 书稿体检 BI + 模板。
+import { useEffect, useMemo, useState } from 'react';
 import { useStudio } from '../../state/store';
 import { CountUp } from '../CountUp';
 import { AlertTriangle, Bolt, Check, Clock, Flame } from '../icons';
@@ -8,6 +8,7 @@ import { SAMPLES } from '../../samples';
 import { api } from '../../ipc';
 import { useFileDrop } from '../../filedrop';
 import type { I18nKey } from '../../i18n';
+import type { BookBiReport } from '../../types';
 
 const SHELF_COLORS = [
   'linear-gradient(135deg,#271816,#7A2018)',
@@ -170,6 +171,21 @@ export function OverviewCanvas() {
   const [sampleIdx, setSampleIdx] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const [importedName, setImportedName] = useState<string | null>(null);
+  const [bi, setBi] = useState<BookBiReport | null>(null);
+
+  // 书稿变化时刷新 BI 体检（确定性统计，无模型）。
+  useEffect(() => {
+    let alive = true;
+    if (!ast) {
+      setBi(null);
+      return;
+    }
+    api
+      .bookBi(ast)
+      .then((r) => { if (alive) setBi(r); })
+      .catch(() => { if (alive) setBi(null); });
+    return () => { alive = false; };
+  }, [ast]);
 
   const ingestSample = (id: string, label: string) =>
     void importBook(() => api.ingestSample(id), label).then((book) => {
@@ -267,7 +283,39 @@ export function OverviewCanvas() {
         )}
       </div>
 
-      <div className="stagger-item" style={stagger(3, { marginTop: 18 })}>
+      {bi && (
+        <div className="glass-card stagger-item" style={stagger(3, { padding: '16px 18px', marginTop: 16 })}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <span style={{ fontSize: 13, fontWeight: 700 }}>{t('ov_bi_title')}</span>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--slate-light)' }}>{bi.rhythm} · {bi.readability.toFixed(0)}/100</span>
+          </div>
+          <div className="bi-grid">
+            {[
+              { label: t('ov_bi_chars'), value: fmtWords(bi.total_chars) },
+              { label: t('ov_bi_dialogue'), value: `${(bi.dialogue_ratio * 100).toFixed(1)}%` },
+              { label: t('ov_bi_readability'), value: bi.readability.toFixed(0) },
+              { label: t('ov_bi_repeated'), value: `${bi.repeated_paragraphs.length}` },
+            ].map((m) => (
+              <div key={m.label} className="bi-metric">
+                <div className="mono" style={{ fontSize: 17, fontWeight: 700, color: 'var(--obsidian)' }}>{m.value}</div>
+                <div style={{ fontSize: 11, color: 'var(--slate-light)', marginTop: 2 }}>{m.label}</div>
+              </div>
+            ))}
+          </div>
+          {bi.suggestions.length > 0 && (
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {bi.suggestions.slice(0, 3).map((s, i) => (
+                <div key={i} style={{ display: 'flex', gap: 8, fontSize: 12, color: 'var(--slate)', lineHeight: 1.6 }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--vermilion)', flexShrink: 0, marginTop: 2 }}>{s.kind}</span>
+                  <span>{s.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="stagger-item" style={stagger(4, { marginTop: 18 })}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <span style={{ fontSize: 14, fontWeight: 700 }}>{t('ov_templates')}</span>
           <button className="btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={(e) => setView('assets', e.currentTarget)}>{t('ov_more_assets')}</button>

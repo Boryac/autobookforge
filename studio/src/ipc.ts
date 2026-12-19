@@ -6,6 +6,7 @@ import type {
   AutoFixResult,
   BlockDto,
   BookAst,
+  BookBiReport,
   BuildOptions,
   BuildReportDto,
   DiffPart,
@@ -92,6 +93,9 @@ export const api = {
   /** 审阅交付包（自包含 HTML，含精校批注对比）。 */
   exportReviewPackage: (ast: BookAst, options: ProofreadOptions) =>
     call<string>('export_review_package', { ast, options }),
+
+  /** 书稿体检 BI 报告（确定性统计 + 结构建议）。 */
+  bookBi: (ast: BookAst) => call<BookBiReport>('book_bi', { ast }),
 };
 
 export type { BlockDto };

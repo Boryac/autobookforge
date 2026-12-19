@@ -105,6 +105,11 @@ fn export_review_package(ast: BookAst, options: editing::ProofreadOptionsDto) ->
     core::export_review_package(&ast, &options)
 }
 
+#[tauri::command]
+fn book_bi(ast: BookAst) -> core::BookBiReport {
+    core::book_bi(&ast)
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -114,6 +119,7 @@ fn main() {
             category_catalog,
             a11y_report,
             export_review_package,
+            book_bi,
             build_from_input,
             build_from_bookfile,
             build_from_ast,

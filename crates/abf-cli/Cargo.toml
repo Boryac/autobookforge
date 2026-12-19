@@ -20,6 +20,7 @@ abf-assets.workspace = true
 abf-ir.workspace = true
 abf-proofread.workspace = true
 abf-preflight.workspace = true
+abf-bi.workspace = true
 abf-skills.workspace = true
 clap.workspace = true
 serde_json.workspace = true

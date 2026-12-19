@@ -107,6 +107,42 @@ export interface A11yReportDto {
   markdown: string;
 }
 
+/** 书稿体检 BI 报告（abf-bi）。 */
+export interface ChapterBi {
+  index: number;
+  title: string;
+  chars: number;
+  paragraphs: number;
+  dialogue_ratio: number;
+  avg_sentence_len: number;
+  readability: number;
+  headings: number;
+}
+
+export interface RepeatedSegment {
+  text: string;
+  count: number;
+  chapters: number[];
+}
+
+export interface BiSuggestion {
+  kind: string;
+  chapter_index?: number | null;
+  message: string;
+}
+
+export interface BookBiReport {
+  title: string;
+  chapters: ChapterBi[];
+  total_chars: number;
+  total_paragraphs: number;
+  dialogue_ratio: number;
+  readability: number;
+  rhythm: string;
+  repeated_paragraphs: RepeatedSegment[];
+  suggestions: BiSuggestion[];
+}
+
 /** 品类 / 精排模板目录项（template_catalog / category_catalog）。 */
 export interface TemplateInfo {
   id: string;

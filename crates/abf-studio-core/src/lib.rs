@@ -21,6 +21,8 @@
 
 pub mod editing;
 
+pub use abf_bi::BookBiReport;
+
 use serde::{Deserialize, Serialize};
 
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
@@ -904,8 +906,7 @@ pub fn a11y_report(ast: &BookAst, opts: &BuildOptions) -> A11yReportDto {
 }
 
 /// 生成审阅交付包（自包含 HTML）：运行精校得到批注并映射到块坐标后渲染。
-pub fn export_review_package(ast: &BookAst, opts: &editing::ProofreadOptionsDto) -> String {
-    let dto = editing::run_proofread(ast, opts);
+pub fn export_review_package(ast: &BookAst, opts: &editing::ProofreadOptionsDto) -> String {    let dto = editing::run_proofread(ast, opts);
     let book = ast_to_book(ast);
     let notes: Vec<abf_export::ReviewNote> = dto
         .patches
@@ -921,6 +922,12 @@ pub fn export_review_package(ast: &BookAst, opts: &editing::ProofreadOptionsDto)
         .collect();
     let lang = book.meta.language.clone().unwrap_or_else(|| "zh-CN".into());
     abf_export::render_review_package(&book, &notes, &lang)
+}
+
+/// 书稿体检 BI 报告（确定性统计 + 非侵入式结构建议）。
+pub fn book_bi(ast: &BookAst) -> abf_bi::BookBiReport {
+    let book = ast_to_book(ast);
+    abf_bi::analyze(&book)
 }
 
 // ============================================================================
@@ -1452,5 +1459,11 @@ mod sample_tests {
         assert!(html.contains("审阅交付包"));
         assert!(html.contains("批注总览"));
         assert!(html.contains("山海异闻录"));
+
+        let bi = book_bi(&ast);
+        assert_eq!(bi.chapters.len(), ast.chapters.len());
+        assert!(bi.total_chars > 300);
+        assert!(bi.readability >= 0.0 && bi.readability <= 100.0);
+        assert!(!bi.rhythm.is_empty());
     }
 }

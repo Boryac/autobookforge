@@ -11,10 +11,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "abf-bi"
+version = "0.1.0"
+dependencies = [
+ "abf-ir",
+ "serde",
+]
+
+[[package]]
 name = "abf-cli"
 version = "0.1.0"
 dependencies = [
  "abf-assets",
+ "abf-bi",
  "abf-export",
  "abf-ingest",
  "abf-ir",
@@ -37,6 +46,7 @@ dependencies = [
  "abf-layout",
  "blake3",
  "regex",
+ "serde",
  "thiserror",
  "zip",
 ]
@@ -158,6 +168,7 @@ name = "abf-studio-core"
 version = "0.1.0"
 dependencies = [
  "abf-assets",
+ "abf-bi",
  "abf-export",
  "abf-ingest",
  "abf-ir",
