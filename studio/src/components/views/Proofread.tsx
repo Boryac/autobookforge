@@ -164,6 +164,11 @@ export function ProofreadCanvas() {
         <div className="glass-card stagger-item" style={stagger(0, { padding: 26, textAlign: 'center', color: 'var(--emerald)', fontWeight: 700 })}>
           {t('prf_zero')}
         </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+          <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} disabled={!ast} onClick={() => void exportReview()}>
+            <Book size={13} /> {t('prf_review')}
+          </button>
+        </div>
         <div className="glass-card stagger-item" style={stagger(1, { padding: 16, marginTop: 14 })}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>{t('prf_contract')}</div>
           <div style={{ fontSize: 12, lineHeight: 1.8, color: 'var(--slate)' }}>{t('prf_contract_body')}</div>
