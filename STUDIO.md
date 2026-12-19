@@ -56,11 +56,22 @@ tools/capture-window.ps1   驱动真实窗口做端到端截图验证
 | `preflight_auto_fix` | `ast, options` | `AutoFixResult`（FixBus 低风险修复 + 复检） |
 | `search_replace` | `ast, request` | `SearchReport`（正则 + 全书/本章范围） |
 
-`BookAst` 的扩展元数据（description / isbn / publisher / 丛书…）是 EPUB OPF 与版权页的单一数据源；诗行组（`verse` 块）在摄取时由短行成组启发式识别，精校自动并入受保护区，导出按行渲染。
+`BookAst` 的扩展元数据（description / isbn / publisher / 丛书…）是 EPUB OPF 与版权页的单一数据源；诗行组（`verse` 块）在摄取时由短行成组启发式识别，精校自动并入受保护区，导出按行渲染；语义块（`dialogue / stage_direction / exercise / knowledge / sidebar`）由标签前缀与对白组启发式识别，在书页与同源预览中按专用版式渲染。新增 IPC：`template_catalog`（40 套精排模板）、`category_catalog`（5 品类）、`a11y_report`、`export_review_package`、`book_bi`。
 
-## 品类模板包（M3.5 P4）
+## 品类模板包与 40 套精排模板（M3.5 P4 / M3.6 P1）
 
-`[style] category = novel | textbook | poetry | academic | children` 声明内容品类；引擎侧 `abf-layout::templates::Category::bundle()` 叠加令牌覆盖（字号比例 / 行距 / 缩进）与品类专属块样式（诗集诗行居中、教材章标题色条、学术紧凑行距、童书大字号），诗集与童书默认生成扉页（`title_page` 可覆盖）。Studio「设置 → 排版与设计令牌」与 CLI `abf convert --category poetry`、`abf templates` 均可选用；样式指纹参与增量缓存，切换品类不命中旧缓存。
+`[style] category = novel | textbook | poetry | academic | children` 声明内容品类；`abf-layout::templates::Category::bundle()` 叠加令牌覆盖（字号比例 / 行距 / 缩进）与品类专属块样式（诗集诗行居中、教材章标题色条、学术紧凑行距、童书大字号），诗集与童书默认生成扉页（`title_page` 可覆盖）。
+
+在品类之上还有 PRD §4 的 **40 套精排模板矩阵**（`[style] template = "penguin-minimal"` 等，优先于品类）：4 个家族——严肃文学与经典（10）、历史人文与学术（10）、类型小说与轻阅读（12）、实用教材与技术（8）。每套模板声明式覆盖字体（宋 / 楷 / Garamond / 黑 / Inter）、配色（正文 / 弱化 / 底色 / 强调）、行距 / 缩进 / 字号比例，以及专属块样式（章回装饰线、诗行居中、习题框、双栏流式、暗底霓虹等）与竖排默认值。Studio「设置 → 排版与设计令牌」的「精排模板（40 套）」按家族分组选择，CLI 用 `abf templates [--family]` 查看、`abf convert --template/-t` 选用；样式指纹参与增量缓存，切换品类 / 模板不命中旧缓存。
+
+## 交付闭环与书稿体检（M3.6 P3 / P4）
+
+- **发行渠道预设（Channel Profiles）**：`kdp / apple-books / wechat-read / jd-read / dangdang / publisher`，按渠道规则检查必填元数据并向 OPF 注入渠道专属 meta；设置「导出与兼容性」可选渠道，CLI `abf channels` / `abf channel-check` / `convert --channel`。
+- **试读样章切片**：仅导出前 N 章并追加「试读结束」尾页（产物名 `-sample`）；设置「试读样章章数」或 `--sample N` / `[export] sample_chapters`。
+- **审阅交付包**：校对视图「导出审阅包」生成自包含 HTML（批注总览 + 行内 del/ins 对比）；CLI `abf review`。
+- **无障碍报告**：预检视图「导出无障碍报告」按 EAA / WCAG 2.1 规则输出结构化结果与归档 Markdown（语言、标题层级、对比度等）；CLI `abf a11y`。
+- **导出历史与快照**：每次构建记录 `.abf-history.json` 与 `.abf-snapshots/<hash>/`，`abf history` 查看、`abf rollback` 回滚。
+- **书稿体检 BI**：总览画布「书稿体检 BI」卡片展示全书字数、对白占比、可读性、重复段落与结构建议（`abf-bi` 确定性统计，CLI `abf bi`）。
 
 ## 构建与运行
 

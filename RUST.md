@@ -276,3 +276,33 @@ Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_co
   输出 `文档/AutoBookForge`（EPUB 解包核验 OPF 元数据 / 版权页 / 诗行按行 / 品类 CSS）。
 - 桌面交付：`tools/package-studio.ps1` → `dist/AutoBookForge-Studio-*-win-x64.zip`
   （exe + WebView2Loader.dll，已规范化完整性标签，包内 README 含低完整性目录的自救说明）。
+
+## M3.6 PRD v2.0 续作：模板矩阵 · 语义块 · 交付闭环 · 书稿体检 BI
+
+按 `autobookforge Product Requirements Document (PRD v2.0).md` 继续推进，四个阶段各自验证后原子提交：
+
+- **P1 40+ 精排模板矩阵（#01 / §4）**：`abf-layout::templates` 内置 40 套 `TemplateDef`
+  （4 大家族：严肃文学与经典 10 / 历史人文与学术 10 / 类型小说与轻阅读 12 / 实用教材与技术 8），
+  声明式令牌覆盖扩展字体与配色；`[style] template` 优先于 `category`；`abf templates [--family]`、
+  `abf convert --template/-t`；Studio 设置「精排模板（40 套）」按家族分组选择器。
+- **P2 语义块组件（#03 / #05）**：`BlockKind` 新增 `Dialogue / StageDirection / Exercise /
+  KnowledgeBox / Sidebar`；TXT 摄取识别 `【舞台】/【习题】/【例题】/【知识点】/【旁注】…` 标签与
+  连续 ≥3 行「角色：台词」对白组（诗行启发式同步收紧，含冒号不入诗、自由体需 ≥4 行）；
+  HTML / Typst / Studio 书页各自渲染；内嵌示例《山行讲义》（kewen）。
+- **P3 交付闭环（#27 / #29 / #30 / #32 / #33 / #36）**：`abf-export` 新增 `channel`（6 个发行渠道
+  预设 + 元数据合规检查 + OPF 元数据注入）、`a11y`（EAA / WCAG 2.1 规则引擎 + 对比度计算 +
+  Markdown 报告）、`review`（自包含审阅交付包 HTML）；`abf-project::history` 导出历史 +
+  `.abf-snapshots/<hash>/` 不可变快照与回滚；pipeline 试读样章切片（前 N 章 + 试读尾页）；
+  CLI `abf channels / channel-check / a11y / review / history / rollback`；Studio 设置新增
+  渠道与试读样章，预检「导出无障碍报告」、校对「导出审阅包」。
+- **P4 书稿体检 BI（#40 / #42）**：新增 crate `abf-bi`（确定性统计：章节字数/段数/对白占比/
+  平均句长/可读性、重复段落检测、非侵入式结构建议与节奏评语、Markdown 报告）；CLI `abf bi`；
+  Studio 总览「书稿体检 BI」卡片。
+
+### M3.6 自测
+- `cargo test --workspace`：236 passed / 0 failed；`cargo clippy --workspace --all-targets` 0 警告。
+- 前端：`npx tsc --noEmit` 0 错误；`npx vitest run` 19 passed；`npm run build` 通过。
+- CLI 冒烟：`abf templates --family genre`（12 套）；`abf convert -t iwanami-vertical`；
+  `abf convert samples/shanxing-jiangyi.txt -t textbook-exercises`（EPUB 含 5×dialogue / 3×exercise /
+  2×knowledge / 1×stage-direction / 1×sidebar）；`abf channels` / `abf a11y` / `abf review`（含批注）/
+  Bookfile 构建含 channel+sample 写入 `.abf-history.json` 与 `.abf-snapshots/`；`abf bi`。
