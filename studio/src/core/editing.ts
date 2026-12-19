@@ -15,6 +15,7 @@ import type {
   SearchRequest,
 } from '../types';
 import { computePreflight } from './preflight';
+import { byteLength, byteOffset, charIndex } from './text';
 
 const HALF_TO_FULL: Record<string, string> = {
   ',': '，', ';': '；', ':': '：', '!': '！', '?': '？', '(': '（', ')': '）',
@@ -48,18 +49,19 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
 
   ast.chapters.forEach((ch, chapter_index) => {
     ch.blocks.forEach((b, block_index) => {
-      scanned += b.text.length;
+      scanned += byteLength(b.text);
       const chars = Array.from(b.text);
 
       // L1：零宽字符剥离。
       if (levels.includes('L1')) {
-        chars.forEach((c, i) => {
+        for (let i = 0; i < b.text.length; i++) {
+          const c = b.text[i];
           if (c === '\u200b' || c === '\ufeff') {
             patches.push({
               id: nextId(patches),
               chapter_index,
               block_index,
-              block_start: b.text.indexOf(c, i > 0 ? undefined : 0) === -1 ? i : i,
+              block_start: byteOffset(b.text, i),
               original: c,
               replacement: '',
               kind: 'strip',
@@ -69,7 +71,7 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
               actionable: true,
             });
           }
-        });
+        }
       }
 
       // L2：词典成语错字。
@@ -82,7 +84,7 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
               id: nextId(patches),
               chapter_index,
               block_index,
-              block_start: idx,
+              block_start: byteOffset(b.text, idx),
               original: wrong,
               replacement: right,
               kind: 'review',
@@ -95,7 +97,8 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
         }
 
         // L2：CJK 语境半角标点 → 全角。
-        for (let i = 0; i < chars.length - 1; i++) {
+        let utf16 = 0;
+        for (let i = 0; i < chars.length; i++) {
           const prev = chars[i - 1];
           const c = chars[i];
           if (HALF_TO_FULL[c] && (isCjk(prev ?? '') || (chars[i + 1] && isCjk(chars[i + 1])))) {
@@ -103,7 +106,7 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
               id: nextId(patches),
               chapter_index,
               block_index,
-              block_start: i,
+              block_start: byteOffset(b.text, utf16),
               original: c,
               replacement: HALF_TO_FULL[c],
               kind: 'review',
@@ -113,6 +116,7 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
               actionable: true,
             });
           }
+          utf16 += c.length;
         }
 
         // L2：重复标点（，， → ，）。
@@ -122,7 +126,7 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
             id: nextId(patches),
             chapter_index,
             block_index,
-            block_start: dup.index,
+            block_start: byteOffset(b.text, dup.index),
             original: dup[0],
             replacement: dup[1],
             kind: 'review',
@@ -165,12 +169,12 @@ export function mockApplyPatches(ast: BookAst, patches: PatchApplyInput[]): Appl
       continue;
     }
     const replacement = p.replacement ?? '';
+    const start = charIndex(block.text, p.block_start);
     if (
-      p.block_start + p.original.length <= block.text.length &&
-      block.text.slice(p.block_start, p.block_start + p.original.length) === p.original
+      p.block_start + p.original.length <= byteLength(block.text) &&
+      block.text.slice(start, start + p.original.length) === p.original
     ) {
-      block.text =
-        block.text.slice(0, p.block_start) + replacement + block.text.slice(p.block_start + p.original.length);
+      block.text = block.text.slice(0, start) + replacement + block.text.slice(start + p.original.length);
       applied++;
       continue;
     }

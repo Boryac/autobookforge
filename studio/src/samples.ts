@@ -1,6 +1,12 @@
-// Quick / Studio 共用的示例书稿清单（不依赖 mock 服务，避免被静态打包进原生包）。
-export const SAMPLE_FILES = [
-  { path: 'samples/山海异闻录.txt', label: '山海异闻录（TXT）' },
-  { path: 'samples/凡人小传.txt', label: '凡人小传（TXT）' },
-  { path: 'samples/山海异闻录.epub', label: '山海异闻录（EPUB）' },
+// 内置示例书稿清单：与 abf-studio-core 的 `SAMPLES` 表一致（正文随 Studio 二进制内嵌，
+// 经 `ingest_sample` 导入；浏览器 mock 模式返回同构样例）。
+export interface SampleInfo {
+  id: string;
+  title: string;
+  author: string;
+}
+
+export const SAMPLES: SampleInfo[] = [
+  { id: 'shanhai', title: '山海异闻录', author: '青梧' },
+  { id: 'fanren', title: '凡人小传', author: '沈遇' },
 ];

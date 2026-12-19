@@ -12,73 +12,108 @@ import { diffText } from './core/diff';
 import { computePreflight } from './core/preflight';
 import { mockApplyPatches, mockAutoFix, mockPreviewHtml, mockProofread, mockSearchReplace } from './core/editing';
 
-const SAMPLE_TITLE = '山海异闻录';
-const SAMPLE_AUTHOR = '青梧';
-
-function chapters(): ChapterDto[] {
-  return [
-    {
-      id: 'ch01',
-      title: '第一章 · 山雨',
-      blocks: [
-        { kind: 'heading', level: 1, text: '第一章 · 山雨' },
-        { kind: 'paragraph', text: '山雨欲来,风满楼。少年立在断崖之上,衣袂被狂风撕扯得猎猎作响。' },
-        { kind: 'paragraph', text: '远处的云海翻涌如沸,隐约有巨影在其中穿行,那是传说中镇压了千年的异兽。' },
-        { kind: 'quote', text: '「山中有异,勿近。」族老的告诫犹在耳畔。' },
-      ],
-      word_count: 96,
-    },
-    {
-      id: 'ch02',
-      title: '第二章 · 古卷',
-      blocks: [
-        { kind: 'heading', level: 1, text: '第二章 · 古卷' },
-        { kind: 'paragraph', text: '藏经阁深处，一盏残灯摇曳。泛黄的古卷在少年指尖缓缓展开，墨迹如新。' },
-        { kind: 'paragraph', text: '卷首绘着九座连绵的山脉，山下压着一行小字，笔力遒劲，却因年岁久远而模糊难辨。' },
-        { kind: 'separator', text: '＊　＊　＊' },
-        { kind: 'paragraph', text: '他屏住呼吸，一字一顿地辨认，额头沁出细密的汗珠。' },
-      ],
-      word_count: 112,
-    },
-    {
-      id: 'ch03',
-      title: '第三章 · 入山',
-      blocks: [
-        { kind: 'heading', level: 1, text: '第三章 · 入山' },
-        { kind: 'paragraph', text: '晨雾未散，少年背起行囊，沿着青石小径一步步走向深山。' },
-        { kind: 'paragraph', text: '路旁的野草沾满露水，打湿了他的裤脚，凉意顺着脚踝一路攀爬。' },
-      ],
-      word_count: 64,
-    },
-  ];
+// 与 samples/*.txt（abf-studio-core 内嵌示例）同构的样例书稿，供浏览器 mock 模式演示。
+// 块类型与真实摄取一致：标题 + 段落（注 / 分隔符由视图在展示时识别）。
+interface SampleDef {
+  id: string;
+  title: string;
+  author: string;
+  description: string;
+  subject: string;
+  series?: [string, string];
+  chapters: Array<[string, string[]]>;
 }
 
-export function sampleBook(path?: string): BookAst {
-  const isEpub = !!path && path.toLowerCase().endsWith('.epub');
-  const chs = chapters();
-  const totalBlocks = chs.reduce((s, c) => s + c.blocks.length, 0);
-  const totalWords = chs.reduce((s, c) => s + c.word_count, 0);
+const SAMPLES: SampleDef[] = [
+  {
+    id: 'shanhai',
+    title: '山海异闻录',
+    author: '青梧',
+    description: '少年背着行囊走进常年云雾不散的山海之间，循着一卷古图寻找镇压千年的异兽，却在山雨欲来之际撞破了族老守了一生的秘密。',
+    subject: '志怪 · 奇幻',
+    series: ['山海异闻', '1'],
+    chapters: [
+      ['第一章　山雨', [
+        '山雨欲来,风满楼。少年立在断崖之上,衣袂被狂风撕扯得猎猎作响。远处的云海翻涌如沸，隐约有巨影在其中穿行，那是传说中镇压了千年的异兽。',
+        '「山中有异，勿近。」族老的告诫犹在耳畔。可少年手里攥着的那半卷古图，分明指向云海深处。他知道，再往前一步，就再没有回头的路。',
+        '脚下青石被雨水浸得发亮。他深吸一口气，把斗笠压低了几分，一步一步走向山门。',
+      ]],
+      ['第二章　古卷', [
+        '藏经阁深处，一盏残灯摇曳。泛黄的古卷在少年指尖缓缓展开，墨迹如新。卷首绘着九座连绵的山脉，山下压着一行小字，笔力遒劲，却因年岁久远而模糊难辨。',
+        '注：九山之说见于《山海经·西山经》，本文取其「山镇异兽」一支，余说不取。',
+        '他屏住呼吸，一字一顿地辨认，额头沁出细密的汗珠。念到最后一字时，古图忽然发烫，九座山脉的位置竟与图上分毫不差。',
+        '＊　＊　＊',
+        '「原来不是我在找山。」少年低声道，「是山在等我。」',
+      ]],
+      ['第三章　入山', [
+        '晨雾未散，少年背起行囊，沿着青石小径一步步走向深山。路旁的野草沾满露水，打湿了他的裤脚，凉意顺着脚踝一路攀爬。',
+        '行至半山，云海忽然裂开一线。九座山峰自雾中依次浮出，宛如九枚沉在水底的印章。少年取出古图，图纸无风自动，缓缓指向正中那座最高的山峰。',
+        '他知道，山海异闻的第一页，要从今日写起。',
+      ]],
+    ],
+  },
+  {
+    id: 'fanren',
+    title: '凡人小传',
+    author: '沈遇',
+    description: '镇上唯一还在替人挑水的陈阿四，用两只木桶和一眼只有他找得到的山泉，在修志人的水费簿上留下了四个字。',
+    subject: '短篇 · 世情',
+    chapters: [
+      ['第一章　挑水', [
+        '镇子东头有口老井，井沿被绳子磨出十几道深槽。天不亮，陈阿四就挑着两只木桶来了，他是镇上唯一还在替人挑水的人。',
+        '一担水两文钱，送到哪家就记在哪家门后的粉牌上。镇上人说他傻，放着码头的力气活不干，偏要挣这辛苦钱。阿四不辩，只是笑，把水倒进缸里，连一滴都不洒在外头。',
+        '＊　＊　＊',
+        '那年大旱，老井见了底。镇上人排着长队去十里外的河沟，回来时桶里只剩半桶泥浆。唯有阿四家的缸是满的——没人知道，他每夜都去后山，守着那眼只有他找得到的泉。',
+      ]],
+      ['第二章　留名', [
+        '后来镇上通了自来水，老井封了，粉牌上的字迹也淡了。有人提议给阿四立块碑，他连连摆手：挑水的人，要什么名。',
+        '再后来，镇里修志，翻遍旧档，只在一张水费簿上找到四个字：陈阿四，谨记。',
+        '修志的人想了想，把这四个字原样抄了进去。千百个挑水的人里，总算留下了一个名字。',
+      ]],
+    ],
+  },
+];
+
+function toAst(def: SampleDef, sourceKind: string): BookAst {
+  const chapters: ChapterDto[] = def.chapters.map(([title, paras], i) => ({
+    id: `ch${String(i + 1).padStart(3, '0')}`,
+    title,
+    blocks: [{ kind: 'heading', level: 1, text: title }, ...paras.map((text) => ({ kind: 'paragraph' as const, text }))],
+    word_count: paras.reduce((s, p) => s + Array.from(p).length, 0),
+  }));
   return {
-    title: SAMPLE_TITLE,
-    author: SAMPLE_AUTHOR,
+    title: def.title,
+    author: def.author,
     language: 'zh-CN',
-    chapters: chs,
-    total_blocks: totalBlocks,
-    word_count: totalWords,
-    source_kind: isEpub ? 'epub' : 'txt',
-    source_encoding: isEpub ? undefined : 'UTF-8',
-    encoding_confidence: isEpub ? undefined : 0.99,
+    description: def.description,
+    subject: def.subject,
+    series_name: def.series?.[0],
+    series_index: def.series?.[1],
+    chapters,
+    total_blocks: chapters.reduce((s, c) => s + c.blocks.length, 0),
+    word_count: chapters.reduce((s, c) => s + c.word_count, 0),
+    source_kind: sourceKind,
+    source_encoding: sourceKind === 'epub' ? undefined : 'UTF-8',
+    encoding_confidence: sourceKind === 'epub' ? undefined : 0.99,
   };
 }
 
+/** 按示例 id（或被当作 id 的任意文件名）取样例；未命中时回落到第一部。 */
+export function sampleBook(idOrPath = ''): BookAst {
+  const key = idOrPath.toLowerCase();
+  const def = SAMPLES.find((s) => key.includes(s.id) || key.includes(s.title)) ?? SAMPLES[0];
+  return toAst(def, key.endsWith('.epub') ? 'epub' : 'txt');
+}
+
+// 与 abf-visual `CoverPalette::from_index` 保持一致，保证浏览器 demo 与 Tauri 下的配色相同。
 function paletteColors(palette: number): { bg: string; fg: string; accent: string } {
   const sets = [
-    { bg: '#1f2933', fg: '#f5f0e6', accent: '#c9a227' },
-    { bg: '#33415c', fg: '#e8eaf2', accent: '#7fa6d9' },
-    { bg: '#3d2c2e', fg: '#f3e7d3', accent: '#c46b4b' },
-    { bg: '#243b2c', fg: '#e9f0e4', accent: '#8fbf7f' },
-    { bg: '#12100e', fg: '#e6ddd0', accent: '#b8925a' },
-    { bg: '#2b2b33', fg: '#e9e9f0', accent: '#9a8fd6' },
+    { bg: '#1f2a37', fg: '#f5efe1', accent: '#c9a227' },
+    { bg: '#f6f0e4', fg: '#3b3226', accent: '#8c5a3c' },
+    { bg: '#0f172a', fg: '#e2e8f0', accent: '#38bdf8' },
+    { bg: '#2d1b2e', fg: '#f3e8ee', accent: '#e07a5f' },
+    { bg: '#10231a', fg: '#e6f2e9', accent: '#7fae8b' },
+    { bg: '#26201a', fg: '#efe6d8', accent: '#b38b59' },
   ];
   return sets[palette % sets.length];
 }
@@ -108,13 +143,18 @@ function bannerSvg(text: string, palette: number): string {
   );
 }
 
-function openingSvg(title: string, palette: number): string {
+function openingSvg(palette: number): string {
   const c = paletteColors(palette);
+  // 与引擎一致：卷首页只画纹样，书名由护封版式叠加。
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600" viewBox="0 0 1200 1600" preserveAspectRatio="xMidYMid meet">` +
     `<rect width="1200" height="1600" fill="${c.bg}"/>` +
-    `<circle cx="600" cy="700" r="360" fill="none" stroke="${c.accent}" stroke-width="6"/>` +
-    `<text x="600" y="740" fill="${c.fg}" font-size="110" font-family="'Noto Serif SC',serif" text-anchor="middle">${escapeXml(title)}</text>` +
+    `<rect x="70" y="70" width="1060" height="1460" fill="none" stroke="${c.accent}" stroke-width="3" opacity="0.55"/>` +
+    `<circle cx="600" cy="760" r="330" fill="none" stroke="${c.accent}" stroke-width="4" opacity="0.7"/>` +
+    `<circle cx="600" cy="760" r="250" fill="none" stroke="${c.accent}" stroke-width="2" opacity="0.45"/>` +
+    `<path d="M270 900 Q440 700 600 860 T930 820" fill="none" stroke="${c.fg}" stroke-width="3" opacity="0.6"/>` +
+    `<path d="M300 1010 Q470 850 610 960 T905 940" fill="none" stroke="${c.fg}" stroke-width="2" opacity="0.35"/>` +
+    `<line x1="470" y1="1240" x2="730" y2="1240" stroke="${c.accent}" stroke-width="4"/>` +
     `</svg>`
   );
 }
@@ -128,6 +168,9 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'ingest_book':
       return sampleBook(args.path as string) as unknown as T;
 
+    case 'ingest_sample':
+      return sampleBook(args.id as string) as unknown as T;
+
     case 'build_from_input':
     case 'build_from_ast': {
       const opts = args.options as BuildOptions;
@@ -139,7 +182,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return fakeAssets(args.tier as string, args.chapters as number, args.commercial as boolean) as unknown as T;
 
     case 'visual_preview': {
-      const title = (args.title as string) || SAMPLE_TITLE;
+      const title = (args.title as string) || '山海异闻录';
       const palette = (args.palette as number) ?? 0;
       const c = paletteColors(palette);
       const preview: VisualPreviewDto = {
@@ -155,7 +198,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
           density: 0.4,
         },
         cover_svg: coverSvg(title, palette),
-        volume_opening_svg: openingSvg(title, palette),
+        volume_opening_svg: openingSvg(palette),
         chapter_banner_svg: bannerSvg('第一章', palette),
       };
       return preview as unknown as T;

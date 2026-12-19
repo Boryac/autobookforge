@@ -34,6 +34,9 @@ export const api = {
   /** 摄取文件为可编辑 AST。 */
   ingestBook: (path: string) => call<BookAst>('ingest_book', { path }),
 
+  /** 导入随 Studio 内嵌的示例书稿。 */
+  ingestSample: (id: string) => call<BookAst>('ingest_sample', { id }),
+
   /** Quick Mode：直接由文件构建。 */
   buildFromInput: (input: string, options: BuildOptions) => call<BuildReportDto>('build_from_input', { input, options }),
 

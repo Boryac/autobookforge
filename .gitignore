@@ -3,6 +3,9 @@
 **/*.rs.bk
 *.pdb
 
+# 桌面端交付包（tools/package-studio.ps1 产出）
+/dist/
+
 # 编辑器
 .idea/
 .vscode/

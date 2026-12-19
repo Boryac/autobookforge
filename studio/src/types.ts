@@ -26,6 +26,17 @@ export interface BookAst {
   source_kind: string;
   source_encoding?: string;
   encoding_confidence?: number;
+  // ==== 扩展元数据（EPUB OPF / 版权页的单一数据源）====
+  /** 内容简介（`dc:description`，兼作封底文案）。 */
+  description?: string;
+  subtitle?: string;
+  publisher?: string;
+  isbn?: string;
+  publish_date?: string;
+  rights?: string;
+  subject?: string;
+  series_name?: string;
+  series_index?: string;
 }
 
 export interface BuildOptions {
@@ -42,6 +53,7 @@ export interface BuildOptions {
   allow_noncommercial: boolean;
   emit_artwork: boolean;
   out_dir: string;
+  colophon?: boolean;
 }
 
 export interface BuildReportDto {
