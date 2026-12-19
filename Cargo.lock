@@ -167,12 +167,12 @@ dependencies = [
 name = "abf-skillreg"
 version = "0.1.0"
 dependencies = [
- "abf-proofread",
  "abf-skills",
  "blake3",
  "serde",
  "serde_json",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
