@@ -9,6 +9,7 @@
 ## 目录
 
 - [特性](#特性)
+- [桌面工作台（Studio 桌面端）](#桌面工作台studio-桌面端)
 - [安装](#安装)
 - [快速开始](#快速开始)
 - [Web UI](#web-ui)
@@ -42,6 +43,27 @@
 | Web UI | FastAPI + 原生前端 | 拖拽上传、六步导航、左右分栏 diff、进度轮询 |
 | 自动化 | watchdog | 目录监听，批量处理 |
 | LLM 增强（可选） | OpenAI 兼容客户端 | 章节命名、封面设计参数、语义级校对、去广告语境判定；批量合并 / 摘要输入 / 修改点输出 / 规则前置 / 前缀缓存六项降本机制 |
+
+---
+
+## 桌面工作台（Studio 桌面端）
+
+除 Python 无头管线外，仓库还包含 Rust 核心编译管线（`RUST.md`）与其上的桌面工作台
+**AutoBookForge Studio**（Tauri v2，界面完全对齐根目录高保真原型，中英双语、默认中文）：
+七视图（总览 / 排版 / 封面 / 四层校对 / 印前预检 / 资产 / 设置）、命令面板（Ctrl+K 检索替换）、
+同源预览、品类模板包（novel/textbook/poetry/academic/children）、诗行组按行排版、
+脚注与版权页、内嵌示例离线体验。细节见 `STUDIO.md`。
+
+构建并打包 Windows x64 桌面 exe（cargo 与工具链在 PATH 上）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\package-studio.ps1
+# 产出 dist/AutoBookForge-Studio-<版本>-win-x64/（autobookforge-studio.exe + WebView2Loader.dll + README.txt）与同名 zip
+```
+
+注意：exe 必须与 `WebView2Loader.dll` 同目录分发，并依赖系统 WebView2 运行时；若解压到带
+「Low Mandatory Level」完整性标签的目录（某些沙箱工具会这样标记），需按包内 README 执行
+`icacls … /setintegritylevel M` 后再启动，否则 WebView2 初始化会失败。
 
 ---
 

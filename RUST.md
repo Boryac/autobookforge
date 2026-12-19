@@ -1,11 +1,13 @@
-# AutoBookForge · Rust 核心编译管线（M1 + M2 + M3）
+# AutoBookForge · Rust 核心编译管线（M1 + M2 + M3 + M3.5）
 
-> Item #19（M1）/ #21（M2）/ M3。M1：确定性、零 AI 的 TXT/MD/EPUB → Book IR →
+> Item #19（M1）/ #21（M2）/ M3 / M3.5。M1：确定性、零 AI 的 TXT/MD/EPUB → Book IR →
 > EPUB 3.3 / PDF 编译管线。M2 Phase A：在管线之上叠加完整视觉能力（美术指导 + 全套
 > 外壳组件 + 位图精加工）与 Asset Registry 三级视觉成本路由。M3：四层漏斗精校引擎
 > （abf-proofread）+ 出版前体检中心（abf-preflight）+ Editorial Skills 引擎（abf-skills）
 > + MCP Server（abf-mcp），始终坚持「AI 不得直写原文 / 直出 HTML」的铁律：
 > Skill 只输出经 Schema 校验与幻觉防火墙放行的结构化指令，交由底层确定性管线执行。
+> M3.5 产品化接线：消灭死配置 + Studio 对齐高保真原型 + 注释/元数据/版权页落地 +
+> 品类模板包与诗行组（详见文末「M3.5」与 `STUDIO.md`）。
 > WASM/Rhai 插件市场与 ONNX 端侧模型留 M4，本仓库不含。
 
 ## Workspace（13 crate）
@@ -242,3 +244,35 @@ Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_co
   `abf preflight` 对半角标点给自动修复建议且绿灯签发；`abf run-skill art-direction`
   回结构化 StyleSheet，注入 `html` 字段被幻觉防火墙拦截；`abf-mcp` 完成
   initialize/tools/list/tools/call（proofread）往返。
+
+## M3.5 产品化接线（P1–P4）
+
+把「引擎有、产品无」的死配置逐项接通，四个阶段各自全量验证后原子提交：
+
+- **P1 引擎层接线**：`abf-preflight::FixBus::apply`（`normalize_punct` 低风险修复 +
+  `preflight_auto_fix`）、`inject_typography` 开关生效、`protect_regions` 类别
+  （code/ascii_table/poetry）自动探测并入受保护区、双语内容模型 `Block.translation`
+  （`abf-ingest::pair_bilingual` 段对 + 导出 `.abf-translation`）。
+- **P2 Studio 产品化**：`proofread_text` / `apply_proof_patches` / `preflight_auto_fix` /
+  `search_replace` 四个编辑命令与前端接线；浏览器 mock 与引擎同构。
+- **P3 注释与元数据**：「注：」块 → EPUB `epub:type="footnote"` + noteref 双向跳转
+  （章末聚合注释区）；`Bookfile [book]` 扩展元数据（description/subtitle/isbn/publisher/
+  publish_date/rights/subject/series_*）→ OPF（dc:description/subject/belongs-to-collection）
+  与 `render_colophon` 标准版权页（`[export] colophon` 开关）；Studio 设置表单为单一数据源；
+  内嵌示例书稿（`ingest_sample` + `samples/*.txt`）；输出目录解析到用户「文档」目录。
+- **P4 品类模板包与诗行组**：`abf-layout::templates::Category`（novel/textbook/poetry/
+  academic/children）声明式 `TemplateBundle`——令牌覆盖（字号比例/行距/缩进）与品类专属
+  块样式叠加在预设之上（诗集诗行居中、教材章标题色条、学术紧凑、童书大字号）；
+  `BlockKind::Verse` 诗行组（TXT 短行成组启发式 + EPUB `<br/>` 多行段落），摄取即识别、
+  精校自动保护、导出按行渲染；扉页（`[style] title_page`，诗集/童书默认开，spine 首项
+  不列目录）；`[style] category` + `abf convert --category` + `abf templates` +
+  Studio 品类选择器；编译后样式指纹纳入增量缓存，切换品类不命中旧缓存。
+
+### M3.5 自测
+- `cargo test --workspace`：206 passed / 0 failed；`cargo clippy --workspace --all-targets` 0 警告。
+- 前端：`npx tsc --noEmit` 0 错误；`npx vitest run` 19 passed；`npm run build` 通过。
+- 端到端（真机 exe，`tools/capture-window.ps1` 驱动）：示例自动载入 → 四层校对补丁 →
+  印前预检 100% 签发 → 命令面板检索替换 → 同源预览（品类样式 + 扉页）→ 一键锻造
+  输出 `文档/AutoBookForge`（EPUB 解包核验 OPF 元数据 / 版权页 / 诗行按行 / 品类 CSS）。
+- 桌面交付：`tools/package-studio.ps1` → `dist/AutoBookForge-Studio-*-win-x64.zip`
+  （exe + WebView2Loader.dll，已规范化完整性标签，包内 README 含低完整性目录的自救说明）。
