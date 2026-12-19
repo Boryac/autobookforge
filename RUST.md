@@ -258,7 +258,7 @@ M4 契约见 `DESIGN.md`。铁律不变：底层确定性管线永远在线；Ed
   - `SandboxPolicy::marketplace()` 默认拒绝网络/子进程/env，内存 64MB / CPU 1s、路径限定；`Sandbox::authorize(Operation)` 逐操作鉴权。
   - 许可：SPDX 映射复用 `abf-assets::sources::License`；`PluginLicensePolicy` 执行 NC/专有黑名单；`ThirdPartyNotices` 自动汇总 `NOTICE`。
   - `PluginIndex`（`index.json`）+ 版本解析 + `install` 三重闸门（校验和→结构→许可/沙箱）。
-  - 执行期字节码沙箱留后续 milestone（本 crate 只做可校验/可分发/可审计）。
+  - **当前为权限策略层**（`SandboxPolicy` 裁定 + 操作鉴权，插件只做静态校验/分发/审计，**无 wasmtime/rhai 运行时依赖**）；WASM/Rhai 执行引擎为后续阶段，**当前尚不可执行插件**；执行期字节码沙箱留后续 milestone。
 - **abf-skillreg（社区 Editorial Skills 仓库）**
   - 技能包：`pack.toml` + `SKILL.md` + 可选 `schema.json` + `fixtures/*.json` + `LICENSE`。
   - `validate_pack`：复用 `abf-skills` 的 `parse_skill_md`/`schema_for`/`firewall_check` 双闸门；支持 JSON 化自定义 Schema（object/array/string/number/bool/any）。
