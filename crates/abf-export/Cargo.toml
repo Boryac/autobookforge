@@ -11,3 +11,4 @@ abf-layout.workspace = true
 blake3.workspace = true
 zip.workspace = true
 thiserror.workspace = true
+serde.workspace = true

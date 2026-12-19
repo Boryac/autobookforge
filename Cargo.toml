@@ -21,6 +21,10 @@ members = [
     "crates/abf-skills",
     "crates/abf-preflight",
     "crates/abf-mcp",
+    # M4
+    "crates/abf-plugins",
+    "crates/abf-skillreg",
+    "crates/abf-a11y",
 ]
 # studio/src-tauri 为独立 workspace（Tauri 重依赖隔离），从根 workspace 排除。
 exclude = ["studio/src-tauri"]
@@ -46,6 +50,10 @@ abf-studio-core = { path = "crates/abf-studio-core" }
 abf-proofread = { path = "crates/abf-proofread" }
 abf-skills = { path = "crates/abf-skills" }
 abf-preflight = { path = "crates/abf-preflight" }
+# M4
+abf-plugins = { path = "crates/abf-plugins" }
+abf-skillreg = { path = "crates/abf-skillreg" }
+abf-a11y = { path = "crates/abf-a11y" }
 
 # 序列化 / 错误
 serde = { version = "1", features = ["derive"] }
@@ -64,8 +72,8 @@ unicode-normalization = "0.1"
 
 # 标记解析 / 压缩容器
 regex = "1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
-quick-xml = "0.36"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
 
 # CLI
 clap = { version = "4", features = ["derive"] }

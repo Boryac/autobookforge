@@ -21,17 +21,17 @@ struct Opf {
     spine: Vec<String>,
 }
 
-fn attr_val(e: &BytesStart, key: &[u8]) -> Option<String> {
+fn attr_val(e: &BytesStart, key: &str) -> Option<String> {
     for a in e.attributes().with_checks(false).flatten() {
         if a.key.local_name().as_ref() == key {
-            return Some(String::from_utf8_lossy(&a.value).into_owned());
+            return quick_xml::escape::unescape(&a.value).ok().map(|c| c.into_owned());
         }
     }
     None
 }
 
 fn text_of(t: &BytesText) -> String {
-    t.unescape()
+    quick_xml::escape::unescape(t.as_ref())
         .map(|c| c.into_owned())
         .unwrap_or_default()
 }
@@ -81,8 +81,8 @@ fn opf_path_from_container(bytes: &[u8]) -> Option<String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"rootfile" {
-                    if let Some(p) = attr_val(&e, b"full-path") {
+                if e.local_name().as_ref() == "rootfile" {
+                    if let Some(p) = attr_val(&e, "full-path") {
                         return Some(p);
                     }
                 }
@@ -105,18 +105,18 @@ fn parse_opf(bytes: &[u8], opf_dir: &str) -> Result<Opf, IngestError> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"item" => {
-                    if let (Some(id), Some(href)) = (attr_val(&e, b"id"), attr_val(&e, b"href")) {
+                "item" => {
+                    if let (Some(id), Some(href)) = (attr_val(&e, "id"), attr_val(&e, "href")) {
                         opf.manifest.insert(id, join_path(opf_dir, &href));
                     }
                 }
-                b"itemref" => {
-                    if let Some(id) = attr_val(&e, b"idref") {
+                "itemref" => {
+                    if let Some(id) = attr_val(&e, "idref") {
                         opf.spine.push(id);
                     }
                 }
-                b"title" => in_title = true,
-                b"creator" => in_creator = true,
+                "title" => in_title = true,
+                "creator" => in_creator = true,
                 _ => {}
             },
             Ok(Event::Text(t)) => {
@@ -128,8 +128,8 @@ fn parse_opf(bytes: &[u8], opf_dir: &str) -> Result<Opf, IngestError> {
                 }
             }
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"title" => in_title = false,
-                b"creator" => in_creator = false,
+                "title" => in_title = false,
+                "creator" => in_creator = false,
                 _ => {}
             },
             Ok(Event::Eof) => break,
@@ -158,15 +158,15 @@ fn normalize_text(s: &str) -> String {
     out.trim().to_string()
 }
 
-fn block_kind_for(name: &[u8]) -> Option<BlockKind> {
+fn block_kind_for(name: &str) -> Option<BlockKind> {
     match name {
-        b"p" => Some(BlockKind::Paragraph),
-        b"h1" => Some(BlockKind::Heading { level: 1 }),
-        b"h2" => Some(BlockKind::Heading { level: 2 }),
-        b"h3" => Some(BlockKind::Heading { level: 3 }),
-        b"h4" => Some(BlockKind::Heading { level: 4 }),
-        b"h5" => Some(BlockKind::Heading { level: 5 }),
-        b"h6" => Some(BlockKind::Heading { level: 6 }),
+        "p" => Some(BlockKind::Paragraph),
+        "h1" => Some(BlockKind::Heading { level: 1 }),
+        "h2" => Some(BlockKind::Heading { level: 2 }),
+        "h3" => Some(BlockKind::Heading { level: 3 }),
+        "h4" => Some(BlockKind::Heading { level: 4 }),
+        "h5" => Some(BlockKind::Heading { level: 5 }),
+        "h6" => Some(BlockKind::Heading { level: 6 }),
         _ => None,
     }
 }
@@ -175,13 +175,13 @@ fn block_kind_for(name: &[u8]) -> Option<BlockKind> {
 fn xhtml_blocks(bytes: &[u8]) -> Vec<Block> {
     let mut reader = Reader::from_reader(bytes);
     let mut buf = Vec::new();
-    let mut capture: Option<(Vec<u8>, BlockKind, String)> = None;
+    let mut capture: Option<(String, BlockKind, String)> = None;
     let mut out: Vec<Block> = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
-                let name = e.local_name().as_ref().to_vec();
+                let name = e.local_name().as_ref().to_string();
                 if let Some(kind) = block_kind_for(&name) {
                     capture = Some((name, kind, String::new()));
                 }
@@ -193,14 +193,14 @@ fn xhtml_blocks(bytes: &[u8]) -> Vec<Block> {
             }
             Ok(Event::CData(c)) => {
                 if let Some((_, _, s)) = capture.as_mut() {
-                    s.push_str(&String::from_utf8_lossy(c.as_ref()));
+                    s.push_str(c.as_ref());
                 }
             }
             Ok(Event::End(e)) => {
-                let name = e.local_name().as_ref().to_vec();
+                let name = e.local_name().as_ref().to_string();
                 let is_end = capture
                     .as_ref()
-                    .map(|(tag, _, _)| tag.as_slice() == name.as_slice())
+                    .map(|(tag, _, _)| tag == &name)
                     .unwrap_or(false);
                 if is_end {
                     let (_, kind, text) = capture.take().unwrap();
@@ -258,8 +258,9 @@ pub fn normalize_epub(path: &Path) -> Result<Book, IngestError> {
     if docs.is_empty() {
         let mut names: Vec<String> = archive
             .file_names()
+            .filter_map(|r| r.ok())
+            .map(|c| c.into_owned())
             .filter(|n| n.ends_with(".xhtml") || n.ends_with(".html"))
-            .map(str::to_string)
             .collect();
         names.sort();
         docs = names;

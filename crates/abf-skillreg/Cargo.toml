@@ -1,0 +1,18 @@
+[package]
+name = "abf-skillreg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "AutoBookForge M4 社区 Editorial Skills 仓库：技能包标准、Schema 校验与提交/审核流程"
+
+[dependencies]
+abf-skills = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+blake3 = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
