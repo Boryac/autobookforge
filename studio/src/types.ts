@@ -43,6 +43,8 @@ export interface BuildOptions {
   preset: string;
   /** 内容品类：叠加品类模板包（novel / textbook / poetry / academic / children）。 */
   category: string;
+  /** 精排模板 id（40 套内置模板之一）；null 时使用品类默认模板包。 */
+  template?: string | null;
   formats: string[];
   base_font_size: number | null;
   vertical: boolean;
@@ -60,15 +62,20 @@ export interface BuildOptions {
   title_page?: boolean | null;
 }
 
-/** 品类模板包目录项（template_catalog）。 */
+/** 品类 / 精排模板目录项（template_catalog / category_catalog）。 */
 export interface TemplateInfo {
   id: string;
+  /** 模板家族 id（classic / academic / genre / practical）；品类目录为空串。 */
+  family: string;
+  /** 所属品类 id。 */
+  category: string;
   /** 名称（中文, English）。 */
   name: [string, string];
   /** 版式说明（中文, English）。 */
   blurb: [string, string];
   font_scale: number;
   title_page: boolean;
+  vertical: boolean;
 }
 
 export interface BuildReportDto {

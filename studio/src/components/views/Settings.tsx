@@ -49,6 +49,13 @@ const META_FIELDS: MetaField[] = [
 const PRESETS: Array<[string, I18nKey]> = [
   ['classic', 'tpl_classical'], ['simple', 'tpl_modern'], ['literary', 'tpl_light_novel'], ['business', 'tpl_mono'],
 ];
+/** 模板家族（与 abf-layout TemplateFamily::ALL 顺序一致）。 */
+const FAMILIES: Array<{ id: string; name: [string, string] }> = [
+  { id: 'classic', name: ['严肃文学与经典', 'Literary Classics'] },
+  { id: 'academic', name: ['历史、人文与学术', 'History & Academia'] },
+  { id: 'genre', name: ['类型小说与轻阅读', 'Genre & Light Reading'] },
+  { id: 'practical', name: ['实用、教材与技术', 'Practical & Technical'] },
+];
 const FONT_SIZES = [13, 14, 15, 16, 17, 18];
 const FORMATS: Array<[string, I18nKey]> = [['epub', 'tgt_epub'], ['pdf', 'tgt_pdf'], ['web', 'tgt_web']];
 const ONLINE_LEVELS = ['L1', 'L2'];
@@ -95,6 +102,7 @@ function buildToml(ast: BookAst | null, o: BuildOptions, p: ProofreadOptions): T
   key('preset', `"${o.preset}"`, true);
   key('base_font_size', String(o.base_font_size ?? 15));
   key('category', `"${o.category}"`, true);
+  key('template', str(o.template), true);
   key('title_page', o.title_page === null ? null : String(o.title_page));
 
   sec('layout');
@@ -187,6 +195,7 @@ export function SettingsCanvas() {
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
   const templates = useCachedResource<TemplateInfo[]>('template_catalog', () => api.templateCatalog());
+  const categories = useCachedResource<TemplateInfo[]>('category_catalog', () => api.categoryCatalog());
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
@@ -261,8 +270,11 @@ export function SettingsCanvas() {
           </>
         );
       case 'tokens': {
-        const current = templates?.find((x) => x.id === options.category);
+        const selectedTemplate = options.template ? templates?.find((x) => x.id === options.template) : undefined;
+        const category = categories?.find((x) => x.id === options.category);
+        const current = selectedTemplate ?? category;
         const titlePage = options.title_page ?? current?.title_page ?? false;
+        const tplLabel = (tpl: TemplateInfo) => (lang === 'zh' ? `${tpl.name[0]} · ${tpl.name[1]}` : `${tpl.name[1]} · ${tpl.name[0]}`);
         return (
           <>
             <div className="field-group">
@@ -279,10 +291,26 @@ export function SettingsCanvas() {
                 value={options.category}
                 onChange={(e) => { setOptions({ category: e.target.value, title_page: null }); mark('category'); }}
               >
-                {(templates ?? []).map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {lang === 'zh' ? `${tpl.name[0]} · ${tpl.name[1]}` : `${tpl.name[1]} · ${tpl.name[0]}`}
-                  </option>
+                {(categories ?? []).map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>{tplLabel(tpl)}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="set-template">{t('set_f_template')}</label>
+              <select
+                id="set-template"
+                className="field-input"
+                value={options.template ?? ''}
+                onChange={(e) => { setOptions({ template: e.target.value || null, title_page: null }); mark('template'); }}
+              >
+                <option value="">{t('set_f_template_follow')}</option>
+                {FAMILIES.map((fam) => (
+                  <optgroup key={fam.id} label={lang === 'zh' ? `${fam.name[0]} · ${fam.name[1]}` : `${fam.name[1]} · ${fam.name[0]}`}>
+                    {(templates ?? []).filter((tpl) => tpl.family === fam.id).map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>{tplLabel(tpl)}</option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
               <div style={{ fontSize: 11, marginTop: 6, lineHeight: 1.7 }}>
@@ -291,6 +319,12 @@ export function SettingsCanvas() {
                 </span>
                 {current && current.font_scale !== 1 && (
                   <span className="mono" style={{ color: 'var(--vermilion)', marginLeft: 8 }}>×{current.font_scale}</span>
+                )}
+                {selectedTemplate && selectedTemplate.vertical && (
+                  <span className="mono" style={{ color: 'var(--vermilion)', marginLeft: 8 }}>Vertical-RL</span>
+                )}
+                {selectedTemplate && (
+                  <span className="mono" style={{ color: 'var(--slate-light)', marginLeft: 8 }}>{selectedTemplate.id}</span>
                 )}
               </div>
             </div>

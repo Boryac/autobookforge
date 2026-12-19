@@ -201,14 +201,68 @@ function escapeXml(s: string): string {
   return s.replace(/[<>&'"]/g, (m) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[m] as string));
 }
 
-// 与 abf-layout `Category::ALL` / `template_catalog()` 同构的品类模板包目录。
-const TEMPLATE_CATALOG: import('./types').TemplateInfo[] = [
-  { id: 'novel', name: ['小说', 'Novel'], blurb: ['沿用排版预设，首行缩进成段', 'Keeps the preset; indented paragraphs'], font_scale: 1, title_page: false },
-  { id: 'textbook', name: ['教材', 'Textbook'], blurb: ['段间留白不缩进，章标题左侧色条', 'Flush paragraphs with spacing; accent-bar headings'], font_scale: 1, title_page: false },
-  { id: 'poetry', name: ['诗集', 'Poetry'], blurb: ['诗行居中按行排布，疏朗行距，附扉页', 'Centered verse lines, airy leading, with a title page'], font_scale: 1.05, title_page: true },
-  { id: 'academic', name: ['学术', 'Academic'], blurb: ['标题左对齐，紧凑行距', 'Left-aligned headings, compact leading'], font_scale: 0.94, title_page: false },
-  { id: 'children', name: ['童书', 'Children'], blurb: ['大字号、宽行距，附扉页', 'Large type and wide leading, with a title page'], font_scale: 1.25, title_page: true },
+// 与 abf-layout `Category::ALL` / `category_catalog()` 同构的品类默认模板包目录。
+const CATEGORY_CATALOG: import('./types').TemplateInfo[] = [
+  { id: 'novel', family: '', category: 'novel', name: ['小说', 'Novel'], blurb: ['沿用排版预设，首行缩进成段', 'Keeps the preset; indented paragraphs'], font_scale: 1, title_page: false, vertical: false },
+  { id: 'textbook', family: '', category: 'textbook', name: ['教材', 'Textbook'], blurb: ['段间留白不缩进，章标题左侧色条', 'Flush paragraphs with spacing; accent-bar headings'], font_scale: 1, title_page: false, vertical: false },
+  { id: 'poetry', family: '', category: 'poetry', name: ['诗集', 'Poetry'], blurb: ['诗行居中按行排布，疏朗行距，附扉页', 'Centered verse lines, airy leading, with a title page'], font_scale: 1.05, title_page: true, vertical: false },
+  { id: 'academic', family: '', category: 'academic', name: ['学术', 'Academic'], blurb: ['标题左对齐，紧凑行距', 'Left-aligned headings, compact leading'], font_scale: 0.94, title_page: false, vertical: false },
+  { id: 'children', family: '', category: 'children', name: ['童书', 'Children'], blurb: ['大字号、宽行距，附扉页', 'Large type and wide leading, with a title page'], font_scale: 1.25, title_page: true, vertical: false },
 ];
+
+// 与 abf-layout `TEMPLATES`（40 套）同构的精排模板矩阵。
+type TplRow = [string, string, string, string, string, string, string, number, boolean, boolean];
+const TPL_ROWS: TplRow[] = [
+  // 一、严肃文学与经典
+  ['penguin-minimal', 'classic', 'novel', '企鹅平装极简', 'Penguin Paperback Minimal', '暖白底、橙红点缀、克制标题', 'Warm paper, orange accent, restrained headings', 1, true, false],
+  ['iwanami-vertical', 'classic', 'novel', '岩波新书竖排', 'Iwanami Shinsho Vertical', '竖排右起、紧凑行距、蓝色点缀', 'Vertical-RL, tight leading, blue accent', 1, true, true],
+  ['classic-thread', 'classic', 'novel', '古典线装', 'Thread-bound Classic', '米黄纸色、楷体正文、线装题签', 'Rice-paper tone, kai body, thread-bound title', 1, true, false],
+  ['modern-essay', 'classic', 'novel', '现代散文留白', 'Modern Essay Whitespace', '无衬线正文、宽行距、大留白', 'Sans body, wide leading, generous whitespace', 1, false, false],
+  ['bilingual-translation', 'classic', 'novel', '译作双语对照', 'Bilingual Translation', '原文与译文分段对照、靛蓝点缀', 'Source and translation paired, indigo accent', 1, true, false],
+  ['short-story', 'classic', 'novel', '短篇小说集', 'Short Story Collection', '篇名居左、暗红点缀、篇篇起新页', 'Left story titles, wine accent, each story starts a page', 1, true, false],
+  ['poetry-special', 'classic', 'poetry', '诗歌专排', 'Poetry Special', '诗行居中按行排布、疏朗行距、附扉页', 'Centered verse lines, airy leading, title page', 1.05, true, false],
+  ['script-dialogue', 'classic', 'novel', '剧本/对话体', 'Script & Dialogue', '角色台词缩进、舞台指示灰色居中', 'Indented dialogue, muted centered stage directions', 1, true, false],
+  ['masters-anthology', 'classic', 'novel', '名家选集', 'Masters Anthology', '古雅纸色、宽边距、选集题签', 'Antique paper, generous margins, anthology title', 1, true, false],
+  ['minimal-sketch', 'classic', 'novel', '极简白描', 'Minimal Line', '纯白底、无衬线、细线分隔', 'Pure white, sans body, hairline separators', 1, false, false],
+  // 二、历史、人文与学术
+  ['historical-notes', 'academic', 'academic', '史部考据（重注脚）', 'Historical Scholarship', '小字号、紧凑行距、脚注突出', 'Compact type, tight leading, prominent footnotes', 0.98, true, false],
+  ['social-science', 'academic', 'academic', '社科专著', 'Social Science Monograph', '段间留白不缩进、沉稳蓝灰、附扉页', 'Flush paragraphs, calm blue-grey, title page', 1, true, false],
+  ['philosophy', 'academic', 'academic', '哲学思辨', 'Philosophy', '宽行距、冷灰底、引文沉静', 'Wide leading, cool grey paper, quiet quotes', 1, false, false],
+  ['letters-diary', 'academic', 'novel', '书信/日记体', 'Letters & Diary', '楷体手写感、暖纸底、日期居左', 'Kai handwriting feel, warm paper, left dates', 1, false, false],
+  ['chronology', 'academic', 'academic', '年表/纪事', 'Chronicle & Chronology', '小字号、紧凑行距、条目左对齐', 'Small type, tight leading, left-aligned entries', 0.95, false, false],
+  ['ancient-collation', 'academic', 'academic', '古籍点校（竖排）', 'Ancient Collation Vertical', '竖排右起、米黄纸色、楷体正文', 'Vertical-RL, rice paper, kai body', 1, true, true],
+  ['bilingual-academic', 'academic', 'academic', '双语学术', 'Bilingual Academic', '紧凑双语对照、深蓝点缀', 'Compact bilingual pairing, navy accent', 0.95, true, false],
+  ['biography', 'academic', 'novel', '人物传记', 'Biography', '暖棕点缀、章节左对齐、附扉页', 'Warm brown accent, left chapter heads, title page', 1, true, false],
+  ['gazetteer', 'academic', 'academic', '方志档案', 'Gazetteer & Archive', '档案纸色、小字号、条目缩进', 'Archive paper, small type, indented entries', 0.95, false, false],
+  ['proceedings', 'academic', 'academic', '论文集', 'Proceedings', '篇首起新页、左对齐标题、附扉页', 'Each paper starts a page, left titles, title page', 0.95, true, false],
+  // 三、类型小说与轻阅读
+  ['suspense-cold', 'genre', 'novel', '悬疑冷峻', 'Suspense Noir', '冷灰蓝、紧凑行距、低饱和', 'Cold slate blue, tight leading, low saturation', 1, false, false],
+  ['historical-saga', 'genre', 'novel', '历史演义（章回）', 'Historical Saga', '章回装饰线、暗红点缀、古雅纸色', 'Chapter-rule ornaments, wine accent, antique paper', 1, true, false],
+  ['wuxia', 'genre', 'novel', '武侠江湖', 'Wuxia', '楷体正文、朱褐点缀、疏朗段距', 'Kai body, vermilion-brown accent, airy paragraphs', 1, true, false],
+  ['xuanhuan', 'genre', 'novel', '东方玄幻', 'Eastern Fantasy', '紫墨点缀、宋体正文、章首醒目', 'Violet ink accent, Song body, bold chapter heads', 1, true, false],
+  ['hard-scifi', 'genre', 'novel', '硬科幻', 'Hard Sci-Fi', '青蓝点缀、无衬线、精确克制', 'Teal accent, sans body, precise and restrained', 1, false, false],
+  ['cyberpunk', 'genre', 'novel', '赛博朋克', 'Cyberpunk', '暗底霓虹、高对比、冷色点缀', 'Dark ground, neon accent, high contrast', 1, true, false],
+  ['light-novel', 'genre', 'novel', '轻小说', 'Light Novel', '段间留白、粉色点缀、附扉页', 'Flush paragraphs, pink accent, title page', 1, true, false],
+  ['urban-romance', 'genre', 'novel', '都市言情', 'Urban Romance', '玫瑰点缀、宋体正文、柔和纸色', 'Rose accent, Song body, soft paper', 1, true, false],
+  ['system-panel', 'genre', 'novel', '无限流/系统面板', 'System Panel', '绿色点缀、面板式引文、段间留白', 'Green accent, panel-style boxes, flush paragraphs', 1, false, false],
+  ['horror', 'genre', 'novel', '灵异恐怖', 'Horror Dark', '暗黑底、暗红点缀、压抑行距', 'Dark ground, blood-red accent, claustrophobic leading', 1, false, false],
+  ['campus-youth', 'genre', 'novel', '校园青春', 'Campus Youth', '亮蓝点缀、无衬线、清爽行距', 'Bright blue accent, sans body, fresh leading', 1, false, false],
+  ['epic-fantasy', 'genre', 'novel', '奇幻史诗', 'Epic Fantasy', '琥珀点缀、宋体、卷首题签', 'Amber accent, Song body, volume title', 1, true, false],
+  // 四、实用、教材与技术
+  ['oreilly-tech', 'practical', 'textbook', "O'Reilly 技术书", "O'Reilly Tech", '红色点缀、无衬线、段间留白', 'Red accent, sans body, flush paragraphs', 1, true, false],
+  ['programming-tutorial', 'practical', 'textbook', '编程教程（代码双模式）', 'Programming Tutorial', '等宽代码、蓝色点缀、步骤清晰', 'Monospace code, blue accent, clear steps', 1, true, false],
+  ['textbook-exercises', 'practical', 'textbook', '教材/教辅（双色+习题框）', 'Textbook & Workbook', '双色套印、章标题色条、习题/知识点框', 'Two-color print, accent-bar heads, exercise boxes', 1, true, false],
+  ['children-picture', 'practical', 'children', '童书/绘本（拼音注音）', "Children's Picture Book", '大字号、宽行距、字距舒展、附扉页', 'Large type, wide leading, loose tracking, title page', 1.25, true, false],
+  ['business-finance', 'practical', 'textbook', '商业财经', 'Business & Finance', '藏蓝点缀、无衬线、要点清晰', 'Navy accent, sans body, clear key points', 1, true, false],
+  ['magazine-columns', 'practical', 'textbook', '杂志/专栏合集（多栏网格）', 'Magazine Columns', '双栏流式、紫罗兰点缀、小字号', 'Two-column flow, violet accent, small type', 0.95, true, false],
+  ['manual-guide', 'practical', 'textbook', '操作手册/指南', 'Manual & Guide', '步骤编号、青绿点缀、紧凑清晰', 'Numbered steps, teal accent, crisp and compact', 1, false, false],
+  ['travel-album', 'practical', 'novel', '旅行游记/画册', 'Travel & Album', '湖蓝点缀、疏朗段距、附扉页', 'Lake-blue accent, airy paragraphs, title page', 1, true, false],
+];
+const TEMPLATE_CATALOG: import('./types').TemplateInfo[] = TPL_ROWS.map(
+  ([id, family, category, nameZh, nameEn, blurbZh, blurbEn, font_scale, title_page, vertical]) => ({
+    id, family, category, name: [nameZh, nameEn], blurb: [blurbZh, blurbEn], font_scale, title_page, vertical,
+  }),
+);
 
 export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (cmd) {
@@ -220,6 +274,9 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'template_catalog':
       return TEMPLATE_CATALOG as unknown as T;
+
+    case 'category_catalog':
+      return CATEGORY_CATALOG as unknown as T;
 
     case 'build_from_input':
     case 'build_from_ast': {

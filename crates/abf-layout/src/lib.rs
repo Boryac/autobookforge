@@ -13,7 +13,9 @@ pub mod tokens;
 
 pub use classify::{classify, BlockClass, LayoutSettings};
 pub use css::{is_safe_property, is_safe_value, validate_css, CompiledStyles, StyleCompiler};
-pub use templates::{Category, TemplateBundle, TokenOverrides};
+pub use templates::{
+    resolve_bundle, Category, TemplateBundle, TemplateDef, TemplateFamily, TokenOverrides,
+};
 pub use tokens::DesignTokens;
 
 use thiserror::Error;

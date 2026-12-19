@@ -80,6 +80,7 @@ export interface StatusNote {
 export const DEFAULT_OPTIONS: BuildOptions = {
   preset: 'classic',
   category: 'novel',
+  template: null,
   formats: ['epub', 'pdf'],
   base_font_size: 15,
   vertical: false,

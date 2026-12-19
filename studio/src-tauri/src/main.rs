@@ -90,12 +90,18 @@ fn template_catalog() -> Vec<core::TemplateInfoDto> {
     core::template_catalog()
 }
 
+#[tauri::command]
+fn category_catalog() -> Vec<core::TemplateInfoDto> {
+    core::category_catalog()
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             ingest_book,
             ingest_sample,
             template_catalog,
+            category_catalog,
             build_from_input,
             build_from_bookfile,
             build_from_ast,

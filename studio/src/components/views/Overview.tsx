@@ -22,11 +22,11 @@ const TARGETS: Array<{ key: 'epub' | 'pdf' | 'web'; label: I18nKey }> = [
   { key: 'web', label: 'tgt_web' },
 ];
 
-const TEMPLATES: Array<{ key: I18nKey; preset: 'classic' | 'simple' | 'business' | 'literary'; font: string; family: 'serif' | 'sans' | 'mono' }> = [
-  { key: 'tpl_classical', preset: 'classic', font: 'var(--font-serif)', family: 'serif' },
-  { key: 'tpl_modern', preset: 'simple', font: 'var(--font-sans)', family: 'sans' },
-  { key: 'tpl_mono', preset: 'business', font: 'var(--font-mono)', family: 'mono' },
-  { key: 'tpl_light_novel', preset: 'literary', font: 'var(--font-serif)', family: 'serif' },
+const TEMPLATES: Array<{ key: I18nKey; preset: 'classic' | 'simple' | 'business' | 'literary'; template: string; font: string; family: 'serif' | 'sans' | 'mono' }> = [
+  { key: 'tpl_classical', preset: 'classic', template: 'masters-anthology', font: 'var(--font-serif)', family: 'serif' },
+  { key: 'tpl_modern', preset: 'simple', template: 'minimal-sketch', font: 'var(--font-sans)', family: 'sans' },
+  { key: 'tpl_mono', preset: 'business', template: 'programming-tutorial', font: 'var(--font-mono)', family: 'mono' },
+  { key: 'tpl_light_novel', preset: 'literary', template: 'light-novel', font: 'var(--font-serif)', family: 'serif' },
 ];
 
 const MAX_CHART_ROWS = 10;
@@ -276,9 +276,9 @@ export function OverviewCanvas() {
           {TEMPLATES.map((tpl) => (
             <div
               key={tpl.key}
-              className={`tpl-card ${options.preset === tpl.preset ? 'active' : ''}`}
+              className={`tpl-card ${options.template === tpl.template || (!options.template && options.preset === tpl.preset) ? 'active' : ''}`}
               onClick={() => {
-                setOptions({ preset: tpl.preset });
+                setOptions({ preset: tpl.preset, template: tpl.template });
                 setLayout({ fontFamily: tpl.family });
                 toast(t('toast_template', { name: t(tpl.key) }), '#F04438');
               }}

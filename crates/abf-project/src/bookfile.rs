@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use abf_layout::Category;
+use abf_layout::{Category, TemplateDef};
 
 use crate::ProjectError;
 
@@ -104,6 +104,10 @@ pub struct StyleSection {
     /// 内容品类（叠加品类模板包：令牌覆盖与专属块样式），默认 `novel`。
     #[serde(default)]
     pub category: Category,
+    /// 精排模板 id（PRD §4 的 40 套模板之一，如 `penguin-minimal`、`textbook-exercises`）；
+    /// 缺省时使用品类默认模板包。模板优先于 `category`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
     /// 是否生成扉页；缺省沿用品类模板的默认值（诗集 / 童书为开）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_page: Option<bool>,
@@ -119,6 +123,7 @@ impl Default for StyleSection {
             preset: StylePreset::default(),
             base_font_size: default_font_size(),
             category: Category::default(),
+            template: None,
             title_page: None,
         }
     }
@@ -340,6 +345,14 @@ impl Bookfile {
                 "基准字号必须大于 0",
             ));
         }
+        if let Some(tpl) = &self.style.template {
+            if TemplateDef::parse(tpl).is_none() {
+                errors.push(ValidationError::new(
+                    "style.template",
+                    format!("未知精排模板: {tpl}（可用 `abf templates` 查看内置模板）"),
+                ));
+            }
+        }
         for (i, ch) in self.chapters.iter().enumerate() {
             if ch.source.trim().is_empty() {
                 errors.push(ValidationError::new(
@@ -473,6 +486,23 @@ mod tests {
         let err = Bookfile::parse("[book]\ntitle = \"x\"\n\n[style]\ncategory = \"comic\"\n")
             .expect_err("未知品类应报错");
         assert!(err.to_string().contains("comic"));
+    }
+
+    #[test]
+    fn style_template_is_validated() {
+        let ok = Bookfile::parse(
+            "[book]\ntitle = \"x\"\n\n[style]\npreset = \"simple\"\ntemplate = \"penguin-minimal\"\n",
+        )
+        .unwrap();
+        assert_eq!(ok.style.template.as_deref(), Some("penguin-minimal"));
+        assert!(ok.validate().is_ok());
+
+        let bad = Bookfile::parse(
+            "[book]\ntitle = \"x\"\n\n[style]\npreset = \"simple\"\ntemplate = \"no-such\"\n",
+        )
+        .unwrap();
+        let errors = bad.validate().expect_err("未知模板应校验失败");
+        assert!(errors.iter().any(|e| e.field == "style.template"));
     }
 
     const MINIMAL: &str = r#"

@@ -38,8 +38,11 @@ export const api = {
   /** 导入随 Studio 内嵌的示例书稿。 */
   ingestSample: (id: string) => call<BookAst>('ingest_sample', { id }),
 
-  /** 内置品类模板包目录（按展示顺序）。 */
+  /** 内置精排模板目录（40 套，按家族顺序）。 */
   templateCatalog: () => call<TemplateInfo[]>('template_catalog'),
+
+  /** 内置品类默认模板包目录（5 个品类）。 */
+  categoryCatalog: () => call<TemplateInfo[]>('category_catalog'),
 
   /** Quick Mode：直接由文件构建。 */
   buildFromInput: (input: string, options: BuildOptions) => call<BuildReportDto>('build_from_input', { input, options }),

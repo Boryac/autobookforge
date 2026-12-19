@@ -29,7 +29,7 @@ use abf_assets::sources::{GenreCatalog, LicensePolicy};
 use abf_export::render_print_html_with;
 use abf_ingest::ingest;
 use abf_ir::{Block, BlockKind, Book, BookMeta, Chapter};
-use abf_layout::{Category, DesignTokens, LayoutSettings, StyleCompiler};
+use abf_layout::{resolve_bundle, Category, DesignTokens, LayoutSettings, StyleCompiler, TemplateDef};
 use abf_pipeline::{build_book, build_from_bookfile as pipe_build_from_bookfile, BuildReport, BuildRequest};
 use abf_visual::{
     render_cover, style_sheet, ArtBrief, CoverOptions, CoverPalette, PatternKind, VisualStyleSheet,
@@ -119,6 +119,9 @@ pub struct BuildOptions {
     /// 内容品类：novel / textbook / poetry / academic / children（叠加品类模板包）。
     #[serde(default)]
     pub category: String,
+    /// 精排模板 id（40 套内置模板之一）；为空或未设置时使用品类默认模板包。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
     /// 输出格式：`epub` / `pdf` 子集。
     #[serde(default = "default_formats")]
     pub formats: Vec<String>,
@@ -216,6 +219,7 @@ impl Default for BuildOptions {
             out_dir: default_out(),
             colophon: false,
             title_page: None,
+            template: None,
         }
     }
 }
@@ -462,22 +466,48 @@ pub fn sample_catalog() -> Vec<SampleInfo> {
         .collect()
 }
 
-/// 品类模板包目录项（供 Studio 品类选择器展示）。
+/// 品类 / 模板目录项（供 Studio 选择器展示）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TemplateInfoDto {
     pub id: String,
+    /// 模板家族 id（classic / academic / genre / practical）；品类目录为空串。
+    #[serde(default)]
+    pub family: String,
+    /// 所属品类 id（novel / textbook / poetry / academic / children）。
+    #[serde(default)]
+    pub category: String,
     /// 名称（中文, English）。
     pub name: [String; 2],
     /// 版式说明（中文, English）。
     pub blurb: [String; 2],
     /// 字号比例。
     pub font_scale: f32,
-    /// 该品类是否默认生成扉页。
+    /// 是否默认生成扉页。
     pub title_page: bool,
+    /// 是否默认竖排。
+    #[serde(default)]
+    pub vertical: bool,
 }
 
-/// 列出内置品类模板包（顺序即展示顺序）。
+/// 列出内置精排模板（40 套，按家族分组顺序）。
 pub fn template_catalog() -> Vec<TemplateInfoDto> {
+    TemplateDef::all()
+        .iter()
+        .map(|t| TemplateInfoDto {
+            id: t.id.to_string(),
+            family: t.family.id().to_string(),
+            category: t.category.id().to_string(),
+            name: [t.name.0.into(), t.name.1.into()],
+            blurb: [t.blurb.0.into(), t.blurb.1.into()],
+            font_scale: t.tokens.font_scale,
+            title_page: t.title_page,
+            vertical: t.vertical,
+        })
+        .collect()
+}
+
+/// 列出内置品类默认模板包（5 个品类，顺序即展示顺序）。
+pub fn category_catalog() -> Vec<TemplateInfoDto> {
     Category::ALL
         .iter()
         .map(|c| {
@@ -486,10 +516,13 @@ pub fn template_catalog() -> Vec<TemplateInfoDto> {
             let (blurb_zh, blurb_en) = c.blurb();
             TemplateInfoDto {
                 id: c.id().to_string(),
+                family: String::new(),
+                category: c.id().to_string(),
                 name: [zh.into(), en.into()],
                 blurb: [blurb_zh.into(), blurb_en.into()],
                 font_scale: bundle.tokens.font_scale,
                 title_page: bundle.title_page,
+                vertical: bundle.vertical,
             }
         })
         .collect()
@@ -536,6 +569,11 @@ fn make_request(book: Book, opts: &BuildOptions) -> BuildRequest {
         preset: opts.preset.clone(),
         base_font_size: opts.base_font_size,
         category: Category::parse(&opts.category).unwrap_or_default(),
+        template: opts
+            .template
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| t.trim().to_string()),
         title_page: opts.title_page,
         language: default_lang(),
         vertical: opts.vertical,
@@ -782,14 +820,14 @@ pub fn visual_preview(title: &str, genre: Option<String>, palette: usize) -> Vis
 pub fn render_preview_html(ast: &BookAst, opts: &BuildOptions) -> Result<String, String> {
     let book = ast_to_book(ast);
     // 与 build_book 同源：预设令牌 → 用户基准字号 → 品类模板覆盖。
-    let bundle = Category::parse(&opts.category).unwrap_or_default().bundle();
+    let bundle = resolve_bundle(opts.template.as_deref(), Category::parse(&opts.category).unwrap_or_default());
     let mut tokens = DesignTokens::from_preset(&opts.preset);
     if let Some(bs) = opts.base_font_size {
         tokens.base_font_size = bs;
     }
     let tokens = tokens.with_overrides(&bundle.tokens);
     let settings = LayoutSettings {
-        vertical: opts.vertical,
+        vertical: opts.vertical || bundle.vertical,
         enable_ruby: opts.enable_ruby,
         enable_bilingual: opts.enable_bilingual,
     };
@@ -1212,7 +1250,8 @@ mod sample_tests {
 
     #[test]
     fn template_catalog_matches_builtin_categories() {
-        let cat = template_catalog();
+        // 品类默认包目录（5 个）
+        let cat = category_catalog();
         assert_eq!(cat.len(), Category::ALL.len());
         assert_eq!(cat[0].id, "novel");
         assert_eq!(cat[0].name, ["小说".to_string(), "Novel".to_string()]);
@@ -1220,12 +1259,24 @@ mod sample_tests {
         let poetry = cat.iter().find(|t| t.id == "poetry").expect("应含诗集品类");
         assert!(poetry.title_page);
         assert!(poetry.font_scale > 1.0);
+
+        // 精排模板目录（40 套，带家族与品类归属）
+        let lib = template_catalog();
+        assert_eq!(lib.len(), TemplateDef::all().len());
+        assert_eq!(lib.len(), 40);
+        let iwanami = lib.iter().find(|t| t.id == "iwanami-vertical").expect("应含竖排模板");
+        assert_eq!(iwanami.family, "classic");
+        assert_eq!(iwanami.category, "novel");
+        assert!(iwanami.vertical);
+        assert!(lib.iter().any(|t| t.family == "practical" && t.category == "textbook"));
+
         // 构建选项里的品类字符串进入构建请求；未知值回退默认品类。
         let req = make_request(Book::new(BookMeta::default()), &BuildOptions {
             category: "POETRY".into(),
             ..BuildOptions::default()
         });
         assert_eq!(req.category, Category::Poetry);
+        assert_eq!(req.template, None);
         let fallback = make_request(
             Book::new(BookMeta::default()),
             &BuildOptions {
@@ -1234,6 +1285,23 @@ mod sample_tests {
             },
         );
         assert_eq!(fallback.category, Category::Novel);
+        // 模板字段透传到构建请求（空白视为未设置）。
+        let tpl = make_request(
+            Book::new(BookMeta::default()),
+            &BuildOptions {
+                template: Some("  poetry-special ".into()),
+                ..BuildOptions::default()
+            },
+        );
+        assert_eq!(tpl.template.as_deref(), Some("poetry-special"));
+        let blank = make_request(
+            Book::new(BookMeta::default()),
+            &BuildOptions {
+                template: Some("   ".into()),
+                ..BuildOptions::default()
+            },
+        );
+        assert_eq!(blank.template, None);
     }
 
     #[test]

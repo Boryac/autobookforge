@@ -12,7 +12,7 @@ use std::time::Instant;
 use abf_export::{EpubExporter, ExportError, ExportFormat, PdfExporter};
 use abf_ingest::{ingest, IngestError};
 use abf_ir::{Book, BookMeta};
-use abf_layout::{Category, DesignTokens, LayoutSettings, StyleCompiler};
+use abf_layout::{resolve_bundle, Category, DesignTokens, LayoutSettings, StyleCompiler};
 use abf_project::{Bookfile, IncrementalCache, ProjectError, StylePreset};
 use abf_visual::{
     render_book_artwork, render_cover, style_sheet, ArtBrief, CoverOptions, CoverPalette,
@@ -46,6 +46,8 @@ pub struct BuildRequest {
     pub base_font_size: Option<u16>,
     /// 内容品类：在预设令牌之上叠加品类模板包（令牌覆盖 + 专属块样式）。
     pub category: Category,
+    /// 精排模板 id（40 套内置模板之一）；`None` 使用品类默认模板包。
+    pub template: Option<String>,
     /// 是否生成扉页；`None` 沿用品类模板的默认值。
     pub title_page: Option<bool>,
     pub language: String,
@@ -83,6 +85,7 @@ impl Default for BuildRequest {
             preset: "simple".into(),
             base_font_size: None,
             category: Category::Novel,
+            template: None,
             title_page: None,
             language: "zh-CN".into(),
             vertical: false,
@@ -173,15 +176,15 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     std::fs::create_dir_all(&req.out_dir)?;
     let base = safe_name(&req.book.meta.title);
 
-    // 预设令牌 → 用户基准字号 → 品类模板覆盖；默认品类（novel）不改变任何产物。
-    let bundle = req.category.bundle();
+    // 预设令牌 → 用户基准字号 → （精排模板或品类）模板覆盖；默认品类（novel）不改变任何产物。
+    let bundle = resolve_bundle(req.template.as_deref(), req.category);
     let mut tokens = DesignTokens::from_preset(&req.preset);
     if let Some(bs) = req.base_font_size {
         tokens.base_font_size = bs;
     }
     let tokens = tokens.with_overrides(&bundle.tokens);
     let settings = LayoutSettings {
-        vertical: req.vertical,
+        vertical: req.vertical || bundle.vertical,
         enable_ruby: req.enable_ruby,
         enable_bilingual: req.enable_bilingual,
     };
@@ -411,6 +414,7 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
         preset: preset_name(bf.style.preset).to_string(),
         base_font_size: Some(bf.style.base_font_size),
         category: bf.style.category,
+        template: bf.style.template.clone(),
         title_page: bf.style.title_page,
         language: bf.book.language.clone().unwrap_or_else(|| "zh-CN".into()),
         vertical: bf.layout.vertical,
@@ -443,6 +447,7 @@ pub fn build_from_input(
     formats: Vec<ExportFormat>,
     preset: &str,
     category: Category,
+    template: Option<&str>,
 ) -> Result<BuildReport, PipelineError> {
     let out = ingest(input)?;
     let encoding = out.encoding.as_ref().map(|g| g.label.to_string());
@@ -450,6 +455,7 @@ pub fn build_from_input(
         book: out.book,
         preset: preset.to_string(),
         category,
+        template: template.map(str::to_string),
         language: "zh-CN".into(),
         formats,
         out_dir: out_dir.to_path_buf(),
@@ -524,7 +530,7 @@ mod tests {
         input.push(format!("abf_pipe_in_{}.txt", std::process::id()));
         std::fs::write(&input, "第一章 开始\n正文内容。\n第二章 继续\n正文二。\n").unwrap();
         let out = temp_out("input");
-        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple", Category::Novel)
+        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple", Category::Novel, None)
             .expect("应构建");
         assert_eq!(r.chapters, 2);
         assert!(r.epub.unwrap().is_file());
@@ -557,6 +563,32 @@ mod tests {
         .expect("默认品类构建");
         assert!(!r2.cache_hit);
         assert!(!read_epub_css(r2.epub.as_ref().unwrap()).contains("abf-cat-poetry"));
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn template_bundle_overrides_preset_and_sets_vertical() {
+        let out = temp_out("template");
+        let req = BuildRequest {
+            book: sample_book(),
+            preset: "simple".into(),
+            out_dir: out.clone(),
+            formats: vec![ExportFormat::Epub],
+            template: Some("iwanami-vertical".into()),
+            ..BuildRequest::default()
+        };
+        let r = build_book(&req).expect("竖排模板构建");
+        let f = std::fs::File::open(r.epub.as_ref().unwrap()).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        let mut css = String::new();
+        use std::io::Read;
+        archive.by_name("OEBPS/style.css").unwrap().read_to_string(&mut css).unwrap();
+        let mut ch = String::new();
+        archive.by_name("OEBPS/text/chapter-000.xhtml").unwrap().read_to_string(&mut ch).unwrap();
+        assert!(css.contains("abf-tpl-iwanami-vertical"));
+        assert!(css.contains("#1F4E79"), "模板配色应写入令牌变量");
+        assert!(ch.contains("abf-tpl-iwanami-vertical"));
+        assert!(ch.contains("abf-vertical"), "竖排模板应启用 vertical-rl");
         let _ = std::fs::remove_dir_all(&out);
     }
 

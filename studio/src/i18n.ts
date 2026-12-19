@@ -474,6 +474,8 @@ const D = {
   set_f_preset: ['排版预设', 'Typeset Preset'],
   set_f_category: ['内容品类（模板包）', 'Category (Template Bundle)'],
   set_f_category_hint: ['叠加品类令牌与专属样式', 'Applies category tokens and block styles'],
+  set_f_template: ['精排模板（40 套）', 'Typeset Template (40)'],
+  set_f_template_follow: ['跟随品类默认', 'Follow category default'],
   set_f_title_page: ['生成扉页', 'Title Page'],
   set_f_title_page_hint: ['书名 / 副标题 / 作者独占一页', 'A dedicated page for title / subtitle / author'],
   set_f_font_size: ['基准字号', 'Base Font Size'],

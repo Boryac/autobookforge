@@ -217,6 +217,11 @@ img {\n  max-width: 100%;\n  height: auto;\n}\n\
         if bundle.category != Category::Novel {
             body_classes.push(bundle.category.body_class());
         }
+        if bundle.id != bundle.category.id() {
+            let tpl_class = format!("abf-tpl-{}", bundle.id);
+            body_classes.push(tpl_class.clone());
+            classes.push(tpl_class);
+        }
         if settings.vertical {
             body_classes.push("abf-vertical".to_string());
             classes.push("abf-vertical".to_string());

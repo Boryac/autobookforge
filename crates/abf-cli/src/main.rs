@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use abf_export::ExportFormat;
-use abf_layout::Category;
+use abf_layout::{Category, TemplateDef, TemplateFamily};
 use abf_pipeline::{build_from_bookfile, build_from_input, BuildReport};
 
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
@@ -45,9 +45,16 @@ enum Cmd {
         /// 内容品类（叠加品类模板包）：novel / textbook / poetry / academic / children
         #[arg(short = 'c', long, default_value = "novel")]
         category: String,
+        /// 精排模板 id（40 套内置模板之一，优先于品类；`abf templates` 查看列表）
+        #[arg(short = 't', long)]
+        template: Option<String>,
     },
-    /// 列出内置品类模板包（Category TemplateBundle）
-    Templates,
+    /// 列出内置精排模板（40 套，按家族分组）与品类模板包
+    Templates {
+        /// 仅列出指定家族：classic / academic / genre / practical
+        #[arg(short, long)]
+        family: Option<String>,
+    },
     /// 查看摄取信息
     Info { input: PathBuf },
     /// 生成全套视觉外壳资产（封面之外：卷首 / 章头 / 分隔 / 尾花）
@@ -197,25 +204,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             preset,
             formats,
             category,
+            template,
         } => {
             let category = parse_category(&category)?;
-            let r = build_from_input(&input, &out, parse_formats(&formats), &preset, category)?;
+            let template = match &template {
+                Some(t) => {
+                    if TemplateDef::parse(t).is_none() {
+                        return Err(format!("未知模板: {t}（可用 `abf templates` 查看内置模板）").into());
+                    }
+                    Some(t.as_str())
+                }
+                None => None,
+            };
+            let r = build_from_input(&input, &out, parse_formats(&formats), &preset, category, template)?;
             print_report(&r);
         }
-        Cmd::Templates => {
-            println!("内置品类模板包: {}", Category::ALL.len());
-            for c in Category::ALL {
-                let b = c.bundle();
-                let (zh, en) = c.name();
-                let (blurb_zh, _) = c.blurb();
-                println!(
-                    "- {:<10} {} / {:<9} 字号 x{:<4} 扉页={}  {blurb_zh}",
-                    c.id(),
-                    zh,
-                    en,
-                    b.tokens.font_scale,
-                    if b.title_page { "是" } else { "否" },
-                );
+        Cmd::Templates { family } => {
+            let filter = match &family {
+                Some(f) => Some(
+                    TemplateFamily::parse(f)
+                        .ok_or_else(|| format!("未知家族: {f}（可选 classic / academic / genre / practical）"))?,
+                ),
+                None => None,
+            };
+            println!("内置精排模板: {} 套（4 个家族）", TemplateDef::all().len());
+            for fam in TemplateFamily::ALL {
+                if let Some(f) = filter {
+                    if f != fam {
+                        continue;
+                    }
+                }
+                let (zh, en) = fam.name();
+                println!("\n【{zh} · {en}】");
+                for t in TemplateDef::by_family(fam) {
+                    let (name_zh, name_en) = t.name;
+                    let flags = format!(
+                        "字号 x{:<4} 扉页={} 竖排={}",
+                        t.tokens.font_scale,
+                        if t.title_page { "是" } else { "否" },
+                        if t.vertical { "是" } else { "否" },
+                    );
+                    println!("- {:<22} {} / {}  [{}]", t.id, name_zh, name_en, flags);
+                    println!("    {}", t.blurb.0);
+                }
+            }
+            if filter.is_none() {
+                println!("\n品类默认模板包（[style] category）: {}", Category::ALL.len());
+                for c in Category::ALL {
+                    let (zh, en) = c.name();
+                    let (blurb_zh, _) = c.blurb();
+                    println!("- {:<10} {} / {}  {blurb_zh}", c.id(), zh, en);
+                }
             }
         }
         Cmd::Info { input } => {
