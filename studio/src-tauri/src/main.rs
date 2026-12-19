@@ -3,8 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use abf_studio_core::{
-    self as core, AssetsReportDto, BookAst, BuildOptions, BuildReportDto, DiffPart, PreflightReport,
-    VisualPreviewDto,
+    self as core, editing, AssetsReportDto, BookAst, BuildOptions, BuildReportDto, DiffPart,
+    PreflightReport, VisualPreviewDto,
 };
 
 #[tauri::command]
@@ -52,6 +52,34 @@ fn diff_text(original: String, revised: String) -> Vec<DiffPart> {
     core::diff_text(&original, &revised)
 }
 
+// ==== M3.5 编辑服务 ====
+
+#[tauri::command]
+fn proofread_text(
+    ast: BookAst,
+    options: editing::ProofreadOptionsDto,
+) -> editing::ProofreadDto {
+    editing::run_proofread(&ast, &options)
+}
+
+#[tauri::command]
+fn apply_proof_patches(
+    ast: BookAst,
+    patches: Vec<editing::PatchApplyInput>,
+) -> editing::ApplyPatchesResult {
+    editing::apply_proof_patches(&ast, &patches)
+}
+
+#[tauri::command]
+fn preflight_auto_fix(ast: BookAst, options: BuildOptions) -> editing::AutoFixResult {
+    editing::preflight_auto_fix(&ast, &options)
+}
+
+#[tauri::command]
+fn search_replace(ast: BookAst, request: editing::SearchRequest) -> editing::SearchReport {
+    editing::search_replace(&ast, &request)
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -64,6 +92,10 @@ fn main() {
             render_preview_html,
             preflight,
             diff_text,
+            proofread_text,
+            apply_proof_patches,
+            preflight_auto_fix,
+            search_replace,
         ])
         .run(tauri::generate_context!())
         .expect("AutoBookForge Studio 启动失败");

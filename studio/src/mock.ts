@@ -10,6 +10,7 @@ import type {
 } from './types';
 import { diffText } from './core/diff';
 import { computePreflight } from './core/preflight';
+import { mockApplyPatches, mockAutoFix, mockPreviewHtml, mockProofread, mockSearchReplace } from './core/editing';
 
 const SAMPLE_TITLE = '山海异闻录';
 const SAMPLE_AUTHOR = '青梧';
@@ -165,6 +166,21 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'diff_text':
       return diffText(args.original as string, args.revised as string) as unknown as T;
+
+    case 'render_preview_html':
+      return mockPreviewHtml(args.ast as BookAst, args.options as BuildOptions) as unknown as T;
+
+    case 'proofread_text':
+      return mockProofread(args.ast as BookAst, args.options as import('./types').ProofreadOptions) as unknown as T;
+
+    case 'apply_proof_patches':
+      return mockApplyPatches(args.ast as BookAst, args.patches as import('./types').PatchApplyInput[]) as unknown as T;
+
+    case 'preflight_auto_fix':
+      return mockAutoFix(args.ast as BookAst, args.options as BuildOptions) as unknown as T;
+
+    case 'search_replace':
+      return mockSearchReplace(args.ast as BookAst, args.request as import('./types').SearchRequest) as unknown as T;
 
     default:
       throw new Error(`未知 mock 命令：${cmd}`);

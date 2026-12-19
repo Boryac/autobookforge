@@ -16,6 +16,9 @@
 //! - [`render_preview_html`]：把 AST 编译为与导出同源的 Reflowable HTML（预览与产物一致）。
 //! - [`preflight`]：出版前体检（结构 / 编码 / 排印 / 许可）。
 //! - [`diff_text`]：字符级 LCS Diff，供 Git 风格校对审校台。
+//! - [`editing`]：M3.5 编辑服务——精校补丁产出/应用、体检一键自动修复、全文检索替换。
+
+pub mod editing;
 
 use serde::{Deserialize, Serialize};
 

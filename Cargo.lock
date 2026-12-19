@@ -101,6 +101,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "zip",
 ]
 
 [[package]]
@@ -159,8 +160,11 @@ dependencies = [
  "abf-ir",
  "abf-layout",
  "abf-pipeline",
+ "abf-preflight",
  "abf-project",
+ "abf-proofread",
  "abf-visual",
+ "regex",
  "serde",
  "serde_json",
  "thiserror",

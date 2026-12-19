@@ -6,6 +6,7 @@ export interface BlockDto {
   kind: BlockKindName;
   level?: number;
   text: string;
+  translation?: string;
 }
 
 export interface ChapterDto {
@@ -130,6 +131,89 @@ export type DiffOp = 'equal' | 'insert' | 'delete';
 export interface DiffPart {
   op: DiffOp;
   text: string;
+}
+
+// ==== M3.5 编辑服务 ====
+
+export type ProofLevelName = 'L1' | 'L2' | 'L3' | 'L4';
+
+export interface ProofreadOptions {
+  levels: string;
+  terms: string[];
+  protect: string[];
+  enable_l4: boolean;
+}
+
+export interface ProofPatchDto {
+  id: number;
+  chapter_index: number;
+  block_index: number;
+  block_start: number;
+  original: string;
+  replacement?: string;
+  kind: 'review' | 'strip';
+  level: ProofLevelName;
+  reason: string;
+  confidence: number;
+  actionable: boolean;
+}
+
+export interface ProofreadDto {
+  patches: ProofPatchDto[];
+  total: number;
+  scanned_bytes: number;
+  protected_bytes: number;
+}
+
+export interface PatchApplyInput {
+  chapter_index: number;
+  block_index: number;
+  block_start: number;
+  original: string;
+  replacement?: string;
+}
+
+export interface ApplyPatchesResult {
+  ast: BookAst;
+  applied: number;
+  skipped: number;
+  details: string[];
+}
+
+export interface AutoFixResult {
+  ast: BookAst;
+  applied: number;
+  skipped: number;
+  details: string[];
+  report: PreflightReport;
+}
+
+export interface SearchRequest {
+  query: string;
+  regex: boolean;
+  case_insensitive: boolean;
+  scope_chapter?: number | null;
+  replacement: string;
+  replace: boolean;
+}
+
+export interface SearchMatch {
+  chapter_index: number;
+  block_index: number;
+  start: number;
+  end: number;
+  before: string;
+  text: string;
+  after: string;
+  block_kind: string;
+}
+
+export interface SearchReport {
+  matches: SearchMatch[];
+  total: number;
+  truncated: boolean;
+  ast?: BookAst;
+  replaced_blocks: number;
 }
 
 export type StudioMode = 'quick' | 'studio';

@@ -1,12 +1,19 @@
 // IPC 桥接：Tauri 运行时走 @tauri-apps/api invoke，否则回退 mock.ts，保证浏览器可跑。
 import type {
+  ApplyPatchesResult,
   AssetsReportDto,
+  AutoFixResult,
   BlockDto,
   BookAst,
   BuildOptions,
   BuildReportDto,
   DiffPart,
+  PatchApplyInput,
   PreflightReport,
+  ProofreadDto,
+  ProofreadOptions,
+  SearchReport,
+  SearchRequest,
   VisualPreviewDto,
 } from './types';
 
@@ -46,6 +53,26 @@ export const api = {
 
   /** 字符级 diff。 */
   diffText: (original: string, revised: string) => call<DiffPart[]>('diff_text', { original, revised }),
+
+  /** 与导出同源的 Reflowable HTML（预览 iframe 用）。 */
+  renderPreviewHtml: (ast: BookAst, options: BuildOptions) =>
+    call<string>('render_preview_html', { ast, options }),
+
+  /** 精校：产出映射到块坐标的结构化补丁。 */
+  proofreadText: (ast: BookAst, options: ProofreadOptions) =>
+    call<ProofreadDto>('proofread_text', { ast, options }),
+
+  /** 审校台：把采纳的补丁写回 AST。 */
+  applyProofPatches: (ast: BookAst, patches: PatchApplyInput[]) =>
+    call<ApplyPatchesResult>('apply_proof_patches', { ast, patches }),
+
+  /** 体检低风险项一键自动修复 + 复检。 */
+  preflightAutoFix: (ast: BookAst, options: BuildOptions) =>
+    call<AutoFixResult>('preflight_auto_fix', { ast, options }),
+
+  /** 全文检索替换（replace=false 仅预览命中）。 */
+  searchReplace: (ast: BookAst, request: SearchRequest) =>
+    call<SearchReport>('search_replace', { ast, request }),
 };
 
 export type { BlockDto };

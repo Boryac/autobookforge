@@ -6,8 +6,9 @@ import type { PreflightReport } from '../types';
 const SEV_LABEL: Record<string, string> = { error: '阻断', warn: '警告', info: '提示', ok: '通过' };
 
 export function PreflightPanel() {
-  const { ast, options, busy, setBusy, setError } = useStudio();
+  const { ast, setAst, options, busy, setBusy, setError } = useStudio();
   const [report, setReport] = useState<PreflightReport | null>(null);
+  const [fixInfo, setFixInfo] = useState<string | null>(null);
 
   async function run() {
     if (!ast) return;
@@ -22,11 +23,34 @@ export function PreflightPanel() {
     }
   }
 
+  async function autoFix() {
+    if (!ast) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.preflightAutoFix(ast, options);
+      setAst(res.ast);
+      setReport(res.report);
+      setFixInfo(
+        res.applied > 0
+          ? `已自动修复 ${res.applied} 项（低风险）${res.skipped > 0 ? `，跳过 ${res.skipped} 项` : ''}`
+          : '没有可自动修复的项（仅支持低风险动作，如半角标点归一）。',
+      );
+    } catch (e) {
+      setError(`自动修复失败：${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="abf-preflight">
       <div className="abf-preflight-head">
         <button className="abf-btn primary" onClick={run} disabled={busy || !ast}>
           {busy ? '检查中…' : '运行出版前体检'}
+        </button>
+        <button className="abf-btn" onClick={autoFix} disabled={busy || !ast} title="执行 Fix Bus 中 risk=low 的修复（如半角标点归一），并复检">
+          一键自动修复
         </button>
         {report && (
           <span className={`abf-badge ${report.ready ? 'success' : 'error'}`}>
@@ -34,6 +58,7 @@ export function PreflightPanel() {
           </span>
         )}
       </div>
+      {fixInfo && <div className="abf-fix-info abf-muted">{fixInfo}</div>}
 
       {report && (
         <>

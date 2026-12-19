@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../ipc';
 import { useStudio } from '../state/store';
 import { SAMPLE_FILES } from '../samples';
-import type { AssetsReportDto, BuildReportDto } from '../types';
+import type { AssetsReportDto, BuildReportDto, VisualPreviewDto } from '../types';
 
 const PRESETS = [
   { id: 'simple', label: '简洁', desc: '无衬线 · 现代阅读' },
@@ -163,6 +163,8 @@ export function QuickMode() {
             </div>
           </div>
 
+          <CoverPreview title={ast.title} genre={options.art_direction} palette={options.palette} />
+
           <div className="abf-field">
             <label>视觉成本档位</label>
             <div className="abf-grid3">
@@ -233,6 +235,52 @@ export function QuickMode() {
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+/** 封面实时预览：标题 / 题材 / 配色变化即刷新（确定性美术指导）。 */
+function CoverPreview({ title, genre, palette }: { title: string; genre: string | null; palette: number }) {
+  const [preview, setPreview] = useState<VisualPreviewDto | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(() => {
+      api
+        .visualPreview(title, genre, palette)
+        .then((p) => {
+          if (alive) {
+            setPreview(p);
+            setFailed(false);
+          }
+        })
+        .catch(() => {
+          if (alive) setFailed(true);
+        });
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [title, genre, palette]);
+
+  if (failed) return null;
+  return (
+    <div className="abf-field">
+      <label>封面实时预览</label>
+      <div className="abf-cover-preview">
+        {preview ? (
+          <div className="abf-cover-svg" dangerouslySetInnerHTML={{ __html: preview.cover_svg }} />
+        ) : (
+          <span className="abf-muted">渲染中…</span>
+        )}
+        {preview && (
+          <div className="abf-cover-meta abf-muted">
+            {preview.sheet.name} · 母题 {preview.sheet.motif} · 字体 {preview.sheet.display_family}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

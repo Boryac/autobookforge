@@ -6,10 +6,12 @@ import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { DiffViewer } from './DiffViewer';
 import { PreflightPanel } from './Preflight';
+import { ProofConsole } from './ProofConsole';
+import { SearchPanel } from './SearchPanel';
 
 export function StudioMode() {
   const { ast, original, options, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal } = useStudio();
-  const [tab, setTab] = useState<'diff' | 'preflight'>('diff');
+  const [tab, setTab] = useState<'proof' | 'diff' | 'search' | 'preflight'>('proof');
   const [selectedChapter, setSelectedChapter] = useState<string | null>(null);
   const [path, setPath] = useState(SAMPLE_FILES[0].path);
 
@@ -90,16 +92,26 @@ export function StudioMode() {
 
         <aside className="abf-col inspector">
           <div className="abf-tabs" role="tablist">
+            <button role="tab" aria-selected={tab === 'proof'} className={tab === 'proof' ? 'active' : ''} onClick={() => setTab('proof')}>
+              精校台
+            </button>
             <button role="tab" aria-selected={tab === 'diff'} className={tab === 'diff' ? 'active' : ''} onClick={() => setTab('diff')}>
-              Diff 审校
+              Diff 对照
+            </button>
+            <button role="tab" aria-selected={tab === 'search'} className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>
+              检索替换
             </button>
             <button role="tab" aria-selected={tab === 'preflight'} className={tab === 'preflight' ? 'active' : ''} onClick={() => setTab('preflight')}>
-              Preflight 体检
+              Preflight
             </button>
           </div>
           <div className="abf-col-body">
-            {tab === 'diff' ? (
+            {tab === 'proof' ? (
+              <ProofConsole />
+            ) : tab === 'diff' ? (
               <DiffViewer chapter={chapter} originalChapter={original.chapters.find((c) => c.id === chapter?.id) ?? null} />
+            ) : tab === 'search' ? (
+              <SearchPanel />
             ) : (
               <PreflightPanel />
             )}
