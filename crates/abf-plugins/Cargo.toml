@@ -1,0 +1,19 @@
+[package]
+name = "abf-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "AutoBookForge M4 插件市场：WASM/Rhai 插件包格式、沙箱权限声明、分发与许可自动嵌入"
+
+[dependencies]
+abf-assets = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+blake3 = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
