@@ -1,0 +1,9 @@
+name = "art-direction-plus"
+version = "1.0.0"
+domain = "visual"
+output_schema = "art-direction"
+author = "community"
+license = "MIT"
+description = "在确定性美术指导之上给出结构化配色 / 字体 / 母题建议（不直出 HTML）。"
+tags = ["visual", "art", "style"]
+min_engine = "0.1.0"

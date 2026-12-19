@@ -268,7 +268,10 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
             compiled.body_class.clone(),
             settings.clone(),
             req.language.clone(),
-        );
+        )
+        .with_accessibility(abf_export::AccessibilityMetadata::for_book(
+            &req.book.meta.title,
+        ));
         exp.export(&req.book, Some(&cover_svg), &epub_path)?;
     }
     if need_pdf {

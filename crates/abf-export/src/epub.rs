@@ -31,6 +31,8 @@ pub struct EpubExporter {
     pub settings: LayoutSettings,
     /// 语言标识。
     pub language: String,
+    /// 可达性发现元数据（EPUB Accessibility 1.1）。
+    pub accessibility: crate::a11y_meta::AccessibilityMetadata,
 }
 
 /// 导出报告。
@@ -59,7 +61,13 @@ fn uuid_from(book: &Book) -> String {
     )
 }
 
-fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> String {
+fn build_opf(
+    book: &Book,
+    docs: &[RenderedDoc],
+    has_cover: bool,
+    lang: &str,
+    a11y: &crate::a11y_meta::AccessibilityMetadata,
+) -> String {
     let uid = uuid_from(book);
     let mut manifest = String::new();
     manifest.push_str("    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n");
@@ -87,6 +95,8 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
         format!("    <dc:creator>{}</dc:creator>\n", escape_html(author))
     };
 
+    let a11y_meta = a11y.to_opf_meta();
+
     format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 <package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"pub-id\" xml:lang=\"{lang}\">\n\
@@ -96,7 +106,7 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
     <dc:language>{lang}</dc:language>\n\
 {creator}\
     <meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>\n\
-  </metadata>\n\
+{a11y_meta}  </metadata>\n\
   <manifest>\n{manifest}  </manifest>\n\
   <spine>\n{spine}  </spine>\n\
 </package>\n",
@@ -104,6 +114,7 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
         title = title,
         uid = uid,
         creator = creator,
+        a11y_meta = a11y_meta,
         manifest = manifest,
         spine = spine
     )
@@ -143,7 +154,14 @@ impl EpubExporter {
             body_class: body_class.into(),
             settings,
             language: language.into(),
+            accessibility: crate::a11y_meta::AccessibilityMetadata::default(),
         }
+    }
+
+    /// 设置可达性发现元数据。
+    pub fn with_accessibility(mut self, a11y: crate::a11y_meta::AccessibilityMetadata) -> Self {
+        self.accessibility = a11y;
+        self
     }
 
     /// 导出 EPUB 到指定路径（`cover_svg` 可选）。
@@ -173,7 +191,10 @@ impl EpubExporter {
         let docs = render_chapters(book, &self.settings, &self.body_class, &self.language);
 
         zw.start_file("OEBPS/content.opf", deflate)?;
-        zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language).as_bytes())?;
+        zw.write_all(
+            build_opf(book, &docs, cover_svg.is_some(), &self.language, &self.accessibility)
+                .as_bytes(),
+        )?;
 
         zw.start_file("OEBPS/nav.xhtml", deflate)?;
         zw.write_all(build_nav(book, &docs, &self.language).as_bytes())?;
@@ -235,7 +256,11 @@ mod tests {
         // 校验 zip 结构与 mimetype 首条且为 stored。
         let f = File::open(&p).unwrap();
         let mut archive = zip::ZipArchive::new(f).unwrap();
-        let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+        let names: Vec<String> = archive
+            .file_names()
+            .filter_map(|r| r.ok())
+            .map(|c| c.into_owned())
+            .collect();
         assert_eq!(names.first().map(String::as_str), Some("mimetype"));
         for need in [
             "META-INF/container.xml",
