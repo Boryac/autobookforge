@@ -175,15 +175,22 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     let compiled = StyleCompiler
         .compile(&tokens, &settings)
         .map_err(|e| PipelineError::Layout(format!("{e:?}")))?;
+    // `inject_typography = false` 时导出原始内容（不注入任何排版 CSS）。
+    let export_css = if req.inject_typography {
+        compiled.css.clone()
+    } else {
+        String::new()
+    };
 
     let need_epub = req.formats.contains(&ExportFormat::Epub);
     let need_pdf = req.formats.contains(&ExportFormat::Pdf);
     let epub_path = req.out_dir.join(format!("{base}.epub"));
     let pdf_path = req.out_dir.join(format!("{base}.pdf"));
 
-    // 章节级指纹与聚合指纹。
+    // 章节级指纹与聚合指纹（含排版注入开关，切换后不命中旧缓存）。
     let fps: Vec<String> = req.book.chapters.iter().map(chapter_fingerprint).collect();
-    let combined = abf_ir::content_fingerprint(fps.join("|").as_bytes());
+    let ty_tag = if req.inject_typography { "ty1" } else { "ty0" };
+    let combined = abf_ir::content_fingerprint(format!("{ty_tag}|{}", fps.join("|")).as_bytes());
 
     let cache_dir = req
         .cache_dir
@@ -264,7 +271,7 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
 
     if need_epub {
         let exp = EpubExporter::new(
-            compiled.css.clone(),
+            export_css.clone(),
             compiled.body_class.clone(),
             settings.clone(),
             req.language.clone(),
@@ -274,7 +281,7 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     if need_pdf {
         let exp = PdfExporter::new(
             tokens.clone(),
-            compiled.css.clone(),
+            export_css,
             compiled.body_class.clone(),
             settings.clone(),
             req.language.clone(),
@@ -346,6 +353,10 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
     }
     if book.chapters.is_empty() {
         return Err(PipelineError::Empty("Bookfile 未配置有效章节来源".into()));
+    }
+    // 双语对照开启时做原文/译文段配对（保守启发式，未配对的保持原样）。
+    if bf.layout.enable_bilingual {
+        abf_ingest::pair_bilingual(&mut book);
     }
 
     let formats = bf
@@ -477,6 +488,30 @@ mod tests {
         assert_eq!(r.chapters, 2);
         assert!(r.epub.unwrap().is_file());
         let _ = std::fs::remove_file(&input);
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn inject_typography_false_emits_raw_css() {
+        let out = temp_out("noinject");
+        let req = BuildRequest {
+            book: sample_book(),
+            formats: vec![ExportFormat::Epub],
+            out_dir: out.clone(),
+            inject_typography: false,
+            ..BuildRequest::default()
+        };
+        let r = build_book(&req).expect("应构建");
+        let f = std::fs::File::open(r.epub.unwrap()).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        let mut css = String::new();
+        use std::io::Read;
+        archive
+            .by_name("OEBPS/style.css")
+            .unwrap()
+            .read_to_string(&mut css)
+            .unwrap();
+        assert!(css.trim().is_empty(), "关闭注入时 style.css 应为空");
         let _ = std::fs::remove_dir_all(&out);
     }
 

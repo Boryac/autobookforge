@@ -90,6 +90,9 @@ enum Cmd {
         /// 逗号分隔专有名词表
         #[arg(long)]
         terms: Option<String>,
+        /// 逗号分隔受保护区类别：poetry,code,ascii_table
+        #[arg(long)]
+        protect: Option<String>,
         /// 将统一 diff 写入文件（缺省打印到标准输出）
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -103,6 +106,9 @@ enum Cmd {
         /// 商用语境（额外提示许可红线）
         #[arg(long)]
         commercial: bool,
+        /// 一键自动执行全部低风险修复，修复后重新体检判定签发
+        #[arg(long)]
+        fix: bool,
     },
     /// 列出内置 Editorial Skills
     Skills,
@@ -304,6 +310,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input,
             levels,
             terms,
+            protect,
             out,
             l4,
         } => {
@@ -317,6 +324,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .filter(|s| !s.is_empty())
                             .collect()
                     })
+                    .unwrap_or_default(),
+                protect_categories: protect
+                    .map(|p| abf_proofread::ProofreadConfig::parse_protect_categories(&p))
                     .unwrap_or_default(),
                 enable_l4: l4,
                 ..Default::default()
@@ -358,14 +368,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 println!("无差异（未产生改动）");
             }
         }
-        Cmd::Preflight { input, commercial } => {
-            let o = abf_ingest::ingest(&input)?;
+        Cmd::Preflight {
+            input,
+            commercial,
+            fix,
+        } => {
+            let mut o = abf_ingest::ingest(&input)?;
             let opts = abf_preflight::PreflightOptions {
                 commercial,
                 ..Default::default()
             };
-            let gate = abf_preflight::PreflightCenter::run(&o.book, &opts);
+            let mut gate = abf_preflight::PreflightCenter::run(&o.book, &opts);
             println!("文件      : {}", input.display());
+            if fix {
+                let outcome = abf_preflight::FixBusExec::auto_fix(&mut o.book, &gate);
+                println!(
+                    "自动修复  : 执行 {} 条，跳过 {} 条",
+                    outcome.applied, outcome.skipped
+                );
+                for d in &outcome.details {
+                    println!("  - {d}");
+                }
+                if outcome.applied > 0 {
+                    gate = abf_preflight::PreflightCenter::run(&o.book, &opts);
+                }
+            }
             for d in &gate.diagnostics {
                 println!("[{}] {:<18} {}", d.severity.as_str(), d.code, d.message);
             }

@@ -114,6 +114,9 @@ pub struct Block {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<Span>,
+    /// 双语对照译文（`enable_bilingual` 时由摄取配对或调用方填入）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
 }
 
 impl Block {
@@ -123,6 +126,7 @@ impl Block {
             kind: BlockKind::Paragraph,
             text: text.into(),
             span: None,
+            translation: None,
         }
     }
 
@@ -132,12 +136,19 @@ impl Block {
             kind: BlockKind::Heading { level },
             text: text.into(),
             span: None,
+            translation: None,
         }
     }
 
     /// 附加原始定位。
     pub fn with_span(mut self, span: Span) -> Self {
         self.span = Some(span);
+        self
+    }
+
+    /// 附加双语对照译文。
+    pub fn with_translation(mut self, translation: impl Into<String>) -> Self {
+        self.translation = Some(translation.into());
         self
     }
 

@@ -7,7 +7,9 @@
 pub mod center;
 pub mod checks;
 pub mod diagnostic;
+pub mod fix;
 
 pub use center::{FixBus, GateReport, GateSummary, PreflightCenter};
 pub use checks::{run as run_checks, PreflightOptions};
 pub use diagnostic::{Diagnostic, Location, Severity, SuggestedFix};
+pub use fix::{FixBusExec, FixOutcome};

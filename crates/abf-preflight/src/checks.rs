@@ -197,6 +197,7 @@ fn proofread_residual(book: &Book, opts: &PreflightOptions) -> Option<Diagnostic
     let cfg = abf_proofread::ProofreadConfig {
         levels: abf_proofread::ProofreadConfig::parse_levels(&opts.proofread_levels.join(",")),
         terms: opts.terms.clone(),
+        protect_categories: opts.protect_regions.clone(),
         ..Default::default()
     };
     let report = abf_proofread::proofread_text(&text, &cfg);

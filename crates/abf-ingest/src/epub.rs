@@ -210,6 +210,7 @@ fn xhtml_blocks(bytes: &[u8]) -> Vec<Block> {
                             kind,
                             text: norm,
                             span: None,
+                            translation: None,
                         });
                     }
                 }

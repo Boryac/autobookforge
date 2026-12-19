@@ -45,6 +45,9 @@ pub struct BlockDto {
     pub level: Option<u8>,
     /// 文本。
     pub text: String,
+    /// 双语对照译文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
 }
 
 /// 章 DTO。
@@ -217,6 +220,7 @@ fn block_dto(block: &Block) -> BlockDto {
         kind: kind.into(),
         level,
         text: block.text.clone(),
+        translation: block.translation.clone(),
     }
 }
 
@@ -245,20 +249,24 @@ fn book_to_ast(book: &Book, source_kind: &str, enc: Option<String>, conf: Option
 }
 
 fn block_from_dto(dto: &BlockDto) -> Block {
-    match dto.kind.as_str() {
+    let mut b = match dto.kind.as_str() {
         "heading" => Block::heading(dto.level.unwrap_or(1), dto.text.clone()),
-        "quote" => Block {
-            kind: BlockKind::Quote,
-            text: dto.text.clone(),
-            span: None,
-        },
-        "separator" => Block {
-            kind: BlockKind::Separator,
-            text: dto.text.clone(),
-            span: None,
-        },
+        "quote" => {
+            let mut q = Block::paragraph(dto.text.clone());
+            q.kind = BlockKind::Quote;
+            q
+        }
+        "separator" => {
+            let mut s = Block::paragraph(dto.text.clone());
+            s.kind = BlockKind::Separator;
+            s
+        }
         _ => Block::paragraph(dto.text.clone()),
+    };
+    if let Some(t) = &dto.translation {
+        b = b.with_translation(t.clone());
     }
+    b
 }
 
 /// 把（可能被 Studio 编辑过的）AST 还原为内部 Book IR。
@@ -868,15 +876,15 @@ mod tests {
                     id: "ch0".into(),
                     title: "第一章".into(),
                     blocks: vec![
-                        BlockDto { kind: "heading".into(), level: Some(1), text: "第一章".into() },
-                        BlockDto { kind: "paragraph".into(), level: None, text: "这是第一段。".into() },
+                        BlockDto { kind: "heading".into(), level: Some(1), text: "第一章".into(), translation: None },
+                        BlockDto { kind: "paragraph".into(), level: None, text: "这是第一段。".into(), translation: None },
                     ],
                     word_count: 12,
                 },
                 ChapterDto {
                     id: "ch1".into(),
                     title: "第二章".into(),
-                    blocks: vec![BlockDto { kind: "paragraph".into(), level: None, text: "第二章正文。".into() }],
+                    blocks: vec![BlockDto { kind: "paragraph".into(), level: None, text: "第二章正文。".into(), translation: None }],
                     word_count: 6,
                 },
             ],

@@ -24,7 +24,10 @@ pub mod patch;
 pub mod review;
 pub mod util;
 
-pub use engine::{detect_protect_regions, ProofreadConfig, ProofreadEngine};
+pub use engine::{
+    detect_category_regions, detect_poetry_regions, detect_protect_regions, ProofreadConfig,
+    ProofreadEngine,
+};
 pub use firewall::{FirewallPolicy, Verdict};
 pub use llm::{LlmProvider, LlmRequest, LlmRouter, LlmSuggestion, LlmTier};
 pub use model::{LocalModel, ModelSuggestion, NoopLocalModel};

@@ -21,6 +21,8 @@ pub struct ProofreadConfig {
     pub levels: Vec<ProofLevel>,
     /// 专有名词表（L2 一致性 / L4 动态术语表）。
     pub terms: Vec<String>,
+    /// 受保护区类别（`poetry` / `code` / `ascii_table`），自动探测为字节区间后并入。
+    pub protect_categories: Vec<String>,
     /// 额外的受保护区（字节区间），与自动探测结果合并。
     pub protect_regions: Vec<Span>,
     /// 是否按需触发 L4（默认关闭）。
@@ -38,6 +40,7 @@ impl Default for ProofreadConfig {
         Self {
             levels: vec![ProofLevel::L1, ProofLevel::L2],
             terms: Vec::new(),
+            protect_categories: Vec::new(),
             protect_regions: Vec::new(),
             enable_l4: false,
             l4_max_chars: 1200,
@@ -51,6 +54,14 @@ impl ProofreadConfig {
     /// 解析逗号分隔的层级串，如 `"L1,L2,L4"`；忽略无法识别的项。
     pub fn parse_levels(s: &str) -> Vec<ProofLevel> {
         s.split(',').filter_map(ProofLevel::parse).collect()
+    }
+
+    /// 解析逗号分隔的受保护区类别串，如 `"poetry,code"`；忽略无法识别的项。
+    pub fn parse_protect_categories(s: &str) -> Vec<String> {
+        s.split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| matches!(x.as_str(), "poetry" | "code" | "ascii_table"))
+            .collect()
     }
 
     pub fn has(&self, level: ProofLevel) -> bool {
@@ -71,6 +82,7 @@ impl ProofreadEngine {
     ) -> ProofreadReport {
         let text = source.as_str();
         let mut regions = detect_protect_regions(text);
+        regions.extend(detect_category_regions(text, &cfg.protect_categories));
         regions.extend_from_slice(&cfg.protect_regions);
         regions.sort_by_key(|s| s.start);
 
@@ -275,6 +287,57 @@ pub fn detect_protect_regions(text: &str) -> Vec<Span> {
     regions
 }
 
+/// 按类别探测受保护区。`code` / `ascii_table` 已由 [`detect_protect_regions`]
+/// 恒开探测，这里只补充 `poetry`：保守的短行群启发式——空行围定的 ≥4 行连续短行
+/// （每行 ≤20 字符）视为诗节；任何长行或空行都会中断判定，宁漏勿误。
+pub fn detect_category_regions(text: &str, categories: &[String]) -> Vec<Span> {
+    let mut regions = Vec::new();
+    if categories.iter().any(|c| c == "poetry") {
+        regions.extend(detect_poetry_regions(text));
+    }
+    regions
+}
+
+/// 诗歌短行群启发式探测（字节区间，面向原始 AuthorSource 文本）。
+pub fn detect_poetry_regions(text: &str) -> Vec<Span> {
+    const MAX_LINE_CHARS: usize = 20;
+    const MIN_RUN_LINES: usize = 4;
+
+    let mut regions = Vec::new();
+    let mut run_start: Option<usize> = None;
+    let mut run_lines = 0usize;
+    let mut offset = 0usize;
+
+    for chunk in text.split_inclusive('\n') {
+        let line_start = offset;
+        let line_end = offset + chunk.len();
+        offset = line_end;
+        let trimmed = chunk.trim_end_matches(['\n', '\r']).trim();
+
+        let is_verse = !trimmed.is_empty()
+            && trimmed.chars().count() <= MAX_LINE_CHARS
+            && !trimmed.starts_with('|')
+            && !trimmed.starts_with("```");
+        if is_verse {
+            if run_start.is_none() {
+                run_start = Some(line_start);
+            }
+            run_lines += 1;
+        } else {
+            if run_lines >= MIN_RUN_LINES {
+                let start = run_start.unwrap_or(line_start);
+                regions.push(Span::new(start, line_start));
+            }
+            run_start = None;
+            run_lines = 0;
+        }
+    }
+    if run_lines >= MIN_RUN_LINES {
+        regions.push(Span::new(run_start.unwrap_or(0), text.len()));
+    }
+    regions
+}
+
 fn flush_table(regions: &mut Vec<Span>, start: &mut Option<usize>, end: usize, has_sep: bool) {
     if let Some(s) = start.take() {
         if has_sep && end > s {
@@ -325,5 +388,32 @@ mod tests {
         let mut id = 0;
         let patches = cleaning::run(src.as_str(), &regions, &mut id);
         assert!(patches.is_empty(), "代码块内的零宽字符不应被处理");
+    }
+
+    #[test]
+    fn poetry_category_protects_short_line_runs() {
+        let text = "序言说明文字。\n\n白日依山尽，\n黄河入海流。\n欲穷千里目，\n更上一层楼。\n\n这是一段很长的正文叙述文字，用来确认散文段落不会被误判为诗歌区域。";
+        let cfg = ProofreadConfig {
+            protect_categories: vec!["poetry".into()],
+            ..Default::default()
+        };
+        let src = AuthorSource::new(text);
+        let rep = ProofreadEngine::run(&src, &cfg, None, None);
+        // 诗节整体落入保护区（受保护字节数覆盖四行诗）。
+        let poem_bytes = "白日依山尽，\n黄河入海流。\n欲穷千里目，\n更上一层楼。\n".len();
+        assert!(
+            rep.stats.protected_bytes >= poem_bytes,
+            "诗歌区应受保护，protected={}",
+            rep.stats.protected_bytes
+        );
+        // 无类别时不保护。
+        let rep2 = ProofreadEngine::run(&src, &ProofreadConfig::default(), None, None);
+        assert!(rep2.stats.protected_bytes < rep.stats.protected_bytes);
+    }
+
+    #[test]
+    fn parse_protect_categories_filters_unknown() {
+        let cats = ProofreadConfig::parse_protect_categories("poetry, code, x, ascii_table");
+        assert_eq!(cats, vec!["poetry", "code", "ascii_table"]);
     }
 }

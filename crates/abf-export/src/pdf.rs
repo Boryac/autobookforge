@@ -154,6 +154,9 @@ pub fn render_typst(book: &Book, tokens: &DesignTokens, _settings: &LayoutSettin
                 BlockKind::Paragraph => {
                     out.push_str(&escape_typst(&block.text));
                     out.push_str("\n\n");
+                    if let Some(tr) = &block.translation {
+                        out.push_str(&format!("#em[{}]\n\n", escape_typst(tr)));
+                    }
                 }
             }
         }

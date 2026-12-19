@@ -73,10 +73,14 @@ pub fn render_ruby(text: &str) -> String {
 }
 
 fn inline_content(block: &Block, class: &BlockClass) -> String {
-    match class {
+    let base = match class {
         BlockClass::Ruby => render_ruby(&block.text),
         _ => escape_html(&block.text),
+    };
+    if let Some(tr) = &block.translation {
+        return format!("{base}<span class=\"abf-translation\">{}</span>", escape_html(tr));
     }
+    base
 }
 
 /// 单块 → HTML 片段。
@@ -103,10 +107,10 @@ pub fn block_to_html(block: &Block, settings: &LayoutSettings) -> String {
             format!("<div class=\"{cls}\">{}</div>", escape_html(&block.text))
         }
         BlockClass::Ruby => {
-            format!("<p class=\"{cls}\">{}</p>", render_ruby(&block.text))
+            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class))
         }
         BlockClass::Paragraph => {
-            format!("<p class=\"{cls}\">{}</p>", escape_html(&block.text))
+            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class))
         }
     }
 }
