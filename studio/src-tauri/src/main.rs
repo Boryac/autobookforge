@@ -13,6 +13,11 @@ fn ingest_book(path: String) -> Result<BookAst, String> {
 }
 
 #[tauri::command]
+fn ingest_sample(id: String) -> Result<BookAst, String> {
+    core::ingest_sample(&id)
+}
+
+#[tauri::command]
 fn build_from_input(input: String, options: BuildOptions) -> Result<BuildReportDto, String> {
     core::build_from_input(&input, &options)
 }
@@ -84,6 +89,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             ingest_book,
+            ingest_sample,
             build_from_input,
             build_from_bookfile,
             build_from_ast,

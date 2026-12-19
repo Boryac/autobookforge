@@ -35,6 +35,7 @@ dependencies = [
  "abf-ir",
  "abf-layout",
  "blake3",
+ "regex",
  "thiserror",
  "zip",
 ]

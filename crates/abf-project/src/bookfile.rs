@@ -38,7 +38,7 @@ pub struct Bookfile {
     pub chapters: Vec<ChapterEntry>,
 }
 
-/// `[book]` 段：书籍元信息。
+/// `[book]` 段：书籍元信息。扩展字段为可选，写入 EPUB OPF 并驱动版权页生成。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BookSection {
     /// 书名（必填，不可为空）。
@@ -49,6 +49,30 @@ pub struct BookSection {
     pub language: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// 副标题。
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    /// 出版社。
+    #[serde(default)]
+    pub publisher: Option<String>,
+    /// ISBN（原样写入 dc:identifier，不校验校验位）。
+    #[serde(default)]
+    pub isbn: Option<String>,
+    /// 出版日期（如 2026-01）。
+    #[serde(default)]
+    pub publish_date: Option<String>,
+    /// 版权声明。
+    #[serde(default)]
+    pub rights: Option<String>,
+    /// 主题分类（dc:subject）。
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// 丛书名（EPUB belongs-to-collection）。
+    #[serde(default)]
+    pub series_name: Option<String>,
+    /// 丛书序号。
+    #[serde(default)]
+    pub series_index: Option<String>,
 }
 
 /// 排版预设。
@@ -187,6 +211,9 @@ pub struct ExportSection {
     /// 是否注入排印 CSS 约束。
     #[serde(default = "default_true")]
     pub inject_typography: bool,
+    /// 是否生成标准版权页（EPUB 正文末尾）。
+    #[serde(default)]
+    pub colophon: bool,
 }
 
 fn default_formats() -> Vec<String> {
@@ -198,6 +225,7 @@ impl Default for ExportSection {
         Self {
             formats: default_formats(),
             inject_typography: true,
+            colophon: false,
         }
     }
 }

@@ -19,6 +19,7 @@ pub const SAFE_PROPERTIES: &[&str] = &[
     "text-justify",
     "text-autospace",
     "text-orientation",
+    "text-decoration",
     "letter-spacing",
     "word-spacing",
     "word-break",
@@ -36,6 +37,7 @@ pub const SAFE_PROPERTIES: &[&str] = &[
     "padding-bottom",
     "padding-left",
     "border-left",
+    "border-top",
     "border-color",
     "orphans",
     "widows",
@@ -147,7 +149,19 @@ img {\n  max-width: 100%;\n  height: auto;\n}\n\
 .abf-ruby rt {\n  font-size: 0.5em;\n  line-height: 1;\n  ruby-position: over;\n}\n\
 .abf-bilingual .abf-translation {\n  display: block;\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-small);\n  margin-top: 0.2em;\n}\n\
 .abf-special {\n  margin: 0.6em 0 0.6em 0;\n  padding-left: 0.8em;\n  border-left: 3px solid var(--abf-color-accent);\n  color: var(--abf-color-muted);\n}\n\
-.abf-vertical {\n  writing-mode: vertical-rl;\n  text-orientation: upright;\n}\n",
+.abf-vertical {\n  writing-mode: vertical-rl;\n  text-orientation: upright;\n}\
+\na.abf-noteref {\n  text-decoration: none;\n  vertical-align: super;\n  font-size: 0.75em;\n  color: var(--abf-color-accent);\n  margin: 0 0.1em 0 0.1em;\n}\
+\naside.abf-footnote {\n  margin-top: 0.6em;\n  margin-bottom: 0.6em;\n  padding-left: 0.8em;\n  border-left: 2px solid var(--abf-color-accent);\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-small);\n}\
+\naside.abf-footnote .abf-footnote-back {\n  text-decoration: none;\n  color: var(--abf-color-accent);\n}\
+\n.abf-footnotes-title {\n  margin-top: 1.6em;\n  font-size: var(--abf-size-large);\n  font-weight: bold;\n  break-before: page;\n}\
+\nsection.abf-colophon {\n  margin-top: 6em;\n  text-align: center;\n}\
+\n.abf-colophon-title {\n  font-size: var(--abf-size-h2);\n  font-weight: bold;\n}\
+\n.abf-colophon-subtitle {\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-large);\n  text-indent: 0;\n}\
+\n.abf-colophon-author {\n  text-indent: 0;\n}\
+\n.abf-colophon-row {\n  text-indent: 0;\n  font-size: var(--abf-size-small);\n  margin-top: 0.4em;\n  margin-bottom: 0.4em;\n}\
+\n.abf-colophon-label {\n  color: var(--abf-color-muted);\n  margin-right: 0.6em;\n}\
+\n.abf-colophon-rights {\n  text-indent: 0;\n  font-size: var(--abf-size-small);\n  color: var(--abf-color-muted);\n  margin-top: 1.6em;\n}\
+\n.abf-colophon-brand {\n  text-indent: 0;\n  font-size: var(--abf-size-small);\n  color: var(--abf-color-accent);\n  margin-top: 3em;\n}\n",
         );
 
         // CJK 版面增强。
@@ -170,6 +184,10 @@ img {\n  max-width: 100%;\n  height: auto;\n}\n\
             "abf-translation".to_string(),
             "abf-special".to_string(),
             "abf-vertical".to_string(),
+            "abf-noteref".to_string(),
+            "abf-footnote".to_string(),
+            "abf-footnotes-title".to_string(),
+            "abf-colophon".to_string(),
         ];
 
         let mut body_classes = vec!["abf-cjk".to_string()];

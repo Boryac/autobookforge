@@ -537,6 +537,7 @@ mod tests {
             source_kind: "edited".into(),
             source_encoding: None,
             encoding_confidence: None,
+            ..Default::default()
         }
     }
 

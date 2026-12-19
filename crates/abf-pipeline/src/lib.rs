@@ -66,6 +66,8 @@ pub struct BuildRequest {
     /// 是否输出全套视觉外壳资产。
     pub emit_artwork: bool,
     pub inject_typography: bool,
+    /// 是否生成标准版权页（EPUB 正文末尾，元数据驱动）。
+    pub colophon: bool,
     pub source_encoding: Option<String>,
     pub chapters_ingested: usize,
 }
@@ -93,6 +95,7 @@ impl Default for BuildRequest {
             allow_noncommercial: false,
             emit_artwork: true,
             inject_typography: true,
+            colophon: false,
             source_encoding: None,
             chapters_ingested: 0,
         }
@@ -276,7 +279,8 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
             settings.clone(),
             req.language.clone(),
         );
-        exp.export(&req.book, Some(&cover_svg), &epub_path)?;
+        exp.with_colophon(req.colophon)
+            .export(&req.book, Some(&cover_svg), &epub_path)?;
     }
     if need_pdf {
         let exp = PdfExporter::new(
@@ -331,6 +335,15 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
         title: bf.book.title.clone(),
         author: bf.book.author.clone(),
         language: bf.book.language.clone(),
+        description: bf.book.description.clone(),
+        subtitle: bf.book.subtitle.clone(),
+        publisher: bf.book.publisher.clone(),
+        isbn: bf.book.isbn.clone(),
+        publish_date: bf.book.publish_date.clone(),
+        rights: bf.book.rights.clone(),
+        subject: bf.book.subject.clone(),
+        series_name: bf.book.series_name.clone(),
+        series_index: bf.book.series_index.clone(),
     });
 
     let mut ingested = 0usize;
@@ -393,6 +406,7 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
         allow_noncommercial: bf.visual.allow_noncommercial,
         emit_artwork: bf.visual.emit_artwork,
         inject_typography: bf.export.inject_typography,
+        colophon: bf.export.colophon,
         source_encoding: encoding,
         chapters_ingested: ingested,
     };
@@ -431,6 +445,7 @@ mod tests {
             title: "管线测试".into(),
             author: Some("作者".into()),
             language: Some("zh-CN".into()),
+            ..Default::default()
         });
         let mut ch = Chapter::new("ch0", "第一章");
         ch.blocks = vec![Block::heading(2, "第一章"), Block::paragraph("正文。")];

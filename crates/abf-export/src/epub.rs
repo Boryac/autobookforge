@@ -31,6 +31,8 @@ pub struct EpubExporter {
     pub settings: LayoutSettings,
     /// 语言标识。
     pub language: String,
+    /// 是否生成标准版权页（元数据驱动）。
+    pub colophon: bool,
 }
 
 /// 导出报告。
@@ -87,6 +89,73 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
         format!("    <dc:creator>{}</dc:creator>\n", escape_html(author))
     };
 
+    // 扩展元数据（可选，全部来自 BookMeta）。
+    let description = book
+        .meta
+        .description
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("    <dc:description>{}</dc:description>\n", escape_html(s)))
+        .unwrap_or_default();
+    let publisher = book
+        .meta
+        .publisher
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("    <dc:publisher>{}</dc:publisher>\n", escape_html(s)))
+        .unwrap_or_default();
+    let date = book
+        .meta
+        .publish_date
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("    <dc:date>{}</dc:date>\n", escape_html(s)))
+        .unwrap_or_default();
+    let subject = book
+        .meta
+        .subject
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("    <dc:subject>{}</dc:subject>\n", escape_html(s)))
+        .unwrap_or_default();
+    let rights = book
+        .meta
+        .rights
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("    <dc:rights>{}</dc:rights>\n", escape_html(s)))
+        .unwrap_or_default();
+    let isbn = book
+        .meta
+        .isbn
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("    <dc:identifier id=\"isbn\">urn:isbn:{s}</dc:identifier>\n"))
+        .unwrap_or_default();
+    let series = book
+        .meta
+        .series_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            let idx = book
+                .meta
+                .series_index
+                .as_deref()
+                .map(|i| {
+                    format!(
+                        "    <meta refines=\"#series\" property=\"group-position\">{}</meta>\n",
+                        escape_html(i)
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "    <meta property=\"belongs-to-collection\" id=\"series\">{}</meta>\n{idx}",
+                escape_html(s)
+            )
+        })
+        .unwrap_or_default();
+
     format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 <package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"pub-id\" xml:lang=\"{lang}\">\n\
@@ -94,7 +163,7 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
     <dc:identifier id=\"pub-id\">urn:uuid:{uid}</dc:identifier>\n\
     <dc:title>{title}</dc:title>\n\
     <dc:language>{lang}</dc:language>\n\
-{creator}\
+{creator}{description}{publisher}{date}{subject}{rights}{isbn}{series}\
     <meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>\n\
   </metadata>\n\
   <manifest>\n{manifest}  </manifest>\n\
@@ -104,6 +173,13 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
         title = title,
         uid = uid,
         creator = creator,
+        description = description,
+        publisher = publisher,
+        date = date,
+        subject = subject,
+        rights = rights,
+        isbn = isbn,
+        series = series,
         manifest = manifest,
         spine = spine
     )
@@ -143,7 +219,14 @@ impl EpubExporter {
             body_class: body_class.into(),
             settings,
             language: language.into(),
+            colophon: false,
         }
+    }
+
+    /// 开启标准版权页（元数据齐备时生效）。
+    pub fn with_colophon(mut self, on: bool) -> Self {
+        self.colophon = on;
+        self
     }
 
     /// 导出 EPUB 到指定路径（`cover_svg` 可选）。
@@ -170,7 +253,12 @@ impl EpubExporter {
         zw.start_file("META-INF/container.xml", deflate)?;
         zw.write_all(CONTAINER_XML.as_bytes())?;
 
-        let docs = render_chapters(book, &self.settings, &self.body_class, &self.language);
+        let mut docs = render_chapters(book, &self.settings, &self.body_class, &self.language);
+        if self.colophon {
+            if let Some(c) = crate::render_colophon(book, &self.language) {
+                docs.push(c);
+            }
+        }
 
         zw.start_file("OEBPS/content.opf", deflate)?;
         zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language).as_bytes())?;
@@ -213,6 +301,7 @@ mod tests {
             title: "测试书".into(),
             author: Some("作者甲".into()),
             language: Some("zh-CN".into()),
+            ..Default::default()
         });
         let mut ch = Chapter::new("ch0", "第一章");
         ch.blocks = vec![Block::heading(2, "第一章"), Block::paragraph("正文一。")];

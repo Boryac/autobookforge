@@ -280,6 +280,7 @@ mod tests {
             title: "测试 #书".into(),
             author: Some("作者".into()),
             language: Some("zh-CN".into()),
+            ..Default::default()
         });
         let mut ch = Chapter::new("ch0", "第一章");
         ch.blocks = vec![Block::heading(2, "第一章"), Block::paragraph("正文 $x$ 内容。")];

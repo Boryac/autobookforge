@@ -10,6 +10,7 @@
 //!
 //! 对外能力：
 //! - [`ingest_book`]：TXT/MD/EPUB → 可编辑 AST（章节树 + 块），供大纲树与预览。
+//! - [`ingest_sample`] / [`sample_catalog`]：随 Studio 内嵌的示例书稿，离线即可导入。
 //! - [`build_from_input`] / [`build_from_bookfile`] / [`build_from_ast`]：调用管线产出 EPUB/PDF + 视觉资产。
 //! - [`plan_assets`]：三级视觉成本路由 + 许可红线检视。
 //! - [`visual_preview`]：确定性美术指导 + 封面/卷首 SVG，供「封面成品」页。
@@ -65,7 +66,7 @@ pub struct ChapterDto {
 }
 
 /// 书籍 AST DTO（大纲树的数据源）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BookAst {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +88,26 @@ pub struct BookAst {
     /// 编码置信度 0..1。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding_confidence: Option<f32>,
+    // ==== 扩展元数据（EPUB OPF / 版权页的单一数据源）====
+    /// 内容简介（`dc:description`，兼作封底文案）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isbn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_index: Option<String>,
 }
 
 /// 构建选项（前端「风格选择 / 生成」步骤的入参）。
@@ -124,6 +145,9 @@ pub struct BuildOptions {
     /// 输出目录。
     #[serde(default = "default_out")]
     pub out_dir: String,
+    /// 是否生成标准版权页（需填写出版社 / ISBN 等扩展元数据）。
+    #[serde(default)]
+    pub colophon: bool,
 }
 
 fn default_preset() -> String {
@@ -139,7 +163,28 @@ fn default_tier() -> String {
     "L0".into()
 }
 fn default_out() -> String {
-    "output".into()
+    "AutoBookForge".into()
+}
+
+/// 用户的产出根目录：优先「文档」，不存在时退回用户主目录。
+fn user_output_base() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?,
+    );
+    let docs = home.join("Documents");
+    Some(if docs.is_dir() { docs } else { home })
+}
+
+/// 输出目录解析：绝对路径原样使用；相对路径以用户产出根目录为基准
+/// （桌面端的当前工作目录随启动方式变化，不能作为落盘基准）。
+fn resolve_out_dir(out_dir: &str) -> std::path::PathBuf {
+    let p = std::path::PathBuf::from(out_dir);
+    if p.is_absolute() {
+        return p;
+    }
+    user_output_base()
+        .map(|base| base.join(&p))
+        .unwrap_or(p)
 }
 fn default_lang() -> String {
     "zh-CN".into()
@@ -161,6 +206,7 @@ impl Default for BuildOptions {
             allow_noncommercial: false,
             emit_artwork: true,
             out_dir: default_out(),
+            colophon: false,
         }
     }
 }
@@ -248,6 +294,15 @@ fn book_to_ast(book: &Book, source_kind: &str, enc: Option<String>, conf: Option
         source_kind: source_kind.into(),
         source_encoding: enc,
         encoding_confidence: conf,
+        description: book.meta.description.clone(),
+        subtitle: book.meta.subtitle.clone(),
+        publisher: book.meta.publisher.clone(),
+        isbn: book.meta.isbn.clone(),
+        publish_date: book.meta.publish_date.clone(),
+        rights: book.meta.rights.clone(),
+        subject: book.meta.subject.clone(),
+        series_name: book.meta.series_name.clone(),
+        series_index: book.meta.series_index.clone(),
     }
 }
 
@@ -282,6 +337,15 @@ pub fn ast_to_book(ast: &BookAst) -> Book {
         },
         author: ast.author.clone().filter(|s| !s.trim().is_empty()),
         language: ast.language.clone().or_else(|| Some(default_lang())),
+        description: ast.description.clone(),
+        subtitle: ast.subtitle.clone(),
+        publisher: ast.publisher.clone(),
+        isbn: ast.isbn.clone(),
+        publish_date: ast.publish_date.clone(),
+        rights: ast.rights.clone(),
+        subject: ast.subject.clone(),
+        series_name: ast.series_name.clone(),
+        series_index: ast.series_index.clone(),
     });
     for ch in &ast.chapters {
         let mut chapter = Chapter::new(ch.id.clone(), ch.title.clone());
@@ -311,6 +375,76 @@ pub fn ingest_book(path: &str) -> Result<BookAst, String> {
     let enc = out.encoding.as_ref().map(|g| g.label.to_string());
     let conf = out.encoding.as_ref().map(|g| g.confidence);
     Ok(book_to_ast(&out.book, source_kind_str(out.source), enc, conf))
+}
+
+/// 内置示例书稿：随 Studio 编译进二进制，离线即可导入体验。
+struct Sample {
+    id: &'static str,
+    text: &'static str,
+    meta: fn() -> BookMeta,
+}
+
+const SAMPLES: &[Sample] = &[
+    Sample {
+        id: "shanhai",
+        text: include_str!("../../../samples/shanhai-yiwenlu.txt"),
+        meta: || BookMeta {
+            title: "山海异闻录".into(),
+            author: Some("青梧".into()),
+            language: Some("zh-CN".into()),
+            description: Some(
+                "少年背着行囊走进常年云雾不散的山海之间，循着一卷古图寻找镇压千年的异兽，却在山雨欲来之际撞破了族老守了一生的秘密。".into(),
+            ),
+            subject: Some("志怪 · 奇幻".into()),
+            series_name: Some("山海异闻".into()),
+            series_index: Some("1".into()),
+            ..Default::default()
+        },
+    },
+    Sample {
+        id: "fanren",
+        text: include_str!("../../../samples/fanren-xiaozhuan.txt"),
+        meta: || BookMeta {
+            title: "凡人小传".into(),
+            author: Some("沈遇".into()),
+            language: Some("zh-CN".into()),
+            description: Some(
+                "镇上唯一还在替人挑水的陈阿四，用两只木桶和一眼只有他找得到的山泉，在修志人的水费簿上留下了四个字。".into(),
+            ),
+            subject: Some("短篇 · 世情".into()),
+            ..Default::default()
+        },
+    },
+];
+
+/// 示例书稿目录项（供 Studio「样本书架」展示）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SampleInfo {
+    pub id: String,
+    pub title: String,
+    pub author: Option<String>,
+}
+
+/// 列出全部内置示例。
+pub fn sample_catalog() -> Vec<SampleInfo> {
+    SAMPLES
+        .iter()
+        .map(|s| SampleInfo {
+            id: s.id.to_string(),
+            title: (s.meta)().title,
+            author: (s.meta)().author,
+        })
+        .collect()
+}
+
+/// 导入内置示例为可编辑 AST。
+pub fn ingest_sample(id: &str) -> Result<BookAst, String> {
+    let sample = SAMPLES
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("未知示例：{id}"))?;
+    let (book, _) = abf_ingest::structure::reconstruct_with_meta(sample.text, (sample.meta)());
+    Ok(book_to_ast(&book, "txt", Some("utf-8".into()), Some(1.0)))
 }
 
 fn parse_formats(formats: &[String]) -> Vec<abf_export::ExportFormat> {
@@ -348,7 +482,7 @@ fn make_request(book: Book, opts: &BuildOptions) -> BuildRequest {
         enable_ruby: opts.enable_ruby,
         enable_bilingual: opts.enable_bilingual,
         formats: parse_formats(&opts.formats),
-        out_dir: opts.out_dir.clone().into(),
+        out_dir: resolve_out_dir(&opts.out_dir),
         cache_dir: None,
         palette: opts.palette,
         cover_w: 1600,
@@ -360,6 +494,7 @@ fn make_request(book: Book, opts: &BuildOptions) -> BuildRequest {
         allow_noncommercial: opts.allow_noncommercial,
         emit_artwork: opts.emit_artwork,
         inject_typography: true,
+        colophon: opts.colophon,
         source_encoding: None,
         chapters_ingested: 0,
     }
@@ -563,6 +698,7 @@ pub fn visual_preview(title: &str, genre: Option<String>, palette: usize) -> Vis
             title: title.to_string(),
             author: None,
             language: Some(default_lang()),
+            ..Default::default()
         },
         &CoverOptions {
             width: 1600,
@@ -896,6 +1032,7 @@ mod tests {
             source_kind: "txt".into(),
             source_encoding: Some("UTF-8".into()),
             encoding_confidence: Some(0.99),
+            ..Default::default()
         }
     }
 
@@ -948,6 +1085,7 @@ mod tests {
             source_kind: "txt".into(),
             source_encoding: None,
             encoding_confidence: None,
+            ..Default::default()
         };
         let rep = preflight(&ast, &BuildOptions::default());
         assert!(!rep.ready);
@@ -969,5 +1107,48 @@ mod tests {
         let v = visual_preview("山海异闻", Some("仙侠".into()), 1);
         assert!(v.cover_svg.starts_with("<svg") || v.cover_svg.contains("<svg"));
         assert!(v.volume_opening_svg.contains("<svg"));
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_lists_embedded_samples() {
+        let cat = sample_catalog();
+        assert_eq!(cat.len(), 2);
+        assert_eq!(cat[0].title, "山海异闻录");
+        assert_eq!(cat[0].author.as_deref(), Some("青梧"));
+    }
+
+    #[test]
+    fn ingest_sample_builds_chapters_with_metadata() {
+        let ast = ingest_sample("shanhai").expect("应导入内置示例");
+        assert_eq!(ast.title, "山海异闻录");
+        assert!(ast.description.is_some());
+        assert!(ast.chapters.len() >= 3, "示例应至少含三章");
+        assert!(ast.word_count > 300);
+        assert_eq!(ast.source_kind, "txt");
+        assert!(ingest_sample("nope").is_err());
+    }
+
+    #[test]
+    fn sample_round_trips_to_book_ir() {
+        let ast = ingest_sample("fanren").expect("应导入内置示例");
+        let book = ast_to_book(&ast);
+        assert_eq!(book.meta.author.as_deref(), Some("沈遇"));
+        assert!(book.meta.description.is_some());
+    }
+
+    #[test]
+    fn relative_out_dir_resolves_against_user_base() {
+        let abs = std::env::temp_dir().join("abf-out-test");
+        assert_eq!(resolve_out_dir(abs.to_string_lossy().as_ref()), abs);
+        let rel = resolve_out_dir("books/demo");
+        if user_output_base().is_some() {
+            assert!(rel.is_absolute(), "相对输出目录应解析为绝对路径：{}", rel.display());
+            assert!(rel.ends_with("books/demo"));
+        }
     }
 }

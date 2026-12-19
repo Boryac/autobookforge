@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AutoBookForge Studio",
+  "mainBinaryName": "autobookforge-studio",
   "version": "0.1.0",
   "identifier": "com.autobookforge.studio",
   "build": {
@@ -17,7 +18,8 @@
         "width": 1360,
         "height": 900,
         "minWidth": 960,
-        "minHeight": 640
+        "minHeight": 640,
+        "center": true
       }
     ],
     "security": {

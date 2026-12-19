@@ -318,6 +318,7 @@ mod tests {
             title: title.into(),
             author: author.map(str::to_string),
             language: None,
+            ..Default::default()
         }
     }
 

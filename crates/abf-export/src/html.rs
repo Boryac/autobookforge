@@ -1,7 +1,10 @@
 //! Book IR → XHTML 渲染（EPUB 章节文档与打印 HTML 共用）。
 
+use std::sync::OnceLock;
+
 use abf_ir::{Block, BlockKind, Book};
 use abf_layout::{classify, BlockClass, LayoutSettings};
+use regex::Regex;
 
 /// HTML 文本转义。
 pub fn escape_html(s: &str) -> String {
@@ -17,6 +20,100 @@ pub fn escape_html(s: &str) -> String {
         }
     }
     out
+}
+
+fn noteref_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\[\^(\d+)\]").expect("noteref 正则编译失败"))
+}
+
+/// 把正文中的 `[^n]` 标记替换为 EPUB noteref 双向跳转锚点（章节内唯一 id）。
+pub fn substitute_noterefs(escaped: &str, chapter_index: usize) -> String {
+    noteref_re()
+        .replace_all(escaped, |caps: &regex::Captures| {
+            let n = &caps[1];
+            format!(
+                "<a class=\"abf-noteref\" epub:type=\"noteref\" id=\"ref-ch{chapter_index}-{n}\" href=\"#fn-ch{chapter_index}-{n}\"><sup>{n}</sup></a>"
+            )
+        })
+        .into_owned()
+}
+
+/// 解析注释块的编号与正文：`[^3] 内容` → (3, 内容)；`注：内容` → (None, 内容)。
+fn parse_note(text: &str) -> (Option<u32>, &str) {
+    if let Some(caps) = noteref_re().captures(text) {
+        if caps.get(0).map(|m| m.start()) == Some(0) {
+            let n: u32 = caps[1].parse().unwrap_or(0);
+            let rest = text[caps.get(0).unwrap().end()..].trim_start();
+            return (Some(n), rest);
+        }
+    }
+    for prefix in ["注：", "注:"] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            return (None, rest.trim_start());
+        }
+    }
+    (None, text)
+}
+
+/// 注释脚手架：章内脚注号分配与锚点渲染。
+struct FootnoteCollector {
+    chapter_index: usize,
+    used: std::collections::BTreeSet<u32>,
+    items: Vec<(u32, String)>,
+}
+
+impl FootnoteCollector {
+    fn new(chapter_index: usize) -> Self {
+        Self {
+            chapter_index,
+            used: std::collections::BTreeSet::new(),
+            items: Vec::new(),
+        }
+    }
+
+    fn note_used_inline(&mut self, text: &str) {
+        for caps in noteref_re().captures_iter(text) {
+            if let Ok(n) = caps[1].parse::<u32>() {
+                self.used.insert(n);
+            }
+        }
+    }
+
+    fn push(&mut self, explicit: Option<u32>, body: &str) {
+        let n = match explicit {
+            Some(n) if !self.used.contains(&n) => n,
+            Some(_) | None => {
+                // 取未占用的最小正整数。
+                let mut n = 1u32;
+                while self.used.contains(&n) {
+                    n += 1;
+                }
+                n
+            }
+        };
+        self.used.insert(n);
+        let ci = self.chapter_index;
+        self.items.push((
+            n,
+            format!(
+                "<aside class=\"abf-footnote\" epub:type=\"footnote\" id=\"fn-ch{ci}-{n}\"><span class=\"abf-footnote-num\">[{n}]</span> {}</aside>",
+                substitute_noterefs(&escape_html(body), ci)
+            ),
+        ));
+    }
+
+    fn render(&self) -> String {
+        if self.items.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from("<h3 class=\"abf-footnotes-title\">注释</h3>\n");
+        for (_, html) in &self.items {
+            out.push_str(html);
+            out.push('\n');
+        }
+        out
+    }
 }
 
 fn is_cjk(c: char) -> bool {
@@ -72,19 +169,25 @@ pub fn render_ruby(text: &str) -> String {
     out
 }
 
-fn inline_content(block: &Block, class: &BlockClass) -> String {
+fn inline_content(block: &Block, class: &BlockClass, chapter_index: usize) -> String {
     let base = match class {
         BlockClass::Ruby => render_ruby(&block.text),
         _ => escape_html(&block.text),
     };
+    let base = substitute_noterefs(&base, chapter_index);
     if let Some(tr) = &block.translation {
         return format!("{base}<span class=\"abf-translation\">{}</span>", escape_html(tr));
     }
     base
 }
 
-/// 单块 → HTML 片段。
+/// 单块 → HTML 片段（脚注锚点使用章节 0 命名空间；整书渲染请用 [`render_chapters`]）。
 pub fn block_to_html(block: &Block, settings: &LayoutSettings) -> String {
+    block_to_html_in(block, settings, 0)
+}
+
+/// 单块 → HTML 片段（指定章节索引以保证脚注 id 唯一）。
+pub fn block_to_html_in(block: &Block, settings: &LayoutSettings, chapter_index: usize) -> String {
     let class = classify(block, settings);
     let cls = class.css_class();
     match class {
@@ -92,13 +195,13 @@ pub fn block_to_html(block: &Block, settings: &LayoutSettings) -> String {
             let l = level.clamp(1, 6);
             format!(
                 "<h{l} class=\"{cls}\">{}</h{l}>",
-                escape_html(&block.text),
+                substitute_noterefs(&escape_html(&block.text), chapter_index),
                 l = l,
                 cls = cls
             )
         }
         BlockClass::Quote => {
-            format!("<blockquote class=\"{cls}\">{}</blockquote>", inline_content(block, &class))
+            format!("<blockquote class=\"{cls}\">{}</blockquote>", inline_content(block, &class, chapter_index))
         }
         BlockClass::Separator => {
             format!("<p class=\"{cls}\">{}</p>", escape_html(&block.text))
@@ -107,12 +210,32 @@ pub fn block_to_html(block: &Block, settings: &LayoutSettings) -> String {
             format!("<div class=\"{cls}\">{}</div>", escape_html(&block.text))
         }
         BlockClass::Ruby => {
-            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class))
+            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class, chapter_index))
         }
         BlockClass::Paragraph => {
-            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class))
+            format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class, chapter_index))
         }
     }
+}
+
+/// 一个块的「块级 HTML + 是否为注释源」：注释块（Special / `[^n]` 开头的段落）不直接进正文。
+fn block_or_note(
+    block: &Block,
+    settings: &LayoutSettings,
+    chapter_index: usize,
+    notes: &mut FootnoteCollector,
+) -> Option<String> {
+    let (explicit, _) = parse_note(&block.text);
+    let is_note = explicit.is_some() || matches!(classify(block, settings), BlockClass::Special);
+    if is_note {
+        let (explicit, body) = parse_note(&block.text);
+        if !body.is_empty() {
+            notes.push(explicit, body);
+        }
+        return None;
+    }
+    notes.note_used_inline(&block.text);
+    Some(block_to_html_in(block, settings, chapter_index))
 }
 
 /// 已渲染的章节文档。
@@ -137,7 +260,7 @@ fn chapter_title(book: &Book, index: usize) -> String {
         .unwrap_or_else(|| ch.title.clone())
 }
 
-/// 渲染所有章节为独立 XHTML 文档（EPUB 用）。
+/// 渲染所有章节为独立 XHTML 文档（EPUB 用）。注释块聚合为章末脚注区。
 pub fn render_chapters(
     book: &Book,
     settings: &LayoutSettings,
@@ -148,14 +271,18 @@ pub fn render_chapters(
     for (i, ch) in book.chapters.iter().enumerate() {
         let title = chapter_title(book, i);
         let mut body = String::new();
+        let mut notes = FootnoteCollector::new(i);
         for block in &ch.blocks {
-            body.push_str(&block_to_html(block, settings));
-            body.push('\n');
+            if let Some(html) = block_or_note(block, settings, i, &mut notes) {
+                body.push_str(&html);
+                body.push('\n');
+            }
         }
+        body.push_str(&notes.render());
         let content = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 <!DOCTYPE html>\n\
-<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"{lang}\" lang=\"{lang}\">\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{lang}\" lang=\"{lang}\">\n\
 <head>\n  <meta charset=\"utf-8\"/>\n  <title>{t}</title>\n  <link rel=\"stylesheet\" type=\"text/css\" href=\"../style.css\"/>\n</head>\n\
 <body class=\"{bc}\">\n<section class=\"abf-chapter\">\n{b}</section>\n</body>\n</html>\n",
             lang = escape_html(lang),
@@ -181,12 +308,16 @@ pub fn render_print_html(
     lang: &str,
 ) -> String {
     let mut body = String::new();
-    for ch in &book.chapters {
+    for (i, ch) in book.chapters.iter().enumerate() {
         body.push_str("<section class=\"abf-chapter\">\n");
+        let mut notes = FootnoteCollector::new(i);
         for block in &ch.blocks {
-            body.push_str(&block_to_html(block, settings));
-            body.push('\n');
+            if let Some(html) = block_or_note(block, settings, i, &mut notes) {
+                body.push_str(&html);
+                body.push('\n');
+            }
         }
+        body.push_str(&notes.render());
         body.push_str("</section>\n");
     }
     format!(
@@ -209,6 +340,7 @@ mod tests {
             title: "测试".into(),
             author: None,
             language: Some("zh-CN".into()),
+            ..Default::default()
         });
         let mut ch = Chapter::new("ch0", "第一章");
         ch.blocks = vec![

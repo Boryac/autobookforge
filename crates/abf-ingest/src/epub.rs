@@ -247,7 +247,7 @@ pub fn normalize_epub(path: &Path) -> Result<Book, IngestError> {
     let meta = BookMeta {
         title: opf.title.clone().unwrap_or_else(|| file_stem(path)),
         author: opf.author.clone(),
-        language: None,
+        ..Default::default()
     };
     let mut book = Book::new(meta);
 

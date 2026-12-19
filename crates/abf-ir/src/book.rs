@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::span::Span;
 
-/// 书籍元信息。
+/// 书籍元信息。扩展字段为可选：由 Bookfile `[book]` 或 Studio 元数据面板填入，
+/// 导出时写入 EPUB OPF 并驱动版权页生成。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BookMeta {
     pub title: String,
@@ -12,6 +13,25 @@ pub struct BookMeta {
     pub author: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// 内容简介：写入 EPUB `dc:description`，兼作封面工坊的封底文案。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isbn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_index: Option<String>,
 }
 
 /// 整本书的规范表示。
@@ -167,6 +187,7 @@ mod tests {
             title: "测试书".into(),
             author: Some("某作者".into()),
             language: Some("zh-CN".into()),
+            ..Default::default()
         });
 
         let mut ch1 = Chapter::new("ch1", "第一章").with_span(Span::new(0, 20));
