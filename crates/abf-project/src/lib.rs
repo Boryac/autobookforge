@@ -9,6 +9,7 @@ pub mod bookfile;
 pub mod cache;
 pub mod editing;
 
+pub use abf_layout::Category;
 pub use bookfile::{
     AssetsSection, BookSection, Bookfile, ChapterEntry, ExportSection, LayoutSection,
     ProofreadSection, StylePreset, StyleSection, ValidationError, VisualSection,

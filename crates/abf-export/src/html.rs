@@ -209,6 +209,15 @@ pub fn block_to_html_in(block: &Block, settings: &LayoutSettings, chapter_index:
         BlockClass::Special => {
             format!("<div class=\"{cls}\">{}</div>", escape_html(&block.text))
         }
+        BlockClass::Verse => {
+            // 诗行按行渲染：`<br/>` 比 white-space 在各阅读器中兼容性更好。
+            let lines: Vec<String> = block
+                .text
+                .lines()
+                .map(|l| substitute_noterefs(&escape_html(l.trim()), chapter_index))
+                .collect();
+            format!("<p class=\"{cls}\">{}</p>", lines.join("<br/>"))
+        }
         BlockClass::Ruby => {
             format!("<p class=\"{cls}\">{}</p>", inline_content(block, &class, chapter_index))
         }
@@ -247,6 +256,56 @@ pub struct RenderedDoc {
     pub title: String,
     /// 完整 XHTML 内容。
     pub content: String,
+    /// 是否列入目录（扉页 / 版权页等辅助页为 `false`）。
+    pub in_toc: bool,
+}
+
+/// EPUB 内容文档外壳（XHTML）。
+fn xhtml_document(title: &str, body_class: &str, lang: &str, body: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{lang}\" lang=\"{lang}\">\n\
+<head>\n  <meta charset=\"utf-8\"/>\n  <title>{t}</title>\n  <link rel=\"stylesheet\" type=\"text/css\" href=\"../style.css\"/>\n</head>\n\
+<body class=\"{bc}\">\n{b}</body>\n</html>\n",
+        lang = escape_html(lang),
+        t = escape_html(title),
+        bc = escape_html(body_class),
+        b = body
+    )
+}
+
+fn non_empty(v: &Option<String>) -> Option<&str> {
+    v.as_deref().filter(|s| !s.trim().is_empty())
+}
+
+/// 扉页 HTML 片段（书名 / 副标题 / 作者）；EPUB 扉页文档与打印 HTML 共用。
+pub fn title_page_fragment(book: &Book) -> String {
+    let m = &book.meta;
+    let mut out = format!("<h1 class=\"abf-title-page\">{}</h1>\n", escape_html(&m.title));
+    if let Some(s) = non_empty(&m.subtitle) {
+        out.push_str(&format!(
+            "<p class=\"abf-title-page-subtitle\">{}</p>\n",
+            escape_html(s)
+        ));
+    }
+    if let Some(a) = non_empty(&m.author) {
+        out.push_str(&format!(
+            "<p class=\"abf-title-page-author\">{}</p>\n",
+            escape_html(a)
+        ));
+    }
+    out
+}
+
+/// 扉页文档（正文前，不列入目录）。
+pub fn render_title_page(book: &Book, body_class: &str, lang: &str) -> RenderedDoc {
+    RenderedDoc {
+        path: "text/titlepage.xhtml".to_string(),
+        title: "扉页".to_string(),
+        content: xhtml_document("扉页", body_class, lang, &title_page_fragment(book)),
+        in_toc: false,
+    }
 }
 
 fn chapter_title(book: &Book, index: usize) -> String {
@@ -279,27 +338,23 @@ pub fn render_chapters(
             }
         }
         body.push_str(&notes.render());
-        let content = format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
-<!DOCTYPE html>\n\
-<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{lang}\" lang=\"{lang}\">\n\
-<head>\n  <meta charset=\"utf-8\"/>\n  <title>{t}</title>\n  <link rel=\"stylesheet\" type=\"text/css\" href=\"../style.css\"/>\n</head>\n\
-<body class=\"{bc}\">\n<section class=\"abf-chapter\">\n{b}</section>\n</body>\n</html>\n",
-            lang = escape_html(lang),
-            t = escape_html(&title),
-            bc = escape_html(body_class),
-            b = body
+        let content = xhtml_document(
+            &title,
+            body_class,
+            lang,
+            &format!("<section class=\"abf-chapter\">\n{b}</section>\n", b = body),
         );
         docs.push(RenderedDoc {
             path: format!("text/chapter-{i:03}.xhtml"),
             title,
             content,
+            in_toc: true,
         });
     }
     docs
 }
 
-/// 生成单文件打印 HTML（内联样式，供浏览器 print-to-pdf）。
+/// 生成单文件打印 HTML（内联样式，供浏览器 print-to-pdf），不含扉页。
 pub fn render_print_html(
     book: &Book,
     css: &str,
@@ -307,7 +362,22 @@ pub fn render_print_html(
     body_class: &str,
     lang: &str,
 ) -> String {
+    render_print_html_with(book, css, settings, body_class, lang, false)
+}
+
+/// 生成单文件打印 HTML；`title_page` 为真时在正文前加扉页。
+pub fn render_print_html_with(
+    book: &Book,
+    css: &str,
+    settings: &LayoutSettings,
+    body_class: &str,
+    lang: &str,
+    title_page: bool,
+) -> String {
     let mut body = String::new();
+    if title_page {
+        body.push_str(&title_page_fragment(book));
+    }
     for (i, ch) in book.chapters.iter().enumerate() {
         body.push_str("<section class=\"abf-chapter\">\n");
         let mut notes = FootnoteCollector::new(i);
@@ -394,5 +464,24 @@ mod tests {
         assert!(html.contains("<style>"));
         assert!(html.contains("orphans:2;"));
         assert!(html.contains("abf-chapter"));
+    }
+
+    #[test]
+    fn verse_renders_one_line_per_break() {
+        let b = Block::verse(["白日依山尽，", "黄河入海流。"]);
+        let html = block_to_html(&b, &LayoutSettings::default());
+        assert_eq!(html, "<p class=\"abf-verse\">白日依山尽，<br/>黄河入海流。</p>");
+    }
+
+    #[test]
+    fn title_page_is_opt_in() {
+        let doc = render_title_page(&sample(), "abf-cjk", "zh-CN");
+        assert_eq!(doc.path, "text/titlepage.xhtml");
+        assert!(!doc.in_toc);
+        assert!(doc.content.contains("<h1 class=\"abf-title-page\">测试</h1>"));
+        let print = render_print_html_with(&sample(), "", &LayoutSettings::default(), "abf-cjk", "zh-CN", true);
+        assert!(print.contains("abf-title-page"));
+        let plain = render_print_html(&sample(), "", &LayoutSettings::default(), "abf-cjk", "zh-CN");
+        assert!(!plain.contains("abf-title-page"));
     }
 }

@@ -3,14 +3,17 @@
 //! 提供 [`StyleCompiler`]：把 [`DesignTokens`] 与 [`LayoutSettings`] 确定性编译为
 //! 受白名单约束的 CSS（[`CompiledStyles`]），并给出块级语义分类
 //! （[`classify`]）与文档级 class。产出的 CSS 不含脚本 / 外部 url，可安全注入
-//! EPUB 与打印管线。
+//! EPUB 与打印管线。品类模板包（[`Category`] / [`TemplateBundle`]）以声明式的
+//! 令牌覆盖与专属块样式叠加在预设之上。
 
 pub mod classify;
 pub mod css;
+pub mod templates;
 pub mod tokens;
 
 pub use classify::{classify, BlockClass, LayoutSettings};
 pub use css::{is_safe_property, is_safe_value, validate_css, CompiledStyles, StyleCompiler};
+pub use templates::{Category, TemplateBundle, TokenOverrides};
 pub use tokens::DesignTokens;
 
 use thiserror::Error;

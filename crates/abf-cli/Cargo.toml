@@ -14,6 +14,7 @@ abf-pipeline.workspace = true
 abf-ingest.workspace = true
 abf-export.workspace = true
 abf-project.workspace = true
+abf-layout.workspace = true
 abf-visual.workspace = true
 abf-assets.workspace = true
 abf-ir.workspace = true

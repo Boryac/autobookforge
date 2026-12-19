@@ -4,9 +4,11 @@ import { useStudio } from '../../state/store';
 import { Bolt } from '../icons';
 import { stagger } from '../stagger';
 import { createLocalStore } from '../useLocalStore';
+import { useCachedResource } from '../useCachedResource';
+import { api } from '../../ipc';
 import { APP_MILESTONE, APP_VERSION } from '../../appInfo';
 import type { I18nKey } from '../../i18n';
-import type { BookAst, BuildOptions, ProofreadOptions } from '../../types';
+import type { BookAst, BuildOptions, ProofreadOptions, TemplateInfo } from '../../types';
 
 type Section = 'bookfile' | 'tokens' | 'proof' | 'export';
 type Mode = 'form' | 'raw';
@@ -92,6 +94,8 @@ function buildToml(ast: BookAst | null, o: BuildOptions, p: ProofreadOptions): T
   sec('style');
   key('preset', `"${o.preset}"`, true);
   key('base_font_size', String(o.base_font_size ?? 15));
+  key('category', `"${o.category}"`, true);
+  key('title_page', o.title_page === null ? null : String(o.title_page));
 
   sec('layout');
   key('vertical', String(o.vertical));
@@ -168,11 +172,12 @@ export function SettingsContext() {
 
 export function SettingsCanvas() {
   const {
-    t, ast, options, setOptions, setAst, build, toast, busy, proofOpts, setProofOpts, runProofread,
+    t, lang, ast, options, setOptions, setAst, build, toast, busy, proofOpts, setProofOpts, runProofread,
   } = useStudio();
   const [ui, setUi] = settingsStore.use();
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
+  const templates = useCachedResource<TemplateInfo[]>('template_catalog', () => api.templateCatalog());
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
@@ -246,7 +251,9 @@ export function SettingsCanvas() {
             ))}
           </>
         );
-      case 'tokens':
+      case 'tokens': {
+        const current = templates?.find((x) => x.id === options.category);
+        const titlePage = options.title_page ?? current?.title_page ?? false;
         return (
           <>
             <div className="field-group">
@@ -256,16 +263,46 @@ export function SettingsCanvas() {
               </select>
             </div>
             <div className="field-group">
+              <label className="field-label" htmlFor="set-category">{t('set_f_category')}</label>
+              <select
+                id="set-category"
+                className="field-input"
+                value={options.category}
+                onChange={(e) => { setOptions({ category: e.target.value, title_page: null }); mark('category'); }}
+              >
+                {(templates ?? []).map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {lang === 'zh' ? `${tpl.name[0]} · ${tpl.name[1]}` : `${tpl.name[1]} · ${tpl.name[0]}`}
+                  </option>
+                ))}
+              </select>
+              <div style={{ fontSize: 11, marginTop: 6, lineHeight: 1.7 }}>
+                <span style={{ color: 'var(--slate-light)' }}>
+                  {current ? (lang === 'zh' ? current.blurb[0] : current.blurb[1]) : t('set_f_category_hint')}
+                </span>
+                {current && current.font_scale !== 1 && (
+                  <span className="mono" style={{ color: 'var(--vermilion)', marginLeft: 8 }}>×{current.font_scale}</span>
+                )}
+              </div>
+            </div>
+            <div className="field-group">
               <label className="field-label" htmlFor="set-font-size">{t('set_f_font_size')}</label>
               <select id="set-font-size" className="field-input" value={options.base_font_size ?? 15} onChange={(e) => { setOptions({ base_font_size: Number(e.target.value) }); mark('base_font_size'); }}>
                 {FONT_SIZES.map((v) => <option key={v} value={v}>{v}px</option>)}
               </select>
             </div>
+            <ToggleRow
+              label={t('set_f_title_page')}
+              hint={t('set_f_title_page_hint')}
+              checked={titlePage}
+              onChange={(v) => { setOptions({ title_page: v }); mark('title_page'); }}
+            />
             <ToggleRow label={t('set_f_vertical')} checked={options.vertical} onChange={(v) => { setOptions({ vertical: v }); mark('vertical'); }} />
             <ToggleRow label={t('set_f_ruby')} checked={options.enable_ruby} onChange={(v) => { setOptions({ enable_ruby: v }); mark('enable_ruby'); }} />
             <ToggleRow label={t('set_f_bilingual')} checked={options.enable_bilingual} onChange={(v) => { setOptions({ enable_bilingual: v }); mark('enable_bilingual'); }} />
           </>
         );
+      }
       case 'proof':
         return (
           <>

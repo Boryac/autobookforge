@@ -12,7 +12,7 @@ use std::time::Instant;
 use abf_export::{EpubExporter, ExportError, ExportFormat, PdfExporter};
 use abf_ingest::{ingest, IngestError};
 use abf_ir::{Book, BookMeta};
-use abf_layout::{DesignTokens, LayoutSettings, StyleCompiler};
+use abf_layout::{Category, DesignTokens, LayoutSettings, StyleCompiler};
 use abf_project::{Bookfile, IncrementalCache, ProjectError, StylePreset};
 use abf_visual::{
     render_book_artwork, render_cover, style_sheet, ArtBrief, CoverOptions, CoverPalette,
@@ -44,6 +44,10 @@ pub struct BuildRequest {
     pub book: Book,
     pub preset: String,
     pub base_font_size: Option<u16>,
+    /// 内容品类：在预设令牌之上叠加品类模板包（令牌覆盖 + 专属块样式）。
+    pub category: Category,
+    /// 是否生成扉页；`None` 沿用品类模板的默认值。
+    pub title_page: Option<bool>,
     pub language: String,
     pub vertical: bool,
     pub enable_ruby: bool,
@@ -78,6 +82,8 @@ impl Default for BuildRequest {
             book: Book::new(BookMeta::default()),
             preset: "simple".into(),
             base_font_size: None,
+            category: Category::Novel,
+            title_page: None,
             language: "zh-CN".into(),
             vertical: false,
             enable_ruby: true,
@@ -147,7 +153,8 @@ fn write_svg(dir: &Path, name: &str, svg: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {    let mut s = String::new();
+fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {
+    let mut s = String::new();
     s.push_str(&ch.title);
     for b in &ch.blocks {
         s.push('\u{1}');
@@ -166,18 +173,22 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     std::fs::create_dir_all(&req.out_dir)?;
     let base = safe_name(&req.book.meta.title);
 
+    // 预设令牌 → 用户基准字号 → 品类模板覆盖；默认品类（novel）不改变任何产物。
+    let bundle = req.category.bundle();
     let mut tokens = DesignTokens::from_preset(&req.preset);
     if let Some(bs) = req.base_font_size {
         tokens.base_font_size = bs;
     }
+    let tokens = tokens.with_overrides(&bundle.tokens);
     let settings = LayoutSettings {
         vertical: req.vertical,
         enable_ruby: req.enable_ruby,
         enable_bilingual: req.enable_bilingual,
     };
     let compiled = StyleCompiler
-        .compile(&tokens, &settings)
+        .compile_with(&tokens, &settings, &bundle)
         .map_err(|e| PipelineError::Layout(format!("{e:?}")))?;
+    let title_page = req.title_page.unwrap_or(bundle.title_page);
     // `inject_typography = false` 时导出原始内容（不注入任何排版 CSS）。
     let export_css = if req.inject_typography {
         compiled.css.clone()
@@ -190,10 +201,18 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     let epub_path = req.out_dir.join(format!("{base}.epub"));
     let pdf_path = req.out_dir.join(format!("{base}.pdf"));
 
-    // 章节级指纹与聚合指纹（含排版注入开关，切换后不命中旧缓存）。
+    // 章节级指纹与聚合指纹：正文 + 编译后的样式（涵盖预设 / 字号 / 品类 / 版面）+
+    // 影响产物的开关，任一变化都不命中旧缓存。
     let fps: Vec<String> = req.book.chapters.iter().map(chapter_fingerprint).collect();
     let ty_tag = if req.inject_typography { "ty1" } else { "ty0" };
-    let combined = abf_ir::content_fingerprint(format!("{ty_tag}|{}", fps.join("|")).as_bytes());
+    let style_fp = abf_ir::content_fingerprint(compiled.css.as_bytes());
+    let combined = abf_ir::content_fingerprint(
+        format!(
+            "{ty_tag}|{style_fp}|{}|{}|{}|{}",
+            req.colophon, title_page, req.language, fps.join("|")
+        )
+        .as_bytes(),
+    );
 
     let cache_dir = req
         .cache_dir
@@ -280,6 +299,7 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
             req.language.clone(),
         );
         exp.with_colophon(req.colophon)
+            .with_title_page(title_page)
             .export(&req.book, Some(&cover_svg), &epub_path)?;
     }
     if need_pdf {
@@ -289,7 +309,8 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
             compiled.body_class.clone(),
             settings.clone(),
             req.language.clone(),
-        );
+        )
+        .with_title_page(title_page);
         exp.export(&req.book, &pdf_path)?;
     }
 
@@ -389,6 +410,8 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
         book,
         preset: preset_name(bf.style.preset).to_string(),
         base_font_size: Some(bf.style.base_font_size),
+        category: bf.style.category,
+        title_page: bf.style.title_page,
         language: bf.book.language.clone().unwrap_or_else(|| "zh-CN".into()),
         vertical: bf.layout.vertical,
         enable_ruby: bf.layout.enable_ruby,
@@ -419,12 +442,14 @@ pub fn build_from_input(
     out_dir: &Path,
     formats: Vec<ExportFormat>,
     preset: &str,
+    category: Category,
 ) -> Result<BuildReport, PipelineError> {
     let out = ingest(input)?;
     let encoding = out.encoding.as_ref().map(|g| g.label.to_string());
     let req = BuildRequest {
         book: out.book,
         preset: preset.to_string(),
+        category,
         language: "zh-CN".into(),
         formats,
         out_dir: out_dir.to_path_buf(),
@@ -499,11 +524,53 @@ mod tests {
         input.push(format!("abf_pipe_in_{}.txt", std::process::id()));
         std::fs::write(&input, "第一章 开始\n正文内容。\n第二章 继续\n正文二。\n").unwrap();
         let out = temp_out("input");
-        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple").expect("应构建");
+        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple", Category::Novel)
+            .expect("应构建");
         assert_eq!(r.chapters, 2);
         assert!(r.epub.unwrap().is_file());
         let _ = std::fs::remove_file(&input);
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn category_changes_output_and_bypasses_cache() {
+        let out = temp_out("category");
+        let req = BuildRequest {
+            book: sample_book(),
+            out_dir: out.clone(),
+            formats: vec![ExportFormat::Epub],
+            category: Category::Poetry,
+            ..BuildRequest::default()
+        };
+        let r1 = build_book(&req).expect("诗集首次构建");
+        assert!(!r1.cache_hit);
+        let css = read_epub_css(r1.epub.as_ref().unwrap());
+        assert!(css.contains("abf-cat-poetry .abf-verse"));
+
+        // 同一目录改回默认品类：样式指纹变化，不命中旧缓存。
+        let r2 = build_book(&BuildRequest {
+            book: sample_book(),
+            out_dir: out.clone(),
+            formats: vec![ExportFormat::Epub],
+            ..BuildRequest::default()
+        })
+        .expect("默认品类构建");
+        assert!(!r2.cache_hit);
+        assert!(!read_epub_css(r2.epub.as_ref().unwrap()).contains("abf-cat-poetry"));
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    fn read_epub_css(path: &Path) -> String {
+        let f = std::fs::File::open(path).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        let mut css = String::new();
+        use std::io::Read;
+        archive
+            .by_name("OEBPS/style.css")
+            .unwrap()
+            .read_to_string(&mut css)
+            .unwrap();
+        css
     }
 
     #[test]

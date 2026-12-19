@@ -3,7 +3,7 @@
 //! 与 [`abf_proofread`] 的铁律一致：精校只产出结构化补丁；本模块把补丁映射回
 //! AST 块坐标，供审校台逐条 / 批量采纳后写回 AST（原文层在 IR 中始终可还原）。
 
-use abf_ir::AuthorSource;
+use abf_ir::{AuthorSource, BlockKind};
 use abf_proofread::{ProofreadConfig, ProofreadEngine};
 use serde::{Deserialize, Serialize};
 
@@ -85,22 +85,28 @@ struct Anchor {
 }
 
 /// 以与体检残余检查一致的方式把书拼接为全文（块文本 + '\n'）。
-fn flatten(book: &abf_ir::Book) -> (String, Vec<Anchor>) {
+/// 同时返回诗行组的全文区间：诗行不做标点归一，直接并入受保护区。
+fn flatten(book: &abf_ir::Book) -> (String, Vec<Anchor>, Vec<abf_ir::Span>) {
     let mut text = String::new();
     let mut anchors = Vec::new();
+    let mut verse_spans = Vec::new();
     for (ci, ch) in book.chapters.iter().enumerate() {
         for (bi, b) in ch.blocks.iter().enumerate() {
+            let start = text.len();
             anchors.push(Anchor {
                 chapter: ci,
                 block: bi,
-                start: text.len(),
+                start,
                 len: b.text.len(),
             });
+            if b.kind == BlockKind::Verse {
+                verse_spans.push(abf_ir::Span::new(start, start + b.text.len()));
+            }
             text.push_str(&b.text);
             text.push('\n');
         }
     }
-    (text, anchors)
+    (text, anchors, verse_spans)
 }
 
 fn anchor_of(anchors: &[Anchor], span: abf_ir::Span) -> Option<&Anchor> {
@@ -112,7 +118,7 @@ fn anchor_of(anchors: &[Anchor], span: abf_ir::Span) -> Option<&Anchor> {
 /// 运行精校，产出映射到 AST 块坐标的补丁列表。
 pub fn run_proofread(ast: &BookAst, opts: &ProofreadOptionsDto) -> ProofreadDto {
     let book = ast_to_book(ast);
-    let (text, anchors) = flatten(&book);
+    let (text, anchors, verse_spans) = flatten(&book);
     let cfg = ProofreadConfig {
         levels: ProofreadConfig::parse_levels(&opts.levels),
         terms: opts.terms.clone(),
@@ -123,6 +129,7 @@ pub fn run_proofread(ast: &BookAst, opts: &ProofreadOptionsDto) -> ProofreadDto 
             .filter(|c| matches!(c.as_str(), "poetry" | "code" | "ascii_table"))
             .collect(),
         enable_l4: opts.enable_l4,
+        protect_regions: verse_spans,
         ..Default::default()
     };
     let src = AuthorSource::new(text);
@@ -555,6 +562,35 @@ mod tests {
         assert_eq!(patch.block_index, 1);
         assert!(patch.actionable);
         assert!(patch.level == "L2");
+    }
+
+    #[test]
+    fn verse_blocks_are_protected_from_proofread() {
+        // 诗行组不参与精校改写：纵然含 L2 可检出的模式，也不产出补丁。
+        let mut ast = sample_ast();
+        ast.chapters[1].blocks.insert(
+            0,
+            BlockDto {
+                kind: "verse".into(),
+                level: None,
+                text: "月落乌啼霜满天\n他迫不急待地赶路\n江枫渔火对愁眠".into(),
+                translation: None,
+            },
+        );
+        let dto = run_proofread(&ast, &ProofreadOptionsDto::default());
+        assert!(
+            dto.patches.iter().all(|p| !(p.chapter_index == 1 && p.block_index == 0)),
+            "诗行组内不应产出补丁：{:?}",
+            dto.patches
+        );
+        assert!(dto.protected_bytes >= "月落乌啼霜满天\n他迫不急待地赶路\n江枫渔火对愁眠".len());
+        // 相同内容作为普通段落则照常检出。
+        ast.chapters[1].blocks[0].kind = "paragraph".into();
+        let dto = run_proofread(&ast, &ProofreadOptionsDto::default());
+        assert!(dto
+            .patches
+            .iter()
+            .any(|p| p.chapter_index == 1 && p.block_index == 0));
     }
 
     #[test]

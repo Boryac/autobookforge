@@ -67,6 +67,7 @@ pub fn render_colophon(book: &Book, lang: &str) -> Option<RenderedDoc> {
         path: "text/colophon.xhtml".to_string(),
         title: "版权页".to_string(),
         content,
+        in_toc: false,
     })
 }
 

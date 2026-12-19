@@ -79,6 +79,7 @@ export interface StatusNote {
 
 export const DEFAULT_OPTIONS: BuildOptions = {
   preset: 'classic',
+  category: 'novel',
   formats: ['epub', 'pdf'],
   base_font_size: 15,
   vertical: false,
@@ -92,6 +93,7 @@ export const DEFAULT_OPTIONS: BuildOptions = {
   emit_artwork: true,
   out_dir: 'AutoBookForge',
   colophon: true,
+  title_page: null,
 };
 
 export const DEFAULT_LAYOUT: LayoutTokens = {

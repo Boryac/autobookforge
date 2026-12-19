@@ -1,6 +1,6 @@
 // IPC 契约类型 —— 与 crates/abf-studio-core 的 DTO 一一对应（serde 字段为 snake_case）。
 
-export type BlockKindName = 'heading' | 'paragraph' | 'quote' | 'separator';
+export type BlockKindName = 'heading' | 'paragraph' | 'quote' | 'separator' | 'verse';
 
 export interface BlockDto {
   kind: BlockKindName;
@@ -41,6 +41,8 @@ export interface BookAst {
 
 export interface BuildOptions {
   preset: string;
+  /** 内容品类：叠加品类模板包（novel / textbook / poetry / academic / children）。 */
+  category: string;
   formats: string[];
   base_font_size: number | null;
   vertical: boolean;
@@ -54,6 +56,19 @@ export interface BuildOptions {
   emit_artwork: boolean;
   out_dir: string;
   colophon?: boolean;
+  /** 是否生成扉页；缺省沿用品类模板的默认值。 */
+  title_page?: boolean | null;
+}
+
+/** 品类模板包目录项（template_catalog）。 */
+export interface TemplateInfo {
+  id: string;
+  /** 名称（中文, English）。 */
+  name: [string, string];
+  /** 版式说明（中文, English）。 */
+  blurb: [string, string];
+  font_scale: number;
+  title_page: boolean;
 }
 
 export interface BuildReportDto {

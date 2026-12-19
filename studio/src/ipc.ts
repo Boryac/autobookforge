@@ -14,6 +14,7 @@ import type {
   ProofreadOptions,
   SearchReport,
   SearchRequest,
+  TemplateInfo,
   VisualPreviewDto,
 } from './types';
 
@@ -36,6 +37,9 @@ export const api = {
 
   /** 导入随 Studio 内嵌的示例书稿。 */
   ingestSample: (id: string) => call<BookAst>('ingest_sample', { id }),
+
+  /** 内置品类模板包目录（按展示顺序）。 */
+  templateCatalog: () => call<TemplateInfo[]>('template_catalog'),
 
   /** Quick Mode：直接由文件构建。 */
   buildFromInput: (input: string, options: BuildOptions) => call<BuildReportDto>('build_from_input', { input, options }),

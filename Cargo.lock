@@ -18,6 +18,7 @@ dependencies = [
  "abf-export",
  "abf-ingest",
  "abf-ir",
+ "abf-layout",
  "abf-pipeline",
  "abf-preflight",
  "abf-project",
@@ -121,6 +122,7 @@ name = "abf-project"
 version = "0.1.0"
 dependencies = [
  "abf-ir",
+ "abf-layout",
  "blake3",
  "serde",
  "serde_json",

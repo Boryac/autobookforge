@@ -172,11 +172,20 @@ fn block_kind_for(name: &[u8]) -> Option<BlockKind> {
 }
 
 /// 把单个 XHTML 文档解析为语义块（剥离私有标签，仅保留 p / h1-h6 文本）。
+/// 段内 `<br/>` 记为换行；含两行以上的段落归一为诗行组。
 fn xhtml_blocks(bytes: &[u8]) -> Vec<Block> {
     let mut reader = Reader::from_reader(bytes);
     let mut buf = Vec::new();
     let mut capture: Option<(Vec<u8>, BlockKind, String)> = None;
     let mut out: Vec<Block> = Vec::new();
+
+    fn line_break(capture: &mut Option<(Vec<u8>, BlockKind, String)>) {
+        if let Some((_, kind, s)) = capture.as_mut() {
+            if matches!(kind, BlockKind::Paragraph) {
+                s.push('\n');
+            }
+        }
+    }
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -184,6 +193,13 @@ fn xhtml_blocks(bytes: &[u8]) -> Vec<Block> {
                 let name = e.local_name().as_ref().to_vec();
                 if let Some(kind) = block_kind_for(&name) {
                     capture = Some((name, kind, String::new()));
+                } else if name == b"br" {
+                    line_break(&mut capture);
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref() == b"br" {
+                    line_break(&mut capture);
                 }
             }
             Ok(Event::Text(t)) => {
@@ -204,15 +220,20 @@ fn xhtml_blocks(bytes: &[u8]) -> Vec<Block> {
                     .unwrap_or(false);
                 if is_end {
                     let (_, kind, text) = capture.take().unwrap();
-                    let norm = normalize_text(&text);
-                    if !norm.is_empty() {
-                        out.push(Block {
+                    let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                    let block = if kind == BlockKind::Paragraph && lines.len() > 1 {
+                        Some(Block::verse(lines.drain(..)))
+                    } else {
+                        let norm = normalize_text(&text);
+                        Some(Block {
                             kind,
                             text: norm,
                             span: None,
                             translation: None,
-                        });
-                    }
+                        })
+                        .filter(|b| !b.text.is_empty())
+                    };
+                    out.extend(block);
                 }
             }
             Ok(Event::Eof) => break,
@@ -302,6 +323,19 @@ mod tests {
     use zip::CompressionMethod;
 
     fn build_epub(path: &Path) {
+        build_epub_with(
+            path,
+            r#"<body>
+ <mbp:pagebreak/>
+ <h1 class="duokan-heading">第一章 归来</h1>
+ <p class="calibre1">正文<span>一</span>段。</p>
+ <div class="duokan-image-single"><p>第二段。</p></div>
+ <mbp:pagebreak/>
+</body>"#,
+        )
+    }
+
+    fn build_epub_with(path: &Path, body: &str) {
         let f = File::create(path).unwrap();
         let mut zw = zip::ZipWriter::new(f);
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -338,15 +372,13 @@ mod tests {
 
         zw.start_file("OEBPS/ch1.xhtml", deflated).unwrap();
         zw.write_all(
-            r#"<?xml version="1.0" encoding="utf-8"?>
+            format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:mbp="http://www.mobipocket.com" xmlns:duokan="http://www.duokan.com">
-<body>
- <mbp:pagebreak/>
- <h1 class="duokan-heading">第一章 归来</h1>
- <p class="calibre1">正文<span>一</span>段。</p>
- <div class="duokan-image-single"><p>第二段。</p></div>
- <mbp:pagebreak/>
-</body></html>"#.as_bytes(),
+{body}
+</html>"#
+            )
+            .as_bytes(),
         )
         .unwrap();
 
@@ -369,6 +401,31 @@ mod tests {
         assert_eq!(blocks[0].text, "第一章 归来");
         assert_eq!(blocks[1].text, "正文一段。");
         assert_eq!(blocks[2].text, "第二段。");
+
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn br_separated_lines_become_verse() {
+        let mut p = std::env::temp_dir();
+        p.push(format!("abf_test_verse_{}.epub", std::process::id()));
+        build_epub_with(
+            &p,
+            r#"<body>
+ <h1>登鹳雀楼</h1>
+ <p>白日依山尽，<br/>黄河入海流。<br/>欲穷千里目，<br/>更上一层楼。</p>
+ <p>他说：<br/></p>
+</body>"#,
+        );
+
+        let book = normalize_epub(&p).expect("应成功归一化");
+        let blocks = &book.chapters[0].blocks;
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(blocks[1].kind, BlockKind::Verse));
+        assert_eq!(blocks[1].text, "白日依山尽，\n黄河入海流。\n欲穷千里目，\n更上一层楼。");
+        // 只有尾随 <br/> 的单行段落保持为普通段落，内容不丢。
+        assert!(matches!(blocks[2].kind, BlockKind::Paragraph));
+        assert_eq!(blocks[2].text, "他说：");
 
         let _ = std::fs::remove_file(&p);
     }

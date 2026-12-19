@@ -8,7 +8,7 @@ use std::process::Command;
 use abf_ir::{BlockKind, Book};
 use abf_layout::{DesignTokens, LayoutSettings};
 
-use crate::html::render_print_html;
+use crate::html::render_print_html_with;
 use crate::ExportError;
 
 /// 可用的 PDF 引擎。
@@ -151,6 +151,17 @@ pub fn render_typst(book: &Book, tokens: &DesignTokens, _settings: &LayoutSettin
                 BlockKind::Separator => {
                     out.push_str("#align(center)[* * *]\n\n");
                 }
+                BlockKind::Verse => {
+                    // 行尾反斜杠为 Typst 的强制换行，诗行各占一行且同属一段。
+                    let mut lines = block
+                        .text
+                        .lines()
+                        .map(|l| escape_typst(l.trim()))
+                        .collect::<Vec<_>>()
+                        .join("\\\n");
+                    lines.push_str("\n\n");
+                    out.push_str(&lines);
+                }
                 BlockKind::Paragraph => {
                     out.push_str(&escape_typst(&block.text));
                     out.push_str("\n\n");
@@ -172,6 +183,8 @@ pub struct PdfExporter {
     pub body_class: String,
     pub settings: LayoutSettings,
     pub language: String,
+    /// 是否在正文前生成扉页（Typst 路径始终输出书名标题，无需额外扉页）。
+    pub title_page: bool,
 }
 
 /// PDF 导出报告。
@@ -197,7 +210,14 @@ impl PdfExporter {
             body_class: body_class.into(),
             settings,
             language: language.into(),
+            title_page: false,
         }
+    }
+
+    /// 开启扉页（HTML 打印路径生效）。
+    pub fn with_title_page(mut self, on: bool) -> Self {
+        self.title_page = on;
+        self
     }
 
     /// 导出 PDF。
@@ -224,12 +244,13 @@ impl PdfExporter {
             }
             PdfEngine::Chrome | PdfEngine::Edge => {
                 let html_path = work.join("book.html");
-                let html = render_print_html(
+                let html = render_print_html_with(
                     book,
                     &self.css,
                     &self.settings,
                     &self.body_class,
                     &self.language,
+                    self.title_page,
                 );
                 std::fs::write(&html_path, html)?;
                 let url = format!(

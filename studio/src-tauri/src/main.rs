@@ -85,11 +85,17 @@ fn search_replace(ast: BookAst, request: editing::SearchRequest) -> editing::Sea
     editing::search_replace(&ast, &request)
 }
 
+#[tauri::command]
+fn template_catalog() -> Vec<core::TemplateInfoDto> {
+    core::template_catalog()
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             ingest_book,
             ingest_sample,
+            template_catalog,
             build_from_input,
             build_from_bookfile,
             build_from_ast,

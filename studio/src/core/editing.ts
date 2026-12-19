@@ -50,6 +50,8 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
   ast.chapters.forEach((ch, chapter_index) => {
     ch.blocks.forEach((b, block_index) => {
       scanned += byteLength(b.text);
+      // 诗行组并入受保护区：不产出任何改写补丁（与引擎 protect_regions 行为一致）。
+      if (b.kind === 'verse') return;
       const chars = Array.from(b.text);
 
       // L1：零宽字符剥离。
@@ -332,6 +334,10 @@ export function mockPreviewHtml(ast: BookAst, options: BuildOptions): string {
             if (b.kind === 'heading') return `<h3>${escapeHtml(b.text)}</h3>`;
             if (b.kind === 'quote') return `<blockquote>${escapeHtml(b.text)}</blockquote>`;
             if (b.kind === 'separator') return `<p class="sep">＊　＊　＊</p>`;
+            if (b.kind === 'verse') {
+              const lines = b.text.split('\n').map((l) => escapeHtml(l)).join('<br/>');
+              return `<p class="abf-verse">${lines}</p>`;
+            }
             const tr = b.translation ? `<span class="abf-translation">${escapeHtml(b.translation)}</span>` : '';
             return `<p>${escapeHtml(b.text)}${tr}</p>`;
           })
@@ -348,6 +354,7 @@ body{font-family:${family};line-height:${p.lh};max-width:640px;margin:0 auto;pad
 blockquote{border-left:3px solid #999;margin-left:0;padding-left:1em;color:#555;}
 p{text-indent:2em;margin:.4em 0;}
 p.sep{text-indent:0;text-align:center;color:#888;}
+p.abf-verse{text-indent:0;text-align:center;line-height:1.9;margin:.8em 0;}
 .abf-translation{display:block;color:#666;font-size:.92em;margin-top:.2em;}
 </style></head>
 <body class="${options.preset}">

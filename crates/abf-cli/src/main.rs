@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use abf_export::ExportFormat;
+use abf_layout::Category;
 use abf_pipeline::{build_from_bookfile, build_from_input, BuildReport};
 
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
@@ -41,7 +42,12 @@ enum Cmd {
         /// 逗号分隔：epub,pdf
         #[arg(short, long, default_value = "epub")]
         formats: String,
+        /// 内容品类（叠加品类模板包）：novel / textbook / poetry / academic / children
+        #[arg(short = 'c', long, default_value = "novel")]
+        category: String,
     },
+    /// 列出内置品类模板包（Category TemplateBundle）
+    Templates,
     /// 查看摄取信息
     Info { input: PathBuf },
     /// 生成全套视觉外壳资产（封面之外：卷首 / 章头 / 分隔 / 尾花）
@@ -135,6 +141,11 @@ fn parse_formats(s: &str) -> Vec<ExportFormat> {
         .collect()
 }
 
+fn parse_category(s: &str) -> Result<Category, Box<dyn std::error::Error>> {
+    let known: Vec<&str> = Category::ALL.iter().map(|c| c.id()).collect();
+    Category::parse(s).ok_or_else(|| format!("未知品类: {s}（可选 {}）", known.join(" / ")).into())
+}
+
 fn print_report(r: &BuildReport) {
     println!("书名      : {}", r.book_title);
     println!("章节/块数 : {} 章 / {} 块", r.chapters, r.blocks);
@@ -185,9 +196,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             out,
             preset,
             formats,
+            category,
         } => {
-            let r = build_from_input(&input, &out, parse_formats(&formats), &preset)?;
+            let category = parse_category(&category)?;
+            let r = build_from_input(&input, &out, parse_formats(&formats), &preset, category)?;
             print_report(&r);
+        }
+        Cmd::Templates => {
+            println!("内置品类模板包: {}", Category::ALL.len());
+            for c in Category::ALL {
+                let b = c.bundle();
+                let (zh, en) = c.name();
+                let (blurb_zh, _) = c.blurb();
+                println!(
+                    "- {:<10} {} / {:<9} 字号 x{:<4} 扉页={}  {blurb_zh}",
+                    c.id(),
+                    zh,
+                    en,
+                    b.tokens.font_scale,
+                    if b.title_page { "是" } else { "否" },
+                );
+            }
         }
         Cmd::Info { input } => {
             let o = abf_ingest::ingest(&input)?;
@@ -199,6 +228,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("书名      : {}", o.book.meta.title);
             println!("章节      : {}", o.book.chapters.len());
             println!("块数      : {}", o.book.total_blocks());
+            if o.stats.verses > 0 {
+                println!("诗行组    : {}", o.stats.verses);
+            }
             println!("字数(字符): {}", o.book.word_count());
         }
         Cmd::Visual {

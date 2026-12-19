@@ -85,6 +85,7 @@ name = "abf-project"
 version = "0.1.0"
 dependencies = [
  "abf-ir",
+ "abf-layout",
  "blake3",
  "serde",
  "serde_json",

@@ -125,6 +125,8 @@ pub enum BlockKind {
     Quote,
     /// 分隔符（如 “* * *”）。
     Separator,
+    /// 诗行组：`text` 以 `\n` 分隔各行，按行渲染（不合并折行、不首行缩进）。
+    Verse,
 }
 
 /// 文本块。`span` 指向该块在 Author Source 中的原始区间。
@@ -155,6 +157,16 @@ impl Block {
         Self {
             kind: BlockKind::Heading { level },
             text: text.into(),
+            span: None,
+            translation: None,
+        }
+    }
+
+    /// 诗行组块；各行以 `\n` 连接保存。
+    pub fn verse<'a>(lines: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            kind: BlockKind::Verse,
+            text: lines.into_iter().collect::<Vec<_>>().join("\n"),
             span: None,
             translation: None,
         }

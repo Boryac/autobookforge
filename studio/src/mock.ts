@@ -13,7 +13,7 @@ import { computePreflight } from './core/preflight';
 import { mockApplyPatches, mockAutoFix, mockPreviewHtml, mockProofread, mockSearchReplace } from './core/editing';
 
 // 与 samples/*.txt（abf-studio-core 内嵌示例）同构的样例书稿，供浏览器 mock 模式演示。
-// 块类型与真实摄取一致：标题 + 段落（注 / 分隔符由视图在展示时识别）。
+// 块类型与真实摄取一致：标题 / 段落 / 诗行组（注 / 分隔符由视图在展示时识别）。
 interface SampleDef {
   id: string;
   title: string;
@@ -21,7 +21,7 @@ interface SampleDef {
   description: string;
   subject: string;
   series?: [string, string];
-  chapters: Array<[string, string[]]>;
+  chapters: Array<[string, Array<string | { verse: string[] }>]>;
 }
 
 const SAMPLES: SampleDef[] = [
@@ -72,14 +72,52 @@ const SAMPLES: SampleDef[] = [
       ]],
     ],
   },
+  {
+    id: 'shici',
+    title: '山行小集',
+    author: '临溪',
+    description: '一位旅人在山路与灯下写下的短诗小集：山雨、夜泊、灯花，与一路的风声。',
+    subject: '诗集 · 原创示例',
+    chapters: [
+      ['第一辑 山行', [
+        '山雨',
+        { verse: ['小雨初收石径斜，', '一溪新水绕谁家。', '牧童不管蓑衣湿，', '折得桃花当伞遮。'] },
+        '空山',
+        { verse: ['山空松子落，', '涧静石苔青。', '坐久不知暮，', '钟声隔水听。'] },
+        '夜泊',
+        { verse: ['夜泊无灯星满川，', '一篙撑月到门前。', '邻家犬吠知人过，', '惊起沙鸥掠水眠。'] },
+        '第一百级',
+        { verse: ['你把远山叠进衣袖，', '一路走，一路解开封口。', '风替你数着石阶，', '数到第一百级，', '门就开了。'] },
+      ]],
+      ['第二辑 灯下', [
+        '补衣',
+        { verse: ['灯下补秋衣，', '线长夜未阑。', '明朝山路上，', '风急且加衫。'] },
+        '灯花',
+        { verse: ['小院无人月自明，', '一庭花影伴虫声。', '夜深读罢还回首，', '纸帐灯花落五更。'] },
+      ]],
+      ['后记', [
+        '这些诗都写在路上，所见即所录，归来后不再删润，只留着当时的雨声、水声与一盏灯的影子。若有人从这些句子里认出某一段山路，那便是它最好的去处。',
+      ]],
+    ],
+  },
 ];
 
 function toAst(def: SampleDef, sourceKind: string): BookAst {
   const chapters: ChapterDto[] = def.chapters.map(([title, paras], i) => ({
     id: `ch${String(i + 1).padStart(3, '0')}`,
     title,
-    blocks: [{ kind: 'heading', level: 1, text: title }, ...paras.map((text) => ({ kind: 'paragraph' as const, text }))],
-    word_count: paras.reduce((s, p) => s + Array.from(p).length, 0),
+    blocks: [
+      { kind: 'heading', level: 1, text: title },
+      ...paras.map((p) =>
+        typeof p === 'string'
+          ? ({ kind: 'paragraph' as const, text: p })
+          : ({ kind: 'verse' as const, text: p.verse.join('\n') }),
+      ),
+    ],
+    word_count: paras.reduce(
+      (s, p) => s + Array.from(typeof p === 'string' ? p : p.verse.join('')).length,
+      0,
+    ),
   }));
   return {
     title: def.title,
@@ -163,6 +201,15 @@ function escapeXml(s: string): string {
   return s.replace(/[<>&'"]/g, (m) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[m] as string));
 }
 
+// 与 abf-layout `Category::ALL` / `template_catalog()` 同构的品类模板包目录。
+const TEMPLATE_CATALOG: import('./types').TemplateInfo[] = [
+  { id: 'novel', name: ['小说', 'Novel'], blurb: ['沿用排版预设，首行缩进成段', 'Keeps the preset; indented paragraphs'], font_scale: 1, title_page: false },
+  { id: 'textbook', name: ['教材', 'Textbook'], blurb: ['段间留白不缩进，章标题左侧色条', 'Flush paragraphs with spacing; accent-bar headings'], font_scale: 1, title_page: false },
+  { id: 'poetry', name: ['诗集', 'Poetry'], blurb: ['诗行居中按行排布，疏朗行距，附扉页', 'Centered verse lines, airy leading, with a title page'], font_scale: 1.05, title_page: true },
+  { id: 'academic', name: ['学术', 'Academic'], blurb: ['标题左对齐，紧凑行距', 'Left-aligned headings, compact leading'], font_scale: 0.94, title_page: false },
+  { id: 'children', name: ['童书', 'Children'], blurb: ['大字号、宽行距，附扉页', 'Large type and wide leading, with a title page'], font_scale: 1.25, title_page: true },
+];
+
 export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (cmd) {
     case 'ingest_book':
@@ -170,6 +217,9 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'ingest_sample':
       return sampleBook(args.id as string) as unknown as T;
+
+    case 'template_catalog':
+      return TEMPLATE_CATALOG as unknown as T;
 
     case 'build_from_input':
     case 'build_from_ast': {

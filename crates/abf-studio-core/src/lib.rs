@@ -26,10 +26,10 @@ use serde::{Deserialize, Serialize};
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
 use abf_assets::routing::{plan as route_plan, CostTier, RouteRequest};
 use abf_assets::sources::{GenreCatalog, LicensePolicy};
-use abf_export::render_print_html;
+use abf_export::render_print_html_with;
 use abf_ingest::ingest;
 use abf_ir::{Block, BlockKind, Book, BookMeta, Chapter};
-use abf_layout::{DesignTokens, LayoutSettings, StyleCompiler};
+use abf_layout::{Category, DesignTokens, LayoutSettings, StyleCompiler};
 use abf_pipeline::{build_book, build_from_bookfile as pipe_build_from_bookfile, BuildReport, BuildRequest};
 use abf_visual::{
     render_cover, style_sheet, ArtBrief, CoverOptions, CoverPalette, PatternKind, VisualStyleSheet,
@@ -42,7 +42,7 @@ use abf_visual::{
 /// 文本块 DTO（可编辑 AST 的基本单元）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockDto {
-    /// 类型：`heading` / `paragraph` / `quote` / `separator`。
+    /// 类型：`heading` / `paragraph` / `quote` / `separator` / `verse`。
     pub kind: String,
     /// 标题层级（仅 heading 有意义，1=卷/章级）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +116,9 @@ pub struct BuildOptions {
     /// 排版预设：simple / literary / business / classic。
     #[serde(default = "default_preset")]
     pub preset: String,
+    /// 内容品类：novel / textbook / poetry / academic / children（叠加品类模板包）。
+    #[serde(default)]
+    pub category: String,
     /// 输出格式：`epub` / `pdf` 子集。
     #[serde(default = "default_formats")]
     pub formats: Vec<String>,
@@ -148,6 +151,9 @@ pub struct BuildOptions {
     /// 是否生成标准版权页（需填写出版社 / ISBN 等扩展元数据）。
     #[serde(default)]
     pub colophon: bool,
+    /// 是否生成扉页；缺省沿用品类模板的默认值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_page: Option<bool>,
 }
 
 fn default_preset() -> String {
@@ -186,6 +192,7 @@ fn resolve_out_dir(out_dir: &str) -> std::path::PathBuf {
         .map(|base| base.join(&p))
         .unwrap_or(p)
 }
+
 fn default_lang() -> String {
     "zh-CN".into()
 }
@@ -194,6 +201,7 @@ impl Default for BuildOptions {
     fn default() -> Self {
         Self {
             preset: default_preset(),
+            category: Category::default().id().to_string(),
             formats: default_formats(),
             base_font_size: None,
             vertical: false,
@@ -207,6 +215,7 @@ impl Default for BuildOptions {
             emit_artwork: true,
             out_dir: default_out(),
             colophon: false,
+            title_page: None,
         }
     }
 }
@@ -260,6 +269,7 @@ fn block_kind_str(kind: &BlockKind) -> (&'static str, Option<u8>) {
         BlockKind::Paragraph => ("paragraph", None),
         BlockKind::Quote => ("quote", None),
         BlockKind::Separator => ("separator", None),
+        BlockKind::Verse => ("verse", None),
     }
 }
 
@@ -319,6 +329,7 @@ fn block_from_dto(dto: &BlockDto) -> Block {
             s.kind = BlockKind::Separator;
             s
         }
+        "verse" => Block::verse(dto.text.lines()),
         _ => Block::paragraph(dto.text.clone()),
     };
     if let Some(t) = &dto.translation {
@@ -415,6 +426,20 @@ const SAMPLES: &[Sample] = &[
             ..Default::default()
         },
     },
+    Sample {
+        id: "shici",
+        text: include_str!("../../../samples/shanxing-xiaoji.txt"),
+        meta: || BookMeta {
+            title: "山行小集".into(),
+            author: Some("临溪".into()),
+            language: Some("zh-CN".into()),
+            description: Some(
+                "一位旅人在山路与灯下写下的短诗小集：山雨、夜泊、灯花，与一路的风声。".into(),
+            ),
+            subject: Some("诗集 · 原创示例".into()),
+            ..Default::default()
+        },
+    },
 ];
 
 /// 示例书稿目录项（供 Studio「样本书架」展示）。
@@ -433,6 +458,39 @@ pub fn sample_catalog() -> Vec<SampleInfo> {
             id: s.id.to_string(),
             title: (s.meta)().title,
             author: (s.meta)().author,
+        })
+        .collect()
+}
+
+/// 品类模板包目录项（供 Studio 品类选择器展示）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TemplateInfoDto {
+    pub id: String,
+    /// 名称（中文, English）。
+    pub name: [String; 2],
+    /// 版式说明（中文, English）。
+    pub blurb: [String; 2],
+    /// 字号比例。
+    pub font_scale: f32,
+    /// 该品类是否默认生成扉页。
+    pub title_page: bool,
+}
+
+/// 列出内置品类模板包（顺序即展示顺序）。
+pub fn template_catalog() -> Vec<TemplateInfoDto> {
+    Category::ALL
+        .iter()
+        .map(|c| {
+            let bundle = c.bundle();
+            let (zh, en) = c.name();
+            let (blurb_zh, blurb_en) = c.blurb();
+            TemplateInfoDto {
+                id: c.id().to_string(),
+                name: [zh.into(), en.into()],
+                blurb: [blurb_zh.into(), blurb_en.into()],
+                font_scale: bundle.tokens.font_scale,
+                title_page: bundle.title_page,
+            }
         })
         .collect()
 }
@@ -477,6 +535,8 @@ fn make_request(book: Book, opts: &BuildOptions) -> BuildRequest {
         book,
         preset: opts.preset.clone(),
         base_font_size: opts.base_font_size,
+        category: Category::parse(&opts.category).unwrap_or_default(),
+        title_page: opts.title_page,
         language: default_lang(),
         vertical: opts.vertical,
         enable_ruby: opts.enable_ruby,
@@ -721,24 +781,28 @@ pub fn visual_preview(title: &str, genre: Option<String>, palette: usize) -> Vis
 /// 渲染与导出同源的 Reflowable HTML（预览器若用 iframe 可注入）。
 pub fn render_preview_html(ast: &BookAst, opts: &BuildOptions) -> Result<String, String> {
     let book = ast_to_book(ast);
+    // 与 build_book 同源：预设令牌 → 用户基准字号 → 品类模板覆盖。
+    let bundle = Category::parse(&opts.category).unwrap_or_default().bundle();
     let mut tokens = DesignTokens::from_preset(&opts.preset);
     if let Some(bs) = opts.base_font_size {
         tokens.base_font_size = bs;
     }
+    let tokens = tokens.with_overrides(&bundle.tokens);
     let settings = LayoutSettings {
         vertical: opts.vertical,
         enable_ruby: opts.enable_ruby,
         enable_bilingual: opts.enable_bilingual,
     };
     let compiled = StyleCompiler
-        .compile(&tokens, &settings)
+        .compile_with(&tokens, &settings, &bundle)
         .map_err(|e| format!("{e:?}"))?;
-    Ok(render_print_html(
+    Ok(render_print_html_with(
         &book,
         &compiled.css,
         &settings,
         &compiled.body_class,
         "zh-CN",
+        opts.title_page.unwrap_or(bundle.title_page),
     ))
 }
 
@@ -1117,9 +1181,59 @@ mod sample_tests {
     #[test]
     fn catalog_lists_embedded_samples() {
         let cat = sample_catalog();
-        assert_eq!(cat.len(), 2);
+        assert_eq!(cat.len(), 3);
         assert_eq!(cat[0].title, "山海异闻录");
         assert_eq!(cat[0].author.as_deref(), Some("青梧"));
+        assert_eq!(cat[2].id, "shici");
+    }
+
+    #[test]
+    fn poetry_sample_keeps_verse_blocks() {
+        let ast = ingest_sample("shici").expect("应导入诗集示例");
+        assert_eq!(ast.title, "山行小集");
+        let verses: Vec<&BlockDto> = ast
+            .chapters
+            .iter()
+            .flat_map(|c| c.blocks.iter())
+            .filter(|b| b.kind == "verse")
+            .collect();
+        assert_eq!(verses.len(), 6, "六首短诗应各成一个诗行组");
+        assert_eq!(verses[0].text, "小雨初收石径斜，\n一溪新水绕谁家。\n牧童不管蓑衣湿，\n折得桃花当伞遮。");
+        // 诗行组经 AST 还原后仍是 Verse，不会被折行合并成段落。
+        let book = ast_to_book(&ast);
+        let verse_kinds = book
+            .chapters
+            .iter()
+            .flat_map(|c| c.blocks.iter())
+            .filter(|b| b.kind == BlockKind::Verse)
+            .count();
+        assert_eq!(verse_kinds, 6);
+    }
+
+    #[test]
+    fn template_catalog_matches_builtin_categories() {
+        let cat = template_catalog();
+        assert_eq!(cat.len(), Category::ALL.len());
+        assert_eq!(cat[0].id, "novel");
+        assert_eq!(cat[0].name, ["小说".to_string(), "Novel".to_string()]);
+        assert!(!cat[0].title_page);
+        let poetry = cat.iter().find(|t| t.id == "poetry").expect("应含诗集品类");
+        assert!(poetry.title_page);
+        assert!(poetry.font_scale > 1.0);
+        // 构建选项里的品类字符串进入构建请求；未知值回退默认品类。
+        let req = make_request(Book::new(BookMeta::default()), &BuildOptions {
+            category: "POETRY".into(),
+            ..BuildOptions::default()
+        });
+        assert_eq!(req.category, Category::Poetry);
+        let fallback = make_request(
+            Book::new(BookMeta::default()),
+            &BuildOptions {
+                category: "comic".into(),
+                ..BuildOptions::default()
+            },
+        );
+        assert_eq!(fallback.category, Category::Novel);
     }
 
     #[test]

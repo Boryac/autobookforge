@@ -18,7 +18,7 @@ pub use colophon::render_colophon;
 pub use epub::{EpubExporter, EpubReport};
 pub use html::{
     block_to_html, block_to_html_in, escape_html, render_chapters, render_print_html,
-    substitute_noterefs, RenderedDoc,
+    render_print_html_with, render_title_page, substitute_noterefs, title_page_fragment, RenderedDoc,
 };
 pub use pdf::{detect_engine, render_typst, EngineProbe, PdfEngine, PdfExporter, PdfReport};
 

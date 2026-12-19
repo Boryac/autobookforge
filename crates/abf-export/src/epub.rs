@@ -9,7 +9,7 @@ use abf_layout::LayoutSettings;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::html::{escape_html, render_chapters, RenderedDoc};
+use crate::html::{escape_html, render_chapters, render_title_page, RenderedDoc};
 use crate::ExportError;
 
 const CONTAINER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -33,6 +33,8 @@ pub struct EpubExporter {
     pub language: String,
     /// 是否生成标准版权页（元数据驱动）。
     pub colophon: bool,
+    /// 是否在正文前生成扉页。
+    pub title_page: bool,
 }
 
 /// 导出报告。
@@ -187,7 +189,7 @@ fn build_opf(book: &Book, docs: &[RenderedDoc], has_cover: bool, lang: &str) -> 
 
 fn build_nav(book: &Book, docs: &[RenderedDoc], lang: &str) -> String {
     let mut items = String::new();
-    for d in docs {
+    for d in docs.iter().filter(|d| d.in_toc) {
         items.push_str(&format!(
             "      <li><a href=\"{}\">{}</a></li>\n",
             escape_html(&d.path),
@@ -220,12 +222,19 @@ impl EpubExporter {
             settings,
             language: language.into(),
             colophon: false,
+            title_page: false,
         }
     }
 
     /// 开启标准版权页（元数据齐备时生效）。
     pub fn with_colophon(mut self, on: bool) -> Self {
         self.colophon = on;
+        self
+    }
+
+    /// 开启扉页（正文前，不列入目录）。
+    pub fn with_title_page(mut self, on: bool) -> Self {
+        self.title_page = on;
         self
     }
 
@@ -258,6 +267,9 @@ impl EpubExporter {
             if let Some(c) = crate::render_colophon(book, &self.language) {
                 docs.push(c);
             }
+        }
+        if self.title_page {
+            docs.insert(0, render_title_page(book, &self.body_class, &self.language));
         }
 
         zw.start_file("OEBPS/content.opf", deflate)?;
@@ -357,5 +369,26 @@ mod tests {
         let b = sample_book();
         assert_eq!(uuid_from(&b), uuid_from(&b));
         assert_eq!(uuid_from(&b).len(), 36);
+    }
+
+    #[test]
+    fn title_page_leads_spine_and_stays_out_of_toc() {
+        let exp = EpubExporter::new("p{orphans:2;}", "abf-cjk", LayoutSettings::default(), "zh-CN")
+            .with_title_page(true);
+        let mut p = std::env::temp_dir();
+        p.push(format!("abf_export_title_{}.epub", std::process::id()));
+        exp.export(&sample_book(), None, &p).expect("导出应成功");
+
+        let f = File::open(&p).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        assert!(archive.by_name("OEBPS/text/titlepage.xhtml").is_ok());
+        let mut opf = String::new();
+        archive.by_name("OEBPS/content.opf").unwrap().read_to_string(&mut opf).unwrap();
+        let spine = opf.split("<spine>").nth(1).unwrap();
+        assert!(spine.contains("idref=\"ch0\""), "扉页应为 spine 首项");
+        let mut nav = String::new();
+        archive.by_name("OEBPS/nav.xhtml").unwrap().read_to_string(&mut nav).unwrap();
+        assert!(!nav.contains("扉页"), "扉页不列入目录");
+        let _ = std::fs::remove_file(&p);
     }
 }

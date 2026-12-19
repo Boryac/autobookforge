@@ -1,4 +1,4 @@
-//! 块级语义分类：标题 / 正文 / 引文 / 分隔符 / 注音（ruby）/ 特殊块，
+//! 块级语义分类：标题 / 正文 / 引文 / 分隔符 / 诗行组 / 注音（ruby）/ 特殊块，
 //! 以及文档级竖排 / 双语开关。
 
 use abf_ir::{Block, BlockKind};
@@ -31,6 +31,7 @@ pub enum BlockClass {
     Paragraph,
     Quote,
     Separator,
+    Verse,
     Ruby,
     Special,
 }
@@ -43,6 +44,7 @@ impl BlockClass {
             BlockClass::Paragraph => "abf-paragraph".to_string(),
             BlockClass::Quote => "abf-quote".to_string(),
             BlockClass::Separator => "abf-separator".to_string(),
+            BlockClass::Verse => "abf-verse".to_string(),
             BlockClass::Ruby => "abf-ruby".to_string(),
             BlockClass::Special => "abf-special".to_string(),
         }
@@ -106,6 +108,7 @@ pub fn classify(block: &Block, settings: &LayoutSettings) -> BlockClass {
         BlockKind::Heading { level } => BlockClass::Heading { level },
         BlockKind::Quote => BlockClass::Quote,
         BlockKind::Separator => BlockClass::Separator,
+        BlockKind::Verse => BlockClass::Verse,
         BlockKind::Paragraph => {
             if is_separator_text(&block.text) {
                 BlockClass::Separator

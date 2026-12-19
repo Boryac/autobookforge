@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use abf_layout::Category;
+
 use crate::ProjectError;
 
 /// 默认工程文件名。
@@ -99,6 +101,12 @@ pub struct StyleSection {
     /// 基准字号（pt），必须大于 0。
     #[serde(default = "default_font_size")]
     pub base_font_size: u16,
+    /// 内容品类（叠加品类模板包：令牌覆盖与专属块样式），默认 `novel`。
+    #[serde(default)]
+    pub category: Category,
+    /// 是否生成扉页；缺省沿用品类模板的默认值（诗集 / 童书为开）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_page: Option<bool>,
 }
 
 fn default_font_size() -> u16 {
@@ -110,6 +118,8 @@ impl Default for StyleSection {
         Self {
             preset: StylePreset::default(),
             base_font_size: default_font_size(),
+            category: Category::default(),
+            title_page: None,
         }
     }
 }
@@ -434,6 +444,36 @@ fn aggregate_validation(errors: Vec<ValidationError>) -> ProjectError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_example_bookfile_parses() {
+        // 防止示例文件与 schema 漂移：随编译嵌入仓库根的 Bookfile.example.toml。
+        let example = include_str!("../../../Bookfile.example.toml");
+        let bf = Bookfile::parse(example).expect("仓库示例应能被当前 schema 解析");
+        bf.validate().map_err(|e| panic!("示例校验失败: {e:?}")).unwrap();
+        assert_eq!(bf.style.category, Category::Novel);
+        assert_eq!(bf.chapters.len(), 2);
+    }
+
+    #[test]
+    fn style_category_is_optional_and_typed() {
+        let minimal = Bookfile::parse(MINIMAL).unwrap();
+        assert_eq!(minimal.style.category, Category::Novel);
+        assert_eq!(minimal.style.title_page, None);
+
+        // 与 preset 一致：Bookfile 里的品类为小写标识。
+        let poetry = Bookfile::parse(
+            "[book]\ntitle = \"x\"\n\n[style]\ncategory = \"poetry\"\ntitle_page = false\n",
+        )
+        .unwrap();
+        assert_eq!(poetry.style.category, Category::Poetry);
+        assert_eq!(poetry.style.title_page, Some(false));
+
+        // 未知品类在解析阶段即报错，不会静默回退。
+        let err = Bookfile::parse("[book]\ntitle = \"x\"\n\n[style]\ncategory = \"comic\"\n")
+            .expect_err("未知品类应报错");
+        assert!(err.to_string().contains("comic"));
+    }
 
     const MINIMAL: &str = r#"
 [book]

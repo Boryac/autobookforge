@@ -4,6 +4,7 @@ import type { BookAst, BuildOptions } from '../types';
 
 const opts: BuildOptions = {
   preset: 'simple',
+  category: 'novel',
   formats: ['epub'],
   base_font_size: null,
   vertical: false,
