@@ -6,6 +6,8 @@
 #     keys <SendKeys>        key presses, e.g. `keys 2`, `keys ^k`, `keys {ESC}`, `keys {ENTER}`
 #     type <text>            put <text> on the clipboard and paste it (CJK-safe input)
 #     click <x>,<y>          left click at window-relative pixel coordinates (as seen in captures)
+#     dblclick <x>,<y>       double click at window-relative coordinates
+#     drag <x1>,<y1>,<x2>,<y2>  press at (x1,y1), move to (x2,y2), release (window drag-region test)
 #     wait <ms>              explicit settle time for the previous action (otherwise -SettleMs is used)
 param(
   [Parameter(Mandatory = $true)][string]$ExePath,
@@ -70,6 +72,40 @@ function Click-Window($proc, [int]$x, [int]$y) {
   Write-Output ("CLICK {0},{1}" -f $x, $y)
 }
 
+function DblClick-Window($proc, [int]$x, [int]$y) {
+  $r = Get-Rect $proc
+  [void][Win32]::SetForegroundWindow($proc.MainWindowHandle)
+  [void][Win32]::SetCursorPos($r.Left + $x, $r.Top + $y)
+  Start-Sleep -Milliseconds 120
+  foreach ($i in 1..2) {
+    [Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 40
+    [Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 70
+  }
+  Write-Output ("DBLCLICK {0},{1}" -f $x, $y)
+}
+
+function Drag-Window($proc, [int]$x1, [int]$y1, [int]$x2, [int]$y2) {
+  $r = Get-Rect $proc
+  [void][Win32]::SetForegroundWindow($proc.MainWindowHandle)
+  [void][Win32]::SetCursorPos($r.Left + $x1, $r.Top + $y1)
+  Start-Sleep -Milliseconds 150
+  [Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 120
+  $steps = 12
+  for ($k = 1; $k -le $steps; $k++) {
+    $mx = [int]($r.Left + $x1 + ($x2 - $x1) * $k / $steps)
+    $my = [int]($r.Top + $y1 + ($y2 - $y1) * $k / $steps)
+    [void][Win32]::SetCursorPos($mx, $my)
+    Start-Sleep -Milliseconds 30
+  }
+  Start-Sleep -Milliseconds 120
+  [Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 200
+  Write-Output ("DRAG {0},{1} -> {2},{3}" -f $x1, $y1, $x2, $y2)
+}
+
 $p = Start-Process -FilePath $ExePath -WorkingDirectory (Split-Path $ExePath) -PassThru
 $deadline = (Get-Date).AddSeconds($WaitSec)
 while ((Get-Date) -lt $deadline) {
@@ -121,6 +157,16 @@ for ($s = 0; $s -lt $steps.Count; $s++) {
     'click' {
       $xy = $arg -split ','
       Click-Window $p ([int]$xy[0]) ([int]$xy[1])
+      if ($delay) { Start-Sleep -Milliseconds $delay }
+    }
+    'dblclick' {
+      $xy = $arg -split ','
+      DblClick-Window $p ([int]$xy[0]) ([int]$xy[1])
+      if ($delay) { Start-Sleep -Milliseconds $delay }
+    }
+    'drag' {
+      $xy = $arg -split ','
+      Drag-Window $p ([int]$xy[0]) ([int]$xy[1]) ([int]$xy[2]) ([int]$xy[3])
       if ($delay) { Start-Sleep -Milliseconds $delay }
     }
     'wait' { Start-Sleep -Milliseconds ([int]$arg) }

@@ -2,7 +2,7 @@
 
 Tauri v2 + React + TypeScript 的桌面工作台，架在 Rust 核心管线之上。前端只负责交互与呈现，全部书稿处理、精校、排版、视觉生成、资产路由与出版前体检由 `abf-studio-core` 完成；浏览器直开时自动回退 `mock.ts`（与引擎同构的演示数据）。
 
-界面完全对齐仓库根目录的高保真原型（`autobookforge — Desktop Publishing Workstation Prototype.html`）：黑曜石导航栏 / 暖石上下文面板 / 白色画布三栏、玻璃卡、错落入场动画、命令面板、镜头导览。中英双语（元组词典 + `translate()`），默认中文，右上角可切换；图标一律内联 SVG 描边（不使用 emoji）。
+界面完全对齐仓库根目录的高保真原型（`autobookforge — Desktop Publishing Workstation Prototype.html`）：黑曜石导航栏 / 暖石上下文面板 / 白色画布三栏、玻璃卡、错落入场动画、命令面板、镜头导览。**桌面端为无边框窗口**：页面铺满整个窗口（无舞台底色 / 无圆角外框），顶栏即标题栏（可拖动、双击最大化），右上角是最小化 / 最大化·还原 / 关闭三个窗口控件。中英双语（元组词典 + `translate()`），默认中文，语言切换在「设置」视图左侧；图标一律内联 SVG 描边（不使用 emoji）。
 
 ## 分层
 

@@ -19,6 +19,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 abf-studio-core = { path = "../../crates/abf-studio-core" }
 
+# Tauri v2 以 `custom-protocol` 区分发布/开发：启用后 `generate_context!` 在编译期嵌入
+# `studio/dist`，运行时不再依赖 devUrl（无 Vite 开发服务器也能启动）。默认启用，
+# 保证 plain `cargo build --release` 产出的即是独立可交付的 exe。
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 # 独立 workspace：隔离 Tauri 重依赖，避免污染根 workspace。
 [workspace]
 

@@ -49,7 +49,7 @@
 ## 桌面工作台（Studio 桌面端）
 
 除 Python 无头管线外，仓库还包含 Rust 核心编译管线（`RUST.md`）与其上的桌面工作台
-**AutoBookForge Studio**（Tauri v2，界面完全对齐根目录高保真原型，中英双语、默认中文）：
+**AutoBookForge Studio**（Tauri v2，界面完全对齐根目录高保真原型，无边框窗口：页面铺满窗口、顶栏可拖动、右上角自绘最小化 / 最大化 / 关闭；中英双语、默认中文，语言切换在「设置」视图）：
 七视图（总览 / 排版 / 封面 / 四层校对 / 印前预检 / 资产 / 设置）、命令面板（Ctrl+K 检索替换）、
 同源预览、品类模板包（novel/textbook/poetry/academic/children）、诗行组按行排版、
 脚注与版权页、内嵌示例离线体验。细节见 `STUDIO.md`。

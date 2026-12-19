@@ -284,9 +284,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       } catch {
         // 存储不可用时仅保持会话内切换。
       }
-      toast(t('shell_lang_toast'), '#111113');
+      // 提示语跟随目标语言，而不是切换前的当前语言。
+      toast(translate(l, 'shell_lang_toast'), '#111113');
     },
-    [t, toast],
+    [toast],
   );
 
   const setView = useCallback((v: ViewName, sourceEl?: Element | null) => {

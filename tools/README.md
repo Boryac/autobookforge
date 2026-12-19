@@ -54,6 +54,10 @@ Windows 下若 Chrome 不在默认路径，用 `CHROME=<path>` 覆盖。
 `studio/dist`，前端资源由过程宏在编译期嵌入）→ `cargo build --release` → 收集 exe 与
 `WebView2Loader.dll` → 规范化完整性标签 → 压缩为 zip。
 
+`studio/src-tauri/Cargo.toml` 默认启用 `custom-protocol` feature（Tauri v2 用它区分发布/开发）：
+启用后 `generate_context!` 才会把 `studio/dist` 嵌入 exe；否则 exe 会去加载 `devUrl`
+（localhost:5183），离开 Vite 开发服务器就是白屏。
+
 ```powershell
 # cargo 与 Windows 工具链需在 PATH 上；已有构建时可加 -SkipBuild 只做打包
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\package-studio.ps1
@@ -79,4 +83,5 @@ powershell -STA -NoProfile -ExecutionPolicy Bypass -File tools\capture-window.ps
 
 动作：`shot <名称>` 截窗口图；`keys <SendKeys>`（如 `keys 2`、`keys ^k`、`keys {ESC}`）；
 `type <文本>` 经剪贴板粘贴（可输入中文）；`click <x>,<y>` 按窗口相对坐标点击（坐标取自上一轮截图）；
-`wait <毫秒>` 为前一动作指定等待时间。结束时会正常关闭应用。
+`dblclick <x>,<y>` 双击；`drag <x1>,<y1>,<x2>,<y2>` 按下 → 移动 → 松开（验证无边框窗口拖动区）；
+`wait <毫秒>` 为前一动作指定等待时间。结束时会正常关闭应用（窗口已被关闭按钮关掉时退出码非零属预期）。

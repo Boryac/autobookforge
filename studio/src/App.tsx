@@ -9,6 +9,7 @@ import { PreflightContext, PreflightCanvas } from './components/views/Preflight'
 import { AssetsContext, AssetsCanvas } from './components/views/Assets';
 import { SettingsContext, SettingsCanvas } from './components/views/Settings';
 import { CommandPalette } from './components/CommandPalette';
+import { WindowControls } from './components/WindowControls';
 import { startCinemaTour, stopCinemaTour, isTourActive } from './components/cinema';
 import { Help, Search, Settings } from './components/icons';
 import { api } from './ipc';
@@ -53,7 +54,7 @@ const MODAL_BLUR_MS = 450;
 
 export function App() {
   const {
-    view, setView, t, lang, setLang, ast, busy, toast, dismissToast, forge, closeForge, toasts,
+    view, setView, t, ast, busy, toast, dismissToast, forge, closeForge, toasts,
     proof, pfReport, statusNote, original, runProofread, runPreflight, setLayout, importBook,
   } = useStudio();
   const wsRef = useRef<HTMLDivElement>(null);
@@ -105,18 +106,6 @@ export function App() {
     const btn = navListRef.current?.querySelector<HTMLElement>(`.nav-btn[data-view="${view}"]`);
     setPill(view === 'settings' ? { top: 10, hidden: true } : { top: (btn?.offsetTop ?? 0) + 10, hidden: false });
   }, [view]);
-
-  useEffect(() => {
-    const ws = wsRef.current;
-    if (!ws) return;
-    function onMove(e: MouseEvent) {
-      const r = ws!.getBoundingClientRect();
-      ws!.style.setProperty('--mx', `${e.clientX - r.left}px`);
-      ws!.style.setProperty('--my', `${e.clientY - r.top}px`);
-    }
-    ws.addEventListener('mousemove', onMove);
-    return () => ws.removeEventListener('mousemove', onMove);
-  }, []);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -179,12 +168,6 @@ export function App() {
 
   return (
     <>
-      <div className="stage-backdrop">
-        <div className="ambient-orb orb-1" />
-        <div className="ambient-orb orb-2" />
-        <div className="ambient-orb orb-3" />
-      </div>
-
       <div className="stage-wrap">
         <div className={`workstation ${overlayOpen ? 'modal-blurred' : ''}`} id="workstation" ref={wsRef}>
           <div className="camera-scanline" id="camera-scanline" />
@@ -199,7 +182,7 @@ export function App() {
           </svg>
 
           {/* LAYER 1: OBSIDIAN NAVIGATION RAIL */}
-          <aside className="nav-rail" aria-label="Primary Navigation">
+          <aside className="nav-rail" aria-label="Primary Navigation" data-tauri-drag-region>
             <div
               className="brand-logo"
               title="autobookforge"
@@ -254,15 +237,15 @@ export function App() {
           </aside>
 
           {/* LAYER 2: WARM STONE CONTEXT PANEL */}
-          <section className="context-panel">
-            <div className="context-scroll" id="context-content">
-              <div className="view-pane active" key={view}>{renderContext()}</div>
+          <section className="context-panel" data-tauri-drag-region>
+            <div className="context-scroll" id="context-content" data-tauri-drag-region>
+              <div className="view-pane active" key={view} data-tauri-drag-region>{renderContext()}</div>
             </div>
           </section>
 
           {/* LAYER 3: PURE WHITE + GLASS CONTENT CANVAS */}
           <main className="canvas-shell">
-            <header className="top-bar">
+            <header className="top-bar" data-tauri-drag-region="deep">
               <button className="search-trigger" onClick={() => setCmdOpen(true)}>
                 <Search />
                 <span>{t('shell_search')}</span>
@@ -275,10 +258,7 @@ export function App() {
                   <span>{t('shell_tour')}</span>
                 </button>
 
-                <div className="lang-switch" role="group" aria-label="Language / 语言">
-                  <button className={`lang-opt ${lang === 'en' ? 'active' : ''}`} onClick={() => setLang('en')}>EN / 双语</button>
-                  <button className={`lang-opt ${lang === 'zh' ? 'active' : ''}`} onClick={() => setLang('zh')}>中文优先</button>
-                </div>
+                <WindowControls />
               </div>
             </header>
 

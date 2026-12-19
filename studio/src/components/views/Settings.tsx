@@ -143,7 +143,7 @@ function ToggleRow({ label, checked, onChange, hint }: {
 }
 
 export function SettingsContext() {
-  const { t } = useStudio();
+  const { t, lang, setLang } = useStudio();
   const [ui, setUi] = settingsStore.use();
 
   return (
@@ -161,7 +161,16 @@ export function SettingsContext() {
         ))}
       </div>
 
-      <div className="glass-card stagger-item" style={stagger(2, { marginTop: 24, padding: 14 })}>
+      <div className="glass-card stagger-item" style={stagger(2, { marginTop: 20, padding: 14 })}>
+        <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>{t('set_f_lang')}</div>
+        <div className="lang-switch" role="group" aria-label="Language / 语言">
+          <button className={`lang-opt ${lang === 'en' ? 'active' : ''}`} onClick={() => setLang('en')}>EN / 双语</button>
+          <button className={`lang-opt ${lang === 'zh' ? 'active' : ''}`} onClick={() => setLang('zh')}>中文优先</button>
+        </div>
+        <div style={{ fontSize: 11, color: 'var(--slate-light)', marginTop: 8 }}>{t('set_f_lang_hint')}</div>
+      </div>
+
+      <div className="glass-card stagger-item" style={stagger(3, { marginTop: 14, padding: 14 })}>
         <div style={{ fontSize: 13, fontWeight: 700 }}>autobookforge</div>
         <div className="mono" style={{ fontSize: 11, color: 'var(--slate-light)' }}>{APP_VERSION} · {APP_MILESTONE}</div>
         <div style={{ fontSize: 11, color: 'var(--slate)', marginTop: 8 }}>{t('set_engine')}</div>
