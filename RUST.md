@@ -306,3 +306,30 @@ Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_co
   `abf convert samples/shanxing-jiangyi.txt -t textbook-exercises`（EPUB 含 5×dialogue / 3×exercise /
   2×knowledge / 1×stage-direction / 1×sidebar）；`abf channels` / `abf a11y` / `abf review`（含批注）/
   Bookfile 构建含 channel+sample 写入 `.abf-history.json` 与 `.abf-snapshots/`；`abf bi`。
+
+## M3.7 PRD v2.0 续作（二）：结构编辑 · 学术引用 · 宣发物料 · 批量与兼容矩阵
+
+- **可视化结构编辑（#08）**：`abf-studio-core::structure_edit(ast, op)` 支持 `Move / Merge /
+  Split / Rename`（返回新 AST、重算字数与块数、拆分标题加「（续）」、id 唯一）；Tauri 命令
+  `structure_edit`；Studio 排版工作室大纲树悬停操作条（上移 / 下移 / 行内重命名 / 与下一章合并 /
+  拆分）+ 拖拽重排。
+- **学术引用（#04 子集）**：`abf-layout::cite` —— `parse_bibtex`（article / book /
+  inproceedings / thesis / techreport / misc，嵌套花括号与引号值）、`format_reference`
+  （GB/T 7714 风格）、`apply_citations`（`[@key]` / `[@key1; @key2]` 按首次出现编号为
+  `[1]` / `[1,2]`，缺失键 `[?key]`，书末追加「参考文献」章）；`[assets] bibliography`；
+  CLI `abf bib <file>` 与 `convert --bib`。
+- **宣发物料五件套（#21）**：`abf-visual::promo` —— 复用封面视觉变量确定性生成电商主图
+  800×800、详情长图 800×2000、社媒分享 1200×630、有声书方图 1200×1200、Banner 1200×400；
+  pipeline `emit_artwork` 时输出 `promo/*.svg`；CLI `abf promo`。
+- **批量构建（#38）与阅读器兼容矩阵（#25）**：CLI `abf batch <Bookfile 或目录…>`
+  （发现 Bookfile、逐本构建、汇总成功/失败，失败退出码 2）；`abf-preflight::compat`
+  版式特性 × 5 个阅读器（Kindle / Apple Books / 微信读书 / 京东读书 / 掌阅）矩阵，
+  CLI `abf compat <input> [--vertical] [-t 模板]`；`tools/ci/books.yml.example` 提供
+  GitHub Actions 批量出包模板。
+
+### M3.7 自测
+- `cargo test --workspace`：247 passed / 0 failed；`cargo clippy --workspace --all-targets` 0 警告。
+- 前端：`tsc --noEmit` 0 错误；`vitest run` 19 passed；`npm run build` 通过。
+- CLI 冒烟：`abf bib` / `convert --bib`（正文 `方法见 [1]，另见 [2,1]。` + 参考文献章）、
+  `abf promo`（5 个 SVG）、`abf batch`（1 成功 / 0 失败）、`abf compat`（3 特性 × 5 阅读器，
+  14 通过 / 1 警告）。

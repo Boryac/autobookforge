@@ -29,7 +29,7 @@ tools/capture-window.ps1   驱动真实窗口做端到端截图验证
 | 视图 | 内容 |
 | --- | --- |
 | 项目总览 | 快速锻造、书架（内嵌示例一键导入 / 拖拽导入文件）、章节遥测与校对预警、版式模板 |
-| 排版工作室 | IR 结构树 + 设计令牌 + 设备形变书页（Kindle / iPad / iPhone / Typst Print / **同源预览**：iframe 渲染与导出同源的 HTML） |
+| 排版工作室 | IR 结构树（悬停操作：上移 / 下移 / 行内重命名 / 与下一章合并 / 拆分章节，支持拖拽重排）+ 设计令牌 + 设备形变书页（Kindle / iPad / iPhone / Typst Print / **同源预览**：iframe 渲染与导出同源的 HTML） |
 | 封面与视觉工坊 | 印刷护封全展开（确定的 SVG 引擎）、网格 / 配色 / 题材 / WCAG 对比度 HUD |
 | 四层校对 | 差异审阅台：作者层（只读）对照编校叠加层，逐条 / 批量采纳，图章盖章动效 |
 | 印前预检 | EPUB 3.3 与 Typst 印刷体检、预检得分、问题项一键自动修复 |
@@ -72,6 +72,7 @@ tools/capture-window.ps1   驱动真实窗口做端到端截图验证
 - **无障碍报告**：预检视图「导出无障碍报告」按 EAA / WCAG 2.1 规则输出结构化结果与归档 Markdown（语言、标题层级、对比度等）；CLI `abf a11y`。
 - **导出历史与快照**：每次构建记录 `.abf-history.json` 与 `.abf-snapshots/<hash>/`，`abf history` 查看、`abf rollback` 回滚。
 - **书稿体检 BI**：总览画布「书稿体检 BI」卡片展示全书字数、对白占比、可读性、重复段落与结构建议（`abf-bi` 确定性统计，CLI `abf bi`）。
+- **宣发物料与学术引用（M3.7）**：构建时 `promo/` 目录输出五件宣发物料 SVG（电商主图 / 详情长图 / 社媒分享 / 有声书方图 / Banner，`abf promo` 可单独生成）；Bookfile `[assets] bibliography` 指向 BibTeX 文献库时正文 `[@key]` 引用替换为编号并自动生成「参考文献」章（CLI `abf bib` / `convert --bib`）；`abf batch` 批量构建、`abf compat` 输出阅读器兼容性矩阵。
 
 ## 构建与运行
 

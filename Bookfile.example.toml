@@ -17,6 +17,7 @@ title_page = false      # 扉页；缺省沿品类默认（poetry / children 为
 [assets]
 cover = "assets/cover.png"
 fonts = ["assets/fonts/SourceHanSerif.ttf"]
+# bibliography = "assets/refs.bib"   # BibTeX 文献库：替换正文 [@key] 引用并生成参考文献章
 
 [layout]
 vertical = false
