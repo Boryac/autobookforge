@@ -97,6 +97,37 @@ enum Cmd {
     },
     /// 解析 BibTeX 文献库并列出格式化后的参考文献
     Bib { file: PathBuf },
+    /// 生成宣发物料五件套（电商主图 / 详情长图 / 社媒分享 / 有声书方图 / Banner）
+    Promo {
+        #[arg(short, long)]
+        bookfile: Option<PathBuf>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long)]
+        genre: Option<String>,
+        #[arg(short, long, default_value = "promo")]
+        out: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        palette: usize,
+    },
+    /// 批量构建：传入 Bookfile 路径或包含 Bookfile.toml 的目录（递归一层）
+    Batch {
+        inputs: Vec<PathBuf>,
+    },
+    /// 阅读器兼容性矩阵（版式特性 × 主流阅读器）
+    Compat {
+        input: PathBuf,
+        /// 版式竖排（也可用 --template 指定竖排模板）
+        #[arg(long)]
+        vertical: bool,
+        /// 精排模板 id（影响竖排 / 多栏 / 字体判定）
+        #[arg(short = 't', long)]
+        template: Option<String>,
+    },
     /// 列出内置精排模板（40 套，按家族分组）与品类模板包
     Templates {
         /// 仅列出指定家族：classic / academic / genre / practical
@@ -497,6 +528,144 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             for (i, e) in entries.iter().enumerate() {
                 println!("  [{}] {}", i + 1, abf_layout::format_reference(e));
             }
+        }
+        Cmd::Promo {
+            bookfile,
+            title,
+            author,
+            description,
+            genre,
+            out,
+            palette,
+        } => {
+            let mut meta = abf_ir::BookMeta {
+                title: title.unwrap_or_else(|| "未命名".into()),
+                author,
+                description,
+                ..Default::default()
+            };
+            let mut genre_hint = genre;
+            if let Some(bf_path) = bookfile {
+                let bf = abf_project::Bookfile::load(&bf_path)?;
+                meta.title = bf.book.title.clone();
+                meta.author = bf.book.author.clone();
+                meta.description = bf.book.description.clone();
+                if genre_hint.is_none() {
+                    genre_hint = bf.visual.art_direction.clone();
+                }
+            }
+            let sheet = style_sheet(&ArtBrief {
+                title: meta.title.clone(),
+                author: meta.author.clone(),
+                genre: genre_hint,
+                palette_index: palette,
+            });
+            let kit = abf_visual::render_promo_kit(&meta, &sheet);
+            std::fs::create_dir_all(&out)?;
+            println!("宣发物料  : {} 件（{}）", kit.items.len(), meta.title);
+            for item in &kit.items {
+                let p = out.join(format!("{}.svg", item.id));
+                std::fs::write(&p, &item.svg)?;
+                println!("  {:<18} {}×{}  {}", item.id, item.width, item.height, p.display());
+            }
+        }
+        Cmd::Batch { inputs } => {
+            // 发现 Bookfile：文件原样使用；目录则检查自身与一层子目录。
+            let mut bookfiles: Vec<PathBuf> = Vec::new();
+            for input in &inputs {
+                if input.is_file() {
+                    bookfiles.push(input.clone());
+                } else if input.is_dir() {
+                    let direct = input.join("Bookfile.toml");
+                    if direct.is_file() {
+                        bookfiles.push(direct);
+                    }
+                    let mut subs: Vec<PathBuf> = std::fs::read_dir(input)?
+                        .filter_map(|e| e.ok())
+                        .map(|e| e.path().join("Bookfile.toml"))
+                        .filter(|p| p.is_file())
+                        .collect();
+                    subs.sort();
+                    bookfiles.extend(subs);
+                } else {
+                    return Err(format!("批量输入不存在: {}", input.display()).into());
+                }
+            }
+            bookfiles.sort();
+            bookfiles.dedup();
+            if bookfiles.is_empty() {
+                return Err("未找到任何 Bookfile.toml".into());
+            }
+            println!("批量构建: {} 个工程", bookfiles.len());
+            let started = std::time::Instant::now();
+            let mut ok = 0usize;
+            let mut failed = 0usize;
+            for bf in &bookfiles {
+                match build_from_bookfile(bf) {
+                    Ok(r) => {
+                        ok += 1;
+                        let out = r
+                            .epub
+                            .as_ref()
+                            .or(r.pdf.as_ref())
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        println!(
+                            "  [OK]   {:<20} {} 章 / {} 块  {} ms  {}",
+                            r.book_title, r.chapters, r.blocks, r.elapsed_ms, out
+                        );
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        println!("  [FAIL] {} : {e}", bf.display());
+                    }
+                }
+            }
+            println!(
+                "批量完成: {} 成功 / {} 失败 · 共 {} ms",
+                ok,
+                failed,
+                started.elapsed().as_millis()
+            );
+            if failed > 0 {
+                std::process::exit(2);
+            }
+        }
+        Cmd::Compat {
+            input,
+            vertical,
+            template,
+        } => {
+            let ingested = abf_ingest::ingest(&input)?;
+            let mut flags = abf_preflight::FeatureFlags::detect(&ingested.book);
+            flags.custom_fonts = true;
+            flags.vertical |= vertical;
+            if let Some(t) = &template {
+                let def = TemplateDef::parse(t)
+                    .ok_or_else(|| format!("未知模板: {t}（可用 `abf templates` 查看内置模板）"))?;
+                flags.vertical |= def.vertical;
+                if def.id == "magazine-columns" {
+                    flags.multi_column = true;
+                }
+            }
+            let m = abf_preflight::analyze_compat(&ingested.book, flags);
+            let header: Vec<&str> = m.readers.iter().map(|r| r.name_zh.as_str()).collect();
+            println!("阅读器兼容性矩阵: {} 项特性 × {} 个阅读器", m.rows.len(), m.readers.len());
+            println!("{:<34} {}", "特性", header.join("  "));
+            for row in &m.rows {
+                let cells: Vec<String> = row
+                    .cells
+                    .iter()
+                    .map(|c| format!("{:<4}", c.status.tag()))
+                    .collect();
+                println!("{:<34} {}", format!("{} ({})", row.label_zh, row.feature), cells.join("  "));
+                for (r, c) in m.readers.iter().zip(row.cells.iter()) {
+                    if c.status != abf_preflight::CompatStatus::Pass {
+                        println!("    - {}：{}", r.name_zh, c.note);
+                    }
+                }
+            }
+            println!("汇总: {} 通过 / {} 警告 / {} 不兼容", m.passed, m.warned, m.failed);
         }
         Cmd::Templates { family } => {
             let filter = match &family {

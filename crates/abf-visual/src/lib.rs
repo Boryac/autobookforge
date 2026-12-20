@@ -17,6 +17,7 @@
 //! [`PatternKind::Geo`] 确定性实现，其余风格回退到 Geo，保证零外部依赖可编译。
 
 pub mod chrome;
+pub mod promo;
 pub mod raster;
 pub mod stylesheet;
 
@@ -27,6 +28,7 @@ pub use chrome::{
     render_volume_opening, ArtworkKind, BannerOptions, BookArtwork, DividerOptions,
     EndpieceOptions, OpeningOptions,
 };
+pub use promo::{render_promo_kit, PromoItem, PromoKit};
 pub use raster::{
     feather_alpha, fuse_adaptive, luminance_to_alpha, trace_to_svg, AlphaOptions, FeatherOptions,
     FuseOptions, VectorizeOptions, Vectorizer,

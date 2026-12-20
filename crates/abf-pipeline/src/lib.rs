@@ -320,6 +320,13 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
         for (i, svg) in art.endpieces.iter().enumerate() {
             artworks.push(write_svg(&visual_dir, &format!("endpiece-{i}.svg"), svg)?);
         }
+        // 宣发物料五件套（电商主图 / 详情长图 / 社媒分享 / 有声书方图 / Banner）。
+        let promo_dir = req.out_dir.join("promo");
+        std::fs::create_dir_all(&promo_dir)?;
+        let kit = abf_visual::render_promo_kit(&book.meta, &sheet);
+        for item in &kit.items {
+            artworks.push(write_svg(&promo_dir, &format!("{}.svg", item.id), &item.svg)?);
+        }
     }
 
     let mut report = BuildReport {
