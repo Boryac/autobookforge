@@ -632,6 +632,7 @@ fn make_request(book: Book, opts: &BuildOptions) -> BuildRequest {
             .as_deref()
             .and_then(abf_export::Channel::parse),
         sample_chapters: opts.sample_chapters.filter(|n| *n > 0),
+        citations: Vec::new(),
         source_encoding: None,
         chapters_ingested: 0,
     }
@@ -928,6 +929,97 @@ pub fn export_review_package(ast: &BookAst, opts: &editing::ProofreadOptionsDto)
 pub fn book_bi(ast: &BookAst) -> abf_bi::BookBiReport {
     let book = ast_to_book(ast);
     abf_bi::analyze(&book)
+}
+
+// ============================================================================
+// 服务：结构编辑（PRD #08）—— 章节重排 / 合并 / 拆分 / 重命名
+// ============================================================================
+
+/// 结构编辑操作。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StructureOp {
+    /// 把 `from` 章移动到 `to` 位置（0 基索引）。
+    Move { from: usize, to: usize },
+    /// 把 `index + 1` 章并入 `index` 章（保留前者标题，块追加在后）。
+    Merge { index: usize },
+    /// 在 `at_block`（1..blocks.len()）处把 `index` 章拆为两章（后半章标题加「（续）」）。
+    Split { index: usize, at_block: usize },
+    /// 重命名 `index` 章。
+    Rename { index: usize, title: String },
+}
+
+fn recount_ast(ast: &mut BookAst) {
+    for ch in &mut ast.chapters {
+        ch.word_count = ch.blocks.iter().map(|b| b.text.chars().count()).sum();
+    }
+    ast.total_blocks = ast.chapters.iter().map(|c| c.blocks.len()).sum();
+    ast.word_count = ast.chapters.iter().map(|c| c.word_count).sum();
+}
+
+/// 对 AST 执行一次结构编辑，返回新 AST（不修改入参）。
+pub fn structure_edit(ast: &BookAst, op: &StructureOp) -> Result<BookAst, String> {
+    let mut next = ast.clone();
+    let n = next.chapters.len();
+    match op {
+        StructureOp::Move { from, to } => {
+            if *from >= n || *to >= n {
+                return Err(format!("章节索引越界：from={from} to={to}（共 {n} 章）"));
+            }
+            if from != to {
+                let ch = next.chapters.remove(*from);
+                next.chapters.insert(*to, ch);
+            }
+        }
+        StructureOp::Merge { index } => {
+            if *index + 1 >= n {
+                return Err("最后一章没有可合并的下一章".into());
+            }
+            let tail = next.chapters.remove(*index + 1);
+            next.chapters[*index].blocks.extend(tail.blocks);
+        }
+        StructureOp::Split { index, at_block } => {
+            if *index >= n {
+                return Err(format!("章节索引越界：{index}（共 {n} 章）"));
+            }
+            let blocks_len = next.chapters[*index].blocks.len();
+            if *at_block == 0 || *at_block >= blocks_len {
+                return Err(format!(
+                    "拆分位置无效：{at_block}（该章共 {blocks_len} 块，需 1..{blocks_len}）"
+                ));
+            }
+            let tail = next.chapters[*index].blocks.split_off(*at_block);
+            let base_id = next.chapters[*index].id.clone();
+            let mut id = format!("{base_id}b");
+            let mut k = 2;
+            while next.chapters.iter().any(|c| c.id == id) {
+                id = format!("{base_id}b{k}");
+                k += 1;
+            }
+            let title = format!("{}（续）", next.chapters[*index].title);
+            next.chapters.insert(
+                *index + 1,
+                ChapterDto {
+                    id,
+                    title,
+                    blocks: tail,
+                    word_count: 0,
+                },
+            );
+        }
+        StructureOp::Rename { index, title } => {
+            if *index >= n {
+                return Err(format!("章节索引越界：{index}（共 {n} 章）"));
+            }
+            let t = title.trim();
+            if t.is_empty() {
+                return Err("章节标题不能为空".into());
+            }
+            next.chapters[*index].title = t.to_string();
+        }
+    }
+    recount_ast(&mut next);
+    Ok(next)
 }
 
 // ============================================================================
@@ -1465,5 +1557,50 @@ mod sample_tests {
         assert!(bi.total_chars > 300);
         assert!(bi.readability >= 0.0 && bi.readability <= 100.0);
         assert!(!bi.rhythm.is_empty());
+    }
+
+    #[test]
+    fn structure_ops_move_merge_split_rename() {
+        let ast = ingest_sample("shanhai").expect("应导入示例");
+        let titles: Vec<String> = ast.chapters.iter().map(|c| c.title.clone()).collect();
+        assert!(titles.len() >= 3);
+
+        // 移动：第 0 章移到末尾
+        let moved = structure_edit(&ast, &StructureOp::Move { from: 0, to: 2 }).unwrap();
+        assert_eq!(moved.chapters[2].title, titles[0]);
+        assert_eq!(moved.chapters[0].title, titles[1]);
+        assert_eq!(moved.total_blocks, ast.total_blocks);
+        assert!(structure_edit(&ast, &StructureOp::Move { from: 0, to: 9 }).is_err());
+
+        // 重命名
+        let renamed = structure_edit(&ast, &StructureOp::Rename { index: 1, title: "  新标题 ".into() }).unwrap();
+        assert_eq!(renamed.chapters[1].title, "新标题");
+        assert!(structure_edit(&ast, &StructureOp::Rename { index: 1, title: "  ".into() }).is_err());
+
+        // 合并：第 0 章 + 第 1 章
+        let blocks_before = ast.chapters[0].blocks.len() + ast.chapters[1].blocks.len();
+        let merged = structure_edit(&ast, &StructureOp::Merge { index: 0 }).unwrap();
+        assert_eq!(merged.chapters.len(), ast.chapters.len() - 1);
+        assert_eq!(merged.chapters[0].blocks.len(), blocks_before);
+        assert_eq!(merged.chapters[0].title, titles[0]);
+        assert!(structure_edit(&ast, &StructureOp::Merge { index: ast.chapters.len() - 1 }).is_err());
+
+        // 拆分：第 0 章在第 2 块处拆开
+        let orig_blocks = ast.chapters[0].blocks.len();
+        let split = structure_edit(&ast, &StructureOp::Split { index: 0, at_block: 2 }).unwrap();
+        assert_eq!(split.chapters.len(), ast.chapters.len() + 1);
+        assert_eq!(split.chapters[0].blocks.len(), 2);
+        assert_eq!(split.chapters[1].blocks.len(), orig_blocks - 2);
+        assert_eq!(split.chapters[1].title, format!("{}（续）", titles[0]));
+        // 新章节 id 唯一
+        let mut ids: Vec<&str> = split.chapters.iter().map(|c| c.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), split.chapters.len());
+        assert!(structure_edit(&ast, &StructureOp::Split { index: 0, at_block: 0 }).is_err());
+        assert!(structure_edit(&ast, &StructureOp::Split { index: 0, at_block: 999 }).is_err());
+
+        // 入参不被修改
+        assert_eq!(ast.chapters.len(), titles.len());
     }
 }

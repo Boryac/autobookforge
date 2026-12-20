@@ -36,6 +36,8 @@ pub enum PipelineError {
     Io(#[from] std::io::Error),
     #[error("空输入: {0}")]
     Empty(String),
+    #[error("引用错误: {0}")]
+    Citation(String),
 }
 
 /// 构建请求。
@@ -78,6 +80,8 @@ pub struct BuildRequest {
     pub channel: Option<Channel>,
     /// 试读样章：仅导出前 N 章并追加试读尾页；`None` 为完整导出。
     pub sample_chapters: Option<usize>,
+    /// 学术引用文献库（BibTeX 解析结果）：替换 `[@key]` 并在书末生成参考文献章。
+    pub citations: Vec<abf_layout::BibEntry>,
     pub source_encoding: Option<String>,
     pub chapters_ingested: usize,
 }
@@ -111,6 +115,7 @@ impl Default for BuildRequest {
             colophon: false,
             channel: None,
             sample_chapters: None,
+            citations: Vec::new(),
             source_encoding: None,
             chapters_ingested: 0,
         }
@@ -204,9 +209,16 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     std::fs::create_dir_all(&req.out_dir)?;
 
     // 试读样章切片：仅前 N 章 + 试读尾页，产物名加 `-sample` 后缀。
-    let sampled = sample_slice(req);
-    let book: &Book = sampled.as_ref().unwrap_or(&req.book);
-    let base = if sampled.is_some() {
+    let is_sample = req.sample_chapters.map(|n| n > 0 && n < req.book.chapters.len()).unwrap_or(false);
+    let mut work: Option<Book> = sample_slice(req);
+    // 学术引用：替换 `[@key]` 并追加「参考文献」章（不修改调用方的书稿）。
+    if !req.citations.is_empty() {
+        let mut cited = work.take().unwrap_or_else(|| req.book.clone());
+        abf_layout::apply_citations(&mut cited, &req.citations);
+        work = Some(cited);
+    }
+    let book: &Book = work.as_ref().unwrap_or(&req.book);
+    let base = if is_sample {
         format!("{}-sample", safe_name(&book.meta.title))
     } else {
         safe_name(&book.meta.title)
@@ -474,6 +486,18 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
         })
         .collect();
 
+    // 学术引用：读取 `[assets] bibliography` 指向的 BibTeX 文件（可选）。
+    let citations = match &bf.assets.bibliography {
+        Some(rel) if !rel.trim().is_empty() => {
+            let bib_path = base_dir.join(rel.trim());
+            let src = std::fs::read_to_string(&bib_path).map_err(|e| {
+                PipelineError::Citation(format!("读取 BibTeX 失败 {}: {e}", bib_path.display()))
+            })?;
+            abf_layout::parse_bibtex(&src)
+        }
+        _ => Vec::new(),
+    };
+
     let req = BuildRequest {
         book,
         preset: preset_name(bf.style.preset).to_string(),
@@ -505,6 +529,7 @@ pub fn build_from_bookfile(path: &Path) -> Result<BuildReport, PipelineError> {
             .as_deref()
             .and_then(Channel::parse),
         sample_chapters: bf.export.sample_chapters,
+        citations,
         source_encoding: encoding,
         chapters_ingested: ingested,
     };
@@ -522,6 +547,7 @@ pub fn build_from_input(
     template: Option<&str>,
     channel: Option<Channel>,
     sample_chapters: Option<usize>,
+    citations: Vec<abf_layout::BibEntry>,
 ) -> Result<BuildReport, PipelineError> {
     let out = ingest(input)?;
     let encoding = out.encoding.as_ref().map(|g| g.label.to_string());
@@ -535,6 +561,7 @@ pub fn build_from_input(
         out_dir: out_dir.to_path_buf(),
         channel,
         sample_chapters,
+        citations,
         source_encoding: encoding,
         chapters_ingested: 1,
         ..BuildRequest::default()
@@ -606,7 +633,7 @@ mod tests {
         input.push(format!("abf_pipe_in_{}.txt", std::process::id()));
         std::fs::write(&input, "第一章 开始\n正文内容。\n第二章 继续\n正文二。\n").unwrap();
         let out = temp_out("input");
-        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple", Category::Novel, None, None, None)
+        let r = build_from_input(&input, &out, vec![ExportFormat::Epub], "simple", Category::Novel, None, None, None, Vec::new())
             .expect("应构建");
         assert_eq!(r.chapters, 2);
         assert!(r.epub.unwrap().is_file());
@@ -723,6 +750,36 @@ mod tests {
         archive.by_name("OEBPS/text/chapter-002.xhtml").unwrap().read_to_string(&mut tail).unwrap();
         assert!(tail.contains("试读结束"));
         assert!(!archive.by_name("OEBPS/text/chapter-003.xhtml").is_ok(), "第 3 章不应进入样章");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn citations_are_numbered_and_bibliography_appended() {
+        let out = temp_out("cite");
+        let mut book = sample_book();
+        book.chapters[0].blocks.push(Block::paragraph("方法参见 [@knuth1984] 与 [@lamport1994]。"));
+        let bib = "@article{knuth1984, author={Donald E. Knuth}, title={Literate Programming}, journal={The Computer Journal}, year={1984}, volume={27}, number={2}, pages={97--111}}\n@book{lamport1994, author={Leslie Lamport}, title={LaTeX}, publisher={Addison-Wesley}, year={1994}}\n";
+        let req = BuildRequest {
+            book,
+            out_dir: out.clone(),
+            formats: vec![ExportFormat::Epub],
+            citations: abf_layout::parse_bibtex(bib),
+            ..BuildRequest::default()
+        };
+        let r = build_book(&req).expect("引用构建");
+        assert_eq!(r.chapters, 2, "原章节 + 参考文献章");
+        let f = std::fs::File::open(r.epub.unwrap()).unwrap();
+        let mut archive = zip::ZipArchive::new(f).unwrap();
+        let mut ch0 = String::new();
+        let mut refs = String::new();
+        use std::io::Read;
+        archive.by_name("OEBPS/text/chapter-000.xhtml").unwrap().read_to_string(&mut ch0).unwrap();
+        archive.by_name("OEBPS/text/chapter-001.xhtml").unwrap().read_to_string(&mut refs).unwrap();
+        assert!(ch0.contains("[1]") && ch0.contains("[2]"), "正文引用应替换为编号：{ch0}");
+        assert!(!ch0.contains("[@"), "不应残留 [@key] 标记");
+        assert!(refs.contains("参考文献"));
+        assert!(refs.contains("[1] Donald E. Knuth. Literate Programming[J]."));
+        assert!(refs.contains("[2] Leslie Lamport. LaTeX[M]."));
         let _ = std::fs::remove_dir_all(&out);
     }
 

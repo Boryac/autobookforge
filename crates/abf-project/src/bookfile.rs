@@ -138,6 +138,9 @@ pub struct AssetsSection {
     /// 字体文件相对路径列表。
     #[serde(default)]
     pub fonts: Vec<String>,
+    /// BibTeX 文献库相对路径（存在时替换正文 `[@key]` 引用并在书末生成参考文献章）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bibliography: Option<String>,
 }
 
 /// `[layout]` 段：布局设置。

@@ -6,11 +6,13 @@
 //! EPUB 与打印管线。品类模板包（[`Category`] / [`TemplateBundle`]）以声明式的
 //! 令牌覆盖与专属块样式叠加在预设之上。
 
+pub mod cite;
 pub mod classify;
 pub mod css;
 pub mod templates;
 pub mod tokens;
 
+pub use cite::{apply_citations, format_reference, parse_bibtex, BibEntry, CitationReport};
 pub use classify::{classify, BlockClass, LayoutSettings};
 pub use css::{is_safe_property, is_safe_value, validate_css, CompiledStyles, StyleCompiler};
 pub use templates::{

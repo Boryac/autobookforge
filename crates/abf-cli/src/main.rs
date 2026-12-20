@@ -57,6 +57,9 @@ enum Cmd {
         /// 试读样章：仅导出前 N 章并追加试读尾页
         #[arg(long)]
         sample: Option<usize>,
+        /// BibTeX 文献库文件：替换正文 `[@key]` 引用并生成参考文献章
+        #[arg(long)]
+        bib: Option<PathBuf>,
     },
     /// 列出内置发行渠道预设（Channel Profiles）
     Channels,
@@ -92,6 +95,8 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// 解析 BibTeX 文献库并列出格式化后的参考文献
+    Bib { file: PathBuf },
     /// 列出内置精排模板（40 套，按家族分组）与品类模板包
     Templates {
         /// 仅列出指定家族：classic / academic / genre / practical
@@ -250,6 +255,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             template,
             channel,
             sample,
+            bib,
         } => {
             let category = parse_category(&category)?;
             let template = match &template {
@@ -285,6 +291,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     return Err(format!("{} 渠道元数据检查未通过（{} 项错误）", ch.name().0, errors).into());
                 }
             }
+            let citations = match &bib {
+                Some(path) => {
+                    let src = std::fs::read_to_string(path)?;
+                    let entries = abf_layout::parse_bibtex(&src);
+                    println!("文献库    : {} 条（{}）", entries.len(), path.display());
+                    entries
+                }
+                None => Vec::new(),
+            };
             let r = build_from_input(
                 &input,
                 &out,
@@ -294,6 +309,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 template,
                 channel,
                 sample,
+                citations,
             )?;
             print_report(&r);
         }
@@ -472,6 +488,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(path) = out {
                 std::fs::write(&path, &md)?;
                 println!("报告已写入: {}", path.display());
+            }
+        }
+        Cmd::Bib { file } => {
+            let src = std::fs::read_to_string(&file)?;
+            let entries = abf_layout::parse_bibtex(&src);
+            println!("文献条目  : {} 条（{}）", entries.len(), file.display());
+            for (i, e) in entries.iter().enumerate() {
+                println!("  [{}] {}", i + 1, abf_layout::format_reference(e));
             }
         }
         Cmd::Templates { family } => {
