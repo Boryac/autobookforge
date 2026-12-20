@@ -143,6 +143,13 @@ export interface BookBiReport {
   suggestions: BiSuggestion[];
 }
 
+/** 结构编辑操作（对应 studio_core::StructureOp，serde tag = kind）。 */
+export type StructureOp =
+  | { kind: 'move'; from: number; to: number }
+  | { kind: 'merge'; index: number }
+  | { kind: 'split'; index: number; at_block: number }
+  | { kind: 'rename'; index: number; title: string };
+
 /** 品类 / 精排模板目录项（template_catalog / category_catalog）。 */
 export interface TemplateInfo {
   id: string;

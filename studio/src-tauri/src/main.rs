@@ -110,6 +110,11 @@ fn book_bi(ast: BookAst) -> core::BookBiReport {
     core::book_bi(&ast)
 }
 
+#[tauri::command]
+fn structure_edit(ast: BookAst, op: core::StructureOp) -> Result<BookAst, String> {
+    core::structure_edit(&ast, &op)
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -120,6 +125,7 @@ fn main() {
             a11y_report,
             export_review_package,
             book_bi,
+            structure_edit,
             build_from_input,
             build_from_bookfile,
             build_from_ast,

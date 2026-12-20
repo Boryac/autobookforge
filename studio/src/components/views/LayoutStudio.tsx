@@ -1,11 +1,11 @@
 // 模块 2：排版工作室。上下文 = IR 结构树 + 设计令牌；画布 = 设备形变书页（真实 AST 内容，按容量分页）。
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useStudio, type LayoutTokens } from '../../state/store';
-import { BookStack, FileText, Folder } from '../icons';
+import { useStudio, type LayoutTokens, type Vars } from '../../state/store';
+import { ArrowDown, ArrowUp, BookStack, FileText, Folder, Merge, Pencil, Scissors } from '../icons';
 import { anchorOf, replayClass, shootSightline } from '../fx';
 import { stagger } from '../stagger';
 import { api } from '../../ipc';
-import type { BlockDto } from '../../types';
+import type { BlockDto, ChapterDto, StructureOp } from '../../types';
 import type { I18nKey } from '../../i18n';
 
 const FONT_MAP: Record<LayoutTokens['fontFamily'], string> = {
@@ -137,10 +137,36 @@ function renderBlocks(blocks: BlockDto[], dropCap: boolean, indent: number) {
   });
 }
 
+/** 拆分位置：优先在第二个标题块前拆，否则取块数中点。 */
+function splitPoint(ch: ChapterDto): number {
+  const idx = ch.blocks.findIndex((b, i) => i > 0 && b.kind === 'heading');
+  if (idx > 0) return idx;
+  return Math.max(1, Math.floor(ch.blocks.length / 2));
+}
+
 export function LayoutContext() {
-  const { t, ast, layout, setLayout, toast, options, setOptions } = useStudio();
+  const { t, ast, setAst, layout, setLayout, toast, options, setOptions } = useStudio();
   const chapters = ast?.chapters ?? [];
   const chIdx = Math.min(layout.chapterIdx, Math.max(0, chapters.length - 1));
+  const [renaming, setRenaming] = useState<{ index: number; value: string } | null>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
+  const [structBusy, setStructBusy] = useState(false);
+
+  async function applyStructure(op: StructureOp, okKey: I18nKey, vars?: Vars) {
+    if (!ast || structBusy) return;
+    setStructBusy(true);
+    try {
+      const next = await api.structureEdit(ast, op);
+      setAst(next);
+      setLayout({ chapterIdx: Math.min(layout.chapterIdx, Math.max(0, next.chapters.length - 1)) });
+      toast(t(okKey, vars), '#12B76A');
+    } catch (e) {
+      toast(t('toast_struct_fail', { msg: (e as Error).message }), '#F04438');
+    } finally {
+      setStructBusy(false);
+    }
+  }
 
   return (
     <>
@@ -160,19 +186,74 @@ export function LayoutContext() {
           <div className="ir-node"><span>{t('lay_colophon_node')}{options.colophon ? '' : t('lay_colophon_off')}</span></div>
           <div className="ir-group"><Folder size={13} /> {t('lay_body')}</div>
           {chapters.length === 0 && <div className="ir-node"><span>{t('lay_chapters_empty')}</span></div>}
-          {chapters.slice(0, MAX_TREE_CHAPTERS).map((c, i) => (
-            <div
-              key={c.id}
-              className={`ir-node ${chIdx === i ? 'active' : ''}`}
-              onClick={(e) => {
-                setLayout({ chapterIdx: i });
-                shootSightline(anchorOf(e.currentTarget), document.getElementById('book-spread'));
-              }}
-            >
-              <span className="ellipsis">{c.title}</span>
-              {chIdx === i && <span className="ir-dot" />}
-            </div>
-          ))}
+          {chapters.slice(0, MAX_TREE_CHAPTERS).map((c, i) => {
+            const isRenaming = renaming?.index === i;
+            return (
+              <div
+                key={c.id}
+                className={`ir-node ir-chapter ${chIdx === i ? 'active' : ''} ${overIdx === i && dragIdx !== null && dragIdx !== i ? 'drop-target' : ''}`}
+                draggable={!isRenaming}
+                onDragStart={(e) => {
+                  setDragIdx(i);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(i));
+                }}
+                onDragOver={(e) => {
+                  if (dragIdx !== null && dragIdx !== i) {
+                    e.preventDefault();
+                    setOverIdx(i);
+                  }
+                }}
+                onDragLeave={() => { if (overIdx === i) setOverIdx(null); }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIdx !== null && dragIdx !== i) {
+                    void applyStructure({ kind: 'move', from: dragIdx, to: i }, 'toast_struct_moved');
+                  }
+                  setDragIdx(null);
+                  setOverIdx(null);
+                }}
+                onDragEnd={() => { setDragIdx(null); setOverIdx(null); }}
+                onClick={(e) => {
+                  if (isRenaming) return;
+                  setLayout({ chapterIdx: i });
+                  shootSightline(anchorOf(e.currentTarget), document.getElementById('book-spread'));
+                }}
+              >
+                {isRenaming ? (
+                  <input
+                    className="ir-rename"
+                    autoFocus
+                    value={renaming.value}
+                    aria-label={t('lay_struct_rename')}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setRenaming({ index: i, value: e.target.value })}
+                    onBlur={() => {
+                      const v = renaming.value.trim();
+                      if (v && v !== c.title) void applyStructure({ kind: 'rename', index: i, title: v }, 'toast_struct_renamed');
+                      setRenaming(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+                      if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); }
+                    }}
+                  />
+                ) : (
+                  <span className="ellipsis" title={c.title} style={{ flex: 1, minWidth: 0 }}>{c.title}</span>
+                )}
+                {!isRenaming && (
+                  <span className="ir-actions" onClick={(e) => e.stopPropagation()}>
+                    <button className="ir-act" disabled={i === 0 || structBusy} aria-label={t('lay_struct_up')} title={t('lay_struct_up')} onClick={() => void applyStructure({ kind: 'move', from: i, to: i - 1 }, 'toast_struct_moved')}><ArrowUp size={12} /></button>
+                    <button className="ir-act" disabled={i === chapters.length - 1 || structBusy} aria-label={t('lay_struct_down')} title={t('lay_struct_down')} onClick={() => void applyStructure({ kind: 'move', from: i, to: i + 1 }, 'toast_struct_moved')}><ArrowDown size={12} /></button>
+                    <button className="ir-act" disabled={structBusy} aria-label={t('lay_struct_rename')} title={t('lay_struct_rename')} onClick={() => setRenaming({ index: i, value: c.title })}><Pencil size={12} /></button>
+                    <button className="ir-act" disabled={i === chapters.length - 1 || structBusy} aria-label={t('lay_struct_merge')} title={t('lay_struct_merge')} onClick={() => void applyStructure({ kind: 'merge', index: i }, 'toast_struct_merged')}><Merge size={12} /></button>
+                    <button className="ir-act" disabled={c.blocks.length < 2 || structBusy} aria-label={t('lay_struct_split')} title={t('lay_struct_split')} onClick={() => void applyStructure({ kind: 'split', index: i, at_block: splitPoint(c) }, 'toast_struct_split')}><Scissors size={12} /></button>
+                  </span>
+                )}
+                {chIdx === i && !isRenaming && <span className="ir-dot" />}
+              </div>
+            );
+          })}
           {chapters.length > MAX_TREE_CHAPTERS && (
             <div className="ir-node"><span>{t('lay_more_chapters', { n: chapters.length - MAX_TREE_CHAPTERS })}</span></div>
           )}

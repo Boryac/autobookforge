@@ -384,6 +384,9 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'book_bi':
       return mockBookBi(args.ast as BookAst) as unknown as T;
 
+    case 'structure_edit':
+      return mockStructureEdit(args.ast as BookAst, args.op as import('./types').StructureOp) as unknown as T;
+
     default:
       throw new Error(`未知 mock 命令：${cmd}`);
   }
@@ -516,4 +519,41 @@ function mockBookBi(ast: BookAst): import('./types').BookBiReport {
     repeated_paragraphs: [],
     suggestions: [],
   };
+}
+
+// 浏览器 mock 版结构编辑（与 studio_core::structure_edit 同语义）。
+function mockStructureEdit(ast: BookAst, op: import('./types').StructureOp): BookAst {
+  const next: BookAst = JSON.parse(JSON.stringify(ast)) as BookAst;
+  const chapters = next.chapters;
+  const n = chapters.length;
+  if (op.kind === 'move') {
+    if (op.from >= n || op.to >= n || op.from < 0 || op.to < 0) throw new Error(`章节索引越界：from=${op.from} to=${op.to}（共 ${n} 章）`);
+    if (op.from !== op.to) {
+      const [ch] = chapters.splice(op.from, 1);
+      chapters.splice(op.to, 0, ch);
+    }
+  } else if (op.kind === 'merge') {
+    if (op.index + 1 >= n) throw new Error('最后一章没有可合并的下一章');
+    const tail = chapters.splice(op.index + 1, 1)[0];
+    chapters[op.index].blocks = [...chapters[op.index].blocks, ...tail.blocks];
+  } else if (op.kind === 'split') {
+    if (op.index >= n) throw new Error(`章节索引越界：${op.index}（共 ${n} 章）`);
+    const blocks = chapters[op.index].blocks;
+    if (op.at_block <= 0 || op.at_block >= blocks.length) throw new Error(`拆分位置无效：${op.at_block}`);
+    const tail = blocks.splice(op.at_block);
+    const baseId = chapters[op.index].id;
+    let id = `${baseId}b`;
+    let k = 2;
+    while (chapters.some((c) => c.id === id)) { id = `${baseId}b${k}`; k += 1; }
+    chapters.splice(op.index + 1, 0, { id, title: `${chapters[op.index].title}（续）`, blocks: tail, word_count: 0 });
+  } else if (op.kind === 'rename') {
+    if (op.index >= n) throw new Error(`章节索引越界：${op.index}`);
+    const title = op.title.trim();
+    if (!title) throw new Error('章节标题不能为空');
+    chapters[op.index].title = title;
+  }
+  for (const ch of chapters) ch.word_count = ch.blocks.reduce((s, b) => s + Array.from(b.text).length, 0);
+  next.total_blocks = chapters.reduce((s, c) => s + c.blocks.length, 0);
+  next.word_count = chapters.reduce((s, c) => s + c.word_count, 0);
+  return next;
 }

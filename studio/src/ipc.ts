@@ -16,6 +16,7 @@ import type {
   ProofreadOptions,
   SearchReport,
   SearchRequest,
+  StructureOp,
   TemplateInfo,
   VisualPreviewDto,
 } from './types';
@@ -96,6 +97,9 @@ export const api = {
 
   /** 书稿体检 BI 报告（确定性统计 + 结构建议）。 */
   bookBi: (ast: BookAst) => call<BookBiReport>('book_bi', { ast }),
+
+  /** 结构编辑：章节重排 / 合并 / 拆分 / 重命名（返回新 AST）。 */
+  structureEdit: (ast: BookAst, op: StructureOp) => call<BookAst>('structure_edit', { ast, op }),
 };
 
 export type { BlockDto };
