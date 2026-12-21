@@ -87,3 +87,13 @@ it('preserves exact admitted text and excludes the same whitespace-only blocks',
     expect(diffText).toHaveBeenCalledWith(' 旧句 \n甲', ' 新句 \n甲');
   });
 });
+
+it('reports identical long body text without allocating a character diff after a title edit', async () => {
+  const text = ['長篇正文'.repeat(17000), '尾段'];
+  await check(text, text, container => {
+    expect(container.querySelector('[aria-label="章节标题改动"] ins')?.textContent).toBe('新标题');
+    expect(container.textContent).toContain('本章正文暂无改动');
+    expect(container.textContent).not.toContain('章节太长，无法安全生成逐字差异');
+    expect(diffText).not.toHaveBeenCalled();
+  }, ['旧标题', '新标题']);
+});

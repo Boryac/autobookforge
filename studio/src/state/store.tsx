@@ -46,7 +46,7 @@ export interface StudioState {
   captureStudioBuild: () => () => boolean;
   setReport: (r: BuildReportDto | null) => void;
   setBusy: (b: boolean) => void;
-  setError: (e: string | null) => void;
+  setError: (e: string | null, revisionCurrent?: () => boolean) => void;
   /** 更新某章某块的正文。 */
   updateBlockText: (chapterId: string, blockIndex: number, text: string) => void;
   /** 更新章标题。 */
@@ -173,7 +173,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [report, setReport] = useState<BuildReportDto | null>(null);
   const [busy, setBusyState] = useState(false);
   const busyOwner = useRef<boolean | symbol>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [storedError, setStoredError] = useState<{ message: string; revisionCurrent?: () => boolean } | null>(null);
+  const setError = useCallback((message: string | null, revisionCurrent?: () => boolean) => {
+    setStoredError(message === null ? null : { message, revisionCurrent });
+  }, []);
+  const error = storedError && (storedError.revisionCurrent?.() ?? true) ? storedError.message : null;
 
   useEffect(() => {
     astRef.current = ast;
@@ -248,7 +252,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setOriginal(n);
     setReport(null);
     setError(null);
-  }, []);
+  }, [setError]);
 
   const updateBlockText = useCallback((chapterId: string, blockIndex: number, text: string) => {
     manuscriptRevision.current++;

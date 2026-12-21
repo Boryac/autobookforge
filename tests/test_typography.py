@@ -278,6 +278,29 @@ def test_build_epub_ornament_modes(tmp_path, mode):
     assert chk["chapters"] == 3
 
 
+def test_guoxue_chapter_opener_follows_selected_ornament_mode(tmp_path):
+    from xml.etree import ElementTree as ET
+
+    ns = {"x": "http://www.w3.org/1999/xhtml"}
+    text = "\n".join(["灯" * 660, "门内有回声。"])
+    book = BookSplit("城门", [Chapter(0, "夜过城门", text, 2, None, None)])
+    for mode, expected_classes, segment_count in (
+        ("chapter", "chapter-title", 0),
+        ("none", "chapter-title no-opening-ornament", 0),
+        ("segment", "chapter-title no-opening-ornament", 1),
+    ):
+        out = tmp_path / (mode + ".epub")
+        build_epub(book, str(out), style="guoxue", title_page=False, page_ornament=mode)
+        with zipfile.ZipFile(out) as zf:
+            root = ET.fromstring(zf.read("EPUB/chap_0000.xhtml"))
+        heading = root.find(".//x:h1", ns)
+        assert heading.text == "夜过城门"
+        assert heading.get("class") == expected_classes
+        paragraphs = root.findall('.//x:div[@class="chapter-body"]/x:p', ns)
+        assert sum(p.get("class") == "page-rule" for p in paragraphs) == segment_count
+        assert [p.text for p in paragraphs if p.get("class") != "page-rule"] == text.splitlines()
+
+
 def test_build_epub_titlepage_and_vertical(tmp_path):
     out = str(tmp_path / "tp.epub")
     build_epub(_book(), out, style="guoxue", author="某人", title_page=True, vertical=True)

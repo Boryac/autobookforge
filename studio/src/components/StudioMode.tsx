@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
 import { preflightBlockMessage, studioEpubOptions } from '../core/preflight';
-import { useStudio } from '../state/store';
+import { uniqueChapterIndex, useStudio } from '../state/store';
 import { SAMPLE_FILES } from '../samples';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
@@ -18,6 +18,18 @@ type ReaderSampleRequest = {
   current: () => boolean;
 };
 
+type MarkdownImport = { book: BookAst; current: () => boolean };
+
+function trimOutlineLabel(text: string) {
+  let clipped = '';
+  let count = 0;
+  for (const char of text) {
+    if (count++ === 80) return clipped + '…';
+    clipped += char;
+  }
+  return clipped;
+}
+
 export function StudioMode() {
   const { mode, ast, original, options, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal, captureStudioBuild, beginStudioImport, commitOutlineEdit } = useStudio();
   const [tab, setTab] = useState<'diff' | 'preflight'>('diff');
@@ -31,6 +43,8 @@ export function StudioMode() {
   const [readerSampleError, setReaderSampleError] = useState<string | null>(null);
   const [draftTarget, setDraftTarget] = useState<DraftSearchTarget | null>(null);
   const [path, setPath] = useState(SAMPLE_FILES[0].path);
+  const [markdownImport, setMarkdownImport] = useState<MarkdownImport | null>(null);
+  const pendingMarkdownImport = useRef<MarkdownImport | null>(null);
   const [exportPath, setExportPath] = useState<string | null>(null);
   const [restoreRequest, setRestoreRequest] = useState<{
     ast: BookAst;
@@ -40,7 +54,7 @@ export function StudioMode() {
   const mounted = useRef(false);
   const building = useRef(false);
   const pendingImport = useRef<ReturnType<typeof beginStudioImport>>(null);
-  const sampleRevision = useRef(0);
+  const importPathRevision = useRef(0);
   const latestAst = useRef(ast);
   const latestOptions = useRef(options);
   const latestMode = useRef(mode);
@@ -155,20 +169,47 @@ export function StudioMode() {
     }
   }
 
+  function finishMarkdownImport(staged: MarkdownImport, apply: boolean) {
+    if (pendingMarkdownImport.current !== staged || (apply && busy)) return;
+    pendingMarkdownImport.current = null;
+    setMarkdownImport(null);
+    if (apply && staged.current()) acceptImportedBook(staged.book);
+  }
+
+  function acceptImportedBook(book: BookAst) {
+    loadAst(book);
+    setSelectedChapter(book.chapters[0]?.id ?? null);
+  }
+
+  function updateImportPath(next: string) {
+    pendingMarkdownImport.current = null;
+    setMarkdownImport(null);
+    importPathRevision.current++;
+    setPath(next);
+  }
+
   async function handleIngest() {
-    if (!mounted.current || busy || pendingImport.current) return;
+    if (!mounted.current || busy || pendingImport.current || pendingMarkdownImport.current?.current() || !path.trim()) return;
     const request = beginStudioImport();
     if (!request) return;
     pendingImport.current = request;
-    const revision = sampleRevision.current;
+    const revision = importPathRevision.current;
+    const workspaceCurrent = captureStudioBuild();
+    const previewCurrent = () => mounted.current && importPathRevision.current === revision && workspaceCurrent();
     const current = () => mounted.current && pendingImport.current === request &&
-      sampleRevision.current === revision && request.current();
+      importPathRevision.current === revision && request.current();
     setError(null);
     try {
       const book = await api.ingestBook(path);
       if (!current()) return;
-      loadAst(book);
-      setSelectedChapter(book.chapters[0]?.id ?? null);
+      if (book.source_kind === 'markdown') {
+        if (!previewCurrent()) return;
+        const staged = { book, current: previewCurrent };
+        pendingMarkdownImport.current = staged;
+        setMarkdownImport(staged);
+      } else {
+        acceptImportedBook(book);
+      }
     } catch (e) {
       if (current()) {
         const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
@@ -206,7 +247,7 @@ export function StudioMode() {
       if (!isCurrent()) return;
       if (!checked.ready || checked.summary.errors !== 0) {
         const blocker = checked.checks.find((check) => check.severity === 'error');
-        setError(preflightBlockMessage(blocker));
+        setError(preflightBlockMessage(blocker), studioBuildIsCurrent);
         return;
       }
       const r = await api.buildFromAst(requestAst, epubOptions);
@@ -216,7 +257,7 @@ export function StudioMode() {
     } catch (e) {
       if (isCurrent()) {
         const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
-        setError(`生成失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`);
+        setError(`生成失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`, studioBuildIsCurrent);
       }
     } finally {
       building.current = false;
@@ -225,28 +266,45 @@ export function StudioMode() {
   }
 
   if (!ast || !original) {
+    const staged = markdownImport?.current() ? markdownImport : null;
     return (
       <div className="abf-panel abf-center">
         <h2>Studio 工作台</h2>
         <p className="abf-hint">先导入一本书稿，进入 AST 大纲树、校对 Diff 与出版前体检。</p>
-        <div className="abf-inline-form">
-          <select value={path} onChange={(e) => {
-            sampleRevision.current++;
-            setPath(e.target.value);
-          }}>
+        <form className="abf-inline-form" onSubmit={event => { event.preventDefault(); void handleIngest(); }}
+          style={{ flexWrap: 'wrap' }}>
+          <select aria-label="示例稿件" value={SAMPLE_FILES.some(sample => sample.path === path) ? path : ''}
+            onChange={event => updateImportPath(event.target.value)}>
+            <option value="" disabled>自定义路径</option>
             {SAMPLE_FILES.map((f) => (
               <option key={f.path} value={f.path}>{f.label}</option>
             ))}
           </select>
-          <button className="abf-btn primary" onClick={handleIngest} disabled={busy}>
-            {busy ? '导入中…' : '导入书稿'}
-          </button>
-        </div>
+          <input type="text" className="abf-input" aria-label="本地稿件路径" value={path}
+            onChange={event => updateImportPath(event.target.value)} />
+          {!staged && <button type="submit" className="abf-btn primary" disabled={busy || !path.trim()}>
+            {busy ? '导入中…' : '导入稿件'}
+          </button>}
+        </form>
+        {staged && <section aria-label="Markdown 目录预览" style={{ overflowWrap: 'anywhere' }}>
+          <h3>Markdown 目录预览 · 旧规则解析</h3>
+          <p>《{trimOutlineLabel(staged.book.title)}》共 {staged.book.chapters.length} 章。请核对章节划分；应用后才会载入书稿。</p>
+          <ol>{staged.book.chapters.slice(0, 8).map((chapter, index) =>
+            <li key={index}>{trimOutlineLabel(chapter.title)}</li>)}</ol>
+          {staged.book.chapters.length > 8 && <p>仅显示前 8 章。</p>}
+          <button type="button" className="abf-btn" onClick={() => finishMarkdownImport(staged, false)}>取消预览</button>
+          <button type="button" className="abf-btn primary" disabled={busy}
+            onClick={() => finishMarkdownImport(staged, true)}>应用已预览书稿</button>
+        </section>}
+        <p className="abf-hint">桌面版可读取本地 TXT、Markdown 或 EPUB 路径；网页演示不会读取本地文件。</p>
       </div>
     );
   }
 
   const chapter = ast.chapters.find((c) => c.id === selectedChapter) ?? ast.chapters[0];
+  const originalIndex = chapter ? uniqueChapterIndex(original, chapter.id) : -1;
+  const invalidDiffChapter = chapter && (!chapter.id.trim() || uniqueChapterIndex(ast, chapter.id) < 0 ||
+    (originalIndex < 0 && original.chapters.some(candidate => candidate.id === chapter.id)));
   let explicitReaderChapter: BookAst['chapters'][number] | undefined;
   if (explicitSampleSelection?.source === ast && explicitSampleSelection.id.trim()) {
     for (const candidate of ast.chapters) {
@@ -345,11 +403,15 @@ export function StudioMode() {
           </div>
           <div className="abf-col-body">
             {tab === 'diff' ? (
-              <DiffViewer
-                  chapter={chapter}
-                  originalChapter={original.chapters.find((c) => c.id === chapter?.id) ?? null}
-                  punctuationEditor={{ ast, captureRevision: captureStudioBuild, commit: commitOutlineEdit }}
-                />
+              invalidDiffChapter ? (
+                <p className="abf-hint" role="status">无法对照：章节标识缺失或在当前稿、原稿中重复。请选其他章节。</p>
+              ) : (
+                <DiffViewer
+                    chapter={chapter}
+                    originalChapter={original.chapters[originalIndex] ?? null}
+                    punctuationEditor={{ ast, captureRevision: captureStudioBuild, commit: commitOutlineEdit }}
+                  />
+              )
             ) : (
               <PreflightPanel />
             )}

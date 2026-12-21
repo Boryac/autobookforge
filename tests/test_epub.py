@@ -147,3 +147,229 @@ def test_structure_check_detects_missing_declared_cover_asset(tmp_path):
     check = check_epub_structure(str(missing_cover))
     assert not check["ok"]
     assert "EPUB/cover.png" in check["missing"]
+
+
+def test_structure_check_requires_container_rootfile(tmp_path):
+    out = tmp_path / "missing-rootfile.epub"
+    with ZipFile(out, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"/>',
+        )
+
+    check = check_epub_structure(str(out))
+    assert not check["ok"]
+    assert "META-INF/container.xml#rootfile" in check["missing"]
+
+
+def test_structure_check_does_not_substitute_an_undeclared_package(tmp_path):
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original))
+    assert check_epub_structure(str(original))["ok"]
+
+    out = tmp_path / "missing-declared-package.epub"
+    with ZipFile(original) as source, ZipFile(out, "w") as archive:
+        for info in source.infolist():
+            if info.filename != "EPUB/content.opf":
+                archive.writestr(info, source.read(info))
+        archive.writestr("EPUB/unreferenced.opf", source.read("EPUB/content.opf"))
+
+    check = check_epub_structure(str(out))
+    assert not check["ok"]
+    assert "EPUB/content.opf" in check["missing"]
+
+
+def test_structure_check_ignores_an_undeclared_package_before_the_real_one(tmp_path):
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original))
+
+    out = tmp_path / "unreferenced-package.epub"
+    with ZipFile(original) as source, ZipFile(out, "w") as archive:
+        for info in source.infolist():
+            if info.filename == "EPUB/content.opf":
+                archive.writestr("EPUB/unreferenced.opf", "Not the package document")
+            archive.writestr(info, source.read(info))
+
+    assert check_epub_structure(str(out))["ok"]
+
+
+def test_structure_check_rejects_oversized_container(tmp_path):
+    out = tmp_path / "oversized-container.epub"
+    with ZipFile(out, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr("META-INF/container.xml", b" " * (64 * 1024 + 1))
+
+    check = check_epub_structure(str(out))
+    assert not check["ok"]
+    assert "too large" in check["error"]
+
+
+def test_structure_check_requires_spine_itemrefs_to_resolve(tmp_path):
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original))
+    assert check_epub_structure(str(original))["ok"]
+
+    broken = tmp_path / "unresolved-spine.epub"
+    opf = "{http://www.idpf.org/2007/opf}"
+    with ZipFile(original) as source, ZipFile(broken, "w") as archive:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "EPUB/content.opf":
+                package = ET.fromstring(data)
+                entry = package.find(f"{opf}spine/{opf}itemref[@idref='chapter_0']")
+                assert entry is not None
+                entry.set("idref", "unlisted-chapter")
+                data = ET.tostring(package, encoding="utf-8")
+            archive.writestr(info, data)
+
+    check = check_epub_structure(str(broken))
+    assert not check["ok"], check
+    assert "EPUB/content.opf#spine:unlisted-chapter" in check["missing"]
+
+
+def test_structure_check_requires_nonempty_spine(tmp_path):
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original))
+    assert check_epub_structure(str(original))["ok"]
+
+    opf = "{http://www.idpf.org/2007/opf}"
+    for remove_spine in (False, True):
+        broken = tmp_path / f"invalid-spine-{remove_spine}.epub"
+        with ZipFile(original) as source, ZipFile(broken, "w") as archive:
+            for info in source.infolist():
+                data = source.read(info)
+                if info.filename == "EPUB/content.opf":
+                    package = ET.fromstring(data)
+                    spine = package.find(f"{opf}spine")
+                    assert spine is not None and len(spine) > 0
+                    if remove_spine:
+                        package.remove(spine)
+                    else:
+                        for itemref in list(spine):
+                            spine.remove(itemref)
+                    data = ET.tostring(package, encoding="utf-8")
+                archive.writestr(info, data)
+
+        check = check_epub_structure(str(broken))
+        assert not check["ok"], check
+        assert "EPUB/content.opf#spine" in check["missing"]
+
+
+def test_structure_check_requires_epub3_modified_metadata_not_description_text(tmp_path):
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original), description="Explaining the dcterms:modified field.")
+    original_check = check_epub_structure(str(original))
+    assert original_check["ok"] and original_check["modified_ok"]
+
+    opf = "{http://www.idpf.org/2007/opf}"
+    for name, replacement in (("missing", None), ("blank", " \t ")):
+        broken = tmp_path / f"{name}-modified.epub"
+        with ZipFile(original) as source, ZipFile(broken, "w") as archive:
+            for info in source.infolist():
+                data = source.read(info)
+                if info.filename == "EPUB/content.opf":
+                    package = ET.fromstring(data)
+                    assert package.get("version") == "3.0"
+                    metadata = package.find(f"{opf}metadata")
+                    assert metadata is not None
+                    modified = metadata.findall(f"{opf}meta[@property='dcterms:modified']")
+                    assert modified
+                    for element in modified:
+                        if replacement is None:
+                            metadata.remove(element)
+                        else:
+                            element.text = replacement
+                    data = ET.tostring(package, encoding="utf-8")
+                    assert b"Explaining the dcterms:modified field." in data
+                archive.writestr(info, data)
+
+        check = check_epub_structure(str(broken))
+        assert not check["ok"] and not check["modified_ok"], (name, check)
+        assert "dcterms:modified" in check["missing"]
+
+
+def test_structure_check_requires_first_stored_mimetype(tmp_path):
+    from zipfile import ZIP_DEFLATED
+
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original))
+    assert check_epub_structure(str(original))["ok"]
+
+    for name, diagnostic in (
+        ("compressed", "mimetype-compression"),
+        ("late", "mimetype-order"),
+    ):
+        broken = tmp_path / f"{name}-mimetype.epub"
+        with ZipFile(original) as source, ZipFile(broken, "w") as archive:
+            entries = source.infolist()
+            assert entries[0].filename == "mimetype"
+            if name == "late":
+                entries[:2] = reversed(entries[:2])
+            for info in entries:
+                archive.writestr(
+                    info.filename,
+                    source.read(info),
+                    compress_type=ZIP_DEFLATED if name == "compressed" and info.filename == "mimetype"
+                    else info.compress_type,
+                )
+        check = check_epub_structure(str(broken))
+        assert not check["ok"], (name, check)
+        assert diagnostic in check["missing"]
+
+
+
+def test_structure_check_uses_declared_epub3_toc_and_local_targets(tmp_path):
+    opf_ns = "{http://www.idpf.org/2007/opf}"
+    xhtml_ns = "{http://www.w3.org/1999/xhtml}"
+    type_attr = "{http://www.idpf.org/2007/ops}type"
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original))
+    assert check_epub_structure(str(original))["ok"]
+
+    for case, diagnostic in (
+        ("renamed", None),
+        ("undeclared", "EPUB/content.opf#nav"),
+        ("no-toc", "EPUB/nav.xhtml#toc"),
+        ("bad-target", "EPUB/nav.xhtml#toc:missing.xhtml"),
+        ("non-xhtml", "EPUB/nav.xhtml#toc:style/typography.css"),
+    ):
+        out = tmp_path / f"{case}.epub"
+        with ZipFile(original) as source, ZipFile(out, "w") as archive:
+            for info in source.infolist():
+                data = source.read(info)
+                name = info.filename
+                if name == "EPUB/content.opf" and case in {"renamed", "undeclared"}:
+                    package = ET.fromstring(data)
+                    nav = package.find(f"{opf_ns}manifest/{opf_ns}item[@properties='nav']")
+                    assert nav is not None
+                    if case == "renamed":
+                        nav.set("href", "guide/contents.xhtml")
+                    else:
+                        del nav.attrib["properties"]
+                    data = ET.tostring(package, encoding="utf-8")
+                if name == "EPUB/nav.xhtml":
+                    if case in {"renamed", "no-toc", "bad-target", "non-xhtml"}:
+                        doc = ET.fromstring(data)
+                        toc = next(n for n in doc.iter(f"{xhtml_ns}nav") if n.get(type_attr) == "toc")
+                        if case == "renamed":
+                            name = "EPUB/guide/contents.xhtml"
+                            for link in toc.iter(f"{xhtml_ns}a"):
+                                link.set("href", "../" + link.attrib["href"])
+                        elif case == "no-toc":
+                            toc.set(type_attr, "landmarks")
+                        else:
+                            link = next(toc.iter(f"{xhtml_ns}a"))
+                            assert link.get("href") == "chap_0000.xhtml"
+                            target = "missing.xhtml" if case == "bad-target" else "style/typography.css"
+                            if case == "non-xhtml":
+                                assert f"EPUB/{target}" in source.namelist()
+                            link.set("href", target)
+                        data = ET.tostring(doc, encoding="utf-8")
+                archive.writestr(name, data, compress_type=info.compress_type)
+        check = check_epub_structure(str(out))
+        if diagnostic is None:
+            assert check["ok"] and check["has_nav"], (case, check)
+        else:
+            assert not check["ok"], (case, check)
+            assert diagnostic in check["missing"]

@@ -54,6 +54,8 @@
 
       <!-- 步骤视图：结果 -->
       <div class="stage-view hidden" id="viewResult">
+        <p id="epubCheckNotice" role="status" style="overflow-wrap:anywhere" hidden></p>
+        <p id="outputFormatsNotice" role="status" hidden></p>
         <div class="tabs" role="tablist">
           <button class="tab on" data-tab="chapters" role="tab">章节预览</button>
           <button class="tab" data-tab="diff" role="tab">纠错对比</button>
@@ -96,7 +98,7 @@
           </div>
           <div class="diff-foot">
             <span id="diffSummary">尚无修正</span>
-            <div class="diff-actions">
+            <div class="diff-actions" id="reportActions" hidden>
               <button class="chip" id="btnReportJson">导出 JSON 报告</button>
               <button class="chip" id="btnReportMd">导出 Markdown 报告</button>
             </div>
@@ -106,6 +108,7 @@
         <div class="panel hidden" id="panelCover">
           <div class="cover-preview">
             <img id="coverImg" alt="封面预览">
+            <span id="coverPlaceholder" style="color:#a3a69b;font-size:13px" hidden></span>
           </div>
         </div>
 

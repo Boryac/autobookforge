@@ -98,6 +98,24 @@ test('v2 binds each referenced chapter without embedding its text or replaying a
   assert.deepEqual(await verifyNoteBackup(prior.export(),changed),prior.export());
 });
 
+test('does not add duplicates that a verified backup cannot restore as distinct notes',async()=>{
+  const {makeVerifiedNoteBackup,verifyNoteBackup}=await import('./notes.mjs');
+  const edition={...anchor.edition,chapters:[anchor.chapter]};
+  const revised={...edition,id:'revised'};
+  const otherWork={...anchor.work,id:'other'};
+  const catalog={works:[{...anchor.work,editions:[edition,revised]},{...otherWork,editions:[edition]}]};
+  const session=createNoteSession();session.activate();
+  session.add(anchor,1,'Worth revisiting');
+  assert.throws(()=>session.add(anchor,1,'  Worth revisiting  '),/此位置已有相同批注/);
+  session.add(anchor,0,'Worth revisiting');
+  session.add({...anchor,edition:revised},1,'Worth revisiting');
+  session.add({...anchor,work:otherWork},1,'Worth revisiting');
+  const backup=await makeVerifiedNoteBackup(session.export(),catalog);
+  const restored=createNoteSession();restored.activate();
+  assert.deepEqual(restored.restore(await verifyNoteBackup(backup,catalog),catalog),{added:4,duplicates:0});
+  assert.deepEqual(restored.export(),session.export());
+});
+
 test('updates only an exact edition note and rejects bad or colliding edits atomically',()=>{
   const notes=createNoteSession();
   assert.throws(()=>notes.update(anchor,1,'edited'));

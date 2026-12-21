@@ -10,6 +10,7 @@ interface SavedReport {
   report: PreflightReport;
   ast: BookAst;
   options: BuildOptions;
+  current: () => boolean;
 }
 
 export function PreflightPanel() {
@@ -53,11 +54,11 @@ export function PreflightPanel() {
     try {
       const report = await api.preflight(checkedAst, studioEpubOptions(checkedOptions));
       if (!acceptCurrent()) return;
-      setSaved({ report, ast: checkedAst, options: checkedOptions });
+      setSaved({ report, ast: checkedAst, options: checkedOptions, current: revisionCurrent });
     } catch (e) {
       if (!acceptCurrent()) return;
       const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
-      setError(`体检失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`);
+      setError(`体检失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`, revisionCurrent);
     } finally {
       if (request.current === requestId) {
         request.current = 0;
@@ -66,7 +67,7 @@ export function PreflightPanel() {
     }
   }
 
-  const report = saved && saved.ast === ast && saved.options === options ? saved.report : null;
+  const report = saved && saved.ast === ast && saved.options === options && saved.current() ? saved.report : null;
   const stale = !report && (saved !== null || discarded);
 
   return (

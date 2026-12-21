@@ -130,6 +130,7 @@ export function createNoteSession() {
     entry.chapter.id === view.chapter.id;
   const requireEnabled = () => { if (!enabled) throw new Error('\u8bf7\u5148\u5f00\u542f\u672c\u5730\u6279\u6ce8\u3002'); };
   const capacity = () => new Error('\u672c\u5730\u6279\u6ce8\u5df2\u8fbe 200 \u6761\u4e0a\u9650\u3002');
+  const duplicate = () => new Error('此位置已有相同批注。');
   return {
     get enabled() { return enabled; },
     get size() { return entries.length; },
@@ -139,8 +140,11 @@ export function createNoteSession() {
       if (!Number.isInteger(paragraph) || paragraph < 0 || paragraph > view.chapter.paragraphs.length)
         throw new Error('\u6bb5\u843d\u4f4d\u7f6e\u65e0\u6548\u3002');
       if (!acceptable(value, MAX_TEXT)) throw new Error('\u8bf7\u586b\u5199 1\u20131000 \u5b57\u7684\u6279\u6ce8\uff0c\u8bf7\u52ff\u52a0\u5165\u63a7\u5236\u5b57\u7b26\u3002');
+      const location=locate(view,paragraph,value.trim());
+      const key=matchKey(location);
+      if (entries.some(entry=>matchKey(entry)===key)) throw duplicate();
       if (entries.length >= MAX_NOTES) throw capacity();
-      const entry = {id:++sequence,...locate(view,paragraph,value.trim())};
+      const entry = {id:++sequence,...location};
       entries.push(entry);
       return entry;
     },
@@ -176,7 +180,7 @@ export function createNoteSession() {
       const updated={...entries[index],text};
       const key=matchKey(updated);
       if(entries.some((entry,i)=>i!==index&&matchKey(entry)===key))
-        throw new Error('此位置已有相同批注。');
+        throw duplicate();
       entries[index]=updated;
     },
     list(view) { return entries.filter(entry=>forChapter(entry,view)); },

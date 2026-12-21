@@ -39,6 +39,7 @@ from ..llm.settings import (
 from ..llm.tasks import ad_filter as llm_ad_filter
 from ..pipeline.config import default_ad_config_path, default_config_path, load_config
 from .jobs import OPTIONAL_STAGES, STAGE_ORDER, manager
+from .upload_storage import stage_uploaded_manuscript
 
 router = APIRouter(prefix="/api")
 
@@ -153,7 +154,7 @@ def get_fonts() -> dict:
 
 
 @router.post("/upload")
-async def upload(
+def upload(
     file: UploadFile = File(...),
     style: str = Form("literary"),
     correct_level: int = Form(2),
@@ -180,12 +181,10 @@ async def upload(
 
     _ensure_runtime_dirs()
     safe_name = os.path.basename(file.filename)
-    saved = UPLOAD_DIR / safe_name
-    content = await file.read()
-    saved.write_bytes(content)
+    saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, file.file)
 
     opts = {
-        "output_dir": str(OUTPUT_DIR),
+        "output_dir": str(output_dir),
         "style": style,
         "correct_level": int(correct_level),
         "cover": bool(cover),
@@ -206,7 +205,7 @@ async def upload(
     }
     job = manager.create(safe_name, str(saved), opts)
     manager.run_async(job)
-    return {"job_id": job.id, "filename": safe_name, "size": len(content)}
+    return {"job_id": job.id, "filename": safe_name, "size": size}
 
 
 @router.post("/convert-local")

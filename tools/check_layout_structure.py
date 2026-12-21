@@ -1,6 +1,7 @@
 """Read-only structural smoke check for the two exact Field/Folio EPUB fixtures.
 
-These checks ignore CSS, cover bytes, and metadata. They are not a generic
+These checks include the exact chapter TOC and ignore CSS, cover bytes, and
+descriptive metadata. They are not a generic
 profile counter, EPUB validator, browser test, or publication-grade verdict.
 """
 from __future__ import annotations
@@ -15,6 +16,9 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 MAX_ARCHIVE = 100_000
 MAX_MEMBER = 24_000
 XHTML = "{http://www.w3.org/1999/xhtml}"
+OPF = "{http://www.idpf.org/2007/opf}"
+CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
+EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 CHAPTERS = tuple(f"OEBPS/text/chapter-{i:03d}.xhtml" for i in range(2))
 MEMBERS = {"mimetype", "META-INF/container.xml", "OEBPS/content.opf",
            "OEBPS/nav.xhtml", "OEBPS/style.css", "OEBPS/images/cover.svg", *CHAPTERS}
@@ -23,6 +27,13 @@ MEMBERS = {"mimetype", "META-INF/container.xml", "OEBPS/content.opf",
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def read_xml(zip_, name):
+    data = zip_.read(name)
+    require(b"<!ENTITY" not in data.upper() and b"\x00" not in data,
+            f"{name}: unsupported XML declaration or encoding")
+    return ET.fromstring(data)
 
 
 def read_sections(path):
@@ -39,16 +50,16 @@ def read_sections(path):
         require(all(0 < x.file_size <= MAX_MEMBER and not x.flag_bits & 1 for x in info),
                 f"{path}: oversized, empty or encrypted EPUB member")
         require(zip_.read("mimetype") == b"application/epub+zip", f"{path}: wrong mimetype")
-        chapters = []
+        chapters, headings = [], []
         for name in CHAPTERS:
-            data = zip_.read(name)
-            require(b"<!ENTITY" not in data.upper() and b"\x00" not in data,
-                    f"{path}: unsupported XML declaration or encoding")
-            document = ET.fromstring(data)
+            document = read_xml(zip_, name)
             body = document.find(XHTML + "body")
             require(document.tag == XHTML + "html" and body is not None,
                     f"{path}: expected one XHTML chapter body")
-            chapters.append(role(body, "section", "abf-chapter"))
+            chapter = role(body, "section", "abf-chapter")
+            chapters.append(chapter)
+            headings.extend(chapter_navigation(document, chapter, name.removeprefix("OEBPS/")))
+        check_navigation(zip_, headings)
     return chapters
 
 
@@ -69,7 +80,64 @@ def shape(parent):
     return tuple(el.tag[len(XHTML):] for el in parent)
 
 
+def chapter_navigation(document, section, chapter_href):
+    ids = [el.get("id") for el in document.iter() if el.get("id")]
+    levels = {XHTML + f"h{level}": level for level in (1, 2, 3)}
+    entries = []
+    for el in section.iter():
+        if el.tag not in levels:
+            continue
+        level, id_ = levels[el.tag], el.get("id")
+        if level > 1:
+            require(id_ and ids.count(id_) == 1, "TOC target must be an unambiguous heading id")
+        entries.append((level, chapter_href if level == 1 else f"{chapter_href}#{id_}", text(el).strip()))
+    require(entries and entries[0][0] == 1 and sum(level == 1 for level, _, _ in entries) == 1,
+            "TOC requires one opening chapter heading")
+    return entries
+
+
+def toc_links(ordered_list, level=1):
+    require(level <= 3 and len(ordered_list) and all(el.tag == XHTML + "li" for el in ordered_list),
+            "TOC must use a nonempty ordered H1/H2/H3 list")
+    for item in ordered_list:
+        require(shape(item) in (("a",), ("a", "ol")), "TOC item must contain one link and optional sublist")
+        link = item[0]
+        yield level, link.get("href"), text(link).strip()
+        if len(item) == 2:
+            yield from toc_links(item[1], level + 1)
+
+
+def check_navigation(zip_, headings):
+    container = read_xml(zip_, "META-INF/container.xml")
+    roots = container.findall(f"{CONTAINER}rootfiles/{CONTAINER}rootfile")
+    require(container.tag == CONTAINER + "container" and len(roots) == 1
+            and roots[0].get("full-path") == "OEBPS/content.opf"
+            and roots[0].get("media-type") == "application/oebps-package+xml", "unexpected TOC package root")
+    package = read_xml(zip_, "OEBPS/content.opf")
+    nav = [el for el in package.findall(f"{OPF}manifest/{OPF}item") if "nav" in el.get("properties", "").split()]
+    require(package.tag == OPF + "package" and len(nav) == 1 and nav[0].get("href") == "nav.xhtml"
+            and nav[0].get("media-type") == "application/xhtml+xml", "expected one declared local navigation member")
+    doc = read_xml(zip_, "OEBPS/nav.xhtml")
+    contents = [el for el in doc.iter(XHTML + "nav") if "toc" in el.get(EPUB_TYPE, "").split()]
+    require(doc.tag == XHTML + "html" and len(contents) == 1
+            and doc.find(f"{XHTML}body/{XHTML}nav") is contents[0]
+            and not any(el.tag == XHTML + "base" or "{http://www.w3.org/XML/1998/namespace}base" in el.attrib
+                        for el in doc.iter()), "expected one direct local XHTML TOC")
+    lists = contents[0].findall(XHTML + "ol")
+    require(len(lists) == 1 and list(toc_links(lists[0])) == headings,
+            "TOC links must match exact chapter heading order, labels, levels and fragments")
+
+
 def field_signature(sections):
+    nodes = [node for section in sections for node in section.iter()]
+    for class_ in ("field-pair", "field-shared-note", "field-exercise"):
+        require(sum(class_ in node.get("class", "").split() for node in nodes) == 1,
+                f"expected one Field {class_} across chapter sections")
+
+    for section in sections:
+        ids = [node.get("id") for node in section.iter() if node.get("id")]
+        require(len(set(ids)) == len(ids), "duplicate id within a Field chapter section")
+
     pair = role(sections[0], "div", "field-pair")
     require(shape(pair) == ("article", "article"), "Field needs two peer record articles")
     records = (("01.2.1 甲点：檐外石板", "6 mm", "2 mm", "观察：石板边缘的湿痕向中央收缩。"),
@@ -91,6 +159,8 @@ def field_signature(sections):
     require(list(sections[0]).index(note) == list(sections[0]).index(pair) + 1
             and text(note) == "注：深度读数只标记两个固定位置，不能换算成整片积水的体积。",
             "Field shared author note must follow the pair")
+    require(sum(text(section).count(text(note)) for section in sections) == 1,
+            "Field shared note wording must appear exactly once")
     exercise = role(sections[1], "aside", "field-exercise")
     require(shape(exercise) == ("h3", "p") and text(exercise[0]) == "02.2.1 下一轮该改哪里"
             and exercise[0].get("id") and exercise.get("aria-labelledby") == exercise[0].get("id")
@@ -137,6 +207,7 @@ def main():
         return 1
     print("PASS Field roles: " + " | ".join(field))
     print("PASS Folio roles: " + " | ".join(folio))
+    print("PASS declared Field and Folio TOCs: exact chapter heading order, labels, levels and fragments.")
     print("Structural smoke only; no visual, EPUBCheck, device, PDF, or publication claim.")
     return 0
 

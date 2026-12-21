@@ -8,12 +8,15 @@ const state = { file: null, jobId: null, result: null, timer: null, llm: null, l
 
 let submittedJob = null;
 let jobOperation = 0;
+let previewOperation = 0;
 
 function invalidateJob() {
   clearTimeout(state.timer);
   state.timer = null;
   state.jobId = null;
   submittedJob = null;
+  renderEpubCheckNotice(null);
+  renderOutputFormatsNotice();
   $('#btnStart').disabled = false;
   return ++jobOperation;
 }
@@ -122,6 +125,7 @@ function acceptFile(file) {
 /* ---------------- 开始处理 ---------------- */
 async function startConvert() {
   if (!state.file) { toast('请先选择 TXT 文件'); return; }
+  ++previewOperation;
   const operation = invalidateJob();
   const s = getSettings();
   const fd = new FormData();
@@ -158,7 +162,7 @@ async function startConvert() {
     if (operation !== jobOperation) return;
     if (typeof data.job_id !== 'string' || !data.job_id) throw new Error('未返回任务标识');
     state.jobId = data.job_id;
-    submittedJob = { id: data.job_id, filename: file.name.slice(0, 160) };
+    submittedJob = { id: data.job_id, filename: file.name.slice(0, 160), formats: s.formats };
     poll(operation, data.job_id);
   } catch (e) {
     if (operation !== jobOperation) return;
@@ -191,6 +195,7 @@ async function poll(operation, polledId) {
       failJobStatus();
       return;
     }
+    const requestedFormats = submittedJob?.id === polledId ? submittedJob.formats : [];
     rememberTerminalJob(job, polledId);
     const stepIdx = STAGE_STEP[job.stage] != null ? STAGE_STEP[job.stage] : 0;
     setSteps(stepIdx, stepIdx - 1);
@@ -203,7 +208,7 @@ async function poll(operation, polledId) {
       setSteps(5, 5);
       setStatus('处理完成', false);
       $('#btnStart').disabled = false;
-      renderResult(job.result);
+      renderResult(job.result, requestedFormats);
       toast('处理完成，共 ' + (job.result.chapter_count || 0) + ' 章');
       return;
     }
@@ -220,9 +225,12 @@ async function poll(operation, polledId) {
 }
 
 /* ---------------- 结果渲染 ---------------- */
-function renderResult(result) {
+function renderResult(result, requestedFormats) {
+  $('#reportActions').hidden = false;
   $('#viewUpload').classList.add('hidden');
   $('#viewResult').classList.remove('hidden');
+  renderEpubCheckNotice(result);
+  renderOutputFormatsNotice(requestedFormats, result.output_files);
 
   $('#metaTitle').textContent = result.book_title || '未命名书籍';
   $('#metaAuthor').textContent = (result.author || '佚名') + '　·　' + (result.encoding || '');
@@ -246,6 +254,48 @@ function renderResult(result) {
   $('#tabLlm').hidden = !llmOn;
   renderLlmReport(llmRep);
   switchTab('chapters');
+}
+
+function renderOutputFormatsNotice(requested = [], files = {}) {
+  const notice = $('#outputFormatsNotice');
+  const missing = requested.filter(fmt => !files?.[fmt]);
+  notice.hidden = missing.length === 0;
+  notice.textContent = notice.hidden ? '' : '未生成所选格式：' + missing.map(fmt => fmt.toUpperCase()).join('、')
+    + '。请查看「产出文件」确认可下载的格式，并按需重试。';
+}
+
+function renderEpubCheckNotice(result) {
+  const notice = $('#epubCheckNotice');
+  const check = result?.epub_check;
+  notice.hidden = check?.ok !== false;
+  notice.textContent = '';
+  if (notice.hidden) return;
+
+  const knownItems = [
+    ['mimetype', 'mimetype'],
+    ['mimetype-content', 'mimetype-content'],
+    ['mimetype-compression', 'MIME 条目不应压缩'],
+    ['mimetype-order', 'MIME 条目不是 ZIP 中的首项'],
+    ['META-INF/container.xml', 'META-INF/container.xml'],
+    ['META-INF/container.xml#rootfile', '容器缺少出版包声明'],
+    ['dcterms:modified', 'dcterms:modified'],
+    [/^[^#:\\\r\n]+\.opf#spine(?::[^\r\n]*)?$/i, '出版包的阅读顺序声明无效'],
+    [/^[^#:\\\r\n]+\.opf#nav$/i, '出版包的导航文件声明无效'],
+    [/^[^#:\\\r\n]+\.x?html?#toc$/i, '导航文件缺少有效目录'],
+    [/^[^#:\\\r\n]+\.x?html?#toc:[^\r\n]*$/i, '目录链接未指向有效正文'],
+    ['EPUB/nav.xhtml', 'EPUB/nav.xhtml'],
+    ['EPUB/cover.png', 'EPUB/cover.png'],
+    ['EPUB/cover.jpg', 'EPUB/cover.jpg'],
+  ];
+  const findings = Array.isArray(check.missing) ? check.missing : [];
+  const missing = knownItems.filter(([match]) => typeof match === 'string'
+    ? findings.includes(match)
+    : findings.some(item => typeof item === 'string' && match.test(item))
+  ).map(([, label]) => label);
+  const details = missing.length ? ' 已识别的异常项：' + missing.join('、') + '。' : '';
+  const downloads = Object.keys(result.output_files || {}).length ? ' 已生成的文件仍可在「产出文件」下载。' : '';
+  notice.textContent = '处理完成（EPUB 结构自检未通过；请查看检查详情）' + details
+    + ' 这是本地结构自检，不是 EPUBCheck。提交前请用 EPUBCheck 检查并修复问题。' + downloads;
 }
 
 function renderMeta(meta, quality, clean) {
@@ -335,24 +385,26 @@ function renderDiff(chapterReports) {
   $('#diffSummary').textContent = `共 ${withFix.length} 个章节存在修正，合计 ${total} 处`;
 }
 
-function renderCover(result) {
+function renderCover(result, emptyMessage = '未生成封面') {
   const img = $('#coverImg');
+  const empty = $('#coverPlaceholder');
+  empty.hidden = !!result.cover_path;
+  empty.textContent = result.cover_path ? '' : emptyMessage;
   if (result.cover_path) {
     img.src = `/api/jobs/${state.jobId}/cover?t=${Date.now()}`;
     img.style.display = '';
   } else {
     img.removeAttribute('src');
     img.style.display = 'none';
-    $('#panelCover').innerHTML = '<div class="cover-preview"><span style="color:#a3a69b;font-size:13px">未生成封面</span></div>';
   }
 }
 
-function renderFiles(result) {
+function renderFiles(result, emptyMessage = '无产出文件') {
   const ul = $('#fileList');
   const files = result.output_files || {};
   const keys = Object.keys(files);
   if (!keys.length) {
-    ul.innerHTML = '<li><span class="fname">无产出文件</span></li>';
+    ul.innerHTML = '<li><span class="fname">' + escapeHtml(emptyMessage) + '</span></li>';
     return;
   }
   ul.innerHTML = keys.map(fmt => `
@@ -381,14 +433,17 @@ const DEMO_TEXT =
 
 async function previewCorrect(text) {
   if (!text || !text.trim()) { toast('文本为空'); return; }
+  const operation = ++previewOperation;
   try {
     const res = await fetch('/api/preview-correct', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, level: parseInt(segValue('#segCorrect') || '2', 10) }),
     });
+    if (operation !== previewOperation) return;
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const report = await res.json();
+    if (operation !== previewOperation) return;
     $('#viewUpload').classList.add('hidden');
     $('#viewResult').classList.remove('hidden');
     $('#metaTitle').textContent = '文本纠错预览';
@@ -400,17 +455,20 @@ async function previewCorrect(text) {
     $('#stRule').textContent = bs.rule || 0;
     $('#stNgram').textContent = bs.ngram || 0;
     $('#stTime').textContent = '0.00';
+    renderMeta({}, {}, {});
     renderChapters([]);
+    $('#reportActions').hidden = true;
     invalidateJob();
     $('#diffOriginal').innerHTML = segsToOriginal(report.segments || []);
     $('#diffCorrected').innerHTML = segsToCorrected(report.segments || []);
     $('#diffSummary').textContent = `共 ${s.total_corrections || 0} 处修正`;
-    $('#panelFiles').innerHTML = '<ul class="file-list"><li><span class="fname">预览模式不产出文件</span></li></ul>';
+    renderFiles({}, '预览模式不产出文件');
     $('#tabLlm').hidden = true;
-    $('#panelCover').innerHTML = '<div class="cover-preview"><span style="color:#a3a69b;font-size:13px">预览模式不生成封面</span></div>';
+    renderCover({}, '预览模式不生成封面');
     switchTab('diff');
     setStatus('预览完成', false);
   } catch (e) {
+    if (operation !== previewOperation) return;
     toast('预览失败：' + e.message);
   }
 }
@@ -457,6 +515,7 @@ function bind() {
 
   $('#btnStart').addEventListener('click', startConvert);
   $('#btnReset').addEventListener('click', () => {
+    ++previewOperation;
     invalidateJob();
     state.file = null; state.result = null;
     $('#uploadHint').textContent = '尚未选择文件';

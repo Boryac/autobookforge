@@ -34,9 +34,12 @@
   <p id="stats-state" role="status">已关闭，不记录操作。</p>
   <div class="link-row">
     <button type="button" class="button" id="stats-toggle">开启本次统计</button>
+    <label for="stats-edition">导出范围（单一版本）</label>
+    <select id="stats-edition" disabled></select>
     <button type="button" class="button" id="stats-export" disabled>导出计数 JSON</button>
     <button type="button" class="button" id="stats-clear" disabled>清空并关闭</button>
   </div>
+  <p>下方预览包含本次统计的全部版本。导出只包含所选版本，不清空任何计数。</p>
   <div id="stats-preview" aria-label="导出预览"></div>
 </details>
   <label for="import">打开书库或书稿 JSON</label> <input id="import" type="file" accept=".json,application/json">

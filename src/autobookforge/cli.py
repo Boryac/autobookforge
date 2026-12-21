@@ -216,9 +216,14 @@ def convert(
         if result.epub_check:
             ok = result.epub_check.get("ok")
             if ok:
-                typer.echo(f"EPUB 结构自检: 通过 ({result.epub_check.get('chapters', 0)} 个 XHTML)")
+                typer.echo(f"EPUB 结构自检: 通过 ({result.epub_check.get('xhtml_files', 0)} 个 XHTML)")
             else:
-                typer.secho(f"EPUB 结构自检: 异常 {result.epub_check.get('missing')}", fg=typer.colors.YELLOW)
+                missing = result.epub_check.get("missing")
+                error = result.epub_check.get("error")
+                detail = error or (str(missing) if missing else "无检查详情")
+                if error and missing:
+                    detail += f"；缺少 {missing}"
+                typer.secho(f"EPUB 结构自检: 异常 {detail}", fg=typer.colors.YELLOW)
         if result.split_warnings:
             typer.echo("分章提示:")
             for w in result.split_warnings[:6]:

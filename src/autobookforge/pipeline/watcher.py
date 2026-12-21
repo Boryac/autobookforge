@@ -7,7 +7,11 @@ from __future__ import annotations
 
 import os
 import time
+from collections import OrderedDict
 from typing import Callable, Optional
+
+
+_MAX_RECENT_PATHS = 4096
 
 
 def _is_txt(path: str) -> bool:
@@ -20,17 +24,21 @@ class _TxtHandler:
     def __init__(self, callback: Callable[[str], None], debounce: float = 1.5) -> None:
         self.callback = callback
         self.debounce = debounce
-        self._seen: dict[str, float] = {}
+        self._seen: OrderedDict[str, float] = OrderedDict()
 
     def _dispatch(self, path: str, is_directory: bool, event_type: str) -> None:
         if is_directory or not _is_txt(path):
             return
         if event_type not in ("created", "modified"):
             return
-        now = time.time()
-        last = self._seen.get(path, 0.0)
-        if now - last < self.debounce:
+        now = time.monotonic()
+        while self._seen and now - next(iter(self._seen.values())) >= self.debounce:
+            self._seen.popitem(last=False)
+        if path in self._seen:
             return
+        # shortcut: very large bursts may shorten debounce for the oldest paths.
+        if len(self._seen) >= _MAX_RECENT_PATHS:
+            self._seen.popitem(last=False)
         self._seen[path] = now
         try:
             self.callback(path)

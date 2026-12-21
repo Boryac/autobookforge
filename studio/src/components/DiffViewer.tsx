@@ -28,6 +28,12 @@ function joinText(chapter: ChapterDto | null): string {
 }
 
 function boundedDiff(original: ChapterDto | null, current: ChapterDto | null) {
+  const beforeBlocks = original?.blocks;
+  const afterBlocks = current?.blocks;
+  if (beforeBlocks && afterBlocks && (beforeBlocks === afterBlocks ||
+    (beforeBlocks.length === afterBlocks.length && beforeBlocks.every((block, i) => block.text === afterBlocks[i].text)))) {
+    return { parts: [], sameText: true };
+  }
   const beforeLength = measureText(original, DIFF_SIDE_LIMIT);
   if (beforeLength === null) return null;
   const afterLimit = Math.min(DIFF_SIDE_LIMIT, Math.floor(DIFF_COST_LIMIT / (beforeLength + 1)) - 1);

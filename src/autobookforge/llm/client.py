@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import random
+import stat
 import threading
 import time
 import urllib.error
@@ -35,6 +36,7 @@ from .schema import SchemaError, extract_json, repair_instruction, validate
 from .settings import LLMSettings
 
 USER_AGENT = "AutoBookForge/1.0 (+local)"
+MAX_RESULT_CACHE_BYTES = 32 * 1024 * 1024
 
 
 # --------------------------------------------------------------------------- #
@@ -129,10 +131,28 @@ class ResultCache:
         self._data: dict[str, str] = {}
         self._lock = threading.Lock()
         self.hits = 0
+        self._oversized_snapshot = False
         if path and os.path.exists(path):
             try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    raw = json.load(fh)
+                snapshot = bytearray()
+                with open(path, "rb") as fh:
+                    try:
+                        info = os.fstat(fh.fileno())
+                    except OSError:
+                        info = None
+                    if info is not None and stat.S_ISREG(info.st_mode) and info.st_size > MAX_RESULT_CACHE_BYTES:
+                        self._oversized_snapshot = True
+                        return
+                    while len(snapshot) <= MAX_RESULT_CACHE_BYTES:
+                        remaining = MAX_RESULT_CACHE_BYTES + 1 - len(snapshot)
+                        chunk = fh.read(min(64 * 1024, remaining))
+                        if not chunk:
+                            break
+                        snapshot.extend(chunk)
+                if len(snapshot) > MAX_RESULT_CACHE_BYTES:
+                    self._oversized_snapshot = True
+                    return
+                raw = json.loads(snapshot)
                 if isinstance(raw, dict):
                     self._data = {str(k): str(v) for k, v in raw.items()}
             except Exception:
@@ -158,14 +178,38 @@ class ResultCache:
             self._data[key] = value
 
     def flush(self) -> None:
-        if not self.path:
+        if not self.path or self._oversized_snapshot:
             return
+
+        def quoted(value: str):
+            yield b'"'
+            # JSON escapes are independent per code point; avoid encoding a huge string at once.
+            for start in range(0, len(value), 16 * 1024):
+                yield json.dumps(value[start:start + 16 * 1024], ensure_ascii=False)[1:-1].encode("utf-8")
+            yield b'"'
+
+        def chunks():
+            yield b"{"
+            for i, (key, value) in enumerate(self._data.items()):
+                if i:
+                    yield b", "
+                yield from quoted(key)
+                yield b": "
+                yield from quoted(value)
+            yield b"}"
+
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(self._data, fh, ensure_ascii=False)
-            os.replace(tmp, self.path)
+            with self._lock:
+                encoded = bytearray()
+                for chunk in chunks():
+                    if len(chunk) > MAX_RESULT_CACHE_BYTES - len(encoded):
+                        return
+                    encoded.extend(chunk)
+                os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+                tmp = self.path + ".tmp"
+                with open(tmp, "wb") as fh:
+                    fh.write(encoded)
+                os.replace(tmp, self.path)
         except Exception:
             pass
 

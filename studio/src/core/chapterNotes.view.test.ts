@@ -19,11 +19,13 @@ it('requires a current explicit chapter, lets definitions jump to either exact r
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   env.IS_REACT_ACT_ENVIRONMENT = true;
   function Harness() {
-    const { ast, loadAst } = useStudio();
+    const { ast, loadAst, updateBlockText, resetToOriginal } = useStudio();
     useEffect(() => { loadAst(book); }, [loadAst]);
     return createElement(Fragment, null,
       createElement(PreviewPane),
       createElement('button', { id: 'switch-document', onClick: () => loadAst({ ...book, title: 'Another import', chapters: [second] }) }, 'Other import'),
+      createElement('button', { id: 'edit-document', onClick: () => updateBlockText('Second', 1, '[^1]: Edited note') }),
+      createElement('button', { id: 'restore-document', onClick: resetToOriginal }),
       createElement('output', null, JSON.stringify(ast?.chapters.map(ch => ch.blocks))),
     );
   }
@@ -56,6 +58,14 @@ it('requires a current explicit chapter, lets definitions jump to either exact r
     expect(section()?.textContent).not.toContain('Exact note');
     expect(section()?.textContent).toContain('Other chapter note');
     expect(section()?.querySelector('[role="region"]')).toBeNull();
+    await act(() => host.querySelector<HTMLButtonElement>('#edit-document')!.click());
+    expect(section()).toBeNull();
+    expect(picker.value).toBe('');
+    await act(() => host.querySelector<HTMLButtonElement>('#restore-document')!.click());
+    expect(section()).toBeNull();
+    expect(picker.value).toBe('');
+    await choose('Second');
+    expect(section()?.textContent).toContain('Other chapter note');
     await act(() => host.querySelector<HTMLButtonElement>('#switch-document')!.click());
     expect(section()).toBeNull();
     expect(picker.value).toBe('');

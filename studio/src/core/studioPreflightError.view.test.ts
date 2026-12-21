@@ -53,3 +53,58 @@ it.each([
     env.IS_REACT_ACT_ENVIRONMENT = prior;
   }
 });
+
+it('shows a Studio export blocker only for its checked revision without clearing generic alerts', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prior = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const check = vi.spyOn(api, 'preflight').mockResolvedValue({
+    ready: false, summary: { errors: 1, warns: 0, ok: 0 },
+    checks: [{ id: 'fixture', severity: 'error', label: 'Blocked revision', detail: 'Revise this paragraph' }],
+  });
+  const build = vi.spyOn(api, 'buildFromAst');
+  function Harness() {
+    const { loadAst, setMode, setError, setOptions } = useStudio();
+    return h('div', null,
+      h('button', { id: 'load', onClick: () => {
+        loadAst({ ...draft, chapters: [{ id: 'chapter', title: '第一章', word_count: 2,
+          blocks: [{ kind: 'paragraph', text: '原文' }] }] });
+        setMode('studio');
+      } }),
+      h('button', { id: 'generic', onClick: () => setError('Generic input error') }),
+      h('button', { id: 'options', onClick: () => setOptions({ out_dir: 'another-output' }) }),
+      h(App));
+  }
+  const click = (selector: string) => act(async () => { host.querySelector<HTMLButtonElement>(selector)!.click(); });
+  const alert = () => host.querySelector('.abf-error[role="alert"] span')?.textContent;
+  try {
+    await act(() => root.render(h(StudioProvider, { children: h(Harness) })));
+    await click('#load');
+    await click('.abf-studio-toolbar button.primary');
+    expect(alert()).toContain('Revise this paragraph');
+    await click('.abf-tree-text');
+    const editor = host.querySelector<HTMLTextAreaElement>('.abf-tree-edit')!;
+    editor.value = '已经修订';
+    await act(async () => { editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    expect(host.querySelector('.abf-tree-text')?.textContent).toContain('已经修订');
+    expect(alert()).toBeUndefined();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(build).not.toHaveBeenCalled();
+
+    await click('.abf-studio-toolbar button.primary');
+    expect(alert()).toContain('Revise this paragraph');
+    await click('#options');
+    expect(alert()).toBeUndefined();
+    await click('#generic');
+    await click('#options');
+    expect(alert()).toBe('Generic input error');
+  } finally {
+    await act(() => root.unmount());
+    build.mockRestore();
+    check.mockRestore();
+    host.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = prior;
+  }
+});

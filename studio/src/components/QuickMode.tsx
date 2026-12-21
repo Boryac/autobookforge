@@ -155,7 +155,7 @@ export function QuickMode() {
       if (!current()) return;
       if (!checked.ready || checked.summary.errors !== 0) {
         const reason = checked.checks.find(check => check.severity === 'error');
-        setError(preflightBlockMessage(reason));
+        setError(preflightBlockMessage(reason), renderedBuildIsCurrent);
         return;
       }
       stage = '生成';
@@ -175,7 +175,7 @@ export function QuickMode() {
     } catch (e) {
       if (current()) {
         const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
-        setError(`${stage}失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`);
+        setError(`${stage}失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`, renderedBuildIsCurrent);
       }
     } finally {
       generating.current = false;

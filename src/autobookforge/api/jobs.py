@@ -107,13 +107,17 @@ class JobManager:
             self._evict_locked()
         return job
 
-    def _evict_locked(self) -> None:
-        if len(self._jobs) <= self.max_jobs:
+    def _evict_locked(self, *, keep_id: str | None = None) -> None:
+        excess = len(self._jobs) - self.max_jobs
+        if excess <= 0:
             return
-        ordered = sorted(self._jobs.values(), key=lambda j: j.created_at)
-        for old in ordered[: len(self._jobs) - self.max_jobs]:
-            if old.status in ("done", "error"):
-                self._jobs.pop(old.id, None)
+        # Active jobs and the completion being published can exceed the soft cap.
+        eligible = (
+            job for job in self._jobs.values()
+            if job.id != keep_id and job.status in ("done", "error")
+        )
+        for old in sorted(eligible, key=lambda job: job.created_at)[:excess]:
+            self._jobs.pop(old.id, None)
 
     def get(self, job_id: str) -> Optional[Job]:
         with self._lock:
@@ -145,6 +149,7 @@ class JobManager:
         job.status = "running"
         job.stage = "encoding"
         job.message = "开始处理"
+        status = "error"
         try:
             config = load_config()
             pipeline = AutoBookPipeline(config)
@@ -172,20 +177,21 @@ class JobManager:
             )
             result: PipelineResult = pipeline.run(job.input_path, options, self._update_progress(job))
             if result.success:
-                job.status = "done"
+                job.result = result.as_dict()
                 job.progress = 1.0
                 job.message = result.message
-                job.result = result.as_dict()
+                status = "done"
             else:
-                job.status = "error"
                 job.error = result.message
                 job.message = result.message
         except Exception as exc:  # pragma: no cover
-            job.status = "error"
             job.error = str(exc)
             job.message = f"处理异常: {exc}"
         finally:
-            job.finished_at = time.time()
+            with self._lock:
+                job.finished_at = time.time()
+                job.status = status
+                self._evict_locked(keep_id=job.id)
 
 
 manager = JobManager()

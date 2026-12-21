@@ -94,6 +94,7 @@ def chapter_xhtml(
     ornament: str = "chapter",
     segment_chars: int = DEFAULT_SEGMENT_CHARS,
     ornament_kind: str = DEFAULT_ORNAMENT,
+    _figure: tuple[int, str] | None = None,
 ) -> str:
     """把 Chapter 转为 XHTML 片段。
 
@@ -102,6 +103,7 @@ def chapter_xhtml(
     level = int(getattr(chapter, "level", 2) or 2)
     title = (getattr(chapter, "title", "") or "").strip()
     content = getattr(chapter, "content", "") or ""
+    mode = (ornament or "chapter").strip().lower()
 
     parts: list[str] = []
     if level == 1:
@@ -109,14 +111,14 @@ def chapter_xhtml(
     elif level == 3:
         parts.append('<h2 class="section-title">%s</h2>' % html.escape(title))
     else:
-        parts.append('<h1 class="chapter-title">%s</h1>' % html.escape(title))
+        classes = "chapter-title no-opening-ornament" if mode in ("none", "segment") else "chapter-title"
+        parts.append('<h1 class="%s">%s</h1>' % (classes, html.escape(title)))
 
-    mode = (ornament or "chapter").strip().lower()
     parts.append('<div class="chapter-body">')
 
     acc = 0
     seen = False
-    for raw in content.split("\n"):
+    for line_index, raw in enumerate(content.split("\n")):
         line = raw.strip()
         if not line:
             continue
@@ -126,6 +128,8 @@ def chapter_xhtml(
                 parts.append(mark)
                 acc = 0
         parts.append("<p>%s</p>" % html.escape(line))
+        if _figure is not None and line_index == _figure[0]:
+            parts.append(_figure[1])
         acc += len(line)
         seen = True
 

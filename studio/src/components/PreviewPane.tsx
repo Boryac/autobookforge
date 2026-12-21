@@ -11,6 +11,8 @@ export function PreviewPane({ selectedChapter, draftTarget }: { selectedChapter?
   const deviceGroup = useId();
   const [toggles, setToggles] = useState<ViewToggles>(DEFAULT_TOGGLES);
   const [noteChoice, setNoteChoice] = useState<{ source: BookAst; chapterId: string } | null>(null);
+  // Restoring the original draft can reuse a previously selected AST object.
+  useLayoutEffect(() => { setNoteChoice(null); }, [ast]);
   const noteChapters = useMemo(() => {
     if (!ast) return [];
     const counts = new Map<string, number>();

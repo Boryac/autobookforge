@@ -215,7 +215,7 @@ body{
   margin-top:12px;padding-top:11px;border-top:1px solid var(--line);flex:0 0 auto;
 }
 #diffSummary{font-size:12px;color:#8b8e83}
-.diff-actions{display:flex;gap:8px}
+.diff-actions:not([hidden]){display:flex;gap:8px}
 
 /* ---------- 封面 ---------- */
 .cover-preview{

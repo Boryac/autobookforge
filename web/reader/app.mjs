@@ -26,6 +26,7 @@ const notes = createNoteSession();
 const activePicturePlayers = new Set();
 const readerStats = createReadingStats();
 const pagePositions = new Map();
+const lastReadChapters = new Map();
 let pageProfile = 'continuous';
 let currentReaderSettings = settingsFor(null);
 let refreshPagination = null;
@@ -156,11 +157,18 @@ function updateStatsPanel(){
   const enabled=readerStats.enabled;
   byStats('stats-toggle').textContent=enabled?'停止统计':'开启本次统计';
   byStats('stats-state').textContent=enabled?'已开启，仅计下次操作。':'已关闭，不记录操作。';
-  byStats('stats-export').disabled=!readerStats.size;
   byStats('stats-clear').disabled=!readerStats.size && !enabled;
   const target=byStats('stats-preview');
   target.replaceChildren();
   const report=readerStats.report();
+  const scope=byStats('stats-edition');
+  const selected=scope.value;
+  const editions=new Set(report.chapters.map(statsEdition));
+  scope.replaceChildren(node('option','请选择要导出的版本',{value:''}),
+    ...[...editions].map(id=>node('option',id.replace('/',' / '),{value:id})));
+  scope.value=editions.has(selected)?selected:'';
+  scope.disabled=!editions.size;
+  byStats('stats-export').disabled=!scope.value;
   if(!report.chapters.length){target.append(node('p','没有已记录的次数。'));return;}
   const table=node('table');
   const head=node('thead'), labels=node('tr');
@@ -176,6 +184,7 @@ function updateStatsPanel(){
   table.append(rows);target.append(table);
 }
 function byStats(id){return document.getElementById(id);}
+function statsEdition(row){return row.work_id+'/'+row.edition_id;}
 function recordReading(action,view){
   if(!readerStats.enabled)return;
   readerStats.record(action,view);
@@ -191,9 +200,16 @@ byStats('stats-clear').addEventListener('click',()=>{
   readerStats.clear();updateStatsPanel();
   byStats('stats-toggle').focus();
 });
+byStats('stats-edition').addEventListener('change',()=>{
+  byStats('stats-export').disabled=!byStats('stats-edition').value;
+});
 byStats('stats-export').addEventListener('click',()=>{
-  if(!readerStats.size)return;
-  const data=new Blob([JSON.stringify(readerStats.report(),null,2)],{type:'application/json'});
+  const scope=byStats('stats-edition').value;
+  if(!scope)return;
+  const report=readerStats.report();
+  report.chapters=report.chapters.filter(row=>statsEdition(row)===scope);
+  if(!report.chapters.length)return;
+  const data=new Blob([JSON.stringify(report,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(data);
   const link=node('a',null,{href:url,download:'abf-reading-counts.json'});
   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -315,6 +331,7 @@ function notePanel(view,goToSource) {
     form.append(node('label','段落（0 表示整章）',{for:'note-paragraph'}),paragraph,
       node('label','批注',{for:'note-text'}),note,node('button','添加批注',{type:'submit',class:'button'}),feedback);
     const items = node('ol');
+    const rows = new Map();
     const controls = node('div',null,{class:'link-row'});
     const download = node('button','导出全部 JSON',{type:'button',class:'button'});
     let exportPending=false;
@@ -341,8 +358,15 @@ function notePanel(view,goToSource) {
       notes.clear();show();body.querySelector('button')?.focus();
     });
     function listNotes() {
-      items.replaceChildren();
-      for (const entry of notes.list(view)) {
+      const entries=notes.list(view);
+      const liveIds=new Set(entries.map(entry=>entry.id));
+      for (const [id,row] of rows) {
+        if (!liveIds.has(id)) { row.item.remove();rows.delete(id); }
+      }
+      // Leave other note editors connected so their unsaved text is not lost.
+      for (const entry of entries) {
+        const row=rows.get(entry.id);
+        if (row?.entry===entry) continue;
         const item = node('li');
         const remove = node('button','删除',{type:'button',class:'button','aria-label':'删除'+positionText(entry.paragraph)+'批注'});
         remove.addEventListener('click',()=>{notes.remove(entry.id);listNotes();note.focus();feedback.textContent='已删除批注。';});
@@ -371,6 +395,7 @@ function notePanel(view,goToSource) {
             if(!editor.isConnected)return;
             try {
               notes.update(view,entry.id,field.value);
+              close();
               listNotes();
               items.querySelector('[data-note-edit="'+entry.id+'"]')?.focus();
               feedback.textContent='已保存批注。';
@@ -381,7 +406,9 @@ function notePanel(view,goToSource) {
           field.focus();
         });
         edit.dataset.noteEdit=entry.id;
-        items.append(item);
+        if (row) row.item.replaceWith(item);
+        else items.append(item);
+        rows.set(entry.id,{entry,item});
       }
       download.disabled = !notes.size || exportPending;
     }
@@ -550,7 +577,13 @@ function picturePreview(page, indexEntry = null) {
   figure.append(node('summary',page.title+' · 绘本时间轴'));
   const transcript=node('details',null,{class:'picture-transcript'});
   transcript.append(node('summary',page.title+' · 完整文字'));
-  for(const panel of page.panels)transcript.append(node('p',panel.text,{lang:page.language}));
+  const printTranscript=node('div',null,{class:'picture-print-transcript'});
+  if(!indexEntry)printTranscript.append(node('h2',page.title,{lang:page.language}));
+  for(const panel of page.panels){
+    const paragraph=node('p',panel.text,{lang:page.language});
+    transcript.append(paragraph);
+    printTranscript.append(paragraph.cloneNode(true));
+  }
   let player=null;
   if(indexEntry){
     const title=node('h2',indexEntry.label,{id:indexEntry.headingId,tabindex:'-1'});
@@ -563,6 +596,7 @@ function picturePreview(page, indexEntry = null) {
     });
     region.append(title,figure,transcript,back);
   }else region.append(figure,transcript);
+  region.append(printTranscript);
   figure.addEventListener('toggle',()=>{
     if(!figure.open){player?.pause();return;}
     if(player)return;
@@ -765,7 +799,7 @@ function prosePager(view,text,tocPosition,onEnd){
   }
   function move(request){
     const target=Math.max(0,Math.min(pages.length-1,request));
-    if(index===target)return;
+    if(index===target)return false;
     index=target;
     recordReading('page_turns',view);
     pagePositions.set(key,pageAnchor(pages,index));
@@ -773,6 +807,7 @@ function prosePager(view,text,tocPosition,onEnd){
     const restoreFocus=focusedParagraph?.parentElement===text&&focusedParagraph.matches('[data-paragraph]');
     renderPage();
     if(restoreFocus)text.focus({preventScroll:true});
+    return true;
   }
   prev.addEventListener('click',()=>move(index-1));
   next.addEventListener('click',()=>move(index+1));
@@ -783,9 +818,13 @@ function prosePager(view,text,tocPosition,onEnd){
     const fromParagraph=event.target===document.activeElement&&event.target.parentElement===text&&event.target.matches('[data-paragraph]');
     if((event.target!==text&&!fromParagraph)||select.value==='continuous'||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
     const direction=readingDirection(event.key,getComputedStyle(text).direction);
-    if(direction!==null){event.preventDefault();move(index+direction);}
-    else if(event.key==='Home'){event.preventDefault();move(0);}
-    else if(event.key==='End'){event.preventDefault();move(pages.length-1);}
+    let target;
+    if(direction!==null)target=index+direction;
+    else if(event.key==='Home')target=0;
+    else if(event.key==='End')target=pages.length-1;
+    else return;
+    event.preventDefault();
+    if(move(target))text.scrollIntoView({block:'start'});
   });
   function focusResult() {
     const target=text.querySelector('mark')?.parentElement;
@@ -860,6 +899,10 @@ function render(focus=false) {
       const item = node('li');
       item.append(node('strong',edition.label),node('span',edition.sample ? '试读' : '完整正文',{class:'badge'}),
         link(edition.sample ? '开始试读' : '开始阅读',readLink(work,edition,edition.chapters[0].id),'button'));
+      const lastRead=lastReadChapters.get(work.id+'/'+edition.id);
+      if(lastRead && lastRead.id!==edition.chapters[0].id){
+        item.append(link('\u7ee7\u7eed\u9605\u8bfb\uff1a'+lastRead.title,readLink(work,edition,lastRead.id),'button'));
+      }
       versions.append(item);
     }
     setNavigation([link('返回书库','#catalog','back'),heading(work.title,work.description),
@@ -871,6 +914,7 @@ function render(focus=false) {
   if (!view) { setNavigation(notFound(),focus); return; }
   if(focus)recordReading('chapter_opens',view);
   const {work,edition,chapter,index,previous,next} = view;
+  lastReadChapters.set(work.id+'/'+edition.id,chapter);
   const hasProse=chapter.paragraphs.length>0;
   const article = node('article',null,{class:'reader','aria-labelledby':'chapter-heading'});
   const title = heading(chapter.title, edition.label+' · '+(index+1)+' / '+edition.chapters.length+(edition.sample?' · 试读':''));
@@ -1035,9 +1079,9 @@ document.querySelector('#import').addEventListener('change',async event=>{
     if (generation!==latestCatalogImport) return;
     const incoming=parseReaderInput(JSON.parse(raw));
     if (notes.size) throw new Error('请先导出并清空当前书库的批注。');
-    if (readerStats.size) throw new Error('请先导出或清空当前阅读统计。');
+    if (readerStats.size) throw new Error('换库前请清空当前阅读统计。如需保留，可先按版本导出。');
     readerStats.clear();updateStatsPanel();
-    notes.clear();pagePositions.clear();
+    notes.clear();pagePositions.clear();lastReadChapters.clear();
     catalogQuery='';
     catalog=incoming;
     status.textContent='已打开本地书库。';

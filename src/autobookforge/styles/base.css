@@ -23,6 +23,11 @@ h1, h2, h3, h4 {
   break-inside: avoid;
 }
 
+.chapter-title.no-opening-ornament::before,
+.chapter-title.no-opening-ornament::after {
+  content: none;
+}
+
 /* ---- 溢出保护 ---- */
 img, svg, table, pre {
   max-width: 100%;

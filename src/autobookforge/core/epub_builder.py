@@ -23,6 +23,7 @@ from typing import Optional
 from ebooklib import epub
 
 from . import ornaments as orn
+from .chapter_figure import InlineFigureSpec, _FIGURE_PATH, _prepare_figure
 from .splitter import BookSplit, Chapter
 
 _STYLE_DIR = Path(__file__).resolve().parent.parent / "styles"
@@ -179,9 +180,9 @@ def _wrap(content: str, *, indent_mode: str, vertical: bool) -> str:
 
 
 def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str = "space",
-                     vertical: bool = False) -> str:
+                     vertical: bool = False, _figure: tuple[int, str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    inner = orn.chapter_xhtml(ch, ornament=ornament)
+    inner = orn.chapter_xhtml(ch, ornament=ornament, _figure=_figure)
     return _wrap(inner, indent_mode=indent_mode, vertical=vertical)
 
 
@@ -206,8 +207,15 @@ def build_epub(
     subtitle: str = "",
     description: str = "",
     imprint: str = "AutoBookForge 精排",
+    inline_figure: InlineFigureSpec | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
+    prepared_figure = _prepare_figure(book, inline_figure) if inline_figure is not None else None
+    if inline_figure is not None:
+        font_files = tuple(getattr(font_plan, "files", ()) or ())
+        license_files = tuple(getattr(font_plan, "licenses", ()) or ())
+        if any(name == _FIGURE_PATH for name, _ in (*font_files, *license_files)):
+            raise ValueError("Inline figure archive path conflicts with a supplied font resource.")
     out_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(out_dir, exist_ok=True)
 
@@ -260,7 +268,7 @@ def build_epub(
     )
     font_count = 0
     if font_plan is not None:
-        for arcname, blob in getattr(font_plan, "files", []) or []:
+        for arcname, blob in (font_files if inline_figure is not None else getattr(font_plan, "files", []) or []):
             ext = os.path.splitext(arcname)[1].lower()
             eb.add_item(
                 epub.EpubItem(
@@ -271,7 +279,7 @@ def build_epub(
                 )
             )
             font_count += 1
-        for arcname, text in getattr(font_plan, "licenses", []) or []:
+        for arcname, text in (license_files if inline_figure is not None else getattr(font_plan, "licenses", []) or []):
             eb.add_item(
                 epub.EpubItem(
                     uid="lic_%s" % os.path.basename(arcname).replace(".", "_"),
@@ -306,6 +314,9 @@ def build_epub(
         front.append(tp)
 
     # ---- 章节 ----
+    if inline_figure is not None:
+        eb.add_item(epub.EpubItem(uid="chapter_figure", file_name=_FIGURE_PATH,
+                                 media_type="image/png", content=inline_figure.png))
     items: list = []
     for ch in book.chapters:
         item = epub.EpubHtml(
@@ -314,7 +325,8 @@ def build_epub(
             lang=language,
         )
         item.content = chapter_to_xhtml(
-            ch, ornament=page_ornament, indent_mode=indent_mode, vertical=vertical
+            ch, ornament=page_ornament, indent_mode=indent_mode, vertical=vertical,
+            _figure=prepared_figure if inline_figure is not None and ch.index == inline_figure.chapter_index else None,
         )
         _link_css(item)
         eb.add_item(item)
@@ -338,6 +350,27 @@ def check_epub_structure(epub_path: str) -> dict:
     import zipfile
     from urllib.parse import unquote, urlsplit
     from xml.etree import ElementTree
+
+    def read_xml_member(archive: zipfile.ZipFile, member: str, limit: int) -> bytes:
+        info = archive.getinfo(member)
+        if info.file_size <= limit:
+            with archive.open(info) as stream:
+                data = stream.read(limit + 1)
+            if len(data) <= limit:
+                return data
+        raise ValueError(f"EPUB XML document too large: {member}")
+
+    def local_member(base: str, value: str) -> str | None:
+        href = urlsplit(value)
+        if href.scheme or href.netloc or href.query:
+            return None
+        path = unquote(href.path)
+        if not path:
+            return base if href.fragment else None
+        if path.startswith("/") or "\\" in path or "\x00" in path:
+            return None
+        member = posixpath.normpath(posixpath.join(posixpath.dirname(base), path))
+        return None if member in (".", "..") or member.startswith("../") else member
 
     result = {
         "ok": True,
@@ -372,37 +405,100 @@ def check_epub_structure(epub_path: str) -> dict:
             result["has_fonts"] = sum(
                 1 for n in names if n.startswith("EPUB/fonts/") and n.lower().endswith((".woff2", ".ttf", ".otf"))
             )
-            if names and zf.read("mimetype") != b"application/epub+zip":
-                result["ok"] = False
-                result["missing"].append("mimetype-content")
-            try:
+            if "mimetype" in names:
                 info = zf.getinfo("mimetype")
                 result["mimetype_stored"] = info.compress_type == zipfile.ZIP_STORED
-            except Exception:
-                pass
-            opf = next((n for n in names if n.endswith(".opf")), None)
+                if not result["mimetype_stored"]:
+                    result["missing"].append("mimetype-compression")
+                # ZIP central-directory order can differ from local entry order.
+                if any(entry.header_offset < info.header_offset for entry in zf.infolist()):
+                    result["missing"].append("mimetype-order")
+                expected = b"application/epub+zip"
+                with zf.open(info) as stream:
+                    if stream.read(len(expected) + 1) != expected:
+                        result["missing"].append("mimetype-content")
+
+            opf = ""
+            container_path = "META-INF/container.xml"
+            if container_path in names:
+                container_ns = "{urn:oasis:names:tc:opendocument:xmlns:container}"
+                container = ElementTree.fromstring(read_xml_member(zf, container_path, 64 * 1024))
+                rootfile = container.find(f"{container_ns}rootfiles/{container_ns}rootfile")
+                if container.tag != f"{container_ns}container" or rootfile is None or not rootfile.get("full-path"):
+                    result["missing"].append(f"{container_path}#rootfile")
+                else:
+                    opf = rootfile.attrib["full-path"]
+                    if (":" in opf or "\\" in opf or any(part in ("", ".", "..") for part in opf.split("/"))
+                            or rootfile.get("media-type") != "application/oebps-package+xml"):
+                        raise ValueError("Invalid local EPUB package declaration in META-INF/container.xml")
+
+            if opf and opf not in names:
+                result["missing"].append(opf)
+                opf = ""
             if opf:
-                max_package_bytes = 4 * 1024 * 1024
-                if zf.getinfo(opf).file_size > max_package_bytes:
-                    raise ValueError(f"EPUB package document too large: {opf}")
-                with zf.open(opf) as package_file:
-                    package_bytes = package_file.read(max_package_bytes + 1)
-                if len(package_bytes) > max_package_bytes:
-                    raise ValueError(f"EPUB package document too large: {opf}")
+                ns = "{http://www.idpf.org/2007/opf}"
+                package_bytes = read_xml_member(zf, opf, 4 * 1024 * 1024)
+                package = ElementTree.fromstring(package_bytes)
+                if package.tag != f"{ns}package":
+                    raise ValueError(f"Invalid EPUB package document: {opf}")
                 text = package_bytes.decode("utf-8", "replace")
-                result["modified_ok"] = "dcterms:modified" in text
+                if package.get("version") == "3.0":
+                    result["modified_ok"] = any(
+                        (meta.text or "").strip()
+                        for meta in package.findall(f"{ns}metadata/{ns}meta[@property='dcterms:modified']")
+                    )
+                else:
+                    result["modified_ok"] = "dcterms:modified" in text
                 if "version=\"3.0\"" in text or "version='3.0'" in text:
                     result["epub_version"] = "3.0"
                 elif "version=\"2.0\"" in text:
                     result["epub_version"] = "2.0"
                 if not result["modified_ok"]:
                     result["missing"].append("dcterms:modified")
-                package = ElementTree.fromstring(package_bytes)
                 members = set(names)
                 missing_members = set(result["missing"])
                 opf_dir = posixpath.dirname(opf)
-                ns = "{http://www.idpf.org/2007/opf}"
-                for item in package.findall(f"{ns}manifest/{ns}item"):
+                manifest = package.findall(f"{ns}manifest/{ns}item")
+                manifest_ids = {item.get("id") for item in manifest}
+                spine_entries = package.findall(f"{ns}spine/{ns}itemref")
+                if not spine_entries:
+                    result["missing"].append(f"{opf}#spine")
+                for entry in spine_entries:
+                    idref = entry.get("idref")
+                    if not idref or idref not in manifest_ids:
+                        result["missing"].append(f"{opf}#spine:{idref or '<missing idref>'}")
+                if package.get("version") == "3.0":
+                    result["has_nav"] = False
+                    nav_items = [item for item in manifest if "nav" in item.get("properties", "").split()]
+                    nav_member = None
+                    if len(nav_items) == 1 and nav_items[0].get("media-type") == "application/xhtml+xml":
+                        nav_member = local_member(opf, nav_items[0].get("href", ""))
+
+                    if not nav_member or nav_member not in members:
+                        result["missing"].append(f"{opf}#nav")
+                    else:
+                        result["has_nav"] = True
+                        xhtml = "{http://www.w3.org/1999/xhtml}"
+                        epub_type = "{http://www.idpf.org/2007/ops}type"
+                        doc = ElementTree.fromstring(read_xml_member(zf, nav_member, 4 * 1024 * 1024))
+                        toc = [node for node in doc.iter(f"{xhtml}nav") if "toc" in node.get(epub_type, "").split()]
+                        links = list(toc[0].iter(f"{xhtml}a")) if len(toc) == 1 else []
+                        if doc.tag != f"{xhtml}html" or not links:
+                            result["missing"].append(f"{nav_member}#toc")
+                        else:
+                            xhtml_members = {
+                                local_member(opf, item.get("href", ""))
+                                for item in manifest if item.get("media-type") == "application/xhtml+xml"
+                            }
+                            for link in links:
+                                href = link.get("href", "")
+                                target = local_member(nav_member, href)
+                                if target is None or target not in members or target not in xhtml_members:
+                                    finding = f"{nav_member}#toc:{href or '<missing href>'}"
+                                    if finding not in missing_members:
+                                        missing_members.add(finding)
+                                        result["missing"].append(finding)
+                for item in manifest:
                     href = urlsplit(item.get("href", ""))
                     if href.scheme or href.netloc or not href.path:
                         continue
