@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
 import { useStudio } from '../state/store';
 import { SAMPLE_FILES } from '../samples';
@@ -20,21 +20,41 @@ const TIERS = [
 ];
 
 export function QuickMode() {
-  const { ast, options, setOptions, loadAst, setReport, report, busy, setBusy, setError } = useStudio();
+  const { ast, options, setOptions, loadAst, captureQuickImport, setReport, report, busy, setBusy, setError } = useStudio();
   const [step, setStep] = useState(0);
   const [path, setPath] = useState(SAMPLE_FILES[0].path);
   const [assets, setAssets] = useState<AssetsReportDto | null>(null);
+  const mounted = useRef(false);
+  const importing = useRef(false);
+  const pathRevision = useRef(0);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  function updatePath(next: string) {
+    pathRevision.current++;
+    setPath(next);
+  }
 
   async function handleImport() {
+    if (importing.current || busy || !path.trim()) return;
+    const workspaceIsCurrent = captureQuickImport();
+    const selectedPath = pathRevision.current;
+    const current = () => mounted.current && pathRevision.current === selectedPath && workspaceIsCurrent();
+    if (!current()) return;
+    importing.current = true;
     setBusy(true);
     setError(null);
     try {
       const book = await api.ingestBook(path);
+      if (!current()) return;
       loadAst(book);
       setStep(1);
     } catch (e) {
-      setError(`导入失败：${(e as Error).message}`);
+      if (current()) setError(`导入失败：${(e as Error).message}`);
     } finally {
+      importing.current = false;
       setBusy(false);
     }
   }
@@ -78,7 +98,7 @@ export function QuickMode() {
           <div className="abf-filelist">
             {SAMPLE_FILES.map((f) => (
               <label key={f.path} className={`abf-fileitem ${path === f.path ? 'selected' : ''}`}>
-                <input type="radio" name="file" checked={path === f.path} onChange={() => setPath(f.path)} />
+                <input type="radio" name="file" checked={path === f.path} onChange={() => updatePath(f.path)} />
                 <span className="fi-label">{f.label}</span>
                 <span className="fi-path">{f.path}</span>
               </label>
@@ -87,7 +107,7 @@ export function QuickMode() {
           <input
             className="abf-input"
             value={path}
-            onChange={(e) => setPath(e.target.value)}
+            onChange={(e) => updatePath(e.target.value)}
             placeholder="或输入绝对路径，如 C:/books/某书.txt"
           />
           <div className="abf-actions">

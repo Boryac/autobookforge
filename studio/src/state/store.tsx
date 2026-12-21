@@ -1,6 +1,6 @@
 // 全局状态（React Context）：模式、AST、构建选项、构建报告。
 // AST 编辑操作以不可变方式更新，保留 originalAst 快照供 Diff 审校对比。
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BookAst, BuildOptions, BuildReportDto, StudioMode } from '../types';
 
 export const DEFAULT_OPTIONS: BuildOptions = {
@@ -32,6 +32,7 @@ export interface StudioState {
   setAst: (ast: BookAst) => void;
   /** 载入新书：同时刷新原文快照。 */
   loadAst: (ast: BookAst) => void;
+  captureQuickImport: () => () => boolean;
   setReport: (r: BuildReportDto | null) => void;
   setBusy: (b: boolean) => void;
   setError: (e: string | null) => void;
@@ -62,7 +63,9 @@ function sameAst(a: BookAst | null, b: BookAst | null): boolean {
 }
 
 export function StudioProvider({ children }: { children: ReactNode }) {
-  const [mode, setMode] = useState<StudioMode>('quick');
+  const [mode, setModeState] = useState<StudioMode>('quick');
+  const currentMode = useRef<StudioMode>('quick');
+  const manuscriptRevision = useRef(0);
   const [ast, setAstState] = useState<BookAst | null>(null);
   const [original, setOriginal] = useState<BookAst | null>(null);
   const [options, setOptionsState] = useState<BuildOptions>(DEFAULT_OPTIONS);
@@ -70,15 +73,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const setMode = useCallback((next: StudioMode) => {
+    if (currentMode.current !== next) manuscriptRevision.current++;
+    currentMode.current = next;
+    setModeState(next);
+  }, []);
+
+  const captureQuickImport = useCallback(() => {
+    const revision = manuscriptRevision.current;
+    return () => currentMode.current === 'quick' && manuscriptRevision.current === revision;
+  }, []);
+
   const setOptions = useCallback((patch: Partial<BuildOptions>) => {
     setOptionsState((o) => ({ ...o, ...patch }));
   }, []);
 
   const setAst = useCallback((next: BookAst) => {
+    manuscriptRevision.current++;
     setAstState(recompute(next));
   }, []);
 
   const loadAst = useCallback((next: BookAst) => {
+    manuscriptRevision.current++;
     const n = recompute(next);
     setAstState(n);
     setOriginal(n);
@@ -87,6 +103,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateBlockText = useCallback((chapterId: string, blockIndex: number, text: string) => {
+    manuscriptRevision.current++;
     setAstState((prev) => {
       if (!prev) return prev;
       const chapters = prev.chapters.map((c) =>
@@ -103,13 +120,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateChapterTitle = useCallback((chapterId: string, title: string) => {
+    manuscriptRevision.current++;
     setAstState((prev) =>
       prev ? { ...prev, chapters: prev.chapters.map((c) => (c.id === chapterId ? { ...c, title } : c)) } : prev,
     );
   }, []);
 
   const resetToOriginal = useCallback(() => {
-    if (original) setAstState(original);
+    if (original) {
+      manuscriptRevision.current++;
+      setAstState(original);
+    }
   }, [original]);
 
   const dirty = useMemo(() => !sameAst(ast, original), [ast, original]);
@@ -126,6 +147,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setOptions,
     setAst,
     loadAst,
+    captureQuickImport,
     setReport,
     setBusy,
     setError,
