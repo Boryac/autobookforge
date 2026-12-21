@@ -3,8 +3,13 @@
 **/*.rs.bk
 *.pdb
 
-# 桌面端交付包（tools/package-studio.ps1 产出）
+# 构建 / 上架包产物与桌面端交付包（tools/package-studio.ps1 产出）
+output/
 /dist/
+dist/
+**/.abf-cache/
+examples/**/output/
+examples/**/dist/
 
 # 编辑器
 .idea/

@@ -117,6 +117,8 @@ pub struct EpubExporter {
     pub channel: Option<crate::channel::Channel>,
     /// 可选嵌入字体（默认为空，不改变既有导出）。
     pub embedded_fonts: Vec<EmbeddedFont>,
+    /// 可达性发现元数据（EPUB Accessibility 1.1）。
+    pub accessibility: crate::a11y_meta::AccessibilityMetadata,
 }
 
 /// 导出报告。
@@ -160,6 +162,7 @@ fn build_opf(
     opener_href: Option<&str>,
     has_half_title_art: bool,
     embedded_fonts: &[EmbeddedFont],
+    a11y: &crate::a11y_meta::AccessibilityMetadata,
 ) -> String {
     let uid = uuid_from(book);
     let channel_meta = channel.map(|c| c.opf_meta()).unwrap_or("");
@@ -296,6 +299,7 @@ fn build_opf(
             )
         })
         .unwrap_or_default();
+    let a11y_meta = a11y.to_opf_meta();
 
     format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
@@ -306,7 +310,7 @@ fn build_opf(
     <dc:language>{lang}</dc:language>\n\
 {creator}{description}{publisher}{date}{subject}{rights}{isbn}{series}{channel_meta}{rendition}{overlay_metadata}\
     <meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>\n\
-  </metadata>\n\
+{a11y_meta}  </metadata>\n\
   <manifest>\n{manifest}  </manifest>\n\
   <spine>\n{spine}  </spine>\n\
 </package>\n",
@@ -322,6 +326,7 @@ fn build_opf(
         isbn = isbn,
         series = series,
         channel_meta = channel_meta,
+        a11y_meta = a11y_meta,
         manifest = manifest,
         spine = spine
     )
@@ -466,12 +471,19 @@ impl EpubExporter {
             title_page: false,
             channel: None,
             embedded_fonts: Vec::new(),
+            accessibility: crate::a11y_meta::AccessibilityMetadata::default(),
         }
     }
 
     /// 附加可选嵌入字体（导出前校验魔数与文件名安全性）。
     pub fn with_embedded_fonts(mut self, fonts: Vec<EmbeddedFont>) -> Self {
         self.embedded_fonts = fonts;
+        self
+    }
+
+    /// 设置可达性发现元数据。
+    pub fn with_accessibility(mut self, a11y: crate::a11y_meta::AccessibilityMetadata) -> Self {
+        self.accessibility = a11y;
         self
     }
 
@@ -1261,7 +1273,7 @@ impl EpubExporter {
         });
 
         zw.start_file("OEBPS/content.opf", deflate)?;
-        zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language, self.channel, None, figures, overlays, nav_at, tile.is_some(), crease.is_some(), opener_only.map(|(path, _, _)| path), half_title_art.is_some(), &self.embedded_fonts).as_bytes())?;
+        zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language, self.channel, None, figures, overlays, nav_at, tile.is_some(), crease.is_some(), opener_only.map(|(path, _, _)| path), half_title_art.is_some(), &self.embedded_fonts, &self.accessibility).as_bytes())?;
 
         zw.start_file("OEBPS/nav.xhtml", deflate)?;
         zw.write_all(build_nav(book, &docs, &self.language, "#bodymatter", volumes, nav_presentation).as_bytes())?;
@@ -1420,7 +1432,7 @@ pub fn export_picture_book(
     zw.start_file("META-INF/container.xml", deflate)?;
     zw.write_all(CONTAINER_XML.as_bytes())?;
     zw.start_file("OEBPS/content.opf", deflate)?;
-    zw.write_all(build_opf(book, &docs, false, language, None, Some(&assets), None, None, None, false, false, None, false, &[]).as_bytes())?;
+    zw.write_all(build_opf(book, &docs, false, language, None, Some(&assets), None, None, None, false, false, None, false, &[], &crate::a11y_meta::AccessibilityMetadata::default()).as_bytes())?;
     zw.start_file("OEBPS/nav.xhtml", deflate)?;
     zw.write_all(build_nav(book, &docs, language, "", None, None).as_bytes())?;
     for d in &docs {
@@ -1605,7 +1617,10 @@ mod tests {
         // 校验 zip 结构与 mimetype 首条且为 stored。
         let f = File::open(&p).unwrap();
         let mut archive = zip::ZipArchive::new(f).unwrap();
-        let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+        let names: Vec<String> = archive
+            .file_names()
+            .map(|c| c.to_string())
+            .collect();
         assert_eq!(names.first().map(String::as_str), Some("mimetype"));
         for need in [
             "META-INF/container.xml",

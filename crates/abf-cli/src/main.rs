@@ -57,6 +57,13 @@ use abf_assets::routing::{plan as route_plan, CostTier, RouteRequest};
 use abf_assets::sources::{GenreCatalog, LicensePolicy};
 use abf_visual::{render_book_artwork, style_sheet, ArtBrief};
 
+use abf_a11y::{A11yInput, A11yReport, ConformanceLevel, EpubProbe};
+use abf_plugins::{
+    install, seed_market, PluginIndex, PluginLicensePolicy, PluginPackage, SandboxPolicy,
+    ThirdPartyNotices, VersionReq,
+};
+use abf_skillreg::{validate_pack, CommunityIndex, ReviewChecklist, SkillPack, Submission};
+
 #[derive(Parser)]
 #[command(
     name = "abf",
@@ -436,6 +443,65 @@ enum Cmd {
     },
     /// 生成两段文本的统一 diff（审校台）
     Diff { original: PathBuf, revised: PathBuf },
+    /// 插件市场：列出 / 检视 / 校验 / 种子市场
+    Plugin {
+        #[command(subcommand)]
+        action: PluginCmd,
+    },
+    /// 社区 Editorial Skills 仓库：校验 / 索引 / 审核
+    SkillsRepo {
+        #[command(subcommand)]
+        action: SkillsRepoCmd,
+    },
+    /// 无障碍合规报告（EPUB Accessibility 1.1 / EAA / WCAG 2.1）
+    A11yAudit {
+        input: PathBuf,
+        /// 样式预设（对比度取样）
+        #[arg(short, long, default_value = "simple")]
+        preset: String,
+        /// 目标等级：A / AA / AAA
+        #[arg(long, default_value = "AA")]
+        level: String,
+        /// 输出 Markdown 报告（缺省打印到标准输出）
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// CI 一键：Preflight 红门 + 构建 + 无障碍报告 + 出上架包
+    Ci {
+        #[arg(short, long)]
+        bookfile: PathBuf,
+        #[arg(short, long, default_value = "dist")]
+        out: PathBuf,
+    },
+}
+
+/// 插件市场子命令。
+#[derive(Subcommand)]
+enum PluginCmd {
+    /// 打印种子市场索引（演示）
+    Market,
+    /// 列出索引中的插件
+    List {
+        #[arg(short, long)]
+        index: Option<PathBuf>,
+    },
+    /// 检视一个插件包（.abfp）并输出审计报告
+    Inspect { package: PathBuf },
+    /// 校验一个插件包是否通过完整性 / 许可 / 沙箱闸门
+    Verify { package: PathBuf },
+    /// 从种子市场安装一个插件（演示三重闸门）
+    Install { id: String },
+}
+
+/// 社区技能仓库子命令。
+#[derive(Subcommand)]
+enum SkillsRepoCmd {
+    /// 校验一个技能包目录
+    Validate { dir: PathBuf },
+    /// 为技能包生成社区索引条目（打印 JSON）
+    Index { dir: PathBuf },
+    /// 走一遍提交 / 审核流程并打印清单
+    Review { dir: PathBuf },
 }
 
 fn parse_formats(s: &str) -> Vec<ExportFormat> {
@@ -1251,6 +1317,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Cmd::AssetRegistry { cmd } => {
             assets_sync::run(cmd).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
         }
+        Cmd::Plugin { action } => run_plugin(action)?,
+        Cmd::SkillsRepo { action } => run_skills_repo(action)?,
+        Cmd::A11yAudit {
+            input,
+            preset,
+            level,
+            out,
+        } => run_a11y(&input, &preset, &level, out)?,
+        Cmd::Ci { bookfile, out } => run_ci(&bookfile, &out)?,
         Cmd::Clean { out } => {
             if out.exists() {
                 std::fs::remove_dir_all(&out)?;
@@ -1259,6 +1334,289 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 println!("目录不存在：{}", out.display());
             }
         }
+    }
+    Ok(())
+}
+
+fn run_plugin(action: PluginCmd) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        PluginCmd::Market => {
+            let (index, _pkgs) = seed_market();
+            println!("{}", index.to_json()?);
+        }
+        PluginCmd::List { index } => {
+            let idx = match index {
+                Some(p) => PluginIndex::from_json(&std::fs::read_to_string(p)?)?,
+                None => seed_market().0,
+            };
+            println!("插件数: {}", idx.plugins.len());
+            for e in &idx.plugins {
+                println!(
+                    "- {} {} [{}] {} 权限: {}",
+                    e.id,
+                    e.version,
+                    e.kind.as_str(),
+                    e.license_spdx,
+                    e.permissions.summary()
+                );
+            }
+        }
+        PluginCmd::Inspect { package } => {
+            let pkg = PluginPackage::from_path(&package)?;
+            let report = pkg.verify(&SandboxPolicy::marketplace());
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            if !report.ok {
+                return Err("插件包未通过审计".into());
+            }
+        }
+        PluginCmd::Verify { package } => {
+            let pkg = PluginPackage::from_path(&package)?;
+            let report = pkg.verify(&SandboxPolicy::marketplace());
+            if report.ok {
+                println!(
+                    "✔ 校验通过: {} {} (blake3 {})",
+                    report.id, report.version, report.package_checksum
+                );
+            } else {
+                println!("✘ 校验失败: {:?}", report.issues);
+                return Err("插件包校验失败".into());
+            }
+        }
+        PluginCmd::Install { id } => {
+            let (index, packages) = seed_market();
+            let pkg = packages
+                .iter()
+                .find(|p| p.manifest.id == id)
+                .ok_or_else(|| format!("种子市场无插件: {id}"))?;
+            let bytes = pkg.build()?;
+            let installed = install(
+                &index,
+                &id,
+                &VersionReq::Any,
+                &bytes,
+                &SandboxPolicy::marketplace(),
+                &PluginLicensePolicy::commercial(),
+            )?;
+            println!(
+                "✔ 已安装 {} {}（许可 {}，校验和 {}）",
+                installed.manifest.id,
+                installed.manifest.version,
+                installed.license_spdx,
+                installed.package_checksum
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run_skills_repo(action: SkillsRepoCmd) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        SkillsRepoCmd::Validate { dir } => {
+            let pack = SkillPack::from_dir(&dir)?;
+            let v = validate_pack(&pack);
+            println!("{}", serde_json::to_string_pretty(&v)?);
+            if !v.ok {
+                return Err("技能包校验失败".into());
+            }
+        }
+        SkillsRepoCmd::Index { dir } => {
+            let pack = SkillPack::from_dir(&dir)?;
+            let v = validate_pack(&pack);
+            if !v.ok {
+                return Err(format!("技能包校验失败: {:?}", v.issues).into());
+            }
+            let mut idx = CommunityIndex::new();
+            idx.add(CommunityIndex::entry_from_pack(&pack));
+            println!("{}", idx.to_json()?);
+        }
+        SkillsRepoCmd::Review { dir } => {
+            let pack = SkillPack::from_dir(&dir)?;
+            let v = validate_pack(&pack);
+            let checklist = ReviewChecklist::evaluate(&pack, &v);
+            println!("审核清单: {:?}", checklist);
+            if !checklist.all_pass() {
+                return Err(format!("审核未通过，缺失: {:?}", checklist.failures()).into());
+            }
+            let mut sub = Submission::new(&pack);
+            sub.submit("author")?;
+            sub.start_review("reviewer")?;
+            sub.approve("reviewer")?;
+            sub.publish("publisher")?;
+            println!(
+                "提交 {} {} 已发布，状态={}，事件 {} 条",
+                sub.pack_name,
+                sub.version,
+                sub.state.as_str(),
+                sub.history.len()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run_a11y(
+    input: &std::path::Path,
+    preset: &str,
+    level: &str,
+    out: Option<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let o = abf_ingest::ingest(input)?;
+    let title = o.book.meta.title.clone();
+    let mut ai = A11yInput::new(o.book, preset).with_target(ConformanceLevel::parse(level));
+    if input.extension().and_then(|e| e.to_str()) == Some("epub") {
+        if let Ok(p) = EpubProbe::inspect(input) {
+            ai = ai.with_epub(p);
+        }
+    }
+    let report = A11yReport::build(&ai);
+    let md = report.to_markdown(&title);
+    match out {
+        Some(p) => {
+            std::fs::write(&p, &md)?;
+            let json_path = p.with_extension("json");
+            std::fs::write(&json_path, report.to_json()?)?;
+            println!("无障碍报告: {} / {}", p.display(), json_path.display());
+        }
+        None => print!("{md}"),
+    }
+    println!(
+        "符合性: {}（通过率 {}%，fail {}）",
+        if report.conformant() { "符合" } else { "不符合" },
+        report.score,
+        report.summary.fail
+    );
+    if !report.conformant() {
+        return Err("无障碍合规未通过（存在阻断项）".into());
+    }
+    Ok(())
+}
+
+fn preset_str(p: abf_project::StylePreset) -> &'static str {
+    match p {
+        abf_project::StylePreset::Simple => "simple",
+        abf_project::StylePreset::Literary => "literary",
+        abf_project::StylePreset::Business => "business",
+        abf_project::StylePreset::Classic => "classic",
+    }
+}
+
+fn run_ci(bookfile: &std::path::Path, out: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write as _;
+
+    let bf = abf_project::Bookfile::load(bookfile)?;
+    let base_dir = bookfile.parent().unwrap_or_else(|| std::path::Path::new("."));
+
+    // 组装 Book 以跑 Preflight 红门。
+    let mut book = abf_ir::Book::new(abf_ir::BookMeta {
+        title: bf.book.title.clone(),
+        author: bf.book.author.clone(),
+        language: bf.book.language.clone(),
+        ..Default::default()
+    });
+    for ch in &bf.chapters {
+        let o = abf_ingest::ingest(base_dir.join(&ch.source))?;
+        for c in o.book.chapters {
+            book.push(c);
+        }
+    }
+
+    let opts = abf_preflight::PreflightOptions {
+        commercial: bf.visual.commercial,
+        ..Default::default()
+    };
+    let gate = abf_preflight::PreflightCenter::run(&book, &opts);
+    println!(
+        "Preflight  : 错误/警告/提示 {}/{}/{}，签发门 {}",
+        gate.summary.errors,
+        gate.summary.warnings,
+        gate.summary.infos,
+        if gate.ready { "绿灯" } else { "红灯" }
+    );
+    if !gate.ready {
+        return Err("Preflight 红门：存在 error 级诊断，禁止出包".into());
+    }
+
+    let report = abf_pipeline::build_from_bookfile(bookfile)?;
+    print_report(&report);
+
+    std::fs::create_dir_all(out)?;
+
+    // 无障碍报告（若产出 EPUB 则探针核验）。
+    let mut ai = A11yInput::new(book, preset_str(bf.style.preset));
+    if let Some(epub) = &report.epub {
+        if let Ok(p) = EpubProbe::inspect(epub) {
+            ai = ai.with_epub(p);
+        }
+    }
+    let a11y = A11yReport::build(&ai);
+    let a11y_md = out.join("a11y-report.md");
+    let a11y_json = out.join("a11y-report.json");
+    std::fs::write(&a11y_md, a11y.to_markdown(&report.book_title))?;
+    std::fs::write(&a11y_json, a11y.to_json()?)?;
+
+    // NOTICE（第三方许可自动汇总）。
+    let notices = ThirdPartyNotices::new();
+    let notice = format!(
+        "# Third-Party Notices\n\n本电子书由 AutoBookForge 生成（MIT License）。\n\n{}",
+        notices.render()
+    );
+    let notice_path = out.join("NOTICE");
+    std::fs::write(&notice_path, notice)?;
+
+    // 清单。
+    let manifest = serde_json::json!({
+        "title": report.book_title.clone(),
+        "chapters": report.chapters,
+        "blocks": report.blocks,
+        "fingerprint": a11y.fingerprint,
+        "a11y_conformant": a11y.conformant(),
+        "a11y_score": a11y.score,
+        "preflight": {
+            "errors": gate.summary.errors,
+            "warnings": gate.summary.warnings,
+            "infos": gate.summary.infos,
+        },
+        "epub": report.epub.as_ref().map(|p| p.display().to_string()),
+    });
+    let manifest_path = out.join("manifest.json");
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+
+    // 出上架包（ZIP）。
+    let safe = report
+        .book_title
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect::<String>();
+    let zip_path = out.join(format!("{safe}.abf-release.zip"));
+    let file = std::fs::File::create(&zip_path)?;
+    let mut zw = zip::ZipWriter::new(file);
+    let zopt = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut bundle: Vec<(&str, PathBuf)> = vec![
+        ("manifest.json", manifest_path.clone()),
+        ("a11y-report.md", a11y_md.clone()),
+        ("a11y-report.json", a11y_json.clone()),
+        ("NOTICE", notice_path.clone()),
+    ];
+    if let Some(epub) = &report.epub {
+        bundle.push((epub.file_name().and_then(|n| n.to_str()).unwrap_or("book.epub"), epub.clone()));
+    }
+    if let Some(cover) = &report.cover {
+        bundle.push(("cover.svg", cover.clone()));
+    }
+    for (name, path) in &bundle {
+        if path.is_file() {
+            zw.start_file(*name, zopt)?;
+            let bytes = std::fs::read(path)?;
+            zw.write_all(&bytes)?;
+        }
+    }
+    zw.finish()?;
+
+    println!("上架包    : {}", zip_path.display());
+    println!("无障碍    : {}（通过率 {}%）", if a11y.conformant() { "符合" } else { "不符合" }, a11y.score);
+    if !a11y.conformant() {
+        return Err("无障碍合规未通过（存在阻断项）".into());
     }
     Ok(())
 }

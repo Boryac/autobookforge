@@ -3,6 +3,19 @@
 version = 4
 
 [[package]]
+name = "abf-a11y"
+version = "0.1.0"
+dependencies = [
+ "abf-export",
+ "abf-ir",
+ "abf-layout",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "abf-assets"
 version = "0.1.0"
 dependencies = [
@@ -23,6 +36,7 @@ dependencies = [
 name = "abf-cli"
 version = "0.1.0"
 dependencies = [
+ "abf-a11y",
  "abf-assets",
  "abf-bi",
  "abf-export",
@@ -30,13 +44,16 @@ dependencies = [
  "abf-ir",
  "abf-layout",
  "abf-pipeline",
+ "abf-plugins",
  "abf-preflight",
  "abf-project",
  "abf-proofread",
+ "abf-skillreg",
  "abf-skills",
  "abf-visual",
  "clap",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -122,6 +139,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "abf-plugins"
+version = "0.1.0"
+dependencies = [
+ "abf-assets",
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "abf-preflight"
 version = "0.1.0"
 dependencies = [
@@ -155,6 +185,18 @@ dependencies = [
  "serde_json",
  "thiserror",
  "unicode-normalization",
+]
+
+[[package]]
+name = "abf-skillreg"
+version = "0.1.0"
+dependencies = [
+ "abf-skills",
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]

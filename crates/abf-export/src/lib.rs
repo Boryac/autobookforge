@@ -10,6 +10,7 @@
 //! （Reflowable 软约束，不做硬分页）。
 
 pub mod a11y;
+pub mod a11y_meta;
 pub mod channel;
 pub mod colophon;
 pub mod cover_wrap;
@@ -39,6 +40,7 @@ pub mod scholarly;
 pub mod ssml;
 
 pub use a11y::{accessibility_report, contrast_ratio, render_a11y_markdown, A11yCheck, A11yReport, ContrastPair};
+pub use a11y_meta::AccessibilityMetadata;
 pub use channel::{check_channel, summarize as summarize_channel, Channel, ChannelIssue, IssueSeverity};
 pub use colophon::render_colophon;
 pub use cover_wrap::{render_cover_wrap, render_cover_wrap_with_isbn, CoverPanel, CoverRaster, CoverWrap, CoverWrapError, CoverWrapGeometry, CoverWrapSpec, RectUm, Rgb};

@@ -1,0 +1,24 @@
+[book]
+title = "山海异闻"
+author = "示例作者"
+language = "zh-CN"
+description = "M4 端到端演示：Preflight 红门 + 构建 + 无障碍报告 + 上架包。"
+
+[style]
+preset = "literary"
+base_font_size = 16
+
+[visual]
+art_direction = "仙侠"
+cost_tier = "L0"
+commercial = false
+
+[export]
+formats = ["epub"]
+
+[proofread]
+levels = ["L1", "L2"]
+
+[[chapters]]
+source = "chapter.txt"
+title = "第一章 青丘"

@@ -726,9 +726,13 @@ fn build_book_internal(
             settings.clone(),
             req.language.clone(),
         );
-        let exp = exp.with_colophon(req.colophon)
+        let exp = exp
+            .with_colophon(req.colophon)
             .with_title_page(title_page)
-            .with_channel(req.channel);
+            .with_channel(req.channel)
+            .with_accessibility(abf_export::AccessibilityMetadata::for_book(
+                &req.book.meta.title,
+            ));
         if let Some(edition) = whole {
             exp.export_with_whole_book_edition(book, Some(&cover_svg), purchase.as_slice(),
                 epub_volumes.as_deref().unwrap_or(&[]), edition, &epub_path)?;

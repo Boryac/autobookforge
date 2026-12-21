@@ -1,0 +1,19 @@
+[package]
+name = "abf-a11y"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "AutoBookForge M4 无障碍合规认证套件：EPUB Accessibility 1.1 / EAA / WCAG 规则引擎与可归档报告"
+
+[dependencies]
+abf-ir = { workspace = true }
+abf-layout = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+abf-export = { workspace = true }

@@ -1185,7 +1185,7 @@ mod tests {
         let specimen = Candidate::new("specimen-catalog", true).unwrap().css();
         assert!(specimen.contains("(min-width:46em) and (min-height:901px)"));
         assert!(specimen.contains(".abf-editorial-figure:has(+ .abf-specimen-label)"));
-        assert_eq!(premium_candidate_ids().len(), 41);
+        assert_eq!(premium_candidate_ids().len(), 42);
         assert!(Candidate::new("gallery-cards", false).is_err());
         assert!(Candidate::new("travel-itinerary", false).is_err());
         assert!(Candidate::new("double-caption", false).is_err());
