@@ -357,6 +357,421 @@
         "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/firacode/OFL.txt",
         "identifier": "OFL-1.1"
       }
+    },
+    {
+      "id": "zcool-xiaowei",
+      "source": "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolxiaowei",
+      "revision": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+      "files": [
+        {
+          "path": "zcool-xiaowei/ZCOOLXiaoWei-Regular.ttf",
+          "size": 6313808,
+          "sha256": "a42b620140f493db42f741351dfbf343c0936d58588ee8004b8b2a218d997ff1",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolxiaowei/ZCOOLXiaoWei-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "zcool-xiaowei/OFL.txt",
+        "size": 4400,
+        "sha256": "a094514ca57cf8f9c5e8d8d1adab5d8cd3a377297ff016f9df2c05b3ecd77f0a",
+        "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolxiaowei/OFL.txt",
+        "identifier": "OFL-1.1"
+      }
+    },
+    {
+      "id": "zhi-mang-xing",
+      "source": "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zhimangxing",
+      "revision": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+      "files": [
+        {
+          "path": "zhi-mang-xing/ZhiMangXing-Regular.ttf",
+          "size": 4063532,
+          "sha256": "644e0cae9b40f0b10ab729a01bd32032e3973bac22be3dccae01bf6ae7fde969",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zhimangxing/ZhiMangXing-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "zhi-mang-xing/OFL.txt",
+        "size": 4397,
+        "sha256": "10947328199e369a3e6b4a67e8e5507ed99d5bbb264a1f156415aa9b665e4d15",
+        "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zhimangxing/OFL.txt",
+        "identifier": "OFL-1.1"
+      }
+    },
+    {
+      "id": "lxgw-wenkai-screen",
+      "source": "https://github.com/lxgw/LxgwWenKai-Screen/releases/tag/v1.530",
+      "revision": "34f2c5602eb51d7455a0032c56ea9b0029edab53",
+      "files": [
+        {
+          "path": "lxgw-wenkai-screen/LXGWWenKaiScreen.ttf",
+          "size": 26095590,
+          "sha256": "abd13364163e3cd84372b333f2fdcee9efb848634668f1c0ce5788dcd059ee61",
+          "source": "https://github.com/lxgw/LxgwWenKai-Screen/releases/download/v1.530/LXGWWenKaiScreen.ttf"
+        }
+      ],
+      "license": {
+        "path": "lxgw-wenkai-screen/OFL.txt",
+        "size": 6027,
+        "sha256": "ba38832f9d7e0ad601a1ab90d58f251ba957532885ef80dca050a611962fd8b6",
+        "source": "https://raw.githubusercontent.com/lxgw/LxgwWenKai-Screen/34f2c5602eb51d7455a0032c56ea9b0029edab53/OFL.txt",
+        "identifier": "OFL-1.1"
+      },
+      "tag": "v1.530"
+    },
+    {
+      "id": "lxgw-zhenkai",
+      "source": "https://github.com/lxgw/LxgwZhenKai/releases/tag/v0.828",
+      "revision": "dee233e104a012f961d173102646a63f70741452",
+      "files": [
+        {
+          "path": "lxgw-zhenkai/LXGWZhenKaiSlabGB-Regular.ttf",
+          "size": 17457748,
+          "sha256": "0080f74d986f5f232bad9815c947fa68916edcf17c3ffbaf6a2f72021312034c",
+          "source": "https://github.com/lxgw/LxgwZhenKai/releases/download/v0.828/LXGWZhenKaiSlabGB-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "lxgw-zhenkai/OFL.txt",
+        "size": 5361,
+        "sha256": "1ee66a22ddfa5241d407a5fd9a2ba666c4de5700f17182d5ee729e0434e7b42d",
+        "source": "https://raw.githubusercontent.com/lxgw/LxgwZhenKai/dee233e104a012f961d173102646a63f70741452/OFL.txt",
+        "identifier": "OFL-1.1"
+      },
+      "tag": "v0.828"
+    },
+    {
+      "id": "xiaolai-sc",
+      "source": "https://github.com/lxgw/kose-font/releases/tag/v3.126",
+      "revision": "58beef8eceeab3ed51d5da173e016842dd5681fd",
+      "files": [
+        {
+          "path": "xiaolai-sc/Xiaolai-Regular.ttf",
+          "size": 22220806,
+          "sha256": "e2f68daf0e72777a8cf58bc83de1b98634b251e537ddbfca24b0ae50d1802da2",
+          "source": "https://github.com/lxgw/kose-font/releases/download/v3.126/Xiaolai-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "xiaolai-sc/LICENSE",
+        "size": 4432,
+        "sha256": "0df7e09be4c2c850a48bd8beb9cd64b343aad49cd5d3f6cfb2ad2e3d28a56ca4",
+        "source": "https://raw.githubusercontent.com/lxgw/kose-font/58beef8eceeab3ed51d5da173e016842dd5681fd/OFL.txt",
+        "identifier": "OFL-1.1"
+      },
+      "tag": "v3.126"
+    },
+    {
+      "id": "yozai-font",
+      "source": "https://github.com/lxgw/yozai-font/releases/tag/v0.868",
+      "revision": "90a91ca019faad7b7dae885a4f70a44359021333",
+      "files": [
+        {
+          "path": "yozai-font/Yozai-Regular.ttf",
+          "size": 15605374,
+          "sha256": "25071998a0fe6a72f54c235e714986d259633e5ff670b1a2b5e264387f3316ac",
+          "source": "https://github.com/lxgw/yozai-font/releases/download/v0.868/Yozai-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "yozai-font/OFL.txt",
+        "size": 4497,
+        "sha256": "86b3a0b5162848503241d80ea9a309a6459690ba7dc547940758a6a689a53b02",
+        "source": "https://raw.githubusercontent.com/lxgw/yozai-font/90a91ca019faad7b7dae885a4f70a44359021333/OFL.txt",
+        "identifier": "OFL-1.1"
+      },
+      "tag": "v0.868"
+    },
+    {
+      "id": "zhuque-fangsong",
+      "source": "https://github.com/TrionesType/zhuque/releases/tag/v0.212",
+      "revision": "803217b9663d1c6e1402e91acc94e4f572713d73",
+      "tag": "v0.212",
+      "archiveUrl": "https://github.com/TrionesType/zhuque/releases/download/v0.212/ZhuqueFangsong-v0.212.zip",
+      "archiveSha256": "bb8b661a7643d2296a72d9d10530a00949419c4e527fb61783f73c2ba1a8c062",
+      "files": [
+        {
+          "path": "zhuque-fangsong/ZhuqueFangsong-Regular.ttf",
+          "size": 8824084,
+          "sha256": "558c62730844fe54ba220146ed62f859d4e2880188d92d985f8921c6e3743bc4",
+          "archiveMember": "ZhuqueFangsong-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "zhuque-fangsong/OFL.txt",
+        "size": 4389,
+        "sha256": "66cc01ad4df62fca6936431a426104cb32a52ce8da49de9a7d643e02d7659043",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/TrionesType/zhuque/803217b9663d1c6e1402e91acc94e4f572713d73/LICENSE.txt"
+      }
+    },
+    {
+      "id": "cascadia-code",
+      "source": "https://github.com/microsoft/cascadia-code/releases/tag/v2407.24",
+      "revision": "56bcca3f2c1e4cb19458954f0e2bb4635960df91",
+      "tag": "v2407.24",
+      "archiveUrl": "https://github.com/microsoft/cascadia-code/releases/download/v2407.24/CascadiaCode-2407.24.zip",
+      "archiveSha256": "e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474",
+      "files": [
+        {
+          "path": "cascadia-code/CascadiaCode-Regular.ttf",
+          "size": 598060,
+          "sha256": "c33ef522cdfeff99907fb54f3e97152bb18bfb9b56ec2fef4d4ceec51c8974a4",
+          "archiveMember": "ttf/static/CascadiaCode-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "cascadia-code/LICENSE",
+        "size": 4489,
+        "sha256": "51882cd3cdba4e16f220f44ddb08a635c38c44ea6e0975db2574f4be6f958238",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/microsoft/cascadia-code/56bcca3f2c1e4cb19458954f0e2bb4635960df91/LICENSE"
+      }
+    },
+    {
+      "id": "lxgw-neo-zhisong",
+      "source": "https://github.com/lxgw/LxgwNeoZhiSong/releases/tag/v1.071",
+      "revision": "a4ebfc747a2afd72e8bfafdb9fec78d8ff511236",
+      "tag": "v1.071",
+      "files": [
+        {
+          "path": "lxgw-neo-zhisong/LXGWNeoZhiSong.ttf",
+          "size": 10483620,
+          "sha256": "fd5856f9e43513ab1ed6e50abd057b37b50f15faae1ff292c028049f168cb44f",
+          "source": "https://github.com/lxgw/LxgwNeoZhiSong/releases/download/v1.071/LXGWNeoZhiSong.ttf"
+        }
+      ],
+      "license": {
+        "path": "lxgw-neo-zhisong/LICENSE.md",
+        "size": 20613,
+        "sha256": "1483c7de02dcf8b9c54b3b1aacabf7d6bdf32d412ca6724c0292ea68e862d8cf",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/lxgw/LxgwNeoZhiSong/a4ebfc747a2afd72e8bfafdb9fec78d8ff511236/LICENSE.md"
+      }
+    },
+    {
+      "id": "lxgw-neo-xihei",
+      "source": "https://github.com/lxgw/LxgwNeoXiHei/releases/tag/v1.309",
+      "revision": "b8e71b7135ff4a02cee5267481cbf2b85a4e9ed1",
+      "tag": "v1.309",
+      "files": [
+        {
+          "path": "lxgw-neo-xihei/LXGWNeoXiHei.ttf",
+          "size": 7475784,
+          "sha256": "2e938517d1bb2d23c452829bac6c2830a4577d9eebbad22445c5c4191eb4308f",
+          "source": "https://github.com/lxgw/LxgwNeoXiHei/releases/download/v1.309/LXGWNeoXiHei.ttf"
+        }
+      ],
+      "license": {
+        "path": "lxgw-neo-xihei/LICENSE.md",
+        "size": 20734,
+        "sha256": "bce9800ab47cd0961c2a536d5ecfb983442d58eec1db5ff88a5f1a8d1c682367",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/lxgw/LxgwNeoXiHei/b8e71b7135ff4a02cee5267481cbf2b85a4e9ed1/LICENSE.md"
+      }
+    },
+    {
+      "id": "genryumin",
+      "source": "https://github.com/ButTaiwan/genryu-font/releases/tag/v2.100",
+      "revision": "b973b7bd3210a8651131046d9e0cfb9e1aa51b36",
+      "tag": "v2.100",
+      "archiveUrl": "https://github.com/ButTaiwan/genryu-font/releases/download/v2.100/GenRyuMin2TC-otf.zip",
+      "archiveSha256": "7390fd54010328a77eb5b4bf8df5b92d9b7d762208b6299555cb292b78f6c6f1",
+      "files": [
+        {
+          "path": "genryumin/GenRyuMin2TC-R.otf",
+          "size": 16454556,
+          "sha256": "8b4988af4fb8e7fea14245fdd61fa309ad730cb7c79a5b861eabe84db5a16774",
+          "archiveMember": "GenRyuMin2TC-R.otf"
+        }
+      ],
+      "license": {
+        "path": "genryumin/SIL_Open_Font_License_1.1.txt",
+        "size": 4464,
+        "sha256": "d84b652ca46586043946969a33c1dbf5a43028440825ae744a325965bec4c8fb",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/ButTaiwan/genryu-font/b973b7bd3210a8651131046d9e0cfb9e1aa51b36/SIL_Open_Font_License_1.1.txt"
+      }
+    },
+    {
+      "id": "genyomin",
+      "source": "https://github.com/ButTaiwan/genyo-font/releases/tag/v2.100",
+      "revision": "c2031ccff85eecac8f8e0a0d654233684fe0d4e5",
+      "tag": "v2.100",
+      "archiveUrl": "https://github.com/ButTaiwan/genyo-font/releases/download/v2.100/GenYoMin2TC-otf.zip",
+      "archiveSha256": "45cbaca2e813810e84b4ddef1a4cf9cf6bb8d5ee75c1c68f0e1cdfb9afc85863",
+      "files": [
+        {
+          "path": "genyomin/GenYoMin2TC-R.otf",
+          "size": 16226288,
+          "sha256": "585606291e7b73a4fcee260d2da291568e1c87ce5b111e8486dee69110638c5f",
+          "archiveMember": "GenYoMin2TC-R.otf"
+        }
+      ],
+      "license": {
+        "path": "genyomin/SIL_Open_Font_License_1.1.txt",
+        "size": 4464,
+        "sha256": "d84b652ca46586043946969a33c1dbf5a43028440825ae744a325965bec4c8fb",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/ButTaiwan/genyo-font/c2031ccff85eecac8f8e0a0d654233684fe0d4e5/SIL_Open_Font_License_1.1.txt"
+      }
+    },
+    {
+      "id": "genwanmin",
+      "source": "https://github.com/ButTaiwan/genwan-font/releases/tag/v2.100",
+      "revision": "9c47ad1c99e0c1ec335c2aab46941d8eaf1418ce",
+      "tag": "v2.100",
+      "archiveUrl": "https://github.com/ButTaiwan/genwan-font/releases/download/v2.100/GenWanMin2TC-otf.zip",
+      "archiveSha256": "9386fee1c2745b2d8f9a5049e9ec985cb29eb553a2f084637193b485edc5a3ca",
+      "files": [
+        {
+          "path": "genwanmin/GenWanMin2TC-R.otf",
+          "size": 22778196,
+          "sha256": "028e19001e7d580f44e145eda751674528b8bb5e421887804469ae3c74fa66a6",
+          "archiveMember": "GenWanMin2TC-R.otf"
+        }
+      ],
+      "license": {
+        "path": "genwanmin/SIL_Open_Font_License_1.1.txt",
+        "size": 4464,
+        "sha256": "d84b652ca46586043946969a33c1dbf5a43028440825ae744a325965bec4c8fb",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/ButTaiwan/genwan-font/9c47ad1c99e0c1ec335c2aab46941d8eaf1418ce/SIL_Open_Font_License_1.1.txt"
+      }
+    },
+    {
+      "id": "gensenrounded",
+      "source": "https://github.com/ButTaiwan/gensen-font/releases/tag/v2.100",
+      "revision": "6107da89595059ea2d9a4ff15db240b0a086a98a",
+      "tag": "v2.100",
+      "archiveUrl": "https://github.com/ButTaiwan/gensen-font/releases/download/v2.100/GenSenRounded2TC-otf.zip",
+      "archiveSha256": "34637f2c3e003c7fb899333de5522c26bd6be8c4ad9e5cf1b8a26bea56cb4320",
+      "files": [
+        {
+          "path": "gensenrounded/GenSenRounded2TC-R.otf",
+          "size": 16182764,
+          "sha256": "86b50c3309e232bf51e11c75dbd2f3b37f1efef7e1c02ed221e1d3387d6c38f1",
+          "archiveMember": "GenSenRounded2TC-R.otf"
+        }
+      ],
+      "license": {
+        "path": "gensenrounded/SIL_Open_Font_License_1.1.txt",
+        "size": 4464,
+        "sha256": "d84b652ca46586043946969a33c1dbf5a43028440825ae744a325965bec4c8fb",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/ButTaiwan/gensen-font/6107da89595059ea2d9a4ff15db240b0a086a98a/SIL_Open_Font_License_1.1.txt"
+      }
+    },
+    {
+      "id": "gensekigothic",
+      "source": "https://github.com/ButTaiwan/genseki-font/releases/tag/v2.100",
+      "revision": "efea308b7774b2e46949b072a1e48a400c40ec90",
+      "tag": "v2.100",
+      "archiveUrl": "https://github.com/ButTaiwan/genseki-font/releases/download/v2.100/GenSekiGothic2TC-otf.zip",
+      "archiveSha256": "37d67c2c32b807ad9af423a723e7cb19f513ecf1bd91f35e2a87ac21f9e016b7",
+      "files": [
+        {
+          "path": "gensekigothic/GenSekiGothic2TC-R.otf",
+          "size": 16507108,
+          "sha256": "7e84d8d9a2f2daf3e46ec3992c42d4f21355089dc6e9ab46c45df3d0aa45f990",
+          "archiveMember": "GenSekiGothic2TC-R.otf"
+        }
+      ],
+      "license": {
+        "path": "gensekigothic/SIL_Open_Font_License_1.1.txt",
+        "size": 4464,
+        "sha256": "d84b652ca46586043946969a33c1dbf5a43028440825ae744a325965bec4c8fb",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/ButTaiwan/genseki-font/efea308b7774b2e46949b072a1e48a400c40ec90/SIL_Open_Font_License_1.1.txt"
+      }
+    },
+    {
+      "id": "im-fell-flowers",
+      "source": "https://mirrors.ctan.org/fonts/imfellflowers.zip",
+      "revision": "ctan-2025",
+      "archiveUrl": "https://mirrors.ctan.org/fonts/imfellflowers.zip",
+      "archiveSha256": "77b6a30c23732853be016ee4e7d1f5e99d8519f8939389fb54f023e47dab6a46",
+      "files": [
+        {
+          "path": "im-fell-flowers/IMFeFlow2.otf",
+          "size": 65000,
+          "sha256": "6e159accd9788108659661619ceca15255ed7794f1801f92c17c0395e647479a",
+          "archiveMember": "imfellflowers/opentype/IMFeFlow2.otf"
+        }
+      ],
+      "license": {
+        "path": "im-fell-flowers/README",
+        "size": 934,
+        "sha256": "65129abbe744f9cb3bfe094c29959108757abbc85d72f27b0d7fe64ddbd94a4f",
+        "archiveMember": "imfellflowers/README",
+        "identifier": "LicenseRef-IginoMarini-Fell",
+        "source": "https://mirrors.ctan.org/fonts/imfellflowers.zip"
+      }
+    },
+    {
+      "id": "sarasa-gothic",
+      "source": "https://github.com/be5invis/Sarasa-Gothic/releases/tag/v1.0.44",
+      "revision": "7e4d1074d586870d64d8a8486b65d31bcb6b3b3d",
+      "tag": "v1.0.44",
+      "archiveUrl": "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/Sarasa-TTC-1.0.44.zip",
+      "archiveSha256": "0cbd403ed3f31ed588a0bf1f7b9e7d08307b278615c3358f27b723e0135a1887",
+      "files": [
+        {
+          "path": "sarasa-gothic/Sarasa-Regular.ttc",
+          "size": 85119848,
+          "sha256": "df46a46dfdfe44cfccf33071b6cb6b6562daf0d6d72fe746e09851e8c8ffe621",
+          "archiveMember": "Sarasa-Regular.ttc"
+        }
+      ],
+      "license": {
+        "path": "sarasa-gothic/LICENSE",
+        "size": 4702,
+        "sha256": "32c932e0dbae4f6e6386964bbc2d04178707665a05ca65cf636241af13d50a53",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/be5invis/Sarasa-Gothic/7e4d1074d586870d64d8a8486b65d31bcb6b3b3d/LICENSE"
+      }
+    },
+    {
+      "id": "huiwen-mincho",
+      "source": "https://github.com/bosswnx/huiwenmincho-improved/tree/40b9dbb9bfa51bc4979b62d0dcd3bc064c5ea049",
+      "revision": "40b9dbb9bfa51bc4979b62d0dcd3bc064c5ea049",
+      "files": [
+        {
+          "path": "huiwen-mincho/Huiwen-mincho.ttf",
+          "size": 24866404,
+          "sha256": "90bb5b835fd5841a46fa8fca4fe1c82aeb4b9c02be15eadc3effc60dad4fef58",
+          "source": "https://raw.githubusercontent.com/bosswnx/huiwenmincho-improved/40b9dbb9bfa51bc4979b62d0dcd3bc064c5ea049/%E5%8C%AF%E6%96%87%E6%98%8E%E6%9C%9D%E9%AB%94.ttf"
+        }
+      ],
+      "license": {
+        "path": "huiwen-mincho/LICENSE",
+        "size": 7048,
+        "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+        "identifier": "LicenseRef-HuiwenMincho-Free",
+        "source": "https://raw.githubusercontent.com/bosswnx/huiwenmincho-improved/40b9dbb9bfa51bc4979b62d0dcd3bc064c5ea049/LICENSE"
+      }
+    },
+    {
+      "id": "typographer-woodcut-initials",
+      "source": "https://www.1001fonts.com/typographerwoodcutinitialsone-font.html",
+      "revision": "1001fonts-woodcut01",
+      "archiveUrl": "https://dl.1001fonts.com/download/typographerwoodcutinitialsone.zip",
+      "archiveSha256": "4e55e2347f7008134b6498eb24cabb7c3fe8c5fdc91c200717c8d83a91146fd9",
+      "files": [
+        {
+          "path": "typographer-woodcut-initials/TypographerWoodcut01.ttf",
+          "size": 612448,
+          "sha256": "2d86bf8fb275a0290614c5bb465c6425842de3ae343f22d0edb40580dea63835",
+          "archiveMember": "TypographerWoodcut01.ttf"
+        }
+      ],
+      "license": {
+        "path": "typographer-woodcut-initials/1001fonts-typographerwoodcutinitialsone-eula.txt",
+        "size": 2083,
+        "sha256": "12ef87e3873d1cf5c51cbb773d79830c8bc3709ffdc5f6cc0466939787b915d9",
+        "identifier": "LicenseRef-DieterSteffmann-Freeware",
+        "source": "https://dl.1001fonts.com/download/typographerwoodcutinitialsone.zip"
+      }
     }
   ]
 }

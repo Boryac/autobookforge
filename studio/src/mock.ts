@@ -429,12 +429,22 @@ function fakeAssets(tier: string, chapters: number, commercial: boolean): Assets
     est_cost_micros: perSlotCost,
   }));
   const museum = [
-    { id: 'met.ink-landscape', title: '水墨山水', provider: 'Met', license: 'CC0', tags: ['山水', '水墨'] },
-    { id: 'met.bamboo', title: '墨竹', provider: 'Met', license: 'CC0', tags: ['植物'] },
-    { id: 'artic.moon-night', title: '月夜', provider: 'ArtIC', license: 'CC0', tags: ['夜景'] },
-    { id: 'smithsonian.floral', title: '花卉纹样', provider: 'Smithsonian', license: 'CC0', tags: ['花卉'] },
-    { id: 'rijks.wave', title: '巨浪', provider: 'Rijks', license: 'CC0', tags: ['水波'] },
-    { id: 'met.geometry', title: '几何纹', provider: 'Met', license: 'CC0', tags: ['几何'] },
+    { id: 'met.70033', title: 'Landscape with Waves (The Met 70033)', provider: 'met', license: 'CC0', tags: ['山水', '水墨'] },
+    { id: 'met.54400', title: 'Woodblock Study (The Met 54400)', provider: 'met', license: 'CC0', tags: ['版画'] },
+    { id: 'met.342932', title: 'Architectural Drawing (The Met 342932)', provider: 'met', license: 'CC0', tags: ['建筑'] },
+    { id: 'cma.1978.49', title: 'Classical Painting (CMA 1978.49)', provider: 'cma', license: 'CC0', tags: ['花卉'] },
+    { id: 'aic.24645', title: 'Under the Wave off Kanagawa (AIC 24645)', provider: 'aic', license: 'CC0', tags: ['水波'] },
+    { id: 'getty.84.XM.695.22', title: 'The Hand of Man (Getty 84.XM.695.22)', provider: 'getty', license: 'CC0', tags: ['摄影'] },
+  ];
+  const fonts = [
+    { number: 1, id: 'noto-serif-cjk-sc', family: 'Noto Serif CJK SC', chinese_name: '思源宋体', group: '中文宋体 / 衬线', plan: 'builtin', state: 'verified', license: 'OFL-1.1' },
+    { number: 9, id: 'noto-sans-cjk-sc', family: 'Noto Sans CJK SC', chinese_name: '思源黑体', group: '中文黑体 / 无衬线', plan: 'builtin', state: 'verified', license: 'OFL-1.1' },
+    { number: 15, id: 'lxgw-wenkai', family: 'LXGW WenKai', chinese_name: '霞鹜文楷', group: '中文楷体 / 手写 / 书信体', plan: 'builtin', state: 'verified', license: 'OFL-1.1' },
+  ];
+  const official_sources = [
+    { id: 'chinese-patterns', name: 'chinese-patterns', group: 'pattern_procedural', url: 'https://github.com/enhaopang-dot/chinese-patterns', license: 'MIT', commercial_ok: true, delivery: 'builtin', description: '东方传统纹样 SVG (78个)' },
+    { id: 'chinese-traditional-patterns', name: 'chinese-traditional-patterns (Wényàng)', group: 'pattern_procedural', url: 'https://github.com/dososo/chinese-traditional-patterns', license: 'CC BY-NC 4.0', commercial_ok: false, delivery: 'registry_sync', description: '高清传统纹样 (强制标非商用)' },
+    { id: 'met-open-access', name: 'The Met Open Access', group: 'illustration_museum', url: 'https://github.com/metmuseum/openaccess', license: 'CC0 1.0', commercial_ok: true, delivery: 'registry_sync', description: '大都会博物馆馆藏 (47万+)' },
   ];
   return {
     tier,
@@ -446,6 +456,9 @@ function fakeAssets(tier: string, chapters: number, commercial: boolean): Assets
     isolated_ids: commercial ? ['font.kaiti-hand', 'vec.han-border'] : [],
     museum,
     curated_count: 6,
+    fonts,
+    official_sources,
+    library_count: 0,
   };
 }
 

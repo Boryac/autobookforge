@@ -22,6 +22,82 @@ const CONTAINER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </container>
 "#;
 
+/// Optional embedded font payload bundled into `OEBPS/fonts/` and declared
+/// with `@font-face` in `OEBPS/style.css`.
+#[derive(Debug, Clone)]
+pub struct EmbeddedFont {
+    pub family: String,
+    pub weight: String,
+    pub style: String,
+    pub filename: String,
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+}
+
+impl EmbeddedFont {
+    /// Validate non-empty bytes, safe filename, and font container magic bytes.
+    pub fn validate(&self) -> Result<(), ExportError> {
+        if self.family.trim().is_empty() {
+            return Err(ExportError::Layout("embedded font family is empty".into()));
+        }
+        if self.filename.is_empty()
+            || self.filename.contains('/')
+            || self.filename.contains('\\')
+            || self.filename.contains("..")
+        {
+            return Err(ExportError::Layout(format!(
+                "unsafe embedded font filename: {}",
+                self.filename
+            )));
+        }
+        if self.bytes.len() < 12 {
+            return Err(ExportError::Layout(format!(
+                "embedded font {} is truncated or empty",
+                self.filename
+            )));
+        }
+        let head = &self.bytes[..4];
+        let ext = Path::new(&self.filename)
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let valid = match ext.as_str() {
+            "ttf" => head == [0x00, 0x01, 0x00, 0x00] || head == b"true",
+            "otf" => head == b"OTTO" || head == [0x00, 0x01, 0x00, 0x00],
+            "ttc" | "otc" => head == b"ttcf",
+            "woff" => head == b"wOFF",
+            "woff2" => head == b"wOF2",
+            _ => false,
+        };
+        if !valid {
+            return Err(ExportError::Layout(format!(
+                "embedded font {} has invalid magic bytes for .{ext}",
+                self.filename
+            )));
+        }
+        Ok(())
+    }
+
+    fn font_face_css(&self) -> String {
+        let fam = self.family.replace('"', "\\\"");
+        let weight = if self.weight.trim().is_empty() {
+            "400"
+        } else {
+            self.weight.trim()
+        };
+        let style = if self.style.trim().is_empty() {
+            "normal"
+        } else {
+            self.style.trim()
+        };
+        format!(
+            "@font-face {{\n  font-family: \"{fam}\";\n  src: url(\"fonts/{}\");\n  font-weight: {weight};\n  font-style: {style};\n}}\n",
+            self.filename
+        )
+    }
+}
+
 /// EPUB 导出选项。
 #[derive(Debug, Clone)]
 pub struct EpubExporter {
@@ -39,6 +115,8 @@ pub struct EpubExporter {
     pub title_page: bool,
     /// 发行渠道（注入渠道专属 OPF 元数据）；`None` 为通用输出。
     pub channel: Option<crate::channel::Channel>,
+    /// 可选嵌入字体（默认为空，不改变既有导出）。
+    pub embedded_fonts: Vec<EmbeddedFont>,
 }
 
 /// 导出报告。
@@ -81,6 +159,7 @@ fn build_opf(
     has_crease: bool,
     opener_href: Option<&str>,
     has_half_title_art: bool,
+    embedded_fonts: &[EmbeddedFont],
 ) -> String {
     let uid = uuid_from(book);
     let channel_meta = channel.map(|c| c.opf_meta()).unwrap_or("");
@@ -122,6 +201,13 @@ fn build_opf(
     }
     if has_crease {
         manifest.push_str("    <item id=\"editorial-paper-crease\" href=\"images/editorial-paper-crease.png\" media-type=\"image/png\"/>\n");
+    }
+    for (i, font) in embedded_fonts.iter().enumerate() {
+        manifest.push_str(&format!(
+            "    <item id=\"font{i}\" href=\"fonts/{}\" media-type=\"{}\"/>\n",
+            escape_html(&font.filename),
+            escape_html(&font.media_type)
+        ));
     }
     let overlay_metadata = overlays.map_or_else(String::new, |o| {
         manifest.push_str(&o.manifest());
@@ -379,7 +465,14 @@ impl EpubExporter {
             colophon: false,
             title_page: false,
             channel: None,
+            embedded_fonts: Vec::new(),
         }
+    }
+
+    /// 附加可选嵌入字体（导出前校验魔数与文件名安全性）。
+    pub fn with_embedded_fonts(mut self, fonts: Vec<EmbeddedFont>) -> Self {
+        self.embedded_fonts = fonts;
+        self
     }
 
     /// 设置发行渠道（注入渠道专属 OPF 元数据）。
@@ -1098,6 +1191,9 @@ impl EpubExporter {
         half_title_art: Option<&crate::whole_book::HalfTitleArtwork<'_>>,
         output: impl FnOnce() -> Result<W, ExportError>,
     ) -> Result<(W, usize), ExportError> {
+        for font in &self.embedded_fonts {
+            font.validate()?;
+        }
         let mut zw = ZipWriter::new(output()?);
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -1165,13 +1261,23 @@ impl EpubExporter {
         });
 
         zw.start_file("OEBPS/content.opf", deflate)?;
-        zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language, self.channel, None, figures, overlays, nav_at, tile.is_some(), crease.is_some(), opener_only.map(|(path, _, _)| path), half_title_art.is_some()).as_bytes())?;
+        zw.write_all(build_opf(book, &docs, cover_svg.is_some(), &self.language, self.channel, None, figures, overlays, nav_at, tile.is_some(), crease.is_some(), opener_only.map(|(path, _, _)| path), half_title_art.is_some(), &self.embedded_fonts).as_bytes())?;
 
         zw.start_file("OEBPS/nav.xhtml", deflate)?;
         zw.write_all(build_nav(book, &docs, &self.language, "#bodymatter", volumes, nav_presentation).as_bytes())?;
 
+        let mut css_out = String::new();
+        for font in &self.embedded_fonts {
+            css_out.push_str(&font.font_face_css());
+        }
+        css_out.push_str(&self.css);
         zw.start_file("OEBPS/style.css", deflate)?;
-        zw.write_all(self.css.as_bytes())?;
+        zw.write_all(css_out.as_bytes())?;
+
+        for font in &self.embedded_fonts {
+            zw.start_file(format!("OEBPS/fonts/{}", font.filename), stored)?;
+            zw.write_all(&font.bytes)?;
+        }
 
         if let Some(svg) = cover_svg {
             zw.start_file("OEBPS/images/cover.svg", deflate)?;
@@ -1314,7 +1420,7 @@ pub fn export_picture_book(
     zw.start_file("META-INF/container.xml", deflate)?;
     zw.write_all(CONTAINER_XML.as_bytes())?;
     zw.start_file("OEBPS/content.opf", deflate)?;
-    zw.write_all(build_opf(book, &docs, false, language, None, Some(&assets), None, None, None, false, false, None, false).as_bytes())?;
+    zw.write_all(build_opf(book, &docs, false, language, None, Some(&assets), None, None, None, false, false, None, false, &[]).as_bytes())?;
     zw.start_file("OEBPS/nav.xhtml", deflate)?;
     zw.write_all(build_nav(book, &docs, language, "", None, None).as_bytes())?;
     for d in &docs {

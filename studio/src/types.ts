@@ -242,6 +242,28 @@ export interface MuseumItemDto {
   tags: string[];
 }
 
+export interface FontFamilyDto {
+  number: number;
+  id: string;
+  family: string;
+  chinese_name?: string | null;
+  group: string;
+  plan: string;
+  state: string;
+  license?: string | null;
+}
+
+export interface OfficialAssetSourceDto {
+  id: string;
+  name: string;
+  group: string;
+  url: string;
+  license: string;
+  commercial_ok: boolean;
+  delivery: string;
+  description: string;
+}
+
 export interface AssetsReportDto {
   tier: string;
   notes: string;
@@ -252,6 +274,9 @@ export interface AssetsReportDto {
   isolated_ids: string[];
   museum: MuseumItemDto[];
   curated_count: number;
+  fonts?: FontFamilyDto[];
+  official_sources?: OfficialAssetSourceDto[];
+  library_count?: number;
 }
 
 export interface StyleSheetDto {

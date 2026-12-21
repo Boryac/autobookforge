@@ -114,6 +114,7 @@ fn forty_one_opt_in_profiles_build_actual_chapter_previews_without_publishing_or
         "margin-annotation",
         "travel-itinerary",
         "gallery-cards",
+        "photographic-essay",
     ];
     let rows = list["profiles"].as_array().unwrap();
     assert_eq!(
@@ -123,7 +124,7 @@ fn forty_one_opt_in_profiles_build_actual_chapter_previews_without_publishing_or
         expected
     );
     assert_eq!(list["publication_approved"], false);
-    for id in ["illustration-lead", "illustrated-serial", "editorial-spread", "evidence-plates", "specimen-catalog", "alternating-plate", "still-between", "inline-story", "fullbleed-proof", "double-caption", "travel-itinerary", "gallery-cards"] {
+    for id in ["illustration-lead", "illustrated-serial", "editorial-spread", "evidence-plates", "specimen-catalog", "alternating-plate", "still-between", "inline-story", "fullbleed-proof", "double-caption", "travel-itinerary", "gallery-cards", "photographic-essay"] {
         let row = rows.iter().find(|row| row["id"] == id).unwrap();
         assert_eq!(row["requires_verified_figure"], true);
     }
@@ -228,7 +229,7 @@ fn forty_one_opt_in_profiles_build_actual_chapter_previews_without_publishing_or
         plan.extend(options);
         let mut build = vec!["build"];
         build.extend(options);
-        if matches!(id, "illustration-lead" | "illustrated-serial" | "editorial-spread" | "evidence-plates" | "specimen-catalog" | "alternating-plate" | "still-between" | "inline-story" | "fullbleed-proof" | "double-caption" | "travel-itinerary" | "gallery-cards") {
+        if matches!(id, "illustration-lead" | "illustrated-serial" | "editorial-spread" | "evidence-plates" | "specimen-catalog" | "alternating-plate" | "still-between" | "inline-story" | "fullbleed-proof" | "double-caption" | "travel-itinerary" | "gallery-cards" | "photographic-essay") {
             let figures = if id == "double-caption" { "captioned.json" } else { "figures.json" };
             plan.extend(["--figures", figures]);
             build.extend(["--figures", figures]);
@@ -298,6 +299,7 @@ fn forty_one_opt_in_profiles_build_actual_chapter_previews_without_publishing_or
             "margin-annotation" => Some(".abf-margin-pair > aside.abf-sidebar"),
             "travel-itinerary" => Some(".abf-candidate-travel-itinerary > aside.abf-travel-signature"),
             "gallery-cards" => Some(".abf-candidate-gallery-cards .abf-gallery-index"),
+            "photographic-essay" => Some(".abf-chapter.abf-candidate-photographic-essay"),
             _ => None,
         };
         if let Some(own_rule) = own_rule {
@@ -308,7 +310,7 @@ fn forty_one_opt_in_profiles_build_actual_chapter_previews_without_publishing_or
             one.contains("id=\"fn-ch0-1\"") && one.contains("保存脚注内容。"),
             "{one}"
         );
-        if matches!(id, "illustration-lead" | "illustrated-serial" | "editorial-spread" | "evidence-plates" | "specimen-catalog" | "alternating-plate" | "still-between" | "inline-story" | "fullbleed-proof" | "double-caption" | "travel-itinerary" | "gallery-cards") {
+        if matches!(id, "illustration-lead" | "illustrated-serial" | "editorial-spread" | "evidence-plates" | "specimen-catalog" | "alternating-plate" | "still-between" | "inline-story" | "fullbleed-proof" | "double-caption" | "travel-itinerary" | "gallery-cards" | "photographic-essay") {
             assert!(one.find("日光照在码头上。").unwrap() < one.find("<figure").unwrap());
             assert!(
                 one.contains("alt=\"镂空浪纹\"") && one.contains("53.101.50"),

@@ -270,6 +270,27 @@ pub fn premium_profile(id: &str) -> Option<&'static PremiumProfile> {
     PREMIUM_PROFILES.iter().find(|profile| profile.id == id)
 }
 
+impl PremiumProfile {
+    /// Recommended 35-font catalog IDs: `(body, heading, optional_accent_or_mono)`.
+    /// Falls back cleanly to system fonts when a family is not yet staged locally.
+    pub fn recommended_font_ids(&self) -> (&'static str, &'static str, Option<&'static str>) {
+        match self.family {
+            PremiumFamily::Literary => ("noto-serif-cjk-sc", "source-serif-4", Some("eb-garamond")),
+            PremiumFamily::Genre => match self.id {
+                "wuxia-scroll" | "crest-saga" => ("noto-serif-cjk-sc", "ma-shan-zheng", Some("zhuque-fangsong")),
+                "ribbon-romance" => ("lxgw-wenkai", "noto-serif-cjk-sc", Some("smiley-sans")),
+                "interface-rail" => ("noto-sans-cjk-sc", "inter", Some("jetbrains-mono")),
+                _ => ("noto-serif-cjk-sc", "smiley-sans", Some("lxgw-marker-gothic")),
+            },
+            PremiumFamily::IllustratedNarrative => ("lxgw-wenkai", "noto-serif-cjk-sc", Some("newsreader")),
+            PremiumFamily::EssayMemoir => ("lxgw-wenkai", "source-serif-4", Some("libre-baskerville")),
+            PremiumFamily::TeachingPractice => ("noto-sans-cjk-sc", "inter", Some("fira-code")),
+            PremiumFamily::ScholarReference => ("noto-serif-cjk-sc", "source-serif-4", Some("eb-garamond")),
+            PremiumFamily::MagazineAtlas => ("noto-sans-cjk-sc", "newsreader", Some("cinzel")),
+        }
+    }
+}
+
 /// Optional recommendation boundary. An external recommender may choose a profile,
 /// but cannot supply CSS, copy, assets, routing, or implicit permission to export.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -345,6 +366,20 @@ mod tests {
             let input = [(injected, "#untrusted")].into_iter();
             let error = PremiumProfileChoice::deserialize(MapDeserializer::<_, Error>::new(input)).unwrap_err();
             assert!(error.to_string().contains("unknown field"), "unexpected field handling: {error}");
+        }
+    }
+
+    #[test]
+    fn recommended_fonts_exist_in_catalog() {
+        let catalog = include_str!("../../../tools/font-registry/catalog.json");
+        let has_id = |id: &str| catalog.contains(&format!("\"id\": \"{id}\""));
+        for p in &PREMIUM_PROFILES {
+            let (body, heading, extra) = p.recommended_font_ids();
+            assert!(has_id(body), "{}: unknown body font {body}", p.id);
+            assert!(has_id(heading), "{}: unknown heading font {heading}", p.id);
+            if let Some(ex) = extra {
+                assert!(has_id(ex), "{}: unknown extra font {ex}", p.id);
+            }
         }
     }
 }
