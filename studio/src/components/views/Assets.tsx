@@ -203,6 +203,56 @@ export function AssetsCanvas() {
             </div>
           )}
 
+          {(assets?.fonts?.length ?? 0) > 0 && (ui.category === 'all' || ui.category === 'fonts') && (
+            <div className="glass-card stagger-item" style={stagger(3, { padding: 14 })}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700 }}>{lang === 'en' ? 'Font Registry Matrix' : '35 字族登记矩阵'}</span>
+                <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 5, background: 'var(--stone)' }}>
+                  {assets!.fonts!.filter((f) => f.state === 'verified').length} / {assets!.fonts!.length} verified
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
+                {assets!.fonts!
+                  .filter((f) => !q || `${f.id} ${f.family} ${f.chinese_name ?? ''} ${f.group}`.toLowerCase().includes(q))
+                  .map((f) => (
+                    <div key={f.id} className="mono" style={{ fontSize: 10.5, padding: '6px 9px', border: '1px solid var(--border)', borderRadius: 7, background: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <strong style={{ color: 'var(--obsidian)' }}>{f.chinese_name ?? f.family}</strong>
+                        <span style={{ color: 'var(--slate-light)', marginLeft: 5 }}>{f.plan}</span>
+                      </div>
+                      <span className={f.state === 'verified' ? 'pill-pass' : 'pill-warn'} style={{ flexShrink: 0, fontSize: 9.5 }}>
+                        {f.state === 'verified' ? (f.license ?? 'OK') : f.state}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {(assets?.official_sources?.length ?? 0) > 0 && (ui.category === 'all' || ui.category === 'patterns' || ui.category === 'cc0') && (
+            <div className="glass-card stagger-item" style={stagger(4, { padding: 14 })}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700 }}>{lang === 'en' ? 'Official Asset Sources' : '官方开源资产源矩阵'}</span>
+                <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 5, background: 'var(--stone)' }}>
+                  {assets!.official_sources!.length} sources · lib {assets!.library_count ?? 0}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                {assets!.official_sources!
+                  .filter((s) => !q || `${s.id} ${s.name} ${s.description} ${s.license}`.toLowerCase().includes(q))
+                  .map((s) => (
+                    <div key={s.id} className="mono" style={{ fontSize: 10.5, padding: '7px 9px', border: '1px solid var(--border)', borderRadius: 7, background: '#fff' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong style={{ color: 'var(--obsidian)' }}>{s.name}</strong>
+                        <span className={s.commercial_ok ? 'pill-pass' : 'pill-warn'} style={{ fontSize: 9.5 }}>{s.license}</span>
+                      </div>
+                      <div style={{ color: 'var(--slate-light)', marginTop: 2 }}>{s.description}</div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
           {(ui.category === 'all' || ui.category === 'skills') && !q && (
             <details className="glass-card" style={{ padding: 14 }}>
               <summary>{lang === 'en' ? 'Skills Playground' : '技能调试'}</summary>

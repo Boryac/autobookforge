@@ -271,9 +271,199 @@ impl ProceduralEngines {
     }
 }
 
+/// Asset source category from PRD v2.0 §5.1–5.2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetSourceGroup {
+    PatternAndProcedural,
+    IllustrationAndMuseum,
+}
+
+/// Delivery strategy for an official open-source asset source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetDeliveryMode {
+    Builtin,
+    RegistrySync,
+}
+
+/// Official asset source entry from PRD v2.0 §5.1–5.2 (13 sources total).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfficialAssetSource {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub group: AssetSourceGroup,
+    pub url: &'static str,
+    pub license: License,
+    pub license_label: &'static str,
+    pub delivery: AssetDeliveryMode,
+    pub description: &'static str,
+}
+
+impl OfficialAssetSource {
+    pub fn commercial_ok(&self) -> bool {
+        self.license.commercial_ok()
+    }
+}
+
+/// All 13 official pattern, procedural engine, illustration, and public-domain
+/// museum sources declared in PRD v2.0 §5.1–5.2.
+pub const OFFICIAL_ASSET_SOURCES: [OfficialAssetSource; 13] = [
+    // §5.1 Patterns & procedural generators (7)
+    OfficialAssetSource {
+        id: "chinese-patterns",
+        name: "chinese-patterns",
+        group: AssetSourceGroup::PatternAndProcedural,
+        url: "https://github.com/enhaopang-dot/chinese-patterns",
+        license: License::Mit,
+        license_label: "MIT",
+        delivery: AssetDeliveryMode::Builtin,
+        description: "东方传统纹样 SVG (78个)",
+    },
+    OfficialAssetSource {
+        id: "chinese-traditional-patterns",
+        name: "chinese-traditional-patterns (Wényàng)",
+        group: AssetSourceGroup::PatternAndProcedural,
+        url: "https://github.com/dososo/chinese-traditional-patterns",
+        license: License::CcByNc,
+        license_label: "CC BY-NC 4.0",
+        delivery: AssetDeliveryMode::RegistrySync,
+        description: "高清传统纹样 (100+含元数据，强制标非商用)",
+    },
+    OfficialAssetSource {
+        id: "hero-patterns",
+        name: "Hero Patterns",
+        group: AssetSourceGroup::PatternAndProcedural,
+        url: "https://github.com/steveschoger/hero-patterns",
+        license: License::CcBy,
+        license_label: "CC BY 4.0",
+        delivery: AssetDeliveryMode::Builtin,
+        description: "现代无缝 SVG 几何纹理",
+    },
+    OfficialAssetSource {
+        id: "vintageart",
+        name: "vintageart",
+        group: AssetSourceGroup::PatternAndProcedural,
+        url: "https://github.com/WelshPixie/vintageart",
+        license: License::Cc0,
+        license_label: "CC0 1.0",
+        delivery: AssetDeliveryMode::Builtin,
+        description: "西洋复古花饰与线稿",
+    },
+    OfficialAssetSource {
+        id: "shan-shui-inf",
+        name: "shan-shui-inf",
+        group: AssetSourceGroup::PatternAndProcedural,
+        url: "https://github.com/LingDong-/shan-shui-inf",
+        license: License::Mit,
+        license_label: "MIT",
+        delivery: AssetDeliveryMode::Builtin,
+        description: "程序化无限水墨山水引擎",
+    },
+    OfficialAssetSource {
+        id: "roughr",
+        name: "roughr",
+        group: AssetSourceGroup::PatternAndProcedural,
+        url: "https://github.com/orhanbalci/roughr",
+        license: License::Apache,
+        license_label: "Apache-2.0 / MIT",
+        delivery: AssetDeliveryMode::Builtin,
+        description: "Rust 手绘素描/排线渲染引擎",
+    },
+    OfficialAssetSource {
+        id: "geo_pattern",
+        name: "geo_pattern",
+        group: AssetSourceGroup::PatternAndProcedural,
+        url: "https://github.com/jasonlong/geo_pattern",
+        license: License::Mit,
+        license_label: "MIT",
+        delivery: AssetDeliveryMode::Builtin,
+        description: "字符串哈希确定性几何纹样",
+    },
+    // §5.2 Open-source illustrations & museum open access (6)
+    OfficialAssetSource {
+        id: "game-icons",
+        name: "game-icons",
+        group: AssetSourceGroup::IllustrationAndMuseum,
+        url: "https://github.com/game-icons/icons",
+        license: License::CcBy,
+        license_label: "CC BY 3.0",
+        delivery: AssetDeliveryMode::RegistrySync,
+        description: "奇幻/科幻/网文徽章 SVG (数千枚，版权页自动署名)",
+    },
+    OfficialAssetSource {
+        id: "open-peeps",
+        name: "Open Peeps",
+        group: AssetSourceGroup::IllustrationAndMuseum,
+        url: "https://github.com/pablostanley/open-peeps",
+        license: License::Cc0,
+        license_label: "CC0 1.0",
+        delivery: AssetDeliveryMode::RegistrySync,
+        description: "手绘人物插画组件库",
+    },
+    OfficialAssetSource {
+        id: "met-open-access",
+        name: "The Met Open Access",
+        group: AssetSourceGroup::IllustrationAndMuseum,
+        url: "https://github.com/metmuseum/openaccess",
+        license: License::Cc0,
+        license_label: "CC0 1.0",
+        delivery: AssetDeliveryMode::RegistrySync,
+        description: "大都会博物馆馆藏 (47万+含中国古画/浮世绘)",
+    },
+    OfficialAssetSource {
+        id: "cma-open-access",
+        name: "Cleveland Museum of Art",
+        group: AssetSourceGroup::IllustrationAndMuseum,
+        url: "https://github.com/ClevelandMuseumArt/openaccess",
+        license: License::Cc0,
+        license_label: "CC0 1.0",
+        delivery: AssetDeliveryMode::RegistrySync,
+        description: "克利夫兰艺术博物馆高清馆藏",
+    },
+    OfficialAssetSource {
+        id: "aic-open-access",
+        name: "Art Institute of Chicago",
+        group: AssetSourceGroup::IllustrationAndMuseum,
+        url: "https://github.com/art-institute-of-chicago/api-data",
+        license: License::Cc0,
+        license_label: "CC0 1.0",
+        delivery: AssetDeliveryMode::RegistrySync,
+        description: "芝加哥艺术学院 (支持 IIIF 裁切)",
+    },
+    OfficialAssetSource {
+        id: "smithsonian-open-access",
+        name: "Smithsonian Open Access",
+        group: AssetSourceGroup::IllustrationAndMuseum,
+        url: "https://github.com/Smithsonian/OpenAccess",
+        license: License::Cc0,
+        license_label: "CC0 1.0",
+        delivery: AssetDeliveryMode::RegistrySync,
+        description: "史密森尼博物学/动植物版画 (280万+)",
+    },
+];
+
+/// Return the 13 official PRD §5.1–5.2 asset sources.
+pub fn official_asset_sources() -> &'static [OfficialAssetSource] {
+    &OFFICIAL_ASSET_SOURCES
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn official_sources_cover_13_and_isolate_nc() {
+        let all = official_asset_sources();
+        assert_eq!(all.len(), 13);
+        let nc = all
+            .iter()
+            .filter(|s| !s.commercial_ok())
+            .collect::<Vec<_>>();
+        assert_eq!(nc.len(), 1);
+        assert_eq!(nc[0].id, "chinese-traditional-patterns");
+        assert!(all.iter().all(|s| s.url.starts_with("https://github.com/")));
+    }
 
     #[test]
     fn license_flags() {

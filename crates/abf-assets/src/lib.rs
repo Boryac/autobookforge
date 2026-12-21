@@ -9,16 +9,34 @@
 //!
 //! 所有路径都以 [`AssetRegistry::root`] 为基准，便于工程随 Bookfile 整体迁移。
 
+pub mod font_registry;
+pub mod library;
 pub mod museum;
 pub mod packages;
 pub mod routing;
+pub mod sha256;
 pub mod sources;
+pub mod sync;
 
+pub use font_registry::{
+    font_media_type, inspect_font_registry, resolve_font_file, sync_font_family,
+    validate_font_magic, FontCatalog, FontCatalogEntry, FontFamilyStatus, FontPlanMode,
+    FontRegistryError, FontStageState, ResolvedFontFile, StagedFontManifest,
+};
+pub use library::{
+    BlockedLibraryAsset, LibraryAsset, LibraryAuditReport, LibraryError, LibraryLicense,
+    PersonalAssetLibrary,
+};
 pub use museum::{CuratedIndex, MuseumCache, MuseumItem, MuseumProvider, StaticMuseumProvider};
 pub use routing::{CostRoute, CostTier, GenerationMode, RouteRequest, SlotPlan, VisualSlot};
 pub use sources::{
-    GenreCatalog, License, LicenseError, LicensePolicy, OpenSourceAsset, ProceduralEngine,
-    ProceduralEngines,
+    official_asset_sources, AssetDeliveryMode, AssetSourceGroup, GenreCatalog, License,
+    LicenseError, LicensePolicy, OfficialAssetSource, OpenSourceAsset, ProceduralEngine,
+    ProceduralEngines, OFFICIAL_ASSET_SOURCES,
+};
+pub use sync::{
+    looks_like_image, url_encode, CurlHttpFetcher, HttpFetcher, LiveMuseumBackend,
+    LiveMuseumProvider, MockHttpFetcher,
 };
 
 use std::collections::HashSet;

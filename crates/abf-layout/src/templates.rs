@@ -346,6 +346,46 @@ impl TemplateDef {
             css: self.css,
         }
     }
+
+    /// 推荐的 35 字族目录 ID：`(正文, 标题, 可选等宽/装饰)`。
+    /// 导出时若本地已暂存对应字族，可一键启用 `@font-face` 嵌入，否则回退系统字体栈。
+    pub fn recommended_font_ids(&self) -> (&'static str, &'static str, Option<&'static str>) {
+        if let Some(id) = self.tokens.font_serif.or(self.tokens.font_sans) {
+            if id.contains("LXGW WenKai") {
+                return ("lxgw-wenkai", "noto-serif-cjk-sc", None);
+            }
+            if id.contains("EB Garamond") {
+                return ("eb-garamond", "cinzel", None);
+            }
+            if id.contains("Inter") {
+                return ("inter", "noto-sans-cjk-sc", Some("jetbrains-mono"));
+            }
+            if id.contains("Source Han Sans") || id.contains("Noto Sans") {
+                return ("noto-sans-cjk-sc", "smiley-sans", Some("jetbrains-mono"));
+            }
+        }
+        match self.family {
+            TemplateFamily::Classic => {
+                if self.vertical {
+                    ("noto-serif-cjk-tc", "noto-serif-cjk-tc", Some("ma-shan-zheng"))
+                } else {
+                    ("noto-serif-cjk-sc", "source-serif-4", Some("eb-garamond"))
+                }
+            }
+            TemplateFamily::Academic => {
+                if self.vertical {
+                    ("noto-serif-cjk-tc", "zhuque-fangsong", None)
+                } else {
+                    ("noto-serif-cjk-sc", "source-serif-4", Some("newsreader"))
+                }
+            }
+            TemplateFamily::Genre => match self.category {
+                Category::Poetry => ("lxgw-wenkai", "ma-shan-zheng", None),
+                _ => ("noto-serif-cjk-sc", "smiley-sans", Some("lxgw-marker-gothic")),
+            },
+            TemplateFamily::Practical => ("noto-sans-cjk-sc", "inter", Some("jetbrains-mono")),
+        }
+    }
 }
 
 /// 解析 `[style] template`（或 BuildOptions.template）：空值回落品类默认包。
@@ -1403,5 +1443,19 @@ mod tests {
         let v: Vec<&str> = TEMPLATES.iter().filter(|t| t.vertical).map(|t| t.id).collect();
         assert!(v.contains(&"iwanami-vertical"));
         assert!(v.contains(&"ancient-collation"));
+    }
+
+    #[test]
+    fn recommended_fonts_exist_in_catalog() {
+        let catalog = include_str!("../../../tools/font-registry/catalog.json");
+        let has_id = |id: &str| catalog.contains(&format!("\"id\": \"{id}\""));
+        for t in &TEMPLATES {
+            let (body, heading, extra) = t.recommended_font_ids();
+            assert!(has_id(body), "{}: unknown body font {body}", t.id);
+            assert!(has_id(heading), "{}: unknown heading font {heading}", t.id);
+            if let Some(ex) = extra {
+                assert!(has_id(ex), "{}: unknown extra font {ex}", t.id);
+            }
+        }
     }
 }

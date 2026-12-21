@@ -1,5 +1,6 @@
 //! AutoBookForge Headless CLI（CI/CD 批量构建）。
 
+mod assets_sync;
 mod authoring_io;
 mod batch;
 mod distribution;
@@ -171,6 +172,11 @@ enum Cmd {
         /// BibTeX 文献库文件：替换正文 `[@key]` 引用并生成参考文献章
         #[arg(long)]
         bib: Option<PathBuf>,
+    },
+    /// 35 字族登记/同步、13 官方开源资产源、公版博物馆检索与个人素材库
+    AssetRegistry {
+        #[command(subcommand)]
+        cmd: assets_sync::AssetsCmd,
     },
     /// 列出内置发行渠道预设（Channel Profiles）
     Channels,
@@ -1241,6 +1247,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 print!("{d}");
             }
+        }
+        Cmd::AssetRegistry { cmd } => {
+            assets_sync::run(cmd).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
         }
         Cmd::Clean { out } => {
             if out.exists() {

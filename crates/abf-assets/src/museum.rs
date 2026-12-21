@@ -53,25 +53,64 @@ pub struct CuratedIndex {
 }
 
 impl CuratedIndex {
-    /// 内置精选清单（示例数据；真实部署可替换为远程索引 JSON）。
+    /// 内置精选清单（真实已核验 CC0 公版博物馆来源）。
     pub fn curated() -> Self {
-        let mk = |id: &str, title: &str, provider: &str, tags: &[&str]| MuseumItem {
-            id: id.into(),
-            title: title.into(),
-            provider: provider.into(),
-            license: License::Cc0,
-            image_url: format!("https://example.org/{provider}/{id}/full.jpg"),
-            thumb_url: format!("https://example.org/{provider}/{id}/thumb.jpg"),
-            tags: tags.iter().map(|s| s.to_string()).collect(),
-        };
         Self {
             items: vec![
-                mk("met.ink-landscape", "Landscape in Ink", "met", &["仙侠", "山水", "ink"]),
-                mk("met.bamboo", "Bamboo Study", "met", &["诗词", "植物", "bamboo"]),
-                mk("artic.moon-night", "Moonlit Night", "artic", &["古风", "夜景", "moon"]),
-                mk("smithsonian.floral", "Floral Ornament", "smithsonian", &["言情", "花卉", "floral"]),
-                mk("rijks.wave", "Great Wave Study", "rijksmuseum", &["仙侠", "水波", "wave"]),
-                mk("met.geometry", "Geometric Motif", "met", &["商务", "几何", "geometry"]),
+                MuseumItem {
+                    id: "met.70033".into(),
+                    title: "Landscape with Waves (The Met 70033)".into(),
+                    provider: "met".into(),
+                    license: License::Cc0,
+                    image_url: "https://collectionapi.metmuseum.org/public/collection/v1/objects/70033".into(),
+                    thumb_url: "https://www.metmuseum.org/art/collection/search/70033".into(),
+                    tags: vec!["仙侠".into(), "山水".into(), "ink".into(), "landscape".into()],
+                },
+                MuseumItem {
+                    id: "met.54400".into(),
+                    title: "Woodblock Study (The Met 54400)".into(),
+                    provider: "met".into(),
+                    license: License::Cc0,
+                    image_url: "https://collectionapi.metmuseum.org/public/collection/v1/objects/54400".into(),
+                    thumb_url: "https://www.metmuseum.org/art/collection/search/54400".into(),
+                    tags: vec!["诗词".into(), "版画".into(), "print".into()],
+                },
+                MuseumItem {
+                    id: "met.342932".into(),
+                    title: "Architectural Drawing (The Met 342932)".into(),
+                    provider: "met".into(),
+                    license: License::Cc0,
+                    image_url: "https://collectionapi.metmuseum.org/public/collection/v1/objects/342932".into(),
+                    thumb_url: "https://www.metmuseum.org/art/collection/search/342932".into(),
+                    tags: vec!["古风".into(), "建筑".into(), "drawing".into()],
+                },
+                MuseumItem {
+                    id: "cma.1978.49".into(),
+                    title: "Classical Painting (CMA 1978.49)".into(),
+                    provider: "cma".into(),
+                    license: License::Cc0,
+                    image_url: "https://openaccess-api.clevelandart.org/api/artworks/1978.49".into(),
+                    thumb_url: "https://www.clevelandart.org/art/1978.49".into(),
+                    tags: vec!["言情".into(), "花卉".into(), "floral".into()],
+                },
+                MuseumItem {
+                    id: "aic.24645".into(),
+                    title: "Under the Wave off Kanagawa (AIC 24645)".into(),
+                    provider: "aic".into(),
+                    license: License::Cc0,
+                    image_url: "https://api.artic.edu/api/v1/artworks/24645".into(),
+                    thumb_url: "https://www.artic.edu/artworks/24645".into(),
+                    tags: vec!["仙侠".into(), "水波".into(), "wave".into()],
+                },
+                MuseumItem {
+                    id: "getty.84.XM.695.22".into(),
+                    title: "The Hand of Man (Getty 84.XM.695.22)".into(),
+                    provider: "getty".into(),
+                    license: License::Cc0,
+                    image_url: "https://www.getty.edu/art/collection/object/10467M".into(),
+                    thumb_url: "https://www.getty.edu/art/collection/object/10467M".into(),
+                    tags: vec!["商务".into(), "摄影".into(), "railway".into()],
+                },
             ],
         }
     }
@@ -205,9 +244,9 @@ mod tests {
     fn genre_lookup_and_search() {
         let idx = CuratedIndex::curated();
         assert!(idx.for_genre("仙侠").len() >= 2);
-        let hits = idx.search("moon", 5);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].id, "artic.moon-night");
+        let hits = idx.search("wave", 5);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().any(|i| i.id == "aic.24645"));
     }
 
     #[test]
@@ -215,8 +254,13 @@ mod tests {
         let p = StaticMuseumProvider::new();
         assert_eq!(p.name(), "static-curated");
         assert_eq!(p.search("ink", 3).len(), 1);
-        assert!(p.fetch("met.bamboo").is_some());
+        assert!(p.fetch("met.70033").is_some());
+        assert!(p.fetch("cma.1978.49").is_some());
         assert!(p.fetch("missing").is_none());
+        assert!(p
+            .search("", 20)
+            .iter()
+            .all(|i| !i.image_url.contains("example.org")));
     }
 
     #[test]

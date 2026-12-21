@@ -925,6 +925,32 @@ pub struct MuseumItemDto {
     pub tags: Vec<String>,
 }
 
+/// 35 字族登记摘要 DTO（供 Studio Assets 视图渲染）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FontFamilyDto {
+    pub number: u32,
+    pub id: String,
+    pub family: String,
+    pub chinese_name: Option<String>,
+    pub group: String,
+    pub plan: String,
+    pub state: String,
+    pub license: Option<String>,
+}
+
+/// 13 官方开源资产源 DTO（PRD §5.1–5.2）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfficialAssetSourceDto {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub url: String,
+    pub license: String,
+    pub commercial_ok: bool,
+    pub delivery: String,
+    pub description: String,
+}
+
 /// 资产路由报告 DTO。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetsReportDto {
@@ -940,6 +966,15 @@ pub struct AssetsReportDto {
     pub isolated_ids: Vec<String>,
     pub museum: Vec<MuseumItemDto>,
     pub curated_count: usize,
+    /// PRD §5.3 全部 35 字族状态（向后兼容默认空）。
+    #[serde(default)]
+    pub fonts: Vec<FontFamilyDto>,
+    /// PRD §5.1–5.2 全部 13 官方开源资产源（向后兼容默认空）。
+    #[serde(default)]
+    pub official_sources: Vec<OfficialAssetSourceDto>,
+    /// 个人/团队跨项目素材库条目数（向后兼容默认 0）。
+    #[serde(default)]
+    pub library_count: usize,
 }
 
 fn mode_str(m: abf_assets::routing::GenerationMode) -> &'static str {
@@ -997,6 +1032,84 @@ pub fn plan_assets(tier: &str, chapter_count: usize, commercial: bool) -> Result
         .collect();
     let curated = CuratedIndex::curated();
 
+    let fonts = {
+        const CATALOG_JSON: &str = include_str!("../../../tools/font-registry/catalog.json");
+        let manifest_path = std::path::Path::new("assets/fonts/staged-manifest.json");
+        let root = std::path::Path::new("assets/fonts");
+        match (
+            abf_assets::FontCatalog::from_json(CATALOG_JSON),
+            abf_assets::StagedFontManifest::load(manifest_path),
+        ) {
+            (Ok(catalog), Ok(manifest)) => {
+                abf_assets::inspect_font_registry(&catalog, &manifest, root)
+                    .into_iter()
+                    .map(|s| FontFamilyDto {
+                        number: s.number,
+                        id: s.id,
+                        family: s.family,
+                        chinese_name: s.chinese_name,
+                        group: s.group,
+                        plan: match s.plan {
+                            abf_assets::FontPlanMode::Builtin => "builtin".into(),
+                            abf_assets::FontPlanMode::Sync => "sync".into(),
+                        },
+                        state: match s.state {
+                            abf_assets::FontStageState::Verified => "verified".into(),
+                            abf_assets::FontStageState::MissingFiles => "missing_files".into(),
+                            abf_assets::FontStageState::ChecksumMismatch => "checksum_mismatch".into(),
+                            abf_assets::FontStageState::NotStaged => "not_staged".into(),
+                        },
+                        license: s.license,
+                    })
+                    .collect()
+            }
+            (Ok(catalog), Err(_)) => catalog
+                .fonts
+                .into_iter()
+                .map(|f| FontFamilyDto {
+                    number: f.number,
+                    id: f.id,
+                    family: f.family,
+                    chinese_name: f.chinese_name,
+                    group: f.group,
+                    plan: match f.plan {
+                        abf_assets::FontPlanMode::Builtin => "builtin".into(),
+                        abf_assets::FontPlanMode::Sync => "sync".into(),
+                    },
+                    state: "not_staged".into(),
+                    license: None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+
+    let official_sources = abf_assets::official_asset_sources()
+        .iter()
+        .map(|s| OfficialAssetSourceDto {
+            id: s.id.into(),
+            name: s.name.into(),
+            group: match s.group {
+                abf_assets::AssetSourceGroup::PatternAndProcedural => "pattern_procedural".into(),
+                abf_assets::AssetSourceGroup::IllustrationAndMuseum => "illustration_museum".into(),
+            },
+            url: s.url.into(),
+            license: s.license_label.into(),
+            commercial_ok: s.commercial_ok(),
+            delivery: match s.delivery {
+                abf_assets::AssetDeliveryMode::Builtin => "builtin".into(),
+                abf_assets::AssetDeliveryMode::RegistrySync => "registry_sync".into(),
+            },
+            description: s.description.into(),
+        })
+        .collect();
+
+    let library_count = abf_assets::PersonalAssetLibrary::load(
+        &abf_assets::PersonalAssetLibrary::default_path(),
+    )
+    .map(|l| l.list().len())
+    .unwrap_or(0);
+
     Ok(AssetsReportDto {
         tier: route.tier.as_str().into(),
         notes: route.notes,
@@ -1007,6 +1120,9 @@ pub fn plan_assets(tier: &str, chapter_count: usize, commercial: bool) -> Result
         isolated_ids,
         museum,
         curated_count: curated.all().len(),
+        fonts,
+        official_sources,
+        library_count,
     })
 }
 

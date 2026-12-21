@@ -720,6 +720,16 @@ Root offline rerun verified Rust 556 passed / 0 failed / 11 ignored, Studio 100 
 - Offline Reader explicitly distinguishes exact text changes in retained chapters from title/order edits, checked in isolated Chromium at 320 and 778 before and after explicit version switch. No body excerpts, note transfer, auto-switch or assessment of unsupported picture text.
 - No new independent style count, reader-device or print signoff, public release, or full PRD finish.
 
+### P92 checkpoint — 模板、字体与资产矩阵全量补全（分支 `feat/template-font-asset-matrix`）
+
+- **35 / 35 字体矩阵**：全部 PRD §5.3 的 35 个字族已下载暂存至本机 `assets/fonts/`，固定上游版本与原始许可齐全（新增 `assets/fonts/.gitattributes` 保护许可文件 LF 字节；字体二进制与高分博物馆原图已写入 `.gitignore` 避免仓库膨胀）。`node tools/font-registry/verify.mjs --manifest assets/fonts/staged-manifest.json --root assets/fonts --require all` 输出 **`PASS: True VERIFIED: 35 / 35`**；纯 Rust FIPS 180-4 SHA-256（`abf-assets::sha256`）与 `abf asset-registry fonts` 独立核验 **`35 / 35 verified`**。
+- **EPUB 3.3 字体嵌入闭环**：`abf-export::EmbeddedFont` 支持将已验证字体写入 `OEBPS/fonts/`、注册 OPF `<manifest>`、注入 `@font-face` CSS；导出前校验魔数与文件名安全性，损坏字体不产出空文件。
+- **42 / 42 精品模板与视觉修复**：`premium_candidate.rs` 补齐缺失的第 42 套候选 `photographic-essay`（达成 **42 / 42** 可导出）；收敛 `ribbon-romance` 窄屏（≤26em）长对白内边距与行距以修复垂直拉长 HOLD；为全部 40 套基础 `TemplateDef` 与 42 套 `PremiumProfile` 绑定 `recommended_font_ids()`（单测验证全部 ID 均存在于 `tools/font-registry/catalog.json`）。本地 W3C EPUBCheck 5.4.0 实测全部 **42 / 42 clean（0 错误、0 警告）**。
+- **13 资产源、联网同步与跨项目素材库**：`abf-assets` 新增 PRD §5.1–5.2 全部 13 个正式开源资产源目录（保留 `chinese-traditional-patterns` CC BY-NC 商用红线隔离），`CuratedIndex` 移除全部 `example.org` 占位并替换为真实 CC0 馆藏来源；新增 `HttpFetcher`（系统 `curl` + 测试 Mock）与 `LiveMuseumProvider`（The Met / AIC / CMA），实测 CMA API 返回 3 件 CC0 馆藏记录；新增跨项目 `PersonalAssetLibrary`（CRUD / 标签检索 / 商用审计 / 署名生成）。CLI 新增 `abf asset-registry <fonts|sync-fonts|catalog|museum-search|museum-fetch|library>`。
+- **Studio UI 集成**：扩展 `AssetsReportDto`（向后兼容 `#[serde(default)]` 字段 `fonts`、`official_sources`、`library_count`），升级 `Assets.tsx` 展示真实 35 字族登记矩阵与 13 官方开源资产源矩阵。
+- **工程验证**：`abf-assets` **31 / 31**、`template_matrix_check` **2 / 2**、`studio/src-tauri` 离线检查通过、Studio **75/75 文件（170 通过、1 跳过）+ `tsc --noEmit && vite build`** 通过、W3C EPUBCheck 5.4.0 **42 / 42 零错误零警告**。仍待人工/真机阅读器与印厂验收，不含远端推送或公开发布。
+
+
 
 ### P92 integrated checkpoint
 

@@ -43,6 +43,7 @@ pub const IDS: &[&str] = &[
     "margin-annotation",
     "travel-itinerary",
     "gallery-cards",
+    "photographic-essay",
 ];
 
 /// Implemented preview mappings, not publication-approved catalog entries.
@@ -70,7 +71,7 @@ impl Candidate {
             .ok_or_else(|| {
                 ExportError::Layout("profile has no implemented premium preview mapping".into())
             })?;
-        if matches!(profile.id, "illustration-lead" | "illustrated-serial" | "editorial-spread" | "evidence-plates" | "specimen-catalog" | "alternating-plate" | "still-between" | "inline-story" | "fullbleed-proof" | "double-caption" | "travel-itinerary" | "gallery-cards") && !has_figures {
+        if matches!(profile.id, "illustration-lead" | "illustrated-serial" | "editorial-spread" | "evidence-plates" | "specimen-catalog" | "alternating-plate" | "still-between" | "inline-story" | "fullbleed-proof" | "double-caption" | "travel-itinerary" | "gallery-cards" | "photographic-essay") && !has_figures {
             return Err(ExportError::Layout(format!(
                 "{} requires an explicitly anchored verified illustration", profile.id
             )));
@@ -255,6 +256,7 @@ impl Candidate {
             "margin-annotation" => MARGIN_READER,
             "travel-itinerary" => TRAVEL_ITINERARY,
             "gallery-cards" => GALLERY_LEAVES,
+            "photographic-essay" => PHOTOGRAPHIC_ESSAY,
             _ => unreachable!("validated candidate"),
         }
     }
@@ -306,7 +308,10 @@ const SCHOLARLY: &str = r#"
 const ROMANCE: &str = r#"
 .abf-chapter.abf-candidate-ribbon-romance { max-width:34.5em; line-height:1.7; }
 .abf-candidate-ribbon-romance .abf-candidate-opener { margin:1.2em auto 2em; width:86%; padding:1.1em .3em; border-top:1px solid #52606a; border-bottom:1px solid #52606a; text-align:center; }
-.abf-candidate-ribbon-romance .abf-dialogue { box-sizing:border-box; display:table; max-width:84%; margin:.55em 0 .55em 1.2em; padding:.3em .75em; border:1px solid #607279; border-radius:.55em; text-align:left; }
+.abf-candidate-ribbon-romance .abf-dialogue { box-sizing:border-box; display:table; max-width:88%; margin:.45em 0 .45em .9em; padding:.22em .62em; border:1px solid #607279; border-radius:.55em; text-align:left; }
+@media screen and (max-width:26em) {
+  .abf-candidate-ribbon-romance .abf-dialogue { display:block; max-width:100%; margin:.32em 0; padding:.18em .48em; line-height:1.52; }
+}
 "#;
 
 const LEARNING: &str = r#"
@@ -978,6 +983,23 @@ const GALLERY_LEAVES: &str = r#"
 .abf-chapter.abf-candidate-gallery-cards > figure[id^="abf-gallery-"] > img { width:auto; height:auto; max-width:100%; max-height:45vh; margin-inline:auto; }
 "#;
 
+const PHOTOGRAPHIC_ESSAY: &str = r#"
+.abf-chapter.abf-candidate-photographic-essay { box-sizing:border-box; max-width:36em; line-height:1.88; }
+.abf-candidate-photographic-essay .abf-candidate-opener { max-width:30em; margin:1.4em auto 1.6em; padding:.85em 0 .7em; border-top:2px solid #2b3438; border-bottom:1px solid #7a868b; text-align:left; }
+.abf-candidate-photographic-essay .abf-candidate-opener .abf-heading { font-size:1.45em; font-weight:normal; letter-spacing:.04em; margin:0; }
+.abf-candidate-photographic-essay > .abf-paragraph { max-width:26em; margin:.7em auto; text-indent:0; }
+.abf-candidate-photographic-essay > .abf-h2 { max-width:26em; margin:1.6em auto .45em; font-size:1.06em; border-bottom:1px solid #8a9498; padding-bottom:.2em; }
+.abf-chapter.abf-candidate-photographic-essay > .abf-editorial-figure { box-sizing:border-box; max-width:100%; margin:1.25em auto; padding:.4em; border:1px solid #c9d0d3; background:#fafbfb; page-break-inside:avoid; break-inside:avoid; }
+.abf-chapter.abf-candidate-photographic-essay .abf-editorial-figure img { display:block; max-width:100%; height:auto; margin-inline:auto; }
+.abf-candidate-photographic-essay .abf-editorial-figure figcaption { margin-top:.45em; padding:.2em .3em 0; font-size:.88em; color:#3d484d; line-height:1.5; }
+.abf-candidate-photographic-essay > .abf-sidebar { max-width:26em; margin:1em auto; padding:.55em .8em; border-left:3px solid #49575d; background:#f6f7f8; }
+.abf-candidate-photographic-essay .abf-footnotes { max-width:26em; margin:1.8em auto 0; border-top:1px solid #7a868b; padding-top:.7em; font-size:.9em; }
+@media screen and (max-width:26em) {
+  .abf-chapter.abf-candidate-photographic-essay { padding-inline:.55em; }
+  .abf-chapter.abf-candidate-photographic-essay > .abf-editorial-figure { padding:.2em; }
+}
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1134,7 +1156,9 @@ mod tests {
 
     #[test]
     fn unknown_or_unimplemented_profiles_do_not_resolve() {
-        assert!(Candidate::new("photographic-essay", true).is_err());
+        assert!(Candidate::new("photographic-essay", true).is_ok());
+        assert!(Candidate::new("photographic-essay", false).is_err());
+        assert_eq!(premium_candidate_ids().len(), 42);
         assert!(Candidate::new("illustration-lead", false).is_err());
         assert!(Candidate::new("illustration-lead", true).is_ok());
         assert!(Candidate::new("illustrated-serial", false).is_err());

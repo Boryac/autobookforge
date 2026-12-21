@@ -42,7 +42,7 @@ pub use a11y::{accessibility_report, contrast_ratio, render_a11y_markdown, A11yC
 pub use channel::{check_channel, summarize as summarize_channel, Channel, ChannelIssue, IssueSeverity};
 pub use colophon::render_colophon;
 pub use cover_wrap::{render_cover_wrap, render_cover_wrap_with_isbn, CoverPanel, CoverRaster, CoverWrap, CoverWrapError, CoverWrapGeometry, CoverWrapSpec, RectUm, Rgb};
-pub use epub::{export_picture_book, EpubExporter, EpubReport};
+pub use epub::{export_picture_book, EmbeddedFont, EpubExporter, EpubReport};
 mod epub_volume_nav;
 pub use epub_volume_nav::{EpubVolume, EpubVolumeNav};
 pub use html::note_diagnostics::{inspect_chapter_note_links, CanonicalNoteDiagnostics, UnresolvedNoteLocation};
