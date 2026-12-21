@@ -13,8 +13,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -688,6 +691,9 @@ def subset_font(src: str, chars: str, dst: str, flavor: Optional[str] = "woff2")
 
 
 _FONT_CACHE: Optional[str] = None
+FONT_CACHE_MAX_SOURCE_BYTES = 64 * 1024 * 1024
+FONT_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024
+FONT_CACHE_SLOTS = 32
 
 
 def font_cache_dir() -> str:
@@ -705,33 +711,81 @@ def font_cache_dir() -> str:
     return _FONT_CACHE
 
 
+def _font_source_digest(src: str) -> Optional[bytes]:
+    digest = hashlib.sha256()
+    remaining = FONT_CACHE_MAX_SOURCE_BYTES + 1
+    try:
+        with open(src, "rb") as source:
+            if os.fstat(source.fileno()).st_size > FONT_CACHE_MAX_SOURCE_BYTES:
+                return None
+            while remaining:
+                chunk = source.read(min(64 * 1024, remaining))
+                if not chunk:
+                    return digest.digest()
+                digest.update(chunk)
+                remaining -= len(chunk)
+    except OSError:
+        pass
+    return None
+
+
 def cached_subset_font(src: str, chars: str, dst: str, flavor: Optional[str] = "woff2") -> tuple[bool, str]:
     """带磁盘缓存的子集化。
 
     CJK 字形的 woff2 压缩是全链路最慢的一步（11 MB 源约 3-10 秒），而同一本书
     重复转换、或不同书共用字符集时结果完全一致，缓存收益明显。
     """
-    import hashlib
-    import shutil
+    source_digest = _font_source_digest(src)
+    if source_digest is None:
+        return subset_font(src, chars, dst, flavor=flavor)
 
-    key = hashlib.sha1(
-        ("%s|%s|%s" % (os.path.abspath(src), flavor or "raw", chars)).encode("utf-8")
-    ).hexdigest()[:20]
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        tools_version = version("fonttools")
+    except PackageNotFoundError:
+        tools_version = "unknown"
+    except OSError:
+        return subset_font(src, chars, dst, flavor=flavor)
     ext = ".woff2" if flavor == "woff2" else _src_ext(src)
-    cache = os.path.join(font_cache_dir(), key + ext)
-    if os.path.exists(cache) and os.path.getsize(cache) > 1024:
-        try:
-            shutil.copyfile(cache, dst)
+    key = hashlib.sha256(source_digest + repr((tools_version, flavor, ext, chars)).encode("utf-8")).hexdigest()
+    # Legacy path-only entries have no source identity. Leave them untouched.
+    try:
+        slot = Path(font_cache_dir()) / f"subset-v2-{int(key[:8], 16) % FONT_CACHE_SLOTS:02d}"
+        payload = slot / (key + ext)
+        marker = payload.with_suffix(ext + ".ready")
+        if slot.exists():
+            if not (slot.is_symlink() or marker.is_symlink() or payload.is_symlink()):
+                with marker.open("rb") as handle:
+                    expected = handle.read(33)
+                with payload.open("rb") as handle:
+                    blob = handle.read(FONT_CACHE_MAX_ENTRY_BYTES + 1)
+                if len(blob) <= FONT_CACHE_MAX_ENTRY_BYTES and expected == hashlib.sha256(blob).digest():
+                    Path(dst).write_bytes(blob)
+                    return True, ""
+            return subset_font(src, chars, dst, flavor=flavor)
+    except OSError:
+        return subset_font(src, chars, dst, flavor=flavor)
+
+    try:
+        # Cache admission reads our own subset, not a caller's shared staging path.
+        with tempfile.TemporaryDirectory(prefix="abf-font-subset-") as scratch:
+            own = Path(scratch) / ("subset" + ext)
+            ok, err = subset_font(src, chars, str(own), flavor=flavor)
+            if not ok:
+                return ok, err
+            shutil.copyfile(own, dst)
+            try:
+                if own.stat().st_size <= FONT_CACHE_MAX_ENTRY_BYTES and _font_source_digest(src) == source_digest:
+                    blob = own.read_bytes()
+                    slot.mkdir()  # Exclusive reservation; a competing writer may win.
+                    payload.write_bytes(blob)
+                    marker.write_bytes(hashlib.sha256(blob).digest())
+            except OSError:
+                pass
             return True, ""
-        except Exception:
-            pass
-    ok, err = subset_font(src, chars, dst, flavor=flavor)
-    if ok:
-        try:
-            shutil.copyfile(dst, cache)
-        except Exception:
-            pass
-    return ok, err
+    except OSError:
+        return subset_font(src, chars, dst, flavor=flavor)
 
 
 def _copy_raw(src: str, dst: str, flavor: Optional[str] = None) -> tuple[bool, str]:

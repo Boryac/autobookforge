@@ -16,6 +16,7 @@ from typing import Optional, Sequence
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 COVER_W, COVER_H = 1600, 2560
+MAX_LOGO_PIXELS = 4 * 1024 * 1024
 
 _ASSETS_DIR = Path(__file__).resolve().parents[3] / "assets"
 _TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
@@ -167,6 +168,13 @@ def _resolve_style(style: str) -> dict:
     return COVER_STYLES.get(style, COVER_STYLES[DEFAULT_STYLE])
 
 
+def _load_logo(path: Path, size: int) -> Optional[Image.Image]:
+    with Image.open(path) as source:
+        if source.width * source.height > MAX_LOGO_PIXELS:
+            return None
+        return source.convert("RGBA").resize((size, size), Image.LANCZOS)
+
+
 def generate_cover(
     title: str,
     author: str = "",
@@ -252,11 +260,11 @@ def generate_cover(
     logo_size = int(width * 0.12)
     if lp.exists():
         try:
-            logo = Image.open(lp).convert("RGBA")
-            logo = logo.resize((logo_size, logo_size), Image.LANCZOS)
-            lx = width - margin - logo_size
-            ly = height - int(height * 0.075) - logo_size // 2
-            base.paste(logo, (lx, ly), logo)
+            logo = _load_logo(lp, logo_size)
+            if logo is not None:
+                lx = width - margin - logo_size
+                ly = height - int(height * 0.075) - logo_size // 2
+                base.paste(logo, (lx, ly), logo)
         except Exception:
             pass
 

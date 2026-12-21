@@ -13,6 +13,15 @@ fn ingest_book(path: String) -> Result<BookAst, String> {
 }
 
 #[tauri::command]
+fn ingest_builtin_sample(sample_id: String) -> Result<BookAst, String> {
+    let contents = match sample_id.as_str() {
+        "river-notebook" => include_str!("../samples/river-notebook.json"),
+        _ => return Err("未知的内置示例稿件".into()),
+    };
+    serde_json::from_str(contents).map_err(|_| "无法载入内置示例稿件".into())
+}
+
+#[tauri::command]
 fn build_from_input(input: String, options: BuildOptions) -> Result<BuildReportDto, String> {
     core::build_from_input(&input, &options)
 }
@@ -56,6 +65,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             ingest_book,
+            ingest_builtin_sample,
             build_from_input,
             build_from_bookfile,
             build_from_ast,

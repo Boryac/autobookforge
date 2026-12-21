@@ -72,6 +72,7 @@ test('selected artwork and authored cues survive in a real offline served pictur
     const built=packageIt();assert.equal(built.status,0,built.stderr);
     assert.deepEqual(JSON.parse(built.stdout),{pages:1,preview:true,hosted:false,autoplay:false});
     assert.deepEqual(await fs.readdir(path.join(out,'art')),['page-001.png']);
+    assert.doesNotMatch(await fs.readFile(path.join(out,'index.html'),'utf8'),/abf-reader-catalog-sha256/);
     assert.deepEqual(await fs.readFile(path.join(out,'art/page-001.png')),approved);
     assert.deepEqual(await fs.readFile(path.join(source,'fxl.json')),before);
     for(const n of await fs.readdir(out))if(n!=='art')assert.doesNotMatch(await fs.readFile(path.join(out,n),'utf8'),/WITHHELD_/);

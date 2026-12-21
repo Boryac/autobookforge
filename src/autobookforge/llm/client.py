@@ -27,8 +27,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any, Callable, Optional, Sequence
 
 from .prompts import system_prompt
@@ -37,6 +39,8 @@ from .settings import LLMSettings
 
 USER_AGENT = "AutoBookForge/1.0 (+local)"
 MAX_RESULT_CACHE_BYTES = 32 * 1024 * 1024
+MAX_PROVIDER_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_PROVIDER_ERROR_BYTES = 16 * 1024
 
 
 # --------------------------------------------------------------------------- #
@@ -331,6 +335,17 @@ class LLMClient:
             return True
 
     # -- 低层 HTTP --
+    @staticmethod
+    def _read_provider_body(response) -> str:
+        body = bytearray()
+        while len(body) <= MAX_PROVIDER_RESPONSE_BYTES:
+            remaining = MAX_PROVIDER_RESPONSE_BYTES + 1 - len(body)
+            chunk = response.read(min(64 * 1024, remaining))
+            if not chunk:
+                return body.decode("utf-8", errors="replace")
+            body.extend(chunk)
+        raise LLMError("Provider response exceeds the byte limit", kind="bad_response")
+
     def _post(self, payload: dict) -> dict:
         url = self.settings.chat_url()
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -344,11 +359,12 @@ class LLMClient:
         timeout = max(5, int(self.settings.timeout))
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                body = resp.read().decode("utf-8", errors="replace")
+                body = self._read_provider_body(resp)
         except urllib.error.HTTPError as exc:
             raw = ""
             try:
-                raw = exc.read().decode("utf-8", errors="replace")
+                with exc:
+                    raw = exc.read(MAX_PROVIDER_ERROR_BYTES).decode("utf-8", errors="replace")
             except Exception:
                 pass
             retry_after = 0.0
@@ -623,7 +639,7 @@ class LLMClient:
                 },
             )
             with urllib.request.urlopen(req, timeout=max(5, int(self.settings.timeout))) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                data = json.loads(self._read_provider_body(resp))
             items = data.get("data") or data.get("models") or []
             names = []
             for it in items:
@@ -656,4 +672,18 @@ class LLMClient:
         if w == 1:
             return [fn(x) for x in items]
         with ThreadPoolExecutor(max_workers=w) as pool:
-            return list(pool.map(fn, items))
+            # Executor.map eagerly queues every item on supported older Python versions.
+            remaining = iter(items)
+            pending = deque()
+            results = []
+            try:
+                pending.extend(pool.submit(fn, item) for item in islice(remaining, 2 * w))
+                for item in remaining:
+                    results.append(pending.popleft().result())
+                    pending.append(pool.submit(fn, item))
+                while pending:
+                    results.append(pending.popleft().result())
+            finally:
+                for future in pending:
+                    future.cancel()
+            return results

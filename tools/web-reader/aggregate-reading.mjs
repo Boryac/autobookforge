@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
+import {createReadStream} from 'node:fs';
+import {Readable} from 'node:stream';
+import {MAX_CATALOG_INPUT_BYTES,readVerifiedBundledCatalog} from '../../web/reader/catalog.mjs';
 
 const REPORT_MAX=300;
 const ROW_MAX=250;
@@ -28,10 +31,11 @@ function validateScope(raw){
   if(chapterIds.size!==raw.chapter_ids.length)throw Error('选定范围的章节 ID 重复。');
   return {workId:raw.work_id,editionId:raw.edition_id,chapters:chapterIds};
 }
-function normalizedReport(report,scope){
-  strict(report,['version','chapters']);
-  if(report.version!==1||!Array.isArray(report.chapters)||report.chapters.length>ROW_MAX)
-    throw Error('只接受 v1 本地阅读统计，每份最多 250 章。');
+function normalizedReport(report,scope,boundSha256){
+  strict(report,boundSha256?['version','chapters','edition_catalog_sha256']:['version','chapters']);
+  if(report.version!==(boundSha256?2:1)||!Array.isArray(report.chapters)||report.chapters.length>ROW_MAX)
+    throw Error('统计报告版本不符合所选模式，或超过 250 章。');
+  if(boundSha256&&report.edition_catalog_sha256!==boundSha256)throw Error('统计报告与选定的书库内容不匹配。');
   const chapters=new Set();
   return report.chapters.map(row=>{
     strict(row,[...ADDRESS,...METRICS]);
@@ -49,6 +53,9 @@ function normalizedReport(report,scope){
 /** Suppress each chapter × metric independently. Distinct means report
  * documents, not readers, devices, accounts or a consent-service record. */
 export function aggregateReadingReports(reports,rawScope,minimum=THRESHOLD_MIN){
+  return aggregateReports(reports,rawScope,minimum,null);
+}
+function aggregateReports(reports,rawScope,minimum,boundSha256){
   if(!Number.isInteger(minimum)||minimum<THRESHOLD_MIN||minimum>REPORT_MAX)
     throw Error('阈值最少 5 份，最多 300 份。');
   if(!Array.isArray(reports)||reports.length<1||reports.length>REPORT_MAX)
@@ -57,7 +64,7 @@ export function aggregateReadingReports(reports,rawScope,minimum=THRESHOLD_MIN){
   const documents=new Set();
   const additions=new Map();
   for(const report of reports){
-    const rows=normalizedReport(report,scope);
+    const rows=normalizedReport(report,scope,boundSha256);
     // Canonical content is temporary memory only, not a fingerprint or output field.
     const canonical=JSON.stringify(rows);
     if(documents.has(canonical))continue;
@@ -112,29 +119,47 @@ async function readSanitized(path){
     throw Error('无法读取所选 JSON：仅接受不超过 256 KB 的普通 UTF-8 文件，且对象字段不能重复。');
   }
 }
-const HELP='用法：node tools/web-reader/aggregate-reading.mjs --scope 范围.json --report 报告1.json [--report …] --out 新结果.json [--minimum 5]';
+async function readBoundScope(file,expectedSha256){
+  try{
+    if(typeof expectedSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha256))throw Error();
+    const item=await fs.lstat(file);
+    if(!item.isFile()||item.size>MAX_CATALOG_INPUT_BYTES)throw Error();
+    const stream=createReadStream(file,{end:MAX_CATALOG_INPUT_BYTES});
+    const {catalog,binding}=await readVerifiedBundledCatalog({body:Readable.toWeb(stream)},expectedSha256);
+    if(!binding)throw Error();
+    const {edition,sha256}=binding;
+    return {sha256,scope:{work_id:catalog.works[0].id,edition_id:edition.id,
+      chapter_ids:edition.chapters.map(chapter=>chapter.id)}};
+  }catch{
+    throw Error('所选书库无效，或其确切内容与 v2 报告不匹配。');
+  }
+}
+const HELP='用法：node tools/web-reader/aggregate-reading.mjs (--scope 范围.json | --catalog 书库.json) --report 报告1.json [--report …] --out 新结果.json [--minimum 5]';
 function args(argv){
   const reports=[],unique=new Map();
   for(let i=0;i<argv.length;i++){
     const key=argv[i];
-    if(!['--scope','--report','--out','--minimum'].includes(key)||unique.has(key))throw Error('存在未知或重复参数。');
+    if(!['--scope','--catalog','--report','--out','--minimum'].includes(key)||unique.has(key))throw Error('存在未知或重复参数。');
     const value=argv[++i];
     if(!value||value.startsWith('--'))throw Error('参数缺少值。');
     if(key==='--report')reports.push(value);
     else unique.set(key,value);
   }
-  if(!unique.has('--scope')||!unique.has('--out')||!reports.length||reports.length>REPORT_MAX)
+  if(unique.has('--scope')===unique.has('--catalog')||!unique.has('--out')||!reports.length||reports.length>REPORT_MAX)
     throw Error('须明确指定范围、1–300 份报告和新输出文件。');
   const raw=unique.get('--minimum');
   if(raw!==undefined&&!/^\d{1,3}$/.test(raw))throw Error('阈值必须为整数。');
-  return {scope:unique.get('--scope'),out:unique.get('--out'),reports,minimum:raw===undefined?THRESHOLD_MIN:Number(raw)};
+  return {scope:unique.get('--scope'),catalog:unique.get('--catalog'),out:unique.get('--out'),reports,minimum:raw===undefined?THRESHOLD_MIN:Number(raw)};
 }
 async function main(argv){
   if(argv.includes('--help')){console.log(HELP);return;}
   try{
-    const options=args(argv),scope=await readSanitized(options.scope),reports=[];
+    const options=args(argv),reports=[];
     for(const file of options.reports)reports.push(await readSanitized(file));
-    const out=aggregateReadingReports(reports,scope,options.minimum);
+    const {scope,sha256}=options.catalog
+      ?await readBoundScope(options.catalog,reports[0]?.edition_catalog_sha256)
+      :{scope:await readSanitized(options.scope),sha256:null};
+    const out=aggregateReports(reports,scope,options.minimum,sha256);
     try{await fs.writeFile(options.out,JSON.stringify(out,null,2)+'\n',{flag:'wx'});}
     catch(error){throw Error(error.code==='EEXIST'?'输出已存在，不会覆盖。':'无法创建新输出文件。');}
     console.log('离线汇总文件已创建。没有上传任何数据。');

@@ -269,6 +269,7 @@ def split_chapters(
     detect_section: bool = True,
     book_title: Optional[str] = None,
     families: Optional[Sequence[MarkerFamily]] = None,
+    allow_scene_fallback: bool = True,
 ) -> BookSplit:
     """把整书文本切分为章节结构。"""
     lines = text.split("\n")
@@ -289,7 +290,8 @@ def split_chapters(
             custom.sort(key=lambda f: -f.priority)
             fams = custom
 
-    found = discover(lines, families=fams, max_chapter_length=max_chapter_length)
+    found = discover(lines, families=fams, max_chapter_length=max_chapter_length,
+                     allow_scene_fallback=allow_scene_fallback)
 
     if not found.markers:
         warnings.append("未识别到章级标记，整书作为单章处理")

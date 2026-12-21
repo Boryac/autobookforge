@@ -225,3 +225,32 @@ test('explicit Reader heading ordinals reject malformed, out-of-range or unsuppo
     assert.throws(()=>validateCatalog(raw));
   }
 });
+
+test('bundled identity accepts only matching exact bytes for a single plain edition',async()=>{
+  const {readVerifiedBundledCatalog}=await import('./catalog.mjs');
+  const {createHash}=await import('node:crypto');
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const bytes=Buffer.from('\uFEFF'+JSON.stringify(fixture())+'\n');
+  const marker=digest(bytes);
+  const verified=await readVerifiedBundledCatalog(new Response(bytes),marker);
+  assert.equal(verified.binding?.sha256,marker);
+  assert.equal(verified.binding?.edition,verified.catalog.works[0].editions[0]);
+  for(const [candidate,claim] of [
+    [bytes.subarray(3),marker], // equivalent decoded text, different bytes
+    [Buffer.from(JSON.stringify(fixture()).replace('still plain text','changed public text')),marker],
+    [bytes,undefined],
+  ]){
+    const unverified=await readVerifiedBundledCatalog(new Response(candidate),claim);
+    assert.equal(unverified.binding,null);
+    assert.equal(unverified.catalog.works[0].editions[0].id,'rev1');
+  }
+  const annotated=fixture();
+  annotated.works[0].editions[0].chapters[0].annotations=[{id:'note',paragraph:1,text:'authored note'}];
+  const composite=fixture();
+  composite.works[0].editions.push({...composite.works[0].editions[0],id:'rev2'});
+  for(const value of [annotated,composite]){
+    const raw=Buffer.from(JSON.stringify(value));
+    const rejected=await readVerifiedBundledCatalog(new Response(raw),digest(raw));
+    assert.equal(rejected.binding,null);
+  }
+});

@@ -114,6 +114,48 @@ autobookforge watch ./novels -o ./output
 | `--llm-max-chunks` | `400` | 单次校对最多送检的文本块数 |
 | `--llm-task` | 无 | 临时开关任务，逗号分隔，`!` 前缀表示关闭 |
 
+### EPUB 章内插图（Python CLI）
+
+使用 `--inline-figure` 在指定段落后插入一张本地 PNG，不更改封面。先将 `figure.json` 与 `diagram.png` 放在同一目录；只使用有权出版的图片。替代文本和题注不会授予使用权，也不能替代所需署名。
+
+```powershell
+(Get-FileHash .\diagram.png -Algorithm SHA256).Hash.ToLowerInvariant()
+autobookforge convert novel.txt --format epub --inline-figure figure.json -o ./output
+```
+
+清单是 UTF-8 JSON，必须包含以下六个字段。将示例中的 `sha256` 值替换为上面命令输出的 64 位十六进制摘要：
+
+```json
+{
+  "chapter_index": 0,
+  "after_paragraph": "门在雨声中缓缓打开。",
+  "png": "diagram.png",
+  "sha256": "<替换为实际的 SHA-256>",
+  "alt": "雨中的院门半开，门后亮着一盏灯。",
+  "caption": "图 1：雨夜的院门"
+}
+```
+
+`chapter_index` 从 0 开始，并按最终生成的章节编号。`after_paragraph` 必须与清洗、纠错后在该章中唯一出现的可见段落完全一致。清单上限为 16 KiB，静态 PNG 上限为 8 MiB。此选项仅支持 EPUB，不与 MOBI 或 AZW3 同时导出。
+
+导出后如需核对插图文件、图注和来源证据，参见[离线核对 EPUB 插图交付件](docs/PUBLISHER-ASSET-PREFLIGHT.md)。核对通过不代表版权审批或阅读器验收。
+
+没有现成插图时，可参见[离线生成章节纹理](docs/PROCEDURAL-CHAPTER-TEXTURE.md)，先生成纹理，再指定要插入的原文位置和图注。
+
+### EPUB 纪事条目（Python CLI）
+
+要把书稿里连续的日期、记录、按语排成一条纪事，可使用 [纪事条目示例](docs/AUTHORED-ANNALS.md)。程序保留原文顺序，不推断日期或生成内容。
+
+有两段已译好的原文和译文？[双语对照示例](docs/AUTHORED-PARALLEL-TEXT.md)说明如何在宽屏并排、窄屏依次排出，并保留各段的阅读方向。
+
+已有角色名、对白和舞台提示？[剧本选段示例](docs/AUTHORED-DRAMATIC-SCRIPT.md)说明如何单独排出选段，普通引号对白不受影响。
+
+已有分行的诗稿？[诗节与诗行示例](docs/AUTHORED-VERSE.md)说明如何保留原有诗节和行序，并为长诗行设置续行缩进。
+
+需要给原文挂一条注释？[章末注释示例](docs/AUTHORED-SCHOLARLY-NOTE.md)演示如何从正文跳到注释，再返回原处。
+
+想知道样书实际通过了什么检查？查看[结构版式验收台账](docs/STRUCTURAL-LAYOUT-ACCEPTANCE.md)。
+
 ### EPUB 小节目录（Rust CLI）
 
 长文或学术稿件可以在 EPUB 目录里直接跳到小节。把每章写成 `# 章名`，章内用 `## 小节名`，小节内用 `### 子节名`。同名小节可以保留，目录会分别跳到各自的标题。

@@ -10,11 +10,17 @@ import json
 from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
+from zlib import crc32
 
 from ..corrector.rule_engine import Correction, CorrectionResult
 
 CACHE_VERSION = "v1"
 MAX_DISK_ENTRY_BYTES = 8 * 1024 * 1024
+# Existing root-level JSON stays readable and is not retired. New writes add
+# at most 256 MiB of payload across these slots; occupied slots never turn over.
+DISK_SLOT_COUNT = 512
+MAX_SLOT_ENTRY_BYTES = 512 * 1024
+DISK_SLOT_PROBES = 4
 
 
 class CorrectionCache:
@@ -38,6 +44,29 @@ class CorrectionCache:
     def _path(self, key: str) -> Path:
         return self.dir / f"{key}.json"
 
+    def _slot(self, index: int) -> Path:
+        return self.dir / f"correction-v2-slot-{index:03d}"
+
+    def _slots(self, key: str):
+        if not (key.isascii() and key.isalnum() and len(key) <= 64):
+            return
+        start = crc32(key.encode("ascii")) % DISK_SLOT_COUNT
+        for offset in range(min(DISK_SLOT_PROBES, DISK_SLOT_COUNT)):
+            yield self._slot((start + offset) % DISK_SLOT_COUNT)
+
+    @staticmethod
+    def _read(path: Path, limit: int) -> Optional[CorrectionResult]:
+        try:
+            with path.open("rb") as handle:
+                raw = handle.read(limit + 1)
+            if len(raw) <= limit:
+                data = json.loads(raw.decode("utf-8"))
+                if isinstance(data["text"], str) and isinstance(data["corrections"], list):
+                    return CorrectionResult(data["text"], [Correction(**c) for c in data["corrections"]])
+        except Exception:
+            pass
+        return None
+
     def get(self, key: str) -> Optional[CorrectionResult]:
         if not self.enabled:
             return None
@@ -45,21 +74,20 @@ class CorrectionCache:
             self._mem.move_to_end(key)
             return self._mem[key]
         path = self._path(key)
-        if not path.exists():
-            return None
-        try:
-            with path.open("rb") as handle:
-                raw = handle.read(MAX_DISK_ENTRY_BYTES + 1)
-            if len(raw) > MAX_DISK_ENTRY_BYTES:
-                return None
-            data = json.loads(raw.decode("utf-8"))
-            result = CorrectionResult(
-                data.get("text", ""),
-                [Correction(**c) for c in data.get("corrections", [])],
-            )
-        except Exception:
-            return None
-        self._remember(key, result)
+        if path.exists():
+            result = self._read(path, MAX_DISK_ENTRY_BYTES)
+        else:
+            result = None
+            for slot in self._slots(key):
+                entry = slot / path.name
+                if slot.is_symlink() or entry.is_symlink():
+                    continue
+                if entry.is_file():
+                    result = self._read(entry, MAX_SLOT_ENTRY_BYTES)
+                    if result is not None:
+                        break
+        if result is not None:
+            self._remember(key, result)
         return result
 
     def set(self, key: str, result: CorrectionResult) -> None:
@@ -67,7 +95,8 @@ class CorrectionCache:
             return
         # Every UTF-8 string takes at least one byte per code point. Skip
         # obviously oversized text before the encoder allocates a JSON string.
-        if len(result.text) > MAX_DISK_ENTRY_BYTES or len(result.corrections) > MAX_DISK_ENTRY_BYTES // 2:
+        limit = min(MAX_DISK_ENTRY_BYTES, MAX_SLOT_ENTRY_BYTES)
+        if len(result.text) > limit or len(result.corrections) > limit // 2:
             return
         encoder = json.JSONEncoder(ensure_ascii=False)
 
@@ -84,7 +113,7 @@ class CorrectionCache:
         try:
             encoded = bytearray()
             for chunk in chunks():
-                remaining = MAX_DISK_ENTRY_BYTES - len(encoded)
+                remaining = limit - len(encoded)
                 if len(chunk) > remaining:
                     return
                 piece = chunk.encode("utf-8")
@@ -94,8 +123,20 @@ class CorrectionCache:
         except Exception:
             return
         self._remember(key, result)
+        path = self._path(key)
         try:
-            self._path(key).write_bytes(encoded)
+            if path.exists():
+                return
+            for slot in self._slots(key):
+                entry = slot / path.name
+                try:
+                    slot.mkdir()
+                except FileExistsError:
+                    if not slot.is_symlink() and entry.exists():
+                        return
+                    continue
+                entry.write_bytes(encoded)
+                return
         except Exception:
             pass
 
@@ -109,5 +150,6 @@ class CorrectionCache:
         self._mem.clear()
 
     def stats(self) -> dict:
-        files = len(list(self.dir.glob("*.json"))) if self.dir.exists() else 0
+        files = sum(1 for _ in self.dir.glob("*.json"))
+        files += sum(1 for slot in range(DISK_SLOT_COUNT) for _ in self._slot(slot).glob("*.json"))
         return {"enabled": self.enabled, "memory_entries": len(self._mem), "disk_entries": files}

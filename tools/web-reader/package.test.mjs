@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {webcrypto} from 'node:crypto';
+import {createHash,webcrypto} from 'node:crypto';
 globalThis.crypto ??= webcrypto;
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
@@ -73,5 +73,70 @@ test('requires exactly one explicit mode, forbids full disclosure in trial and n
   const catalog=JSON.parse(await fs.readFile(path.join(full,'catalog.json'),'utf8'));
   assert.equal(catalog.works[0].editions[0].sample,false);
   assert.match(JSON.stringify(catalog),/WITHHELD_LATER_CHAPTER/);
+ });
+});
+
+test('plain package identity binds exact served catalog bytes and not withheld source',async ()=>{
+ await withSandbox(async dir=>{
+  const input=path.join(dir,'book.json');
+  const build=async(name,publicText,privateText)=>{
+   const raw=structuredClone(fixture);
+   raw.chapters[0].blocks[0].text=publicText;
+   raw.chapters[1].blocks[0].text=privateText;
+   await fs.writeFile(input,JSON.stringify(raw));
+   const out=path.join(dir,name);
+   const result=run(['--input',input,'--out',out,'--trial-chapters','1','--last-chapter-paragraphs','1']);
+   assert.equal(result.status,0,result.stderr);
+   const [home,bytes]=await Promise.all([
+    fs.readFile(path.join(out,'index.html'),'utf8'),
+    fs.readFile(path.join(out,'catalog.json')),
+   ]);
+   const digest=home.match(/<meta name="abf-reader-catalog-sha256" content="([a-f0-9]{64})">/)?.[1];
+   assert.equal(digest,createHash('sha256').update(bytes).digest('hex'));
+   const catalog=JSON.parse(bytes);
+   assert.doesNotMatch(home+bytes,/WITHHELD_|PRIVATE_/);
+   return {digest,ids:[catalog.works[0].id,catalog.works[0].editions[0].id]};
+  };
+  const old=await build('old','ALLOWED_OLD','WITHHELD_OLD');
+  const privateEdit=await build('private-edit','ALLOWED_OLD','WITHHELD_DIFFERENT');
+  const publicEdit=await build('public-edit','ALLOWED_NEW','WITHHELD_OLD');
+  assert.deepEqual(old,privateEdit);
+  assert.deepEqual(old.ids,publicEdit.ids);
+  assert.notEqual(old.digest,publicEdit.digest);
+ });
+});
+test('full and clipped trial packages retain only authored heading ordinals still in scope',async()=>{
+ await withSandbox(async dir=>{
+  const input=path.join(dir,'book.json');
+  const manuscript={meta:{title:'Synthetic heading package',author:'Fixture'},chapters:[
+   {title:'Opening',blocks:[
+    {kind:{Heading:{level:2}},text:'Published heading'},
+    {kind:'Paragraph',text:'Published body'},
+    {kind:{Heading:{level:3}},text:'WITHHELD_NESTED_HEADING'},
+    {kind:'Paragraph',text:'WITHHELD_PARAGRAPH'},
+   ]},
+   {title:'Closing',blocks:[{kind:'Paragraph',text:'WITHHELD_SECOND_CHAPTER'}]},
+  ]};
+  await fs.writeFile(input,JSON.stringify(manuscript),{flag:'wx'});
+  const build=async(name,args)=>{
+   const out=path.join(dir,name);
+   const result=run(['--input',input,'--out',out,...args]);
+   assert.equal(result.status,0,result.stderr);
+   const raw=await fs.readFile(path.join(out,'catalog.json'),'utf8');
+   const {validateCatalog,printableChapter}=await import(pathToFileURL(path.join(out,'catalog.mjs')).href);
+   const catalog=validateCatalog(JSON.parse(raw));
+   const [work]=catalog.works,[edition]=work.editions,[chapter]=edition.chapters;
+   return {raw,edition,chapter,print:printableChapter({work,edition,chapter})};
+  };
+  const full=await build('full',['--full']);
+  assert.deepEqual(full.chapter.heading_levels,{1:2,3:3});
+  assert.match(full.print,/<h2>Published heading<\/h2>/);
+  assert.match(full.print,/<h3>WITHHELD_NESTED_HEADING<\/h3>/);
+  assert.equal(Object.hasOwn(full.edition.chapters[1],'heading_levels'),false);
+  const trial=await build('trial',['--trial-chapters','1','--last-chapter-paragraphs','2']);
+  assert.deepEqual(trial.chapter.heading_levels,{1:2});
+  assert.deepEqual(trial.chapter.paragraphs,['Published heading','Published body']);
+  assert.match(trial.print,/<h2>Published heading<\/h2>/);
+  assert.doesNotMatch(trial.raw+trial.print,/WITHHELD_|<h3>/);
  });
 });

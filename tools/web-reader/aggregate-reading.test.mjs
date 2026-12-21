@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
@@ -73,6 +74,55 @@ test('CLI accepts explicit sanitized reports only, makes a fresh file and preser
  }finally{
   const own=await fs.realpath(dir);
   if(path.dirname(own)!==base||!path.basename(own).startsWith('abf-aggregate-fixture-'))throw Error('Unexpected scratch path');
+  await fs.rm(own,{recursive:true,force:true});
+ }
+});
+
+test('artifact-bound aggregation accepts matching publication bytes only, with no unbound mix',async ()=>{
+ const base=await fs.realpath(tmpdir()),dir=await fs.mkdtemp(path.join(base,'abf-bound-aggregate-'));
+ try{
+  const proof=path.join(dir,'catalog.json'),changed=path.join(dir,'replacement.json'),oldScope=path.join(dir,'scope.json');
+  const catalog={version:1,authors:[{id:'writer',name:'Private marker control'}],works:[
+   {id:'atlas',title:'Publication',author:'writer',editions:[{id:'first',label:'First edition',format:'web',
+    chapters:[{id:'common',title:'Main',paragraphs:['ORIGINAL_PUBLIC_TEXT']},{id:'suppressed-chapter',title:'Other',paragraphs:['Other.']}]}]},
+  ]};
+  const exact=JSON.stringify(catalog)+'\n';
+  await fs.writeFile(proof,exact);
+  await fs.writeFile(changed,exact.replace('ORIGINAL_PUBLIC_TEXT','REVISED_PUBLIC_TEXT'));
+  await fs.writeFile(oldScope,JSON.stringify(scope));
+  const digest=createHash('sha256').update(exact).digest('hex');
+  const inputs=[];
+  for(const [i,data] of fixture().entries()){
+   const file=path.join(dir,'bound'+i+'.json');
+   await fs.writeFile(file,JSON.stringify({...data,version:2,edition_catalog_sha256:digest}));
+   inputs.push('--report',file);
+  }
+  const legacy=path.join(dir,'legacy.json');
+  await fs.writeFile(legacy,JSON.stringify(fixture()[0]));
+  const out=path.join(dir,'bound.json'),blocked=path.join(dir,'blocked.json');
+  const cli=fileURLToPath(new URL('./aggregate-reading.mjs',import.meta.url));
+  const run=(...args)=>spawnSync(process.execPath,[cli,...args],{encoding:'utf8'});
+  const success=run('--catalog',proof,...inputs,'--out',out);
+  assert.equal(success.status,0,success.stderr);
+  const result=await fs.readFile(out,'utf8');
+  assert.deepEqual(JSON.parse(result).chapters,[{work_id:'atlas',edition_id:'first',chapter_id:'common',chapter_opens:500}]);
+  assert.equal(result.includes(digest),false);
+  assert.doesNotMatch(result,/ORIGINAL_PUBLIC_TEXT|catalog\.json|suppressed-chapter/);
+  for(const args of [
+   ['--catalog',changed,...inputs],
+   ['--catalog',proof,...inputs,'--report',legacy],
+   ['--scope',oldScope,...inputs],
+   ['--catalog',proof,'--scope',oldScope,...inputs],
+  ]){
+   const failure=run(...args,'--out',blocked);
+   assert.equal(failure.status,1);
+   assert.equal(failure.stdout,'');
+   assert.doesNotMatch(failure.stderr,/ORIGINAL_PUBLIC_TEXT|REVISED_PUBLIC_TEXT|replacement\.json/);
+   await assert.rejects(fs.stat(blocked),{code:'ENOENT'});
+  }
+ }finally{
+  const own=await fs.realpath(dir);
+  if(path.dirname(own)!==base||!path.basename(own).startsWith('abf-bound-aggregate-'))throw Error('Unexpected scratch path');
   await fs.rm(own,{recursive:true,force:true});
  }
 });

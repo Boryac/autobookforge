@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Optional, Sequence
 
 try:  # charset-normalizer 为必装依赖，容错以便单测环境降级
-    from charset_normalizer import from_path as _cn_from_path
+    from charset_normalizer import from_bytes as _cn_from_bytes
 
     _HAS_CHARSET_NORMALIZER = True
 except Exception:  # pragma: no cover
@@ -83,7 +83,10 @@ def detect_and_convert(
 
     顺序：BOM 嗅探 -> charset-normalizer 最佳猜测 -> 逐级 fallback。
     """
-    raw = read_bytes(filepath)
+    return _detect_bytes(read_bytes(filepath), filepath, fallbacks)
+
+
+def _detect_bytes(raw: bytes, filepath: str, fallbacks: Sequence[str]) -> DecodeResult:
     if not raw:
         return DecodeResult("", "utf-8", 1.0, False, filepath)
 
@@ -97,7 +100,7 @@ def detect_and_convert(
     # 2) charset-normalizer 猜测
     if _HAS_CHARSET_NORMALIZER:
         try:
-            best = _cn_from_path(filepath).best()
+            best = _cn_from_bytes(raw).best()
             if best is not None:
                 text = str(best)
                 if text:
@@ -129,5 +132,5 @@ def decode_with_encoding(filepath: str, encoding: str) -> DecodeResult:
     raw = read_bytes(filepath)
     text = _try_decode(raw, encoding)
     if text is None:
-        return detect_and_convert(filepath)
+        return _detect_bytes(raw, filepath, DEFAULT_FALLBACKS)
     return DecodeResult(_strip_bom(text), encoding, 1.0, False, filepath)

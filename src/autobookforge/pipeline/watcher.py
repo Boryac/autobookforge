@@ -21,10 +21,10 @@ def _is_txt(path: str) -> bool:
 class _TxtHandler:
     """鸭子类型事件处理器（避免强依赖 watchdog 的类继承）。"""
 
-    def __init__(self, callback: Callable[[str], None], debounce: float = 1.5) -> None:
+    def __init__(self, callback: Callable[[str], Optional[bool]], debounce: float = 1.5) -> None:
         self.callback = callback
         self.debounce = debounce
-        self._seen: OrderedDict[str, float] = OrderedDict()
+        self._seen: OrderedDict[str, tuple[float, Optional[tuple[int, ...]]]] = OrderedDict()
 
     def _dispatch(self, path: str, is_directory: bool, event_type: str) -> None:
         if is_directory or not _is_txt(path):
@@ -32,17 +32,26 @@ class _TxtHandler:
         if event_type not in ("created", "modified"):
             return
         now = time.monotonic()
-        while self._seen and now - next(iter(self._seen.values())) >= self.debounce:
+        while self._seen and now - next(iter(self._seen.values()))[0] >= self.debounce:
             self._seen.popitem(last=False)
-        if path in self._seen:
+        try:
+            info = os.stat(path)
+            revision = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        except OSError:
+            revision = None
+        seen = self._seen.get(path)
+        if seen is not None and seen[1] == revision:
             return
         # shortcut: very large bursts may shorten debounce for the oldest paths.
-        if len(self._seen) >= _MAX_RECENT_PATHS:
+        if seen is None and len(self._seen) >= _MAX_RECENT_PATHS:
             self._seen.popitem(last=False)
-        self._seen[path] = now
+        self._seen[path] = (now, revision)
+        self._seen.move_to_end(path)
         try:
-            self.callback(path)
+            if self.callback(path) is False:
+                self._seen.pop(path, None)
         except Exception as exc:  # pragma: no cover
+            self._seen.pop(path, None)
             print(f"[watch] 处理失败 {path}: {exc}")
 
     # watchdog 会调用这些方法
@@ -58,12 +67,14 @@ class _TxtHandler:
             self._dispatch(dest, event.is_directory, "created")
 
 
-def process_existing(directory: str, callback: Callable[[str], None]) -> int:
+def process_existing(directory: str, callback: Callable[[str], Optional[bool]]) -> int:
     """处理目录中已存在的 TXT 文件（批量模式）。"""
+    with os.scandir(directory) as entries:
+        names = sorted(entry.name for entry in entries if _is_txt(entry.name))
     count = 0
-    for name in sorted(os.listdir(directory)):
+    for name in names:
         path = os.path.join(directory, name)
-        if os.path.isfile(path) and _is_txt(path):
+        if os.path.isfile(path):
             callback(path)
             count += 1
     return count
@@ -87,7 +98,7 @@ def watch_directory(
 
     from ..pipeline.orchestrator import PipelineOptions, run_pipeline
 
-    def handle(path: str) -> None:
+    def handle(path: str) -> bool:
         print(f"[watch] 发现文件: {path}")
         result = run_pipeline(
             path,
@@ -99,6 +110,7 @@ def watch_directory(
         print(f"[watch] 完成: {result.book_title} -> {result.output_files}")
         if on_result:
             on_result(result)
+        return result.success
 
     # 把鸭子类型处理器适配为 watchdog 事件处理器
     base = type("_Base", (FileSystemEventHandler,), {})

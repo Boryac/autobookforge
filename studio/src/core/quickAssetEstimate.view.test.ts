@@ -80,9 +80,16 @@ it.each(['current', 'superseded', 'build failed', 'build finishes first', 'late 
         }
         await act(async () => finishPlan({
           tier: 'L1', notes: 'exact estimate fixture', total_cost_micros: 0,
-          plans: [], allowed: 2, isolated: 0, isolated_ids: [], museum: [], curated_count: 0,
+          plans: [], allowed: 2, isolated: 25, isolated_ids: Array.from({ length: 25 }, (_, i) => 'candidate-' + i), museum: [], curated_count: 0,
         }));
         expect(host.textContent?.includes('exact estimate fixture')).toBe(variant === 'build finishes first');
+        const isolation = host.querySelector('details[aria-label="隔离候选资产"]');
+        if (variant === 'build finishes first') {
+          expect(isolation?.querySelectorAll('li')).toHaveLength(20);
+          expect(isolation?.textContent).toContain('candidate-19');
+          expect(isolation?.textContent).not.toContain('candidate-20');
+          expect(isolation?.textContent).toContain('不是导出文件里的资产清单');
+        } else expect(isolation).toBeNull();
         expect(host.textContent).not.toContain('资产估算中，不影响导出结果。');
         return;
       }

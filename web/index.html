@@ -195,6 +195,7 @@
         <div class="field">
           <span>纠错强度</span>
           <div class="seg" id="segCorrect">
+            <button data-value="0">关闭</button>
             <button data-value="1">仅规则</button>
             <button data-value="2" class="on">规则 + 统计</button>
           </div>
@@ -207,6 +208,12 @@
             <label><input type="checkbox" value="mobi"><i></i>MOBI</label>
             <label><input type="checkbox" value="azw3"><i></i>AZW3</label>
           </div>
+        </div>
+
+        <div class="field">
+          <label for="dramaticScriptFile">剧本选段清单（可选）</label>
+          <input type="file" id="dramaticScriptFile" accept=".json,application/json">
+          <p class="hint">UTF-8 JSON，不超过 16 KiB；仅支持 EPUB，不与分段纹样并用。选段须在处理后的章节中唯一、连续出现。</p>
         </div>
 
         <div class="field">
@@ -321,7 +328,7 @@
         <div class="meta-line" id="cleanLine" hidden></div>
         <div class="status-line">
           <i class="live-dot" id="liveDot"></i>
-          <span id="statusText">等待任务</span>
+          <span id="statusText" role="status">等待任务</span>
         </div>
       </div>
       </div>

@@ -52,3 +52,21 @@ class JobHistoryTests(unittest.TestCase):
             self.assertEqual(last_status["status"], "error")
             self.assertEqual(last_status["error"], "worker failed")
             self.assertIsNotNone(last_status["finished_at"])
+
+    def test_thread_start_failure_publishes_safe_terminal_status_without_hiding_downloads(self):
+        manager = JobManager(max_jobs=3)
+        earlier = manager.create("finished", "finished", {})
+        earlier.status = "done"
+        earlier.result = {"output_files": {"epub": "held.epub"}}
+        job = manager.create("queued", "queued", {})
+
+        with patch("autobookforge.api.jobs.threading.Thread.start", side_effect=RuntimeError("private traceback")):
+            manager.run_async(job)
+
+        snapshot = manager.get(job.id).as_dict()
+        self.assertEqual(snapshot["status"], "error")
+        self.assertIsNotNone(snapshot["finished_at"])
+        self.assertNotIn("result", snapshot)
+        self.assertTrue(snapshot["error"])
+        self.assertNotIn("private", snapshot["error"] + snapshot["message"])
+        self.assertEqual(manager.get(earlier.id).result["output_files"], {"epub": "held.epub"})

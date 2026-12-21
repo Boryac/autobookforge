@@ -2,20 +2,78 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
 import { preflightFix, studioEpubOptions } from '../core/preflight';
 import { useStudio } from '../state/store';
-import type { BookAst, BuildOptions, PreflightReport } from '../types';
+import type { DraftSearchTarget } from '../core/studioDraftSearch';
+import type { BlockDto, BookAst, BuildOptions, PreflightReport } from '../types';
 
 const SEV_LABEL: Record<string, string> = { error: '阻断', warn: '警告', info: '提示', ok: '通过' };
 
-interface SavedReport {
+export interface SavedPreflightReport {
   report: PreflightReport;
   ast: BookAst;
   options: BuildOptions;
   current: () => boolean;
 }
 
-export function PreflightPanel() {
+function locateReplacementChapters(ast: BookAst) {
+  if (!Array.isArray(ast.chapters) || ast.chapters.length > 10_000) return [];
+  const counts = new Map<string, number>();
+  for (const chapter of ast.chapters) counts.set(chapter.id, (counts.get(chapter.id) ?? 0) + 1);
+  const hits: BookAst['chapters'] = [];
+  let blocks = 0, units = 0;
+  for (const chapter of ast.chapters) {
+    if (!chapter.id.trim() || counts.get(chapter.id) !== 1) continue;
+    for (const block of chapter.blocks) {
+      if (++blocks > 10_000 || (units += block.text.length) > 1_000_000) return [];
+      if (block.text.includes('\uFFFD')) { hits.push(chapter); break; }
+    }
+    if (hits.length === 20) break;
+  }
+  return hits;
+}
+
+const BLOCK_LOCATORS = [
+  {
+    id: 'typography.long_paragraph',
+    label: '定位长段落',
+    note: '定位当前稿中超过 800 字符的段落，最多显示 20 处。',
+    matches: (block: BlockDto) => {
+      if (block.kind !== 'paragraph' || block.text.length <= 800) return false;
+      let scalars = 0;
+      for (const _scalar of block.text) { if (++scalars === 801) return true; }
+      return false;
+    },
+  }, {
+    id: 'typography.heading_level',
+    label: '定位标题层级',
+    note: '定位当前稿中缺失层级或层级不在 1–6 的标题，最多显示 20 处。预览可能已回退到默认层级。',
+    matches: (block: BlockDto) => block.kind === 'heading' && ((block.level ?? 0) === 0 || (block.level ?? 0) > 6),
+  },
+] as const;
+
+function locateBlocks(ast: BookAst, matches: (block: BlockDto) => boolean) {
+  if (!Array.isArray(ast.chapters) || ast.chapters.length > 10_000) return [];
+  const counts = new Map<string, number>();
+  for (const chapter of ast.chapters) counts.set(chapter.id, (counts.get(chapter.id) ?? 0) + 1);
+  const hits: { chapter: BookAst['chapters'][number]; index: number }[] = [];
+  let blocks = 0, units = 0;
+  for (const chapter of ast.chapters) {
+    if (!chapter.id.trim() || counts.get(chapter.id) !== 1) continue;
+    for (const [index, block] of chapter.blocks.entries()) {
+      if (++blocks > 10_000 || (units += block.text.length) > 1_000_000) return [];
+      if (matches(block)) hits.push({ chapter, index });
+      if (hits.length === 20) return hits;
+    }
+  }
+  return hits;
+}
+
+export function PreflightPanel({ buildGateReport = null, onLocateChapter, onLocateBlock }: {
+  buildGateReport?: SavedPreflightReport | null;
+  onLocateBlock?: (target: DraftSearchTarget) => void;
+  onLocateChapter?: (source: BookAst, id: string) => void;
+}) {
   const { ast, options, busy, setBusy, setError, captureStudioBuild } = useStudio();
-  const [saved, setSaved] = useState<SavedReport | null>(null);
+  const [saved, setSaved] = useState<SavedPreflightReport | null>(buildGateReport);
   const [discarded, setDiscarded] = useState(false);
   const latest = useRef({ ast, options });
   const mounted = useRef(true);
@@ -31,6 +89,11 @@ export function PreflightPanel() {
       mounted.current = false;
     };
   }, []);
+
+  useLayoutEffect(() => {
+    setSaved(buildGateReport);
+    setDiscarded(false);
+  }, [buildGateReport]);
 
   async function run() {
     if (!ast || busy || request.current !== 0) return;
@@ -68,6 +131,13 @@ export function PreflightPanel() {
   }
 
   const report = saved && saved.ast === ast && saved.options === options && saved.current() ? saved.report : null;
+  const locations = onLocateChapter && ast && report?.checks.some(check => check.id === 'encoding.replacement' && check.severity === 'error')
+    ? locateReplacementChapters(ast) : [];
+  const blockLocations = new Map(onLocateBlock && ast && report
+    ? BLOCK_LOCATORS.filter(locator => report.checks.some(check => check.id === locator.id && check.severity === 'warn'))
+      .map(locator => [locator.id, { ...locator, hits: locateBlocks(ast, locator.matches) }] as const)
+    : []);
+  const ready = !!report && report.ready && report.summary.errors === 0;
   const stale = !report && (saved !== null || discarded);
 
   return (
@@ -79,15 +149,16 @@ export function PreflightPanel() {
         <span
           role="status"
           aria-atomic="true"
-          className={report ? `abf-badge ${report.ready ? 'success' : 'error'}` : stale ? 'abf-muted' : undefined}
+          className={report ? `abf-badge ${ready ? 'success' : 'error'}` : stale ? 'abf-muted' : undefined}
         >
-          {report ? (report.ready ? '体检通过' : '存在阻断项')
+          {report ? (ready ? '体检通过' : '存在阻断项')
             : stale ? '当前书稿或导出选项已变更，请重新运行出版前体检。' : ''}
         </span>
       </div>
 
       {report && (
         <>
+          <p className="abf-hint">范围：整份当前书稿及 EPUB 导出选项，不是所选章节，也不是 EPUB 成品验证。</p>
           <div className="abf-preflight-summary">
             <span className="s-error">{report.summary.errors} 阻断</span>
             <span className="s-warn">{report.summary.warns} 警告</span>
@@ -96,12 +167,46 @@ export function PreflightPanel() {
           <ul className="abf-checks">
             {report.checks.map((c) => {
               const fix = preflightFix(c);
+              const locator = BLOCK_LOCATORS.find(item => item.id === c.id);
+              const locationsForCheck = locator ? blockLocations.get(locator.id) : undefined;
               return (
                 <li key={c.id} className={`abf-check sev-${c.severity}`}>
                   <span className="abf-check-sev">{SEV_LABEL[c.severity]}</span>
                   <div className="abf-check-main">
                     <div className="abf-check-label">{c.label}</div>
                     <div className="abf-check-detail">{c.detail}</div>
+                    {c.id === 'encoding.replacement' && ast && locations.length > 0 && onLocateChapter && (
+                      <div aria-label="定位编码问题" role="group">
+                        <p>按当前稿件中的 U+FFFD 定位，最多显示 20 个标识唯一的章节。</p>
+                        {locations.map(chapter => <button type="button" className="abf-btn tiny" key={chapter.id}
+                          onClick={() => { if (saved?.current()) onLocateChapter(ast, chapter.id); }}>
+                          {chapter.title || '无标题章节'}
+                        </button>)}
+                      </div>
+                    )}
+                    {ast && saved && !!locationsForCheck?.hits.length && onLocateBlock && (
+                      <div aria-label={locationsForCheck.label} role="group">
+                        <p>{locationsForCheck.note}</p>
+                        {locationsForCheck.hits.map(({ chapter, index }) => (
+                          <button type="button" className="abf-btn tiny" key={JSON.stringify([chapter.id, index])}
+                            onClick={event => {
+                              if (!saved.current()) return;
+                              const button = event.currentTarget;
+                              onLocateBlock({
+                                source: ast, chapterId: chapter.id, blockIndex: index, current: saved.current,
+                                returnToResult: () => {
+                                  if (!saved.current() || !button.isConnected) return false;
+                                  button.focus();
+                                  return button.ownerDocument.activeElement === button;
+                                },
+                              });
+                            }}>
+                            {chapter.title || '无标题章节'} · 第 {index + 1} 块
+                            {c.id === 'typography.heading_level' && (' · 层级：' + (chapter.blocks[index].level ?? '缺失'))}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {fix && <div className="abf-check-fix">建议：{fix}</div>}
                   </div>
                 </li>

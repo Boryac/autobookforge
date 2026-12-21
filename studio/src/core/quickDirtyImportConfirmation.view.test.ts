@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { api } from '../ipc';
-import { SAMPLE_FILES } from '../samples';
+import { BUILTIN_SAMPLE } from '../samples';
 import { StudioProvider, useStudio } from '../state/store';
 import type { BookAst } from '../types';
 
@@ -48,7 +48,7 @@ it.each(['clean', 'cancel', 'confirm', 'path changed', 'draft changed'] as const
       const primary = host.querySelector<HTMLButtonElement>('.abf-quick button.primary')!;
       await click(primary);
       if (scenario === 'clean') {
-        expect(ingest.mock.calls).toEqual([[SAMPLE_FILES[0].path]]);
+        expect(ingest.mock.calls).toEqual([[BUILTIN_SAMPLE.source]]);
         expect(draft()).toBe('新稿正文');
         return;
       }
@@ -64,11 +64,15 @@ it.each(['clean', 'cancel', 'confirm', 'path changed', 'draft changed'] as const
         expect(draft()).toBe('未保存修改');
       } else if (scenario === 'confirm') {
         await click(confirm);
-        expect(ingest.mock.calls).toEqual([[SAMPLE_FILES[0].path]]);
+        expect(ingest.mock.calls).toEqual([[BUILTIN_SAMPLE.source]]);
         expect(draft()).toBe('新稿正文');
       } else {
         await act(async () => {
-          if (scenario === 'path changed') host.querySelectorAll<HTMLInputElement>('.abf-quick input[type="radio"]')[1].click();
+          if (scenario === 'path changed') {
+            const path = host.querySelector<HTMLInputElement>('.abf-quick input.abf-input')!;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, 'C:/fixtures/other.txt');
+            path.dispatchEvent(new Event('input', { bubbles: true }));
+          }
           else host.querySelector<HTMLButtonElement>('#update')!.click();
           confirm.click();
         });

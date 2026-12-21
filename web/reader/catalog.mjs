@@ -297,7 +297,7 @@ export const MAX_CATALOG_INPUT_BYTES=8*1024*1024;
 
 // A same-origin response can be streamed without a length header, or can be
 // decompressed by the browser. Enforce the limit on bytes actually delivered.
-export async function readBundledCatalogText(response){
+async function readCatalogBytes(response){
   if(!response.body)throw new Error('无法以限量方式读取书库，请手动选择书库 JSON。');
   const reader=response.body.getReader();
   let bytes=new Uint8Array(0), length=0, complete=false;
@@ -315,9 +315,30 @@ export async function readBundledCatalogText(response){
       bytes.set(value,length);
       length=next;
     }
-    return new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,length));
+    return bytes.subarray(0,length);
   } finally {
     if(!complete)void reader.cancel().catch(()=>{});
     reader.releaseLock();
   }
+}
+
+export async function readBundledCatalogText(response){
+  return new TextDecoder('utf-8',{fatal:true}).decode(await readCatalogBytes(response));
+}
+
+// This is a publication-byte match, not a reader identifier or publisher attestation.
+export async function readVerifiedBundledCatalog(response,expectedSha256){
+  const bytes=await readCatalogBytes(response);
+  const catalog=validateCatalog(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+  const [work]=catalog.works;
+  const edition=catalog.works.length===1&&work.editions.length===1?work.editions[0]:null;
+  const result={catalog,binding:null};
+  if(!edition||typeof expectedSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha256)
+    ||edition.chapters.some(ch=>ch.picture_pages.length||ch.annotations.length||ch.quizzes?.length)
+    ||!globalThis.crypto?.subtle)return result;
+  let digest;
+  try{digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);}catch{return result;}
+  const sha256=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  if(sha256===expectedSha256)result.binding={edition,sha256};
+  return result;
 }

@@ -17,6 +17,7 @@ function invalidateJob() {
   submittedJob = null;
   renderEpubCheckNotice(null);
   renderOutputFormatsNotice();
+  $('#reportActions').hidden = true;
   $('#btnStart').disabled = false;
   return ++jobOperation;
 }
@@ -75,6 +76,7 @@ function setStatus(text, live) {
 }
 
 function setProgress(progress, stageLabel) {
+  $('#progressWrap').hidden = false;
   const pct = Math.round((progress || 0) * 100);
   $('#progressFill').style.width = pct + '%';
   $('#progressPct').textContent = pct + '%';
@@ -131,6 +133,8 @@ async function startConvert() {
   const fd = new FormData();
   const file = state.file;
   fd.append('file', file);
+  const dramaticScript = $('#dramaticScriptFile').files[0];
+  if (dramaticScript) fd.append('dramatic_script_file', dramaticScript);
   fd.append('style', s.style);
   fd.append('correct_level', String(s.correct_level));
   fd.append('cover', String(s.cover));
@@ -457,8 +461,9 @@ async function previewCorrect(text) {
     $('#stTime').textContent = '0.00';
     renderMeta({}, {}, {});
     renderChapters([]);
-    $('#reportActions').hidden = true;
     invalidateJob();
+    $('#progressWrap').hidden = true;
+    setSteps(-1);
     $('#diffOriginal').innerHTML = segsToOriginal(report.segments || []);
     $('#diffCorrected').innerHTML = segsToCorrected(report.segments || []);
     $('#diffSummary').textContent = `共 ${s.total_corrections || 0} 处修正`;
@@ -475,20 +480,30 @@ async function previewCorrect(text) {
 
 /* ---------------- 报告导出 ---------------- */
 function downloadReport(kind) {
-  if (!state.jobId) { toast('请先完成一次完整处理'); return; }
-  const url = `/api/jobs/${state.jobId}/report?format=${kind}`;
+  if (!state.jobId || $('#reportActions').hidden) { toast('请先完成一次完整处理'); return; }
+  const jobId = state.jobId;
+  const operation = jobOperation;
+  const current = () => operation === jobOperation && jobId === state.jobId;
+  const url = `/api/jobs/${encodeURIComponent(jobId)}/report?format=${kind}`;
   if (kind === 'md') {
     window.open(url, '_blank');
     return;
   }
-  fetch(url).then(r => r.json()).then(data => {
+  fetch(url).then(response => {
+    if (!current()) return;
+    if (!response.ok) throw new Error('Report download failed');
+    return response.json();
+  }).then(data => {
+    if (!current()) return;
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'autobookforge_report.json';
     a.click();
     URL.revokeObjectURL(a.href);
-  }).catch(() => toast('导出失败'));
+  }).catch(() => {
+    if (current()) toast('导出失败');
+  });
 }
 
 /* ---------------- 事件绑定 ---------------- */
@@ -522,6 +537,7 @@ function bind() {
     $('#viewUpload').classList.remove('hidden');
     $('#viewResult').classList.add('hidden');
     input.value = '';
+    $('#dramaticScriptFile').value = '';
     setSteps(0, -1); setProgress(0, '就绪'); setStatus('等待任务', false);
   });
 

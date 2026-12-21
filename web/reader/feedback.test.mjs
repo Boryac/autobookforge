@@ -77,3 +77,15 @@ test('issue cards hold when only authored chapter presentation changes', async (
   assert.deepEqual(await verifyReaderIssueCard(old,withLayout({heading_levels:{}}),route),{paragraph:2,issue:'possible_typo'});
   await assert.rejects(verifyReaderIssueCard(old,served,route), {message:'问题卡与当前版本的正文、排版或范围不符。请打开原版本和章节；若是旧卡，请在对应版本重新下载。'});
 });
+
+test('edition review gives a trusted chapter only for the exact active edition',async()=>{
+  const {makeReaderIssueCard,verifyReaderIssueCardInEdition}=await import('./feedback.mjs');
+  const raw=await makeReaderIssueCard(loaded,{...route,chapterId:'return'},1,'layout_issue');
+  assert.deepEqual(await verifyReaderIssueCardInEdition(raw,loaded,route),{
+    chapterId:'return',paragraph:1,issue:'layout_issue',
+  });
+  await assert.rejects(verifyReaderIssueCardInEdition(raw,loaded,{...route,editionId:'sample'}));
+  const changed=structuredClone(loaded);
+  changed.works[0].editions[0].chapters[1].paragraphs[0]+=' revised';
+  await assert.rejects(verifyReaderIssueCardInEdition(raw,changed,route));
+});

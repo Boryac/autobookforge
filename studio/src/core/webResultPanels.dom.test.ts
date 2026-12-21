@@ -108,3 +108,111 @@ it('replaces conversion-only details and report actions when showing a correctio
   for (const id of panels) expect(element(id).hidden).toBe(false);
   expect(reportActions().hidden).toBe(false);
 });
+
+it.each([true, false])('only exports a JSON report after a successful response: %s', async (ok) => {
+  const submit = setup();
+  await submit('covered');
+  const transport = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, options) => url === '/api/jobs/covered/report?format=json'
+    ? Promise.resolve(new Response(JSON.stringify(ok ? { chapters: [] } : { detail: 'internal path' }), {
+      status: ok ? 200 : 404,
+    }))
+    : transport(url, options)
+  );
+  const createObjectURL = vi.fn(() => 'blob:fixture');
+  vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  try {
+    click('btnReportJson');
+    await flush();
+    expect(createObjectURL).toHaveBeenCalledTimes(ok ? 1 : 0);
+    expect(download).toHaveBeenCalledTimes(ok ? 1 : 0);
+    if (!ok) {
+      expect(element('toast').textContent).toBe('导出失败');
+      expect(element('toast').textContent).not.toContain('internal path');
+    }
+  } finally {
+    download.mockRestore();
+  }
+});
+
+it.each(['success', 'failure'])('ignores a report body finishing with %s after reset', async (outcome) => {
+  const submit = setup();
+  await submit('covered');
+  let resolve!: (data: unknown) => void;
+  let reject!: (error: Error) => void;
+  const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
+  const json = vi.fn(() => pending);
+  const transport = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, options) => url === '/api/jobs/covered/report?format=json'
+    ? Promise.resolve({ ok: true, json } as unknown as Response)
+    : transport(url, options)
+  );
+  const createObjectURL = vi.fn(() => 'blob:obsolete');
+  vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  try {
+    click('btnReportJson');
+    await flush();
+    expect(json).toHaveBeenCalledOnce();
+    click('btnReset');
+    const feedback = element('toast').textContent;
+    if (outcome === 'success') resolve({ chapters: [] });
+    else reject(new Error('obsolete report error'));
+    await flush();
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+    expect(element('toast').textContent).toBe(feedback);
+  } finally {
+    download.mockRestore();
+  }
+});
+
+it('does not show old book-conversion progress for a correction preview', async () => {
+  const submit = setup();
+  const progress = element('progressWrap');
+  await submit('covered');
+  expect(progress.hidden).toBe(false);
+  expect(element('progressPct').textContent).toBe('100%');
+
+  click('btnDemo');
+  await flush();
+  expect(element('diffCorrected').textContent).toBe('Preview output');
+  expect(progress.hidden).toBe(true);
+  expect(document.querySelector('#steps li.active, #steps li.done')).toBeNull();
+
+  await submit('covered');
+  expect(progress.hidden).toBe(false);
+  expect(element('progressPct').textContent).toBe('100%');
+
+  click('btnDemo');
+  await flush();
+  click('btnReset');
+  expect(progress.hidden).toBe(false);
+  expect(element('progressPct').textContent).toBe('0%');
+});
+
+it('hides prior report actions through a replacement job error without changing its held EPUB link', async () => {
+  const submit = setup();
+  await submit('covered');
+  const actions = element('reportActions');
+  expect(actions.hidden).toBe(false);
+  const heldLink = element('fileList').querySelector('a');
+  expect(heldLink?.getAttribute('href')).toBe('/api/jobs/covered/download?fmt=epub');
+
+  const transport = vi.mocked(fetch).getMockImplementation()!;
+  let settle!: (response: Response) => void;
+  vi.mocked(fetch).mockImplementation((url, options) => url === '/api/jobs/interrupted'
+    ? new Promise(resolve => { settle = resolve; })
+    : transport(url, options)
+  );
+  await submit('interrupted');
+  expect(actions.hidden).toBe(true);
+  settle(new Response(JSON.stringify({ id: 'interrupted', status: 'error', error: 'fixture' })));
+  await flush();
+  expect(actions.hidden).toBe(true);
+  expect(element('fileList').querySelector('a')).toBe(heldLink);
+
+  await submit('covered');
+  expect(actions.hidden).toBe(false);
+});

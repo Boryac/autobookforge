@@ -22,6 +22,12 @@ from .llm.settings import (
 )
 from .pipeline.config import default_config_path, load_config
 from .pipeline.orchestrator import AutoBookPipeline, PipelineOptions
+from .core.annals_manifest import load_annal_record
+from .core.chapter_figure import load_inline_figure
+from .core.scholarly_note_manifest import load_scholarly_note
+from .core.verse_manifest import load_authored_verse
+from .core.dramatic_script_manifest import load_dramatic_script
+from .core.parallel_text_manifest import load_parallel_text
 from .core.epub_builder import STYLE_ALIASES
 from .cover.generator import available_styles as cover_styles
 
@@ -130,9 +136,73 @@ def convert(
     ornament: str = typer.Option("chapter", "--ornament", help="纹样: none / chapter 章首 / segment 逻辑页"),
     title_page: bool = typer.Option(True, "--title-page/--no-title-page", help="是否生成扉页"),
     vertical: bool = typer.Option(False, "--vertical/--no-vertical", help="竖排（仅 Apple Books 等少数阅读器支持良好）"),
+    scholarly_note: Optional[Path] = typer.Option(
+        None, "--scholarly-note", metavar="MANIFEST", help="章末注释：本地 JSON 指定原段、注号和注释，仅输出 EPUB",
+    ),
+    authored_verse: Optional[Path] = typer.Option(
+        None, "--authored-verse", metavar="MANIFEST", help="诗行选段：本地 JSON 指定诗节和诗行，仅输出 EPUB",
+    ),
+    dramatic_script: Optional[Path] = typer.Option(
+        None, "--dramatic-script", metavar="MANIFEST", help="剧本选段：本地 JSON 指定角色对白和舞台提示，仅输出 EPUB",
+    ),
+    parallel_text: Optional[Path] = typer.Option(
+        None, "--parallel-text", metavar="MANIFEST", help="双语对照：本地 JSON 选择一对或多对原文和译文，仅输出 EPUB",
+    ),
+    annal_record: Optional[Path] = typer.Option(
+        None, "--annal-record", metavar="MANIFEST", help="纪事条目：本地 JSON 指定日期、记录和按语，仅输出 EPUB",
+    ),
+    inline_figure: Optional[Path] = typer.Option(
+        None, "--inline-figure", metavar="MANIFEST", help="章内插图清单：本地 JSON 与相邻 PNG，仅输出 EPUB",
+    ),
 ) -> None:
     """将 TXT 文件转换为精排电子书。"""
     formats = [f.strip().lower() for f in format.split(",") if f.strip()]
+    note = None
+    if scholarly_note is not None:
+        try:
+            note = load_scholarly_note(scholarly_note)
+        except (OSError, ValueError):
+            typer.secho("章末注释清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    verse = None
+    if authored_verse is not None:
+        try:
+            verse = load_authored_verse(authored_verse)
+        except (OSError, ValueError):
+            typer.secho("诗行选段清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    script = None
+    if dramatic_script is not None:
+        try:
+            script = load_dramatic_script(dramatic_script)
+        except (OSError, ValueError):
+            typer.secho("剧本选段清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    parallel = None
+    if parallel_text is not None:
+        try:
+            parallel = load_parallel_text(parallel_text)
+        except (OSError, ValueError):
+            typer.secho("双语对照清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    annal = None
+    if annal_record is not None:
+        try:
+            annal = load_annal_record(annal_record)
+        except (OSError, ValueError):
+            typer.secho("纪事条目清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    figure = None
+    if inline_figure is not None:
+        try:
+            figure = load_inline_figure(inline_figure)
+        except (OSError, ValueError):
+            typer.secho(
+                "章内插图清单无效：请检查 JSON 字段、相邻 PNG、SHA-256 和大小限制。",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1) from None
     cfg = load_config(str(config) if config else None)
     pipeline = AutoBookPipeline(cfg)
 
@@ -172,6 +242,12 @@ def convert(
         title_page=title_page,
         page_ornament=ornament,
         vertical=vertical,
+        inline_figure=figure,
+        annal_record=annal,
+        parallel_text=parallel,
+        dramatic_script=script,
+        authored_verse=verse,
+        scholarly_note=note,
     )
     result = pipeline.run(str(input_file), opts, progress=None if quiet else _progress_printer)
 

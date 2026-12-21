@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { StudioMode } from '../components/StudioMode';
 import { StudioProvider, useStudio } from '../state/store';
 import { api } from '../ipc';
-import { SAMPLE_FILES } from '../samples';
+import { BUILTIN_SAMPLE } from '../samples';
 import type { BookAst } from '../types';
 
 const draft = (title: string): BookAst =>
@@ -64,7 +64,7 @@ it.each(['unchanged', 'export options changed', 'sample changed', 'local path', 
       if (usesLocalPath) await act(async () => typePath(localPath));
       await act(async () => click('.abf-inline-form button.primary'));
       expect(ingest).toHaveBeenCalledTimes(1);
-      expect(ingest).toHaveBeenCalledWith(usesLocalPath ? localPath : SAMPLE_FILES[0].path);
+      expect(ingest).toHaveBeenCalledWith(usesLocalPath ? localPath : BUILTIN_SAMPLE.source);
       expect(value('loading')).toBe('true');
 
       await act(async () => {
@@ -75,7 +75,7 @@ it.each(['unchanged', 'export options changed', 'sample changed', 'local path', 
         if (scenario === 'local path changed') typePath(localPath + '.new');
         if (scenario === 'sample changed') {
           const select = host.querySelector<HTMLSelectElement>('.abf-inline-form select')!;
-          select.value = SAMPLE_FILES[1].path;
+          select.value = 'path';
           select.dispatchEvent(new Event('change', { bubbles: true }));
         }
         if (scenario === 'stale rejection' || scenario === 'current rejection') {
@@ -121,6 +121,123 @@ it.each(['unchanged', 'export options changed', 'sample changed', 'local path', 
       expect(value('loading')).toBe(scenario === 'busy replaced' ? 'true' : 'false');
     } finally {
       await act(async () => root.unmount());
+      ingest.mockRestore();
+      host.remove();
+      env.IS_REACT_ACT_ENVIRONMENT = prior;
+    }
+  },
+);
+
+it.each(['clean', 'dirty cancel', 'failure', 'Markdown apply', 'Markdown cancel', 'edit invalidates confirmation', 'edit invalidates result', 'close invalidates result'] as const)(
+  'replaces a loaded Studio draft only when the exact replacement is accepted: %s', async scenario => {
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prior = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    const originalBook = draft('Existing draft');
+    const editedBook = draft('Unsaved edit');
+    const laterEdit = draft('Later unsaved edit');
+    const nextBook: BookAst = { ...replacement, source_kind: scenario.startsWith('Markdown') ? 'markdown' : 'epub' };
+    let resolveImport!: (book: BookAst) => void;
+    let rejectImport!: (error: Error) => void;
+    const ingest = vi.spyOn(api, 'ingestBook').mockImplementation(
+      () => new Promise((resolve, reject) => { resolveImport = resolve; rejectImport = reject; }),
+    );
+    const preflight = vi.spyOn(api, 'preflight').mockResolvedValue({
+      ready: true, checks: [], summary: { ok: 1, warns: 0, errors: 0 },
+    });
+    function Harness() {
+      const { setMode, loadAst, setAst, ast, original, error, busy } = useStudio();
+      return h('div', null,
+        h('button', { id: 'seed', onClick: () => {
+          setMode('studio');
+          loadAst(originalBook);
+          if (scenario !== 'clean') setAst(editedBook);
+        } }),
+        h('button', { id: 'edit-later', onClick: () => setAst(laterEdit) }),
+        h(StudioMode),
+        h('output', { id: 'live' }, ast?.title),
+        h('output', { id: 'baseline' }, original?.title),
+        h('output', { id: 'error' }, error),
+        h('output', { id: 'busy' }, String(busy)),
+      );
+    }
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent === label)!;
+    const out = (id: string) => host.querySelector('#' + id)?.textContent;
+    const preview = () => host.querySelector('[aria-label="Markdown 目录预览"]');
+    try {
+      await act(() => root.render(h(StudioProvider, { children: h(Harness) })));
+      await act(() => host.querySelector<HTMLButtonElement>('#seed')!.click());
+      const oldTitle = scenario === 'clean' ? originalBook.title : editedBook.title;
+      expect(out('live')).toBe(oldTitle);
+      const opener = button('更换稿件');
+      expect(opener).toBeDefined();
+      await act(() => opener.click());
+      const pathInput = host.querySelector<HTMLInputElement>('[aria-label="本地稿件路径"]')!;
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pathInput, localPath);
+        pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(() => button('导入稿件').click());
+      if (scenario !== 'clean') {
+        expect(ingest).not.toHaveBeenCalled();
+        expect(out('live')).toBe(oldTitle);
+        const confirm = button('确认导入');
+        if (scenario === 'dirty cancel' || scenario === 'edit invalidates confirmation') {
+          await act(() => {
+            if (scenario === 'dirty cancel') button('取消确认').click();
+            else host.querySelector<HTMLButtonElement>('#edit-later')!.click();
+            confirm.click();
+          });
+          expect(ingest).not.toHaveBeenCalled();
+          expect(out('live')).toBe(scenario === 'dirty cancel' ? oldTitle : laterEdit.title);
+          expect(out('baseline')).toBe(originalBook.title);
+          return;
+        }
+        await act(() => { confirm.click(); confirm.click(); });
+      }
+      expect(ingest.mock.calls).toEqual([[localPath]]);
+      expect(out('live')).toBe(oldTitle);
+      expect(out('baseline')).toBe(originalBook.title);
+      await act(async () => {
+        if (scenario === 'failure') rejectImport(new Error('read failed'));
+        else {
+          if (scenario === 'edit invalidates result') host.querySelector<HTMLButtonElement>('#edit-later')!.click();
+          if (scenario === 'close invalidates result') button('关闭更换').click();
+          resolveImport(nextBook);
+        }
+      });
+      if (scenario.startsWith('Markdown')) {
+        expect(preview()?.textContent).toContain('旧规则解析');
+        expect(out('live')).toBe(oldTitle);
+        expect(out('baseline')).toBe(originalBook.title);
+        await act(() => button('Preflight 体检').click());
+        await act(async () => { button('运行出版前体检').click(); });
+        expect(preflight.mock.calls.map(([book]) => book.title)).toEqual([oldTitle]);
+        const apply = button('应用已预览书稿');
+        await act(() => {
+          if (scenario === 'Markdown cancel') button('取消预览').click();
+          apply.click();
+          apply.click();
+        });
+        expect(preview()).toBeNull();
+      }
+      const accepted = scenario === 'clean' || scenario === 'Markdown apply';
+      expect(out('live')).toBe(accepted ? nextBook.title : scenario === 'edit invalidates result' ? laterEdit.title : oldTitle);
+      expect(out('baseline')).toBe(accepted ? nextBook.title : originalBook.title);
+      expect(out('busy')).toBe('false');
+      expect(out('error')).toBe(scenario === 'failure' ? '导入失败：read failed' : '');
+      if (accepted) {
+        if (scenario === 'clean') await act(() => button('Preflight 体检').click());
+        await act(async () => { button('运行出版前体检').click(); });
+        const expectedTitles = scenario === 'clean' ? [nextBook.title] : [oldTitle, nextBook.title];
+        expect(preflight.mock.calls.map(([book]) => book.title)).toEqual(expectedTitles);
+      }
+      expect(ingest.mock.calls).toEqual([[localPath]]);
+    } finally {
+      await act(() => root.unmount());
+      preflight.mockRestore();
       ingest.mockRestore();
       host.remove();
       env.IS_REACT_ACT_ENVIRONMENT = prior;

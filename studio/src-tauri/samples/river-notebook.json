@@ -1,0 +1,34 @@
+{
+  "title": "渡口札记",
+  "author": "AutoBookForge 示例",
+  "language": "zh-CN",
+  "source_kind": "txt",
+  "source_encoding": "UTF-8",
+  "encoding_confidence": 1,
+  "chapters": [
+    {
+      "id": "morning-crossing",
+      "title": "清晨过渡",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "text": "雨停后，渡船贴着青石缓缓靠岸。守渡人把昨夜的水位记在木板上。"
+        }
+      ],
+      "word_count": 27
+    },
+    {
+      "id": "lantern-return",
+      "title": "提灯归来",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "text": "天暗时，最后一盏灯从南岸移到北岸。路已经看不清了，水声还在。"
+        }
+      ],
+      "word_count": 26
+    }
+  ],
+  "total_blocks": 2,
+  "word_count": 53
+}

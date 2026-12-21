@@ -58,12 +58,12 @@ class Outcome:
 # --------------------------------------------------------------------------- #
 
 
-def _mid_to_orig(pos: int, rule_corrections: Sequence[Correction]) -> int:
+def _mid_to_orig(pos: int, sorted_rules: Sequence[Correction]) -> int:
     """把「规则纠错后」的偏移映射回「规则纠错前」的偏移。"""
-    if not rule_corrections:
+    if not sorted_rules:
         return pos
     delta = 0
-    for c in sorted(rule_corrections, key=lambda c: c.start):
+    for c in sorted_rules:
         mid_start = c.start + delta
         mid_end = mid_start + len(c.replacement)
         if pos <= mid_start:
@@ -81,9 +81,12 @@ def map_to_original(
 ) -> list[Correction]:
     """把 LLM 修改点映射到规则纠错前的原文坐标，使 diff 报告可对齐。"""
     out: list[Correction] = []
+    if not corrections:
+        return out
+    sorted_rules = sorted(rule_corrections, key=lambda c: c.start)
     for c in corrections:
-        s = _mid_to_orig(c.start, rule_corrections)
-        e = _mid_to_orig(c.end, rule_corrections)
+        s = _mid_to_orig(c.start, sorted_rules)
+        e = _mid_to_orig(c.end, sorted_rules)
         if e <= s:
             e = s + len(c.original)
         e = min(len(base_text), max(s, e))

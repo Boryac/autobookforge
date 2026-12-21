@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from .. import __version__
+from ..core.dramatic_script_manifest import DRAMATIC_SCRIPT_MAX_BYTES, parse_dramatic_script
 from ..core.epub_builder import INDENT_MODES, ORNAMENT_MODES, STYLE_ALIASES, style_choices
 from ..core.fonts import list_font_options
 from ..core.mobi_converter import find_calibre
@@ -38,8 +39,9 @@ from ..llm.settings import (
 )
 from ..llm.tasks import ad_filter as llm_ad_filter
 from ..pipeline.config import default_ad_config_path, default_config_path, load_config
+from .artifacts import available_artifact
 from .jobs import OPTIONAL_STAGES, STAGE_ORDER, manager
-from .upload_storage import stage_uploaded_manuscript
+from .upload_storage import UploadCapacityError, stage_uploaded_manuscript
 
 router = APIRouter(prefix="/api")
 
@@ -173,15 +175,29 @@ def upload(
     page_ornament: str = Form("chapter"),
     title_page: bool = Form(True),
     vertical: bool = Form(False),
+    dramatic_script_file: Optional[UploadFile] = File(None),
 ) -> dict:
     if not file.filename:
         raise HTTPException(status_code=400, detail="缺少文件名")
     if not file.filename.lower().endswith((".txt", ".text")):
         raise HTTPException(status_code=400, detail="仅支持 TXT 文件")
 
+    requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
+    script = None
+    if dramatic_script_file is not None:
+        if requested_formats != ["epub"] or page_ornament == "segment":
+            raise HTTPException(status_code=400, detail="剧本选段仅支持单独导出 EPUB，不能与分段纹样并用。")
+        try:
+            script = parse_dramatic_script(dramatic_script_file.file.read(DRAMATIC_SCRIPT_MAX_BYTES + 1))
+        except (OSError, ValueError):
+            raise HTTPException(status_code=400, detail="剧本选段清单无效，请检查 UTF-8 JSON 和 16 KiB 上限。") from None
+
     _ensure_runtime_dirs()
     safe_name = os.path.basename(file.filename)
-    saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, file.file)
+    try:
+        saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, file.file)
+    except UploadCapacityError:
+        raise HTTPException(status_code=507, detail="本机磁盘空间不足，无法接收新文件。") from None
 
     opts = {
         "output_dir": str(output_dir),
@@ -191,7 +207,7 @@ def upload(
         "cover_style": cover_style,
         "title": title,
         "author": author,
-        "formats": [f.strip().lower() for f in formats.split(",") if f.strip()],
+        "formats": requested_formats,
         "llm": bool(llm),
         "llm_budget": llm_budget,
         "font_embed": font_embed,
@@ -203,7 +219,7 @@ def upload(
         "title_page": bool(title_page),
         "vertical": bool(vertical),
     }
-    job = manager.create(safe_name, str(saved), opts)
+    job = manager.create(safe_name, str(saved), opts, dramatic_script=script)
     manager.run_async(job)
     return {"job_id": job.id, "filename": safe_name, "size": size}
 
@@ -269,10 +285,10 @@ def download(job_id: str, fmt: str = "epub"):
     if job is None or job.result is None:
         raise HTTPException(status_code=404, detail="任务不存在或尚未完成")
     files = job.result.get("output_files", {})
-    path = files.get(fmt.lower())
-    if not path or not os.path.exists(path):
-        raise HTTPException(status_code=404, detail=f"未生成 {fmt} 格式")
-    return FileResponse(path, filename=os.path.basename(path))
+    path = available_artifact(files.get(fmt.lower()))
+    if path is None:
+        raise HTTPException(status_code=404, detail="此格式的产出文件当前不可下载")
+    return FileResponse(path, filename=path.name)
 
 
 @router.get("/jobs/{job_id}/cover")
@@ -280,10 +296,10 @@ def get_cover(job_id: str):
     job = manager.get(job_id)
     if job is None or job.result is None:
         raise HTTPException(status_code=404, detail="任务不存在或尚未完成")
-    cover = job.result.get("cover_path")
-    if not cover or not os.path.exists(cover):
-        raise HTTPException(status_code=404, detail="未生成封面")
-    return FileResponse(cover, filename=os.path.basename(cover))
+    cover = available_artifact(job.result.get("cover_path"))
+    if cover is None:
+        raise HTTPException(status_code=404, detail="封面文件当前不可下载")
+    return FileResponse(cover, filename=cover.name)
 
 
 @router.post("/preview-correct")

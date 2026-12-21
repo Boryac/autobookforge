@@ -23,6 +23,7 @@ from .generator import (
     DEFAULT_LOGO,
     _add_grain,
     _lerp,
+    _load_logo,
     _wrap_text,
     load_font,
 )
@@ -286,9 +287,9 @@ def render_design_cover(
     logo_size = int(width * 0.10)
     if lp.exists():
         try:
-            logo = Image.open(lp).convert("RGBA")
-            logo = logo.resize((logo_size, logo_size), Image.LANCZOS)
-            base.paste(logo, (width - margin - logo_size, brand_y - logo_size // 2), logo)
+            logo = _load_logo(lp, logo_size)
+            if logo is not None:
+                base.paste(logo, (width - margin - logo_size, brand_y - logo_size // 2), logo)
         except Exception:
             pass
     brand_ink = hex_to_rgb(af.get("color") or "#6e644a") + (255,)

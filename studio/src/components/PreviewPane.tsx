@@ -137,7 +137,7 @@ export function PreviewPane({ selectedChapter, draftTarget }: { selectedChapter?
           </div>
         </div>
       </div>
-      <div className="abf-frame-note">当前章节预览 · {device.name} · {device.width}px · {device.note}</div>
+      <div className="abf-frame-note">当前章节预览 · {device.name} · {device.width}px · {device.note}。仅供设备尺寸参考，不验证导出 EPUB 的排版方向或成品。</div>
     </div>
   );
 }

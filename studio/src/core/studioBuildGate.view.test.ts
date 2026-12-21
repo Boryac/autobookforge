@@ -76,12 +76,24 @@ it('withholds Studio Mode EPUB export when preflight reports a blocking check', 
     expect(studio.check.mock.calls[0][0]).toBe(studio.latest.ast);
     expect(studio.check.mock.calls[0][1]).toBe(studio.latest.options);
     expect(studio.build).not.toHaveBeenCalled();
-    await act(async () => { studio.finishCheck(blocked); });
+    await act(async () => { studio.finishCheck({ ...blocked, ready: true, summary: { ...blocked.summary, warns: 1 }, checks: [...blocked.checks,
+      { id: 'second', severity: 'warn', label: 'Second advisory', detail: 'Keep this visible too' },
+    ] }); });
+    const panel = studio.host.querySelector('.abf-preflight')!;
+    expect(panel).not.toBeNull();
+    expect(panel.querySelector('[role="status"]')?.classList.contains('error')).toBe(true);
+    expect(panel.textContent).toContain('Fixture blocker');
+    expect(panel.textContent).toContain('Second advisory');
+    expect(studio.check).toHaveBeenCalledTimes(1);
+
     expect(studio.build).not.toHaveBeenCalled();
     expect(studio.host.querySelector('#report')?.textContent).toBe('');
     const error = studio.host.querySelector('#error')?.textContent ?? '';
     expect(error).toContain('Fixture blocker');
     expect(error).toContain('Fix the source first');
+    expect(panel.textContent).toContain('整份当前书稿');
+    await act(async () => { studio.host.querySelector<HTMLButtonElement>('#change-options')!.click(); });
+    expect(panel.textContent).not.toContain('Second advisory');
   } finally {
     await studio.cleanup();
   }
@@ -107,8 +119,16 @@ it('shows a concrete encoding recovery path without exporting an invalid manuscr
 it('builds Studio Mode EPUB once with the exact checked input after a ready preflight', async () => {
   const studio = await mountStudio();
   try {
+    const direction = studio.host.querySelector<HTMLSelectElement>('[aria-label="EPUB 排版方向"]')!;
+    expect(direction).not.toBeNull();
+    await act(() => {
+      direction.value = 'vertical';
+      direction.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(studio.host.querySelector('.abf-frame-note')?.textContent).toContain('不验证导出');
     await act(async () => { studio.primary().click(); });
     expect(studio.check).toHaveBeenCalledTimes(1);
+    expect(studio.check.mock.calls[0][1].vertical).toBe(true);
     expect(studio.check.mock.calls[0][0]).toBe(studio.latest.ast);
     expect(studio.check.mock.calls[0][1]).toBe(studio.latest.options);
     expect(studio.build).not.toHaveBeenCalled();
@@ -128,11 +148,14 @@ it('builds Studio Mode EPUB once with the exact checked input after a ready pref
 it('rejects an export when settings change as an in-flight preflight completes', async () => {
   const studio = await mountStudio();
   try {
+    const direction = studio.host.querySelector<HTMLSelectElement>('[aria-label="EPUB 排版方向"]')!;
+    expect(direction).not.toBeNull();
     await act(async () => { studio.primary().click(); });
     expect(studio.check).toHaveBeenCalledTimes(1);
     expect(studio.build).not.toHaveBeenCalled();
     await act(async () => {
-      studio.host.querySelector<HTMLButtonElement>('#change-options')!.click();
+      direction.value = 'vertical';
+      direction.dispatchEvent(new Event('change', { bubbles: true }));
       studio.finishCheck(accepted);
     });
     expect(studio.build).not.toHaveBeenCalled();

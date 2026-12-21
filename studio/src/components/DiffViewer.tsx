@@ -43,6 +43,39 @@ function boundedDiff(original: ChapterDto | null, current: ChapterDto | null) {
   return { parts: diffText(before, after), sameText: before === after };
 }
 
+const STRUCTURE_BLOCK_LIMIT = 160;
+const STRUCTURE_TEXT_LIMIT = 32_000;
+
+function fitsStructureProof(chapter: ChapterDto): boolean {
+  if (chapter.blocks.length > STRUCTURE_BLOCK_LIMIT) return false;
+  let remaining = STRUCTURE_TEXT_LIMIT - chapter.title.length;
+  if (remaining < 0) return false;
+  for (const block of chapter.blocks) {
+    remaining -= block.text.length;
+    if (remaining < 0) return false;
+  }
+  return true;
+}
+
+function ChapterStructure({ chapter, label }: { chapter: ChapterDto; label: string }) {
+  return <section aria-label={label} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+    <h3>{label}：{chapter.title}</h3>
+    <ol style={{ whiteSpace: 'pre-wrap' }}>
+      {chapter.blocks.map((block, index) => {
+        if (block.kind === 'heading') {
+          const level = block.level;
+          const validLevel = typeof level === 'number' && Number.isInteger(level) && level >= 1 && level <= 6;
+          const Tag = validLevel ? (`h${Math.min(6, level + 3)}` as 'h4' | 'h5' | 'h6') : 'p';
+          return <li key={index}><small>{validLevel ? `标题 H${level}` : '标题（层级未知）'}</small><Tag>{block.text}</Tag></li>;
+        }
+        if (block.kind === 'quote') return <li key={index}><small>引文</small><blockquote>{block.text}</blockquote></li>;
+        if (block.kind === 'separator') return <li key={index}><small>分隔线</small><hr /></li>;
+        return <li key={index}><small>段落</small><p>{block.text}</p></li>;
+      })}
+    </ol>
+  </section>;
+}
+
 type PunctuationCandidate = Extract<ReturnType<typeof reviewPunctuation>, { state: 'ready' }>['candidates'][number];
 
 interface PunctuationEditor {
@@ -85,6 +118,12 @@ export function DiffViewer({ chapter, originalChapter, punctuationEditor }: {
   originalChapter: ChapterDto | null;
   punctuationEditor?: PunctuationEditor;
 }) {
+  const [structure, setStructure] = useState<{ before: ChapterDto; after: ChapterDto } | null>(null);
+  const hasStructurePair = !!chapter && chapter.id.trim() !== '' && !!originalChapter && chapter.id === originalChapter.id;
+  const activeStructure = hasStructurePair && structure && structure.before === originalChapter && structure.after === chapter
+    ? structure : null;
+  useLayoutEffect(() => { setStructure(null); }, [chapter, originalChapter]);
+
   const [reviewed, setReviewed] = useState<ChapterDto | null>(null);
   const review = useMemo(() => chapter && reviewed === chapter ? reviewPunctuation(chapter) : null, [chapter, reviewed]);
   const [encodingReviewed, setEncodingReviewed] = useState<ChapterDto | null>(null);
@@ -180,6 +219,10 @@ export function DiffViewer({ chapter, originalChapter, punctuationEditor }: {
         )}
       </div>
       <div className="abf-diff-legend">
+        {hasStructurePair && <button type="button" className="abf-btn tiny" aria-expanded={!!activeStructure}
+          onClick={() => setStructure(activeStructure ? null : { before: originalChapter, after: chapter })}>
+          {activeStructure ? '关闭结构对照' : '对照章节结构'}
+        </button>}
         {parts !== null && (
           <>
             <span className="lg del">删除</span>
@@ -193,6 +236,15 @@ export function DiffViewer({ chapter, originalChapter, punctuationEditor }: {
           {'检查编码字符'}
         </button>
       </div>
+      {activeStructure && <section aria-label="章节结构对照" className="abf-panel">
+        <p>按各稿原有顺序显示内容块，不逐块配对。这不是 EPUB 排版预览。</p>
+        {fitsStructureProof(activeStructure.before) && fitsStructureProof(activeStructure.after) ? (
+          <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))' }}>
+            <ChapterStructure label="原稿" chapter={activeStructure.before} />
+            <ChapterStructure label="当前稿" chapter={activeStructure.after} />
+          </div>
+        ) : <p role="status">至少一稿超出结构对照范围，不显示部分结果。</p>}
+      </section>}
       {review && <section aria-label={'中文标点建议'} className="abf-panel">
         <p>{editable ? '检查和预览不会修改草稿。确认只改这一处。' : '只显示建议，不修改草稿。'}{'有网址或代码标记的段落不参与检查。'}</p>
         {review.state === 'limited' ? <p role="status">{'超出检查范围，不显示部分结果。'}</p>
@@ -232,7 +284,7 @@ export function DiffViewer({ chapter, originalChapter, punctuationEditor }: {
       {parts === null ? (
         <p role="status" className="abf-hint">{'章节太长，无法安全生成逐字差异'}</p>
       ) : diff?.sameText ? (
-        <p className="abf-hint">本章正文暂无改动。可在大纲树中编辑正文。</p>
+        <p className="abf-hint">本章正文暂无改动（仅比较文字）。可在大纲树中编辑正文。</p>
       ) : (
         <pre className="abf-diff-body" aria-label="diff 结果">
           {parts.map((p, i) =>

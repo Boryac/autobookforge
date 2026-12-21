@@ -373,3 +373,56 @@ def test_structure_check_uses_declared_epub3_toc_and_local_targets(tmp_path):
         else:
             assert not check["ok"], (case, check)
             assert diagnostic in check["missing"]
+
+
+def test_structure_check_resolves_epub3_toc_fragments(tmp_path):
+    from urllib.parse import quote
+
+    opf = "{http://www.idpf.org/2007/opf}"
+    xhtml = "{http://www.w3.org/1999/xhtml}"
+    epub_type = "{http://www.idpf.org/2007/ops}type"
+    section = "\u89c2\u6d4b+1"
+    encoded = quote(section, safe="")
+    original = tmp_path / "original.epub"
+    build_epub(_sample_book(), str(original))
+
+    for name, expected in (
+        ("encoded-and-self", None),
+        ("missing", f"../chap_0000.xhtml#{encoded}-missing"),
+        ("wrong-case", "../chap_0000.xhtml#details"),
+    ):
+        out = tmp_path / f"{name}.epub"
+        with ZipFile(original) as source, ZipFile(out, "w") as archive:
+            for info in source.infolist():
+                member = info.filename
+                data = source.read(info)
+                if member == "EPUB/content.opf":
+                    package = ET.fromstring(data)
+                    nav_item = package.find(f"{opf}manifest/{opf}item[@properties='nav']")
+                    assert nav_item is not None
+                    nav_item.set("href", "guide/contents.xhtml")
+                    data = ET.tostring(package, encoding="utf-8")
+                elif member == "EPUB/nav.xhtml":
+                    member = "EPUB/guide/contents.xhtml"
+                    doc = ET.fromstring(data)
+                    toc = next(n for n in doc.iter(f"{xhtml}nav") if n.get(epub_type) == "toc")
+                    first, second = toc.iter(f"{xhtml}a")
+                    first.set("href", expected or f"../chap_0000.xhtml#{encoded}")
+                    second.set("href", "#local+toc")
+                    toc.set("id", "local+toc")
+                    extra = ET.SubElement(toc.find(f"{xhtml}ol"), f"{xhtml}li")
+                    ET.SubElement(extra, f"{xhtml}a", href="../chap_0000.xhtml#Details").text = "Details"
+                    data = ET.tostring(doc, encoding="utf-8")
+                elif member == "EPUB/chap_0000.xhtml":
+                    doc = ET.fromstring(data)
+                    next(doc.iter(f"{xhtml}h1")).set("id", section)
+                    next(doc.iter(f"{xhtml}p")).set("id", "Details")
+                    data = ET.tostring(doc, encoding="utf-8")
+                archive.writestr(member, data, compress_type=info.compress_type)
+
+        check = check_epub_structure(str(out))
+        if expected is None:
+            assert check["ok"] and check["has_nav"], check
+        else:
+            assert not check["ok"], (name, check)
+            assert f"EPUB/guide/contents.xhtml#toc:{expected}" in check["missing"]

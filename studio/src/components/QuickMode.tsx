@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
 import { preflightBlockMessage } from '../core/preflight';
 import { useStudio } from '../state/store';
-import { SAMPLE_FILES } from '../samples';
+import { BUILTIN_SAMPLE } from '../samples';
 import type { AssetsReportDto, BookAst, BuildReportDto } from '../types';
 
 const PRESETS = [
@@ -41,7 +41,7 @@ export function QuickMode() {
   const formatReason = useId();
   const hasOutputFormat = options.formats.includes('epub') || options.formats.includes('pdf');
   const renderedBuildIsCurrent = captureQuickBuild();
-  const [path, setPath] = useState(SAMPLE_FILES[0].path);
+  const [path, setPath] = useState<string | null>(null);
   const [assets, setAssets] = useState<AssetsReportDto | null | undefined>(null);
   const estimateRevision = useRef(0);
   const mounted = useRef(false);
@@ -87,7 +87,7 @@ export function QuickMode() {
   }
 
   function requestImport() {
-    if (importing.current || busy || !path.trim()) return;
+    if (importing.current || busy || (path !== null && !path.trim())) return;
     clearMarkdownPreview();
     if (!dirty) {
       void handleImport();
@@ -103,7 +103,7 @@ export function QuickMode() {
     }
   }
 
-  function updatePath(next: string) {
+  function updatePath(next: string | null) {
     pathRevision.current++;
     setPath(next);
     setConfirmImport(null);
@@ -111,7 +111,7 @@ export function QuickMode() {
   }
 
   async function handleImport() {
-    if (importing.current || busy || !path.trim()) return;
+    if (importing.current || busy || (path !== null && !path.trim())) return;
     const workspaceIsCurrent = captureQuickImport();
     const selectedPath = pathRevision.current;
     const current = () => mounted.current && pathRevision.current === selectedPath && workspaceIsCurrent();
@@ -120,7 +120,7 @@ export function QuickMode() {
     setBusy(true);
     setError(null);
     try {
-      const book = await api.ingestBook(path);
+      const book = await api.ingestBook(path ?? BUILTIN_SAMPLE.source);
       if (!current()) return;
       if (book.source_kind === 'markdown') {
         const staged = { book, current };
@@ -201,17 +201,14 @@ export function QuickMode() {
           <h2>选择书稿</h2>
           <p className="abf-hint">选择示例或输入文件路径。支持 TXT / Markdown / EPUB，自动探测编码并重建自然段。</p>
           <div className="abf-filelist">
-            {SAMPLE_FILES.map((f) => (
-              <label key={f.path} className={`abf-fileitem ${path === f.path ? 'selected' : ''}`}>
-                <input type="radio" name="file" checked={path === f.path} onChange={() => updatePath(f.path)} />
-                <span className="fi-label">{f.label}</span>
-                <span className="fi-path">{f.path}</span>
-              </label>
-            ))}
+            <label className={`abf-fileitem ${path === null ? 'selected' : ''}`}>
+              <input type="radio" name="file" checked={path === null} onChange={() => updatePath(null)} />
+              <span className="fi-label">{BUILTIN_SAMPLE.label}</span>
+            </label>
           </div>
           <input
             className="abf-input"
-            value={path}
+            value={path ?? ''}
             onChange={(e) => updatePath(e.target.value)}
             placeholder="或输入绝对路径，如 C:/books/某书.txt"
           />
@@ -242,7 +239,7 @@ export function QuickMode() {
             </section>
           ) : (
             <div className="abf-actions">
-              <button className="abf-btn primary" onClick={requestImport} disabled={busy || !path.trim()}>
+              <button className="abf-btn primary" onClick={requestImport} disabled={busy || (path !== null && !path.trim())}>
                 {busy ? '导入中…' : '导入并解析'}
               </button>
             </div>
@@ -411,13 +408,20 @@ export function ReportView({ report, assets, onAgain }: { report: BuildReportDto
       </dl>
       {assets ? (
         <p className="abf-hint">
-          资产路由 {assets.tier}：{assets.notes}；可用 {assets.allowed} 项，隔离 {assets.isolated} 项（CC BY-NC 红线）。
+          资产路由 {assets.tier}：{assets.notes}；可用 {assets.allowed} 项，隔离 {assets.isolated} 项。
         </p>
       ) : (
         <p className="abf-hint" role="status">
           {assets === undefined ? '资产估算中，不影响导出结果。' : '资产估算暂不可用，不影响导出结果。'}
         </p>
       )}
+      {!!assets?.isolated_ids.length && <details aria-label="隔离候选资产">
+        <summary>查看隔离候选资产编号（{assets.isolated_ids.length}）</summary>
+        <p className="abf-hint">以下是规划器按当前许可设置隔离的目录候选，不是导出文件里的资产清单。</p>
+        <ul>{assets.isolated_ids.slice(0, 20).map((id, index) =>
+          <li key={index}><code>{id}</code></li>)}</ul>
+        {assets.isolated_ids.length > 20 && <p className="abf-hint">仅显示前 20 个编号。</p>}
+      </details>}
       <div className="abf-actions">
         <button className="abf-btn" onClick={onAgain}>再生成一本</button>
       </div>

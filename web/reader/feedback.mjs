@@ -63,13 +63,21 @@ export async function makeReaderIssueCard(catalog,route,paragraph,issue){
 }
 
 export async function verifyReaderIssueCard(raw,catalog,route){
+  const {paragraph,issue}=await verifyIssueCard(raw,catalog,route,true);
+  return {paragraph,issue};
+}
+export function verifyReaderIssueCardInEdition(raw,catalog,route){
+  return verifyIssueCard(raw,catalog,route,false);
+}
+async function verifyIssueCard(raw,catalog,route,requireChapter){
   if(typeof raw!=='string'||raw.length>MAX_READER_ISSUE_BYTES||encoder.encode(raw).length>MAX_READER_ISSUE_BYTES)throw invalid();
   let card;
   try{card=JSON.parse(raw);}catch{throw invalid();}
   if(!card||typeof card!=='object'||Array.isArray(card)||Object.keys(card).length!==keys.length||!keys.every(key=>Object.hasOwn(card,key))
      ||card.type!==type||card.version!==1||typeof card.edition_sha256!=='string'||!hex.test(card.edition_sha256))throw invalid();
-  if(!route||card.work_id!==route.workId||card.edition_id!==route.editionId||card.chapter_id!==route.chapterId)throw mismatch();
-  const served=target(catalog,route,card.paragraph,card.issue);
-  if(served.scope!==card.scope||await editionFingerprint(route,served)!==card.edition_sha256)throw mismatch();
-  return {paragraph:card.paragraph,issue:card.issue};
+  if(!route||card.work_id!==route.workId||card.edition_id!==route.editionId||(requireChapter&&card.chapter_id!==route.chapterId))throw mismatch();
+  const targetRoute={...route,chapterId:card.chapter_id};
+  const served=target(catalog,targetRoute,card.paragraph,card.issue);
+  if(served.scope!==card.scope||await editionFingerprint(targetRoute,served)!==card.edition_sha256)throw mismatch();
+  return {chapterId:card.chapter_id,paragraph:card.paragraph,issue:card.issue};
 }

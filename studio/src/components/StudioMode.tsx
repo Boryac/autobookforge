@@ -2,11 +2,11 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
 import { preflightBlockMessage, studioEpubOptions } from '../core/preflight';
 import { uniqueChapterIndex, useStudio } from '../state/store';
-import { SAMPLE_FILES } from '../samples';
+import { BUILTIN_SAMPLE } from '../samples';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { DiffViewer } from './DiffViewer';
-import { PreflightPanel } from './Preflight';
+import { PreflightPanel, type SavedPreflightReport } from './Preflight';
 import { DraftSearch } from './DraftSearch';
 import { buildStudioReaderSample } from '../core/studioReaderSample';
 import type { DraftSearchTarget } from '../core/studioDraftSearch';
@@ -19,6 +19,7 @@ type ReaderSampleRequest = {
 };
 
 type MarkdownImport = { book: BookAst; current: () => boolean };
+type ImportConfirmation = { current: () => boolean };
 
 function trimOutlineLabel(text: string) {
   let clipped = '';
@@ -31,8 +32,9 @@ function trimOutlineLabel(text: string) {
 }
 
 export function StudioMode() {
-  const { mode, ast, original, options, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal, captureStudioBuild, beginStudioImport, commitOutlineEdit } = useStudio();
+  const { mode, ast, original, options, setOptions, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal, captureStudioBuild, beginStudioImport, commitOutlineEdit } = useStudio();
   const [tab, setTab] = useState<'diff' | 'preflight'>('diff');
+  const [buildGateReport, setBuildGateReport] = useState<SavedPreflightReport | null>(null);
   const [selectedChapter, setSelectedChapter] = useState<string | null>(null);
   const [explicitSampleSelection, setExplicitSampleSelection] = useState<{ source: BookAst; id: string; revision: number } | null>(null);
   const sampleSelectionRevision = useRef(0);
@@ -42,7 +44,10 @@ export function StudioMode() {
   const sampleFocusReturn = useRef<{ button: HTMLButtonElement; current: () => boolean } | null>(null);
   const [readerSampleError, setReaderSampleError] = useState<string | null>(null);
   const [draftTarget, setDraftTarget] = useState<DraftSearchTarget | null>(null);
-  const [path, setPath] = useState(SAMPLE_FILES[0].path);
+  const [path, setPath] = useState<string | null>(null);
+  const [replacementOpen, setReplacementOpen] = useState(false);
+  const [importConfirmation, setImportConfirmation] = useState<ImportConfirmation | null>(null);
+  const pendingImportConfirmation = useRef<ImportConfirmation | null>(null);
   const [markdownImport, setMarkdownImport] = useState<MarkdownImport | null>(null);
   const pendingMarkdownImport = useRef<MarkdownImport | null>(null);
   const [exportPath, setExportPath] = useState<string | null>(null);
@@ -177,11 +182,46 @@ export function StudioMode() {
   }
 
   function acceptImportedBook(book: BookAst) {
+    setReplacementOpen(false);
     loadAst(book);
     setSelectedChapter(book.chapters[0]?.id ?? null);
   }
 
-  function updateImportPath(next: string) {
+  function clearImportConfirmation() {
+    pendingImportConfirmation.current = null;
+    setImportConfirmation(null);
+  }
+
+  function closeReplacement() {
+    updateImportPath('');
+    setReplacementOpen(false);
+    const pending = pendingImport.current;
+    pendingImport.current = null;
+    pending?.release();
+  }
+
+  function requestImport(formCurrent: () => boolean) {
+    if (!mounted.current || busy || pendingImport.current || pendingMarkdownImport.current?.current() ||
+      pendingImportConfirmation.current?.current() || (replacementOpen && !formCurrent()) || (path !== null && !path.trim())) return;
+    if (!dirty) {
+      void handleIngest();
+      return;
+    }
+    const workspaceCurrent = captureStudioBuild();
+    const revision = importPathRevision.current;
+    const confirmation = { current: () => mounted.current && workspaceCurrent() && importPathRevision.current === revision };
+    pendingImportConfirmation.current = confirmation;
+    setImportConfirmation(confirmation);
+  }
+
+  function confirmImport(confirmation: ImportConfirmation) {
+    if (pendingImportConfirmation.current !== confirmation) return;
+    clearImportConfirmation();
+    if (confirmation.current()) void handleIngest();
+  }
+
+  function updateImportPath(next: string | null) {
+    clearImportConfirmation();
     pendingMarkdownImport.current = null;
     setMarkdownImport(null);
     importPathRevision.current++;
@@ -189,7 +229,7 @@ export function StudioMode() {
   }
 
   async function handleIngest() {
-    if (!mounted.current || busy || pendingImport.current || pendingMarkdownImport.current?.current() || !path.trim()) return;
+    if (!mounted.current || busy || pendingImport.current || pendingMarkdownImport.current?.current() || (path !== null && !path.trim())) return;
     const request = beginStudioImport();
     if (!request) return;
     pendingImport.current = request;
@@ -197,10 +237,10 @@ export function StudioMode() {
     const workspaceCurrent = captureStudioBuild();
     const previewCurrent = () => mounted.current && importPathRevision.current === revision && workspaceCurrent();
     const current = () => mounted.current && pendingImport.current === request &&
-      importPathRevision.current === revision && request.current();
+      importPathRevision.current === revision && request.current() && (!replacementOpen || workspaceCurrent());
     setError(null);
     try {
-      const book = await api.ingestBook(path);
+      const book = await api.ingestBook(path ?? BUILTIN_SAMPLE.source);
       if (!current()) return;
       if (book.source_kind === 'markdown') {
         if (!previewCurrent()) return;
@@ -238,6 +278,7 @@ export function StudioMode() {
       studioBuildIsCurrent();
     if (!isCurrent()) return;
     building.current = true;
+    setBuildGateReport(null);
     setExportPath(null);
     setBusy(true);
     setError(null);
@@ -246,6 +287,8 @@ export function StudioMode() {
       const checked = await api.preflight(requestAst, epubOptions);
       if (!isCurrent()) return;
       if (!checked.ready || checked.summary.errors !== 0) {
+        setBuildGateReport({ report: checked, ast: requestAst, options: requestOptions, current: studioBuildIsCurrent });
+        setTab('preflight');
         const blocker = checked.checks.find((check) => check.severity === 'error');
         setError(preflightBlockMessage(blocker), studioBuildIsCurrent);
         return;
@@ -265,27 +308,30 @@ export function StudioMode() {
     }
   }
 
-  if (!ast || !original) {
+  function renderImportForm() {
+    const formCurrent = captureStudioBuild();
     const staged = markdownImport?.current() ? markdownImport : null;
-    return (
-      <div className="abf-panel abf-center">
-        <h2>Studio 工作台</h2>
-        <p className="abf-hint">先导入一本书稿，进入 AST 大纲树、校对 Diff 与出版前体检。</p>
-        <form className="abf-inline-form" onSubmit={event => { event.preventDefault(); void handleIngest(); }}
+    const confirmation = importConfirmation?.current() ? importConfirmation : null;
+    return <>
+        <form className="abf-inline-form" onSubmit={event => { event.preventDefault(); requestImport(formCurrent); }}
           style={{ flexWrap: 'wrap' }}>
-          <select aria-label="示例稿件" value={SAMPLE_FILES.some(sample => sample.path === path) ? path : ''}
-            onChange={event => updateImportPath(event.target.value)}>
-            <option value="" disabled>自定义路径</option>
-            {SAMPLE_FILES.map((f) => (
-              <option key={f.path} value={f.path}>{f.label}</option>
-            ))}
+          <select aria-label="示例稿件" value={path === null ? 'sample' : 'path'}
+            onChange={event => updateImportPath(event.target.value === 'sample' ? null : '')}>
+            <option value="path">自定义路径</option>
+            <option value="sample">{BUILTIN_SAMPLE.label}</option>
           </select>
-          <input type="text" className="abf-input" aria-label="本地稿件路径" value={path}
+          <input type="text" className="abf-input" aria-label="本地稿件路径" placeholder="或输入绝对路径" value={path ?? ''}
             onChange={event => updateImportPath(event.target.value)} />
-          {!staged && <button type="submit" className="abf-btn primary" disabled={busy || !path.trim()}>
+          {!staged && !confirmation && <button type="submit" className="abf-btn primary" disabled={busy || (path !== null && !path.trim())}>
             {busy ? '导入中…' : '导入稿件'}
           </button>}
         </form>
+        {confirmation && <div role="group" aria-label="替换当前稿件确认">
+          <p>仅在新稿件成功载入后替换当前稿件。届时未保存的修改会丢失，源文件不会被覆盖。</p>
+          <button type="button" className="abf-btn" autoFocus onClick={clearImportConfirmation}>取消确认</button>
+          <button type="button" className="abf-btn primary" disabled={busy}
+            onClick={() => confirmImport(confirmation)}>确认导入</button>
+        </div>}
         {staged && <section aria-label="Markdown 目录预览" style={{ overflowWrap: 'anywhere' }}>
           <h3>Markdown 目录预览 · 旧规则解析</h3>
           <p>《{trimOutlineLabel(staged.book.title)}》共 {staged.book.chapters.length} 章。请核对章节划分；应用后才会载入书稿。</p>
@@ -297,6 +343,15 @@ export function StudioMode() {
             onClick={() => finishMarkdownImport(staged, true)}>应用已预览书稿</button>
         </section>}
         <p className="abf-hint">桌面版可读取本地 TXT、Markdown 或 EPUB 路径；网页演示不会读取本地文件。</p>
+    </>;
+  }
+
+  if (!ast || !original) {
+    return (
+      <div className="abf-panel abf-center">
+        <h2>Studio 精编台</h2>
+        <p className="abf-hint">先导入一份稿件，查看 AST 大纲、校对 Diff，并运行出版前体检。</p>
+        {renderImportForm()}
       </div>
     );
   }
@@ -320,17 +375,31 @@ export function StudioMode() {
   return (
     <div className="abf-studio">
       <div className="abf-studio-toolbar">
+        <label>EPUB 排版方向
+          <select aria-label="EPUB 排版方向" value={options.vertical ? 'vertical' : 'horizontal'}
+            onChange={event => setOptions({ vertical: event.target.value === 'vertical' })}>
+            <option value="horizontal">横排</option>
+            <option value="vertical">竖排</option>
+          </select>
+        </label>
         <span className="abf-book-title">《{ast.title}》</span>
         <span className="abf-muted">
           {ast.chapters.length} 章 / {ast.total_blocks} 块 / {ast.word_count} 字
         </span>
         {dirty && <span className="abf-badge warn">未保存编辑</span>}
         <span className="abf-spacer" />
+        {!replacementOpen && <button type="button" className="abf-btn" disabled={busy}
+          onClick={() => { updateImportPath(''); setReplacementOpen(true); }}>更换稿件</button>}
         {dirty && !restoreRequest && <button className="abf-btn" onClick={requestRestore}>还原原文</button>}
         <button className="abf-btn primary" onClick={handleBuild} disabled={busy}>
           {busy ? '生成中…' : '生成 EPUB'}
         </button>
       </div>
+
+      {replacementOpen && <section className="abf-panel" aria-label="更换稿件">
+        <button type="button" className="abf-btn" onClick={closeReplacement}>关闭更换</button>
+        {renderImportForm()}
+      </section>}
 
       {dirty && restoreRequest?.ast === ast && restoreRequest.original === original && (
         <div className="abf-inline-form" role="group" aria-label="还原原文确认">
@@ -413,7 +482,16 @@ export function StudioMode() {
                   />
               )
             ) : (
-              <PreflightPanel />
+              <PreflightPanel buildGateReport={buildGateReport} onLocateBlock={target => {
+                if (target.source !== latestAst.current || !target.current() ||
+                  uniqueChapterIndex(target.source, target.chapterId) < 0) return;
+                setSelectedChapter(target.chapterId);
+                setDraftTarget(target);
+              }} onLocateChapter={(source, id) => {
+                if (source !== latestAst.current || uniqueChapterIndex(source, id) < 0) return;
+                setDraftTarget(null);
+                setSelectedChapter(id);
+              }} />
             )}
           </div>
         </aside>

@@ -1,11 +1,11 @@
 import { DELTA_TYPE, prepareRevisionCatalog } from './revisionDelta.mjs';
-import { makeReaderIssueCard, verifyReaderIssueCard, readerIssueAvailable, READER_ISSUES, MAX_READER_ISSUE_BYTES } from './feedback.mjs';
+import { makeReaderIssueCard, verifyReaderIssueCardInEdition, readerIssueAvailable, READER_ISSUES, MAX_READER_ISSUE_BYTES } from './feedback.mjs';
 import { createReadingStats } from './readingStats.mjs';
 import { readingProfile, paginateChapter, pageAnchor, pageAtAnchor, readingDirection } from './pagination.mjs';
 import { createPicturePlayback, visiblePanels } from './pictures.mjs';
 import {stageRevisions, applyRevision, resumeRevisionParagraph, knownLocalRevisions, knownLocalPredecessor} from './revisions.mjs';
 import { createNoteSession, MAX_NOTE_BACKUP_BYTES, makeVerifiedNoteBackup, verifyNoteBackup } from './notes.mjs';
-import { validateCatalog, parseReaderInput, routeFor, readView, settingsFor, findEditionText, printableChapter, findCatalogWorks, MAX_CATALOG_INPUT_BYTES, readBundledCatalogText } from './catalog.mjs';
+import { validateCatalog, parseReaderInput, routeFor, readView, settingsFor, findEditionText, printableChapter, findCatalogWorks, MAX_CATALOG_INPUT_BYTES, readVerifiedBundledCatalog } from './catalog.mjs';
 
 const stage = document.querySelector('#view');
 const status = document.querySelector('#status');
@@ -16,12 +16,14 @@ const key = 'abf-reader-preferences-v1';
 const maxInputBytes = MAX_CATALOG_INPUT_BYTES;
 const catalogPageSize = 24;
 let catalog;
+let bundledStatsBinding=null;
 let renderedUrl=null;
 let latestCatalogImport=0;
 let localCatalogReader=null;
 let catalogQuery='';
 let pendingSearchMatch=null;
 let pendingRevisionResume=null;
+let pendingIssueJump=null;
 const notes = createNoteSession();
 const activePicturePlayers = new Set();
 const readerStats = createReadingStats();
@@ -168,7 +170,7 @@ function updateStatsPanel(){
     ...[...editions].map(id=>node('option',id.replace('/',' / '),{value:id})));
   scope.value=editions.has(selected)?selected:'';
   scope.disabled=!editions.size;
-  byStats('stats-export').disabled=!scope.value;
+  updateStatsExport(scope.value);
   if(!report.chapters.length){target.append(node('p','没有已记录的次数。'));return;}
   const table=node('table');
   const head=node('thead'), labels=node('tr');
@@ -185,6 +187,18 @@ function updateStatsPanel(){
 }
 function byStats(id){return document.getElementById(id);}
 function statsEdition(row){return row.work_id+'/'+row.edition_id;}
+function statsIdentity(scope){
+  if(!scope||!bundledStatsBinding)return null;
+  const [workId,editionId]=scope.split('/');
+  const edition=catalog?.works.find(work=>work.id===workId)?.editions.find(item=>item.id===editionId);
+  return edition===bundledStatsBinding.edition?bundledStatsBinding.sha256:null;
+}
+const boundStatsExport=node('button','导出绑定书库的 JSON（v2）',{type:'button',id:'stats-export-bound',class:'button',hidden:''});
+byStats('stats-export').after(boundStatsExport);
+function updateStatsExport(scope){
+  byStats('stats-export').disabled=!scope;
+  boundStatsExport.hidden=!statsIdentity(scope);
+}
 function recordReading(action,view){
   if(!readerStats.enabled)return;
   readerStats.record(action,view);
@@ -200,20 +214,26 @@ byStats('stats-clear').addEventListener('click',()=>{
   readerStats.clear();updateStatsPanel();
   byStats('stats-toggle').focus();
 });
-byStats('stats-edition').addEventListener('change',()=>{
-  byStats('stats-export').disabled=!byStats('stats-edition').value;
-});
-byStats('stats-export').addEventListener('click',()=>{
+byStats('stats-edition').addEventListener('change',()=>updateStatsExport(byStats('stats-edition').value));
+function exportStats(bound){
   const scope=byStats('stats-edition').value;
   if(!scope)return;
+  const identity=bound?statsIdentity(scope):null;
+  if(bound&&!identity)return;
   const report=readerStats.report();
   report.chapters=report.chapters.filter(row=>statsEdition(row)===scope);
   if(!report.chapters.length)return;
+  if(bound){
+    report.version=2;
+    report.edition_catalog_sha256=identity;
+  }
   const data=new Blob([JSON.stringify(report,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(data);
-  const link=node('a',null,{href:url,download:'abf-reading-counts.json'});
+  const link=node('a',null,{href:url,download:bound?'abf-reading-counts-bound.json':'abf-reading-counts.json'});
   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-});
+}
+byStats('stats-export').addEventListener('click',()=>exportStats(false));
+boundStatsExport.addEventListener('click',()=>exportStats(true));
 updateStatsPanel();
 
 function readerQuizPanel(chapter) {
@@ -246,7 +266,7 @@ function readerQuizPanel(chapter) {
   return panel;
 }
 
-function readerIssuePanel(view,goToSource) {
+function readerIssuePanel(view,goToSource,currentPageAnchor,previewSource) {
   const panel=node('details',null,{class:'contents'});
   panel.append(node('summary','段落问题卡（本地）'));
   panel.append(node('p','只记录版本、段落位置和所选问题类型。不包含正文、批注、个人资料或阅读统计，不会自动发送。'));
@@ -259,12 +279,46 @@ function readerIssuePanel(view,goToSource) {
   for(const [value,label] of Object.entries(READER_ISSUES))issue.append(node('option',label,{value}));
   const download=node('button','下载这一条问题卡',{type:'submit',class:'button'});
   const feedback=node('p',null,{role:'status'});
-  form.append(node('label','当前章段落编号',{for:'reader-issue-paragraph'}),paragraph,
+  const fallback=node('details',null,{hidden:'',class:'notes'});
+  const exactJson=node('textarea',null,{id:'reader-issue-json',readonly:'',rows:'6',spellcheck:'false','data-reader-issue-json':''});
+  fallback.append(node('summary','无法保存？手动复制 JSON'),
+    node('label','问题卡 JSON（只读）',{for:'reader-issue-json'}),exactJson);
+  let draft=0;
+  function clearPreparedCard(){
+    draft++;
+    exactJson.value='';
+    fallback.open=false;
+    fallback.hidden=true;
+    feedback.textContent='';
+  }
+  form.addEventListener('input',clearPreparedCard);
+  const usePage=node('button','用本页起始段',{type:'button',class:'button','data-reader-issue-page-anchor':''});
+  usePage.addEventListener('click',()=>{
+    const anchor=currentPageAnchor();
+    if(!anchor){
+      feedback.textContent='请先切换到分页阅读，或直接输入段落编号。';
+      return;
+    }
+    clearPreparedCard();
+    paragraph.value=String(anchor.paragraph);
+    feedback.textContent='已填入本页起始段：第 '+anchor.paragraph+' 段。';
+    issue.focus();
+  });
+  const inspect=node('button','查看所填段落',{type:'button',class:'button','data-reader-issue-inspect':''});
+  inspect.addEventListener('click',()=>{
+    if(!paragraph.validity.valid){
+      feedback.textContent='请输入本章有效的段落编号。';
+      paragraph.focus();
+      return;
+    }
+    previewSource(paragraph.valueAsNumber,inspect);
+  });
+  form.append(node('label','当前章段落编号',{for:'reader-issue-paragraph'}),paragraph,usePage,inspect,
     node('label','问题类型',{for:'reader-issue-kind'}),issue,download);
-  panel.append(form);
+  panel.append(form,fallback);
   const input=node('input',null,{id:'reader-issue-import',type:'file',accept:'.json,application/json'});
-  const locate=node('button','定位已核对的段落',{type:'button',class:'button',disabled:''});
-  panel.append(node('label','作者核对：选择同版本同章节的问题卡',{for:'reader-issue-import'}),input,locate,feedback);
+  const locate=node('button','定位已核对的段落',{type:'button',id:'reader-issue-locate',class:'button',disabled:''});
+  panel.append(node('label','作者核对：选择当前版本的问题卡',{for:'reader-issue-import'}),input,locate,feedback);
   let verified=null, importVersion=0;
   function same(heldCatalog,hash){ return panel.isConnected&&catalog===heldCatalog&&window.location.hash===hash; }
   form.addEventListener('submit',async event=>{
@@ -272,16 +326,22 @@ function readerIssuePanel(view,goToSource) {
     if(download.disabled)return;
     const heldCatalog=catalog, hash=window.location.hash;
     download.disabled=true;
-    feedback.textContent='';
+    clearPreparedCard();
+    const requestedDraft=draft;
+    const stillCurrent=()=>draft===requestedDraft&&same(heldCatalog,hash);
     try {
       const raw=await makeReaderIssueCard(heldCatalog,route,paragraph.valueAsNumber,issue.value);
-      if(!same(heldCatalog,hash))return;
+      if(!stillCurrent())return;
+      exactJson.value=raw;
+      fallback.hidden=false;
       const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
       const a=node('a',null,{href:url,download:'abf-reader-issue.json',hidden:''});
       panel.append(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
-      feedback.textContent='已准备下载；文件不会自动发送。';
-    } catch(error) { if(same(heldCatalog,hash))feedback.textContent=error.message; }
+      feedback.textContent='已向浏览器请求下载，无法确认是否保存。也可手动复制 JSON；不会自动发送。';
+    } catch(error) {
+      if(stillCurrent())feedback.textContent=fallback.hidden?error.message:'无法请求下载；可手动复制 JSON。';
+    }
     finally { download.disabled=false; }
   });
   input.addEventListener('change',async()=>{
@@ -299,14 +359,22 @@ function readerIssuePanel(view,goToSource) {
       if(!stillCurrent())return;
       if(bytes.byteLength>MAX_READER_ISSUE_BYTES)throw Error('问题卡超过大小上限。');
       const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-      const result=await verifyReaderIssueCard(raw,heldCatalog,route);
+      const result=await verifyReaderIssueCardInEdition(raw,heldCatalog,route);
       if(!stillCurrent())return;
       verified={result,heldCatalog,hash};
       locate.disabled=false;
-      feedback.textContent='已核对当前版本正文和段落：第 '+result.paragraph+' 段 · '+READER_ISSUES[result.issue]+'。';
+      const title=view.edition.chapters.find(chapter=>chapter.id===result.chapterId).title;
+      feedback.textContent='已核对：'+title+' · 第 '+result.paragraph+' 段 · '+READER_ISSUES[result.issue]+'。';
     } catch(error) { if(stillCurrent())feedback.textContent=error.message; }
   });
-  locate.addEventListener('click',()=>{ if(verified&&same(verified.heldCatalog,verified.hash))goToSource(verified.result.paragraph); });
+  locate.addEventListener('click',()=>{
+    if(!verified||!same(verified.heldCatalog,verified.hash))return;
+    const {chapterId,paragraph}=verified.result;
+    if(chapterId===view.chapter.id){goToSource(paragraph);return;}
+    const hash=readLink(view.work,view.edition,chapterId);
+    pendingIssueJump={catalog:verified.heldCatalog,hash,paragraph};
+    window.location.hash=hash;
+  });
   return panel;
 }
 
@@ -853,13 +921,19 @@ function prosePager(view,text,tocPosition,onEnd){
   function currentAnchor(){
     return select.value==='continuous'?null:pageAnchor(pages,index);
   }
+  function rememberChapterEnd(){
+    if(select.value==='continuous'&&view.chapter.paragraphs.length){
+      pagePositions.set(key,{paragraph:view.chapter.paragraphs.length,offset:0});
+    }
+  }
   function readingTarget() {
     const anchor=pagePositions.get(key);
-    return text.querySelector('mark')?.parentElement
-      ?? (anchor ? text.querySelector('[data-paragraph="'+anchor.paragraph+'"]') : null)
+    const anchored=anchor ? text.querySelector('[data-paragraph="'+anchor.paragraph+'"]') : null;
+    const marked=text.querySelector('mark')?.parentElement;
+    return (select.value==='continuous'?(anchored??marked):(marked??anchored))
       ?? text.querySelector('[data-paragraph]');
   }
-  return {section,recompute,reveal,focusResult,locateParagraph,currentAnchor,readingTarget};
+  return {section,recompute,reveal,focusResult,locateParagraph,currentAnchor,readingTarget,rememberChapterEnd};
 }
 
 function render(focus=false) {
@@ -870,6 +944,8 @@ function render(focus=false) {
   pendingSearchMatch=null;
   const revisionResume=pendingRevisionResume;
   pendingRevisionResume=null;
+  const issueJump=pendingIssueJump;
+  pendingIssueJump=null;
   const route = routeFor(window.location.hash);
   if (route.type === 'catalog') {
     const collections = [];
@@ -960,6 +1036,7 @@ function render(focus=false) {
   panels.push(article);
   const locateContents=node('button','在目录中定位本章',{type:'button',id:'reader-locate-contents',class:'button'});
   locateContents.addEventListener('click',()=>{
+    pager.rememberChapterEnd();
     contents.open=true;
     currentChapterLink.focus();
     currentChapterLink.scrollIntoView({block:'nearest'});
@@ -999,7 +1076,25 @@ function render(focus=false) {
     panels.push(sampleEnd);
   }
   if(chapter.quizzes?.length)panels.push(readerQuizPanel(chapter));
-  if(readerIssueAvailable(edition)&&chapter.paragraphs.length)panels.push(readerIssuePanel(view,pager.locateParagraph));
+  if(readerIssueAvailable(edition)&&chapter.paragraphs.length){
+    const returnToDraft=node('button','返回问题卡草稿',{
+      type:'button',id:'reader-return-issue-draft',class:'button',hidden:'',
+    });
+    let draftControl=null;
+    returnToDraft.addEventListener('click',()=>{
+      if(!draftControl?.isConnected)return;
+      returnToDraft.hidden=true;
+      draftControl.focus();
+      draftControl.scrollIntoView({block:'nearest'});
+      draftControl=null;
+    });
+    article.append(returnToDraft);
+    panels.push(readerIssuePanel(view,pager.locateParagraph,pager.currentAnchor,(paragraph,control)=>{
+      draftControl=control;
+      returnToDraft.hidden=false;
+      pager.locateParagraph(paragraph);
+    }));
+  }
   panels.push(notePanel(view,paragraph=>{
     if(paragraph>0){pager.locateParagraph(paragraph);return;}
     const chapterHeading=title.querySelector('h1');
@@ -1008,6 +1103,7 @@ function render(focus=false) {
   }));
   setNavigation(panels,focus);
   if(revisionResume?.hash===window.location.hash)pager.locateParagraph(revisionResume.paragraph,revisionResume.offset);
+  else if(issueJump?.catalog===catalog&&issueJump.hash===window.location.hash)pager.locateParagraph(issueJump.paragraph);
   else if(hasSearchJump)pager.focusResult();
 }
 function applySettings(settings) {
@@ -1051,8 +1147,13 @@ async function bundledCatalog() {
   try {
     const response = await fetch('./catalog.json',{credentials:'omit',mode:'same-origin'});
     if (!response.ok) throw new Error('书库文件未找到。');
-    const raw=await readBundledCatalogText(response);
-    if (!catalog) { catalog = validateCatalog(JSON.parse(raw)); render(); }
+    const markers=document.querySelectorAll('meta[name="abf-reader-catalog-sha256"]');
+    const initial=await readVerifiedBundledCatalog(response,markers.length===1?markers[0].content:undefined);
+    if (!catalog) {
+      catalog=initial.catalog;
+      bundledStatsBinding=initial.binding;
+      render();
+    }
   } catch (error) {
     if (!catalog) {
       stage.replaceChildren(heading('无法打开书库','请在本地服务器打开阅读室，或下方选择书库 JSON。'));
@@ -1080,6 +1181,7 @@ document.querySelector('#import').addEventListener('change',async event=>{
     const incoming=parseReaderInput(JSON.parse(raw));
     if (notes.size) throw new Error('请先导出并清空当前书库的批注。');
     if (readerStats.size) throw new Error('换库前请清空当前阅读统计。如需保留，可先按版本导出。');
+    bundledStatsBinding=null;
     readerStats.clear();updateStatsPanel();
     notes.clear();pagePositions.clear();lastReadChapters.clear();
     catalogQuery='';

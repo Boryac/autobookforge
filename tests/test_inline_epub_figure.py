@@ -58,8 +58,30 @@ class InlineFigureArchiveTest(unittest.TestCase):
         self.assertEqual([node.tag.rsplit("}", 1)[-1] for node in children], ["p", "p", "figure", "p"])
         self.assertEqual([children[i].text for i in (0, 1, 3)], ["查潮尺。", "交接完成。", "夜间只记录。"])
         img = children[2].find("{*}img")
-        self.assertEqual(img.attrib, {"src": "images/figure-001.png", "alt": "潮尺 & 台阶"})
+        self.assertEqual(img.attrib, {"src": "images/figure-001.png", "alt": "潮尺 & 台阶", "width": "8"})
         self.assertEqual([c.text for c in children[2].findall("{*}figcaption")], ["图一　台阶与潮尺"])
+
+    def test_wide_archive_figure_keeps_bytes_and_caps_css_off_fallback(self):
+        source = png((1024, 512))
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "wide.epub"
+            build_epub(book("\u4ea4\u63a5\u5b8c\u6210\u3002"), str(out),
+                       style="guoxue", vertical=True, title_page=False,
+                       inline_figure=spec(source))
+            with zipfile.ZipFile(out) as archive:
+                self.assertEqual(archive.read("EPUB/images/figure-001.png"), source)
+                chapter = ET.fromstring(archive.read("EPUB/chap_0000.xhtml"))
+                css_members = [name for name in archive.namelist() if name.endswith(".css")]
+                main_css = archive.read("EPUB/style/main.css")
+                self.assertRegex(main_css, rb"\.abf-chapter-figure > figcaption \{[^}]*color-scheme: light dark;[^}]*color: CanvasText;[^}]*background-color: Canvas;")
+                self.assertTrue(any(b".abf-vertical .abf-chapter-figure > img {\n  max-width: 90vw;\n}" in archive.read(name).replace(b"\r\n", b"\n")
+                                    for name in css_members))
+        fixture = chapter.find(".//{*}figure[@class='abf-chapter-figure']")
+        self.assertIsNotNone(fixture)
+        image = fixture.find("{*}img")
+        self.assertEqual(image.attrib["width"], "216")
+        self.assertNotIn("height", image.attrib)
+        self.assertIsNotNone(fixture.find("{*}figcaption"))
 
     def test_invalid_selection_or_png_is_rejected_before_any_write(self):
         source = png()

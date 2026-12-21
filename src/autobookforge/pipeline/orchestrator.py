@@ -10,14 +10,21 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from tempfile import TemporaryDirectory
 from typing import Callable, Optional, Sequence
 
+from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note
+from ..core.authored_verse import AuthoredVerse, prepare_verse
+from ..core.annals import AnnalRecord, prepare_annal
 from ..core.boilerplate import AdConfig
+from ..core.chapter_figure import InlineFigureSpec, _prepare_figure
 from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
 from ..core.encoding import detect_and_convert
+from ..core.dramatic_script import DramaticScript, prepare_script
 from ..core.epub_builder import build_epub, check_epub_structure, normalize_style
 from ..core.fonts import FontRegistry
 from ..core.mobi_converter import CALIBRE_OUTPUT_FORMATS, convert_formats, is_available as calibre_available
+from ..core.parallel_text import ParallelSelection, prepare_parallel_selection
 from ..core.splitter import BookSplit, infer_title, split_chapters
 from ..corrector.engine import create_engine_from_config
 from ..corrector.report import build_segments
@@ -120,6 +127,12 @@ class PipelineOptions:
     title_page: bool = True
     page_ornament: str = "chapter"  # none / chapter / segment
     vertical: bool = False
+    inline_figure: InlineFigureSpec | None = None
+    annal_record: AnnalRecord | None = None
+    parallel_text: ParallelSelection | None = None
+    dramatic_script: DramaticScript | None = None
+    authored_verse: AuthoredVerse | None = None
+    scholarly_note: ScholarlyNote | None = None
 
 
 @dataclass
@@ -255,14 +268,16 @@ class AutoBookPipeline:
         for ch in book.chapters:
             texts.append(ch.title or "")
             texts.append(ch.content or "")
-        return reg.plan(
-            texts,
-            level=opts.font_embed or None,
-            fmt=opts.font_format or None,
-            subset=opts.font_subset,
-            roles=roles,
-            tmp_dir=os.path.join(self.cache_dir, "fonts"),
-        )
+        # The plan returns font bytes, so per-export staging need not outlive it.
+        with TemporaryDirectory(prefix="abf-font-plan-") as staging:
+            return reg.plan(
+                texts,
+                level=opts.font_embed or None,
+                fmt=opts.font_format or None,
+                subset=opts.font_subset,
+                roles=roles,
+                tmp_dir=staging,
+            )
 
     # -- 主流程 --
     def run(
@@ -283,6 +298,39 @@ class AutoBookPipeline:
         if unsupported:
             names = ", ".join(repr(fmt) for fmt in sorted(unsupported))
             return PipelineResult(False, input_path, "", "", message=f"不支持的格式: {names}")
+
+        if opts.inline_figure is not None and [fmt.strip().lower() for fmt in opts.formats] != ["epub"]:
+            return PipelineResult(False, input_path, "", "", message="章内插图仅支持单独导出 EPUB。")
+
+        if opts.annal_record is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+            or opts.inline_figure is not None or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="纪事条目仅支持单独导出 EPUB，不能与章内插图或分段纹样并用。")
+        if opts.parallel_text is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+            or opts.inline_figure is not None or opts.annal_record is not None
+            or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="双语对照仅支持单独导出 EPUB，不能与章内插图、纪事条目或分段纹样并用。")
+        if opts.dramatic_script is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+            or any(layout is not None for layout in (opts.inline_figure, opts.annal_record, opts.parallel_text))
+            or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="剧本选段仅支持单独导出 EPUB，不与其他结构版式或分段纹样并用。")
+        layouts = (opts.inline_figure, opts.annal_record, opts.parallel_text, opts.dramatic_script)
+        if opts.authored_verse is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+            or any(layout is not None for layout in layouts) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="诗行选段仅支持单独导出 EPUB，不与其他结构版式或分段纹样并用。")
+        if opts.scholarly_note is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+            or any(layout is not None for layout in (*layouts, opts.authored_verse)) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="章末注释仅支持单独导出 EPUB，不与其他结构版式或分段纹样并用。")
+        explicit_layout = any(entry is not None for entry in (*layouts, opts.authored_verse, opts.scholarly_note))
 
         # 1) 编码检测
         cb("encoding", 0, 1, "检测文件编码")
@@ -308,6 +356,8 @@ class AutoBookPipeline:
         cb("cleaning", 0, 1, "清洗文本")
         t = time.perf_counter()
         src_name = os.path.basename(input_path)
+        if opts.authored_verse is not None:
+            clean_opts["smart_linebreak"] = False
         prepared = prepare(raw_text, filename=src_name, **clean_opts)
         cleaned = prepared.text
         clean_stats = prepared.stats
@@ -329,6 +379,8 @@ class AutoBookPipeline:
             title = fn_title if len(fn_title) >= 2 else infer_title(cleaned)
         author = opts.author or meta.author or extract_author(cleaned) or "佚名"
         split_opts = self._split_options()
+        if opts.authored_verse is not None:
+            split_opts["allow_scene_fallback"] = False
         book = split_chapters(cleaned, book_title=title, **split_opts)
         book.title = title
         book.meta = meta.as_dict()
@@ -357,7 +409,7 @@ class AutoBookPipeline:
             engine = create_engine_from_config(
                 default_config_path(),
                 level=opts.correct_level,
-                cache=self.cache if opts.use_cache else None,
+                cache=self.cache if opts.use_cache and not explicit_layout else None,
             )
             n = len(book.chapters)
             for i, ch in enumerate(book.chapters):
@@ -429,9 +481,46 @@ class AutoBookPipeline:
         correct_stats = {"total": len(correction_dicts), "by_source": by_source, "by_category": by_category}
         timings["correcting"] = time.perf_counter() - t
 
+        if opts.inline_figure is not None:
+            try:
+                _prepare_figure(book, opts.inline_figure)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"章内插图无法导出：{exc}")
+
+        if opts.annal_record is not None:
+            try:
+                prepare_annal(book, opts.annal_record)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"纪事条目无法导出：{exc}")
+
+        if opts.parallel_text is not None:
+            try:
+                prepare_parallel_selection(book, opts.parallel_text)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"双语对照无法导出：{exc}")
+
+        if opts.dramatic_script is not None:
+            try:
+                prepare_script(book, opts.dramatic_script)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"剧本选段无法导出：{exc}")
+
+        if opts.authored_verse is not None:
+            try:
+                prepare_verse(book, opts.authored_verse)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"诗行选段无法导出：{exc}")
+
+        if opts.scholarly_note is not None:
+            try:
+                prepare_scholarly_note(book, opts.scholarly_note)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"章末注释无法导出：{exc}")
+
         # 输出目录
         out_dir = opts.output_dir or os.path.join(os.getcwd(), "output")
-        os.makedirs(out_dir, exist_ok=True)
+        if not explicit_layout or not opts.dry_run:
+            os.makedirs(out_dir, exist_ok=True)
         base = re.sub(r'[\\/:*?"<>|]', "_", title)[:60] or "book"
 
         # 5) 封面生成
@@ -492,6 +581,12 @@ class AutoBookPipeline:
                 indent_mode=opts.indent_mode,
                 vertical=bool(opts.vertical),
                 subtitle=str(getattr(meta, "subtitle", "") or ""),
+                inline_figure=opts.inline_figure,
+                annal_record=opts.annal_record,
+                parallel_text=opts.parallel_text,
+                dramatic_script=opts.dramatic_script,
+                authored_verse=opts.authored_verse,
+                scholarly_note=opts.scholarly_note,
             )
             output_files["epub"] = epub_path
             epub_check = check_epub_structure(epub_path)
@@ -500,7 +595,7 @@ class AutoBookPipeline:
         # 7) 格式转换
         failed_conversions = []
         t = time.perf_counter()
-        if not opts.dry_run:
+        if not opts.dry_run and not explicit_layout:
             cb("convert", 0, 1, "格式转换")
             extra_formats = [f for f in opts.formats if f.lower() != "epub"]
             if extra_formats:

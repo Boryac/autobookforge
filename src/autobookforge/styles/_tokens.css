@@ -161,6 +161,25 @@ figure svg {
   height: auto;
 }
 
+/* Restore intrinsic width when author CSS is available. */
+.abf-chapter-figure > img {
+  width: auto;
+}
+
+/* A vertical chapter can grow horizontally to fit its contents. */
+.abf-vertical .abf-chapter-figure > img {
+  max-width: 90vw;
+}
+
+/* Keep the inline caption pair readable without taking over the page palette. */
+.abf-chapter-figure > figcaption {
+  color: #4A4E48;
+  background-color: #fff;
+  color-scheme: light dark;
+  color: CanvasText;
+  background-color: Canvas;
+}
+
 figcaption {
   margin-top: 0.5em;
   color: var(--abf-muted, #8C8F86);

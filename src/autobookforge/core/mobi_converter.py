@@ -87,6 +87,8 @@ def convert_formats(epub_path: str, out_dir: str, base_name: str, formats: list[
     results: dict[str, ConvertResult] = {}
     for fmt in formats:
         fmt = fmt.lower().strip()
+        if fmt in results:
+            continue
         if fmt == "epub":
             results["epub"] = ConvertResult(True, epub_path, "已生成")
             continue

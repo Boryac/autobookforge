@@ -2,6 +2,7 @@
 // Offline packager; accepts only an explicitly selected Book IR/Studio AST JSON.
 import * as fs from 'node:fs/promises';
 import {constants} from 'node:fs';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseReaderInput, validateCatalog} from '../../web/reader/catalog.mjs';
@@ -57,6 +58,11 @@ function prepare(source,options){
     if(options.paragraphs>last.paragraphs.length)throw Error('末章试读段数超过该章段数。');
     last.paragraphs=last.paragraphs.slice(0,options.paragraphs);
   }
+  for(const [index,chapter] of chosen.entries()){
+    const levels=Object.entries(edition.chapters[index].heading_levels??{})
+      .filter(([ordinal])=>Number(ordinal)<=chapter.paragraphs.length);
+    if(levels.length)chapter.heading_levels=Object.fromEntries(levels);
+  }
   const selectedCount=chosen.reduce((n,ch)=>n+ch.paragraphs.length,0);
   const wholeCount=edition.chapters.reduce((n,ch)=>n+ch.paragraphs.length,0);
   if(selectedCount===0)throw Error('输出范围没有可展示的正文。');
@@ -75,12 +81,14 @@ function prepare(source,options){
   return publicCatalog;
 }
 const escapeHtml=source=>source.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-function describe(template,catalog,full){
+function describe(template,catalog,full,catalogSha256){
   const work=catalog.works[0];
   const author=catalog.authors.find(a=>a.id===work.author).name;
   const name=escapeHtml(work.title+' · '+author);
   const intro=escapeHtml((full?'在 AutoBookForge 阅读室阅读《':'试读《')+work.title+'》，作者：'+author+'。');
   const markers=[
+    ['<meta name="referrer" content="no-referrer">','<meta name="referrer" content="no-referrer">\n'+
+      '<meta name="abf-reader-catalog-sha256" content="'+catalogSha256+'">'],
     ['<title>书库 · AutoBookForge 阅读室</title>','<title>'+name+' · AutoBookForge 阅读室</title>'],
     ['content="AutoBookForge 离线书库与阅读室"','content="'+intro+'"'],
     ['property="og:title" content="AutoBookForge 阅读室"','property="og:title" content="'+name+'"'],
@@ -110,11 +118,14 @@ async function publish(catalog,options){
   let claimed=false;
   try {
     for(const file of FILES)await copyReaderAsset(file,path.join(stage,file));
-    await fs.writeFile(path.join(stage,'catalog.json'),JSON.stringify(catalog,null,2)+'\n',{flag:'wx'});
+    // Commit only the byte sequence the selected public edition will actually serve.
+    const catalogBytes=Buffer.from(JSON.stringify(catalog,null,2)+'\n','utf8');
+    const catalogSha256=createHash('sha256').update(catalogBytes).digest('hex');
+    await fs.writeFile(path.join(stage,'catalog.json'),catalogBytes,{flag:'wx'});
     const templatePath=path.join(READER,'index.html');
     if(!(await fs.lstat(templatePath)).isFile())throw Error('阅读器入口文件无效。');
     const template=await fs.readFile(templatePath,'utf8');
-    await fs.writeFile(path.join(stage,'index.html'),describe(template,catalog,options.full),{flag:'wx'});
+    await fs.writeFile(path.join(stage,'index.html'),describe(template,catalog,options.full,catalogSha256),{flag:'wx'});
     // mkdir never replaces even an empty prior directory. The entry page is
     // copied last, so a failed copy never looks like a complete publication.
     try{await fs.mkdir(out);}catch(error){if(error.code==='EEXIST')throw Error('输出目录已存在，不会覆盖。');throw error;}

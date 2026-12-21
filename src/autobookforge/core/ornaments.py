@@ -95,6 +95,8 @@ def chapter_xhtml(
     segment_chars: int = DEFAULT_SEGMENT_CHARS,
     ornament_kind: str = DEFAULT_ORNAMENT,
     _figure: tuple[int, str] | None = None,
+    _authored_blocks: dict[int, str] | None = None,
+    _chapter_end: str = "",
 ) -> str:
     """把 Chapter 转为 XHTML 片段。
 
@@ -122,6 +124,10 @@ def chapter_xhtml(
         line = raw.strip()
         if not line:
             continue
+        if _authored_blocks is not None and line_index in _authored_blocks:
+            if markup := _authored_blocks[line_index]:
+                parts.append(markup)
+            continue
         if mode == "segment" and seen and segment_chars > 0 and acc >= segment_chars:
             mark = page_rule(ornament_kind)
             if mark:
@@ -133,6 +139,8 @@ def chapter_xhtml(
         acc += len(line)
         seen = True
 
+    if _chapter_end:
+        parts.append(_chapter_end)
     parts.append("</div>")
     return "\n".join(parts)
 

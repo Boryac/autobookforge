@@ -23,7 +23,12 @@ from typing import Optional
 from ebooklib import epub
 
 from . import ornaments as orn
+from .scholarly_note import ScholarlyNote, prepare_scholarly_note
+from .authored_verse import AuthoredVerse, VERSE_CSS, prepare_verse
+from .annals import ANNALS_CSS, AnnalRecord, prepare_annal
 from .chapter_figure import InlineFigureSpec, _FIGURE_PATH, _prepare_figure
+from .dramatic_script import SCRIPT_CSS, DramaticScript, prepare_script
+from .parallel_text import PARALLEL_CSS, ParallelSelection, prepare_parallel_selection
 from .splitter import BookSplit, Chapter
 
 _STYLE_DIR = Path(__file__).resolve().parent.parent / "styles"
@@ -180,9 +185,29 @@ def _wrap(content: str, *, indent_mode: str, vertical: bool) -> str:
 
 
 def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str = "space",
-                     vertical: bool = False, _figure: tuple[int, str] | None = None) -> str:
+                     vertical: bool = False, _figure: tuple[int, str] | None = None,
+                     _annal: tuple[tuple[int, int, int], str] | None = None,
+                     _parallel: dict[int, str] | None = None,
+                     _script: dict[int, str] | None = None,
+                     _verse: dict[int, str] | None = None,
+                     _note: tuple[dict[int, str], str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    inner = orn.chapter_xhtml(ch, ornament=ornament, _figure=_figure)
+    blocks = _parallel or _script or _verse
+    if _annal is not None:
+        indices, markup = _annal
+        blocks = dict.fromkeys(indices, "")
+        blocks[indices[0]] = markup
+    if _note is not None:
+        blocks, end = _note
+    else:
+        end = ""
+    inner = orn.chapter_xhtml(ch, ornament=ornament, _figure=_figure, _authored_blocks=blocks, _chapter_end=end)
+    if _annal is not None and not vertical:
+        inner = '<div class="abf-annals">' + inner + '</div>'
+    if _parallel is not None and not vertical:
+        inner = '<div class="abf-parallel">' + inner + '</div>'
+    if _script is not None and not vertical:
+        inner = '<div class="abf-script">' + inner + '</div>'
     return _wrap(inner, indent_mode=indent_mode, vertical=vertical)
 
 
@@ -208,8 +233,36 @@ def build_epub(
     description: str = "",
     imprint: str = "AutoBookForge 精排",
     inline_figure: InlineFigureSpec | None = None,
+    annal_record: AnnalRecord | None = None,
+    parallel_text: ParallelSelection | None = None,
+    dramatic_script: DramaticScript | None = None,
+    authored_verse: AuthoredVerse | None = None,
+    scholarly_note: ScholarlyNote | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
+    if annal_record is not None and (inline_figure is not None or page_ornament == "segment"):
+        raise ValueError("Annal entry cannot be combined with inline figures or segment ornaments.")
+    if parallel_text is not None and (annal_record is not None or inline_figure is not None or page_ornament == "segment"):
+        raise ValueError("Parallel text cannot be combined with annal entries, inline figures, or segment ornaments.")
+    if dramatic_script is not None and (
+        annal_record is not None or inline_figure is not None or parallel_text is not None or page_ornament == "segment"
+    ):
+        raise ValueError("Dramatic script cannot be combined with other authored layouts or segment ornaments.")
+    if authored_verse is not None and (
+        any(layout is not None for layout in (annal_record, inline_figure, parallel_text, dramatic_script))
+        or page_ornament == "segment"
+    ):
+        raise ValueError("Authored verse cannot be combined with other authored layouts or segment ornaments.")
+    if scholarly_note is not None and (
+        any(layout is not None for layout in (annal_record, inline_figure, parallel_text, dramatic_script, authored_verse))
+        or page_ornament == "segment"
+    ):
+        raise ValueError("Scholarly note cannot be combined with other authored layouts or segment ornaments.")
+    prepared_note = prepare_scholarly_note(book, scholarly_note) if scholarly_note is not None else None
+    prepared_verse = prepare_verse(book, authored_verse) if authored_verse is not None else None
+    prepared_script = prepare_script(book, dramatic_script) if dramatic_script is not None else None
+    prepared_parallel = prepare_parallel_selection(book, parallel_text) if parallel_text is not None else {}
+    prepared_annal = prepare_annal(book, annal_record) if annal_record is not None else None
     prepared_figure = _prepare_figure(book, inline_figure) if inline_figure is not None else None
     if inline_figure is not None:
         font_files = tuple(getattr(font_plan, "files", ()) or ())
@@ -247,7 +300,11 @@ def build_epub(
             uid="style_main",
             file_name="style/main.css",
             media_type="text/css",
-            content=resolve_style_css(style),
+            content=resolve_style_css(style)
+                    + (ANNALS_CSS if prepared_annal is not None else "")
+                    + (PARALLEL_CSS if prepared_parallel else "")
+                    + (SCRIPT_CSS if prepared_script is not None else "")
+                    + (VERSE_CSS if prepared_verse is not None else ""),
         )
     )
 
@@ -327,6 +384,11 @@ def build_epub(
         item.content = chapter_to_xhtml(
             ch, ornament=page_ornament, indent_mode=indent_mode, vertical=vertical,
             _figure=prepared_figure if inline_figure is not None and ch.index == inline_figure.chapter_index else None,
+            _annal=prepared_annal if annal_record is not None and ch.index == annal_record.chapter_index else None,
+            _parallel=prepared_parallel.get(ch.index),
+            _script=prepared_script if dramatic_script is not None and ch.index == dramatic_script.chapter_index else None,
+            _verse=prepared_verse if authored_verse is not None and ch.index == authored_verse.chapter_index else None,
+            _note=prepared_note if scholarly_note is not None and ch.index == scholarly_note.chapter_index else None,
         )
         _link_css(item)
         eb.add_item(item)
@@ -371,6 +433,10 @@ def check_epub_structure(epub_path: str) -> dict:
             return None
         member = posixpath.normpath(posixpath.join(posixpath.dirname(base), path))
         return None if member in (".", "..") or member.startswith("../") else member
+
+    def element_ids(doc: ElementTree.Element) -> set[str]:
+        xml_id = "{http://www.w3.org/XML/1998/namespace}id"
+        return {value for node in doc.iter() for name in ("id", xml_id) if (value := node.get(name))}
 
     result = {
         "ok": True,
@@ -490,10 +556,23 @@ def check_epub_structure(epub_path: str) -> dict:
                                 local_member(opf, item.get("href", ""))
                                 for item in manifest if item.get("media-type") == "application/xhtml+xml"
                             }
+                            anchor_ids = {nav_member: element_ids(doc)}
+                            remaining_xml = 32 * 1024 * 1024
                             for link in links:
                                 href = link.get("href", "")
                                 target = local_member(nav_member, href)
-                                if target is None or target not in members or target not in xhtml_members:
+                                valid = target is not None and target in members and target in xhtml_members
+                                fragment = urlsplit(href).fragment
+                                # This is a simple element-ID check, not an EPUB CFI evaluator.
+                                if valid and fragment and not fragment.startswith("epubcfi("):
+                                    if target not in anchor_ids:
+                                        if zf.getinfo(target).file_size > remaining_xml:
+                                            raise ValueError("EPUB TOC fragment XML read budget exceeded")
+                                        data = read_xml_member(zf, target, 4 * 1024 * 1024)
+                                        remaining_xml -= len(data)
+                                        anchor_ids[target] = element_ids(ElementTree.fromstring(data))
+                                    valid = unquote(fragment) in anchor_ids[target]
+                                if not valid:
                                     finding = f"{nav_member}#toc:{href or '<missing href>'}"
                                     if finding not in missing_members:
                                         missing_members.add(finding)

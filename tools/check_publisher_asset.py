@@ -1,0 +1,116 @@
+"""Offline exact-byte and authored-markup preflight; not approval or rights review."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import posixpath
+import re
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile, BadZipFile
+
+
+XHTML = "{http://www.w3.org/1999/xhtml}"
+FIELDS = {"chapter", "asset", "derivative_sha256", "evidence_sha256", "alt", "credit", "after_paragraph"}
+
+
+def local_path(path):
+    return (path and not any(c in path for c in "\\:?#%") and
+            all(part and part not in (".", "..") for part in path.split("/")))
+
+
+def bounded_read(stream, limit):
+    data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("input-too-large")
+    return data
+
+
+def check(epub, evidence, manifest):
+    findings = []
+    result = {"ok": False, "findings": findings, "scope": "bytes-and-authored-markup", "publication_approved": False}
+    if (not isinstance(manifest, dict) or set(manifest) != FIELDS or
+            any(not isinstance(v, str) or not v.strip() or len(v) > 512 for v in manifest.values()) or
+            not all(local_path(manifest[k]) for k in ("chapter", "asset")) or
+            not manifest["chapter"].endswith(".xhtml") or manifest["asset"] == manifest["chapter"] or
+            not all(re.fullmatch("[0-9a-f]{64}", manifest[k]) for k in ("derivative_sha256", "evidence_sha256"))):
+        findings.append("invalid-declaration")
+        return result
+    if not evidence or hashlib.sha256(evidence).hexdigest() != manifest["evidence_sha256"]:
+        findings.append("evidence-mismatch")
+    try:
+        with ZipFile(epub) as archive:
+            members = archive.namelist()
+            chapter, asset = manifest["chapter"], manifest["asset"]
+            if members.count(chapter) != 1 or members.count(asset) != 1:
+                findings.append("missing-or-duplicate-archive-member")
+                return result
+            if archive.getinfo(chapter).file_size > 4 * 1024 * 1024 or archive.getinfo(asset).file_size > 8 * 1024 * 1024:
+                findings.append("member-too-large")
+                return result
+            with archive.open(asset) as stream:
+                data = bounded_read(stream, 8 * 1024 * 1024)
+            if not data or hashlib.sha256(data).hexdigest() != manifest["derivative_sha256"]:
+                findings.append("derivative-mismatch")
+            with archive.open(chapter) as stream:
+                doc = ET.fromstring(bounded_read(stream, 4 * 1024 * 1024))
+        src = posixpath.relpath(asset, posixpath.dirname(chapter) or ".")
+        body = doc.find(XHTML + "body") if doc.tag == XHTML + "html" else None
+        placements = []
+        if body is not None:
+            for parent in body.iter():
+                children = list(parent)
+                for idx, node in enumerate(children):
+                    if node.tag == XHTML + "p" and not list(node) and (node.text or "").strip() == manifest["after_paragraph"]:
+                        placements.append(children[idx + 1] if idx + 1 < len(children) else None)
+        figure = placements[0] if len(placements) == 1 else None
+        if figure is None or figure.tag != XHTML + "figure":
+            findings.append("figure-placement-mismatch")
+        else:
+            imgs, captions = figure.findall(XHTML + "img"), figure.findall(XHTML + "figcaption")
+            if len(imgs) != 1 or imgs[0].get("src") != src or imgs[0].get("alt") != manifest["alt"]:
+                findings.append("figure-source-or-alt-mismatch")
+            if (len(captions) != 1 or list(captions[0]) or "hidden" in figure.attrib or
+                    "hidden" in captions[0].attrib or (captions[0].text or "").strip() != manifest["credit"]):
+                findings.append("authored-credit-mismatch")
+    except (OSError, ValueError, ET.ParseError, BadZipFile, RuntimeError, NotImplementedError):
+        findings.append("unreadable-archive")
+    result["ok"] = not findings
+    return result
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate declaration key")
+        result[key] = value
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("epub", type=Path, help="local archive, at most 128 MiB")
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("evidence", type=Path)
+    opts = parser.parse_args()
+    try:
+        with opts.manifest.open("rb") as stream:
+            manifest = json.loads(bounded_read(stream, 16 * 1024), object_pairs_hook=unique_fields)
+        with opts.evidence.open("rb") as stream:
+            evidence = bounded_read(stream, 1024 * 1024)
+        with opts.epub.open("rb") as stream:
+            if os.fstat(stream.fileno()).st_size > 128 * 1024 * 1024:
+                result = {"ok": False, "findings": ["archive-too-large"],
+                          "scope": "bytes-and-authored-markup", "publication_approved": False}
+            else:
+                result = check(stream, evidence, manifest)
+    except (OSError, ValueError):
+        result = {"ok": False, "findings": ["unreadable-declaration-or-evidence"],
+                  "scope": "bytes-and-authored-markup", "publication_approved": False}
+    print(json.dumps(result))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

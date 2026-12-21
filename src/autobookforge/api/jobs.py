@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Optional
 
+from ..core.dramatic_script import DramaticScript
 from ..pipeline.config import load_config
 from ..pipeline.orchestrator import AutoBookPipeline, PipelineOptions, PipelineResult
 
@@ -67,6 +68,7 @@ class Job:
     result: Optional[dict] = None
     error: str = ""
     options: dict = field(default_factory=dict)
+    _dramatic_script: DramaticScript | None = field(default=None, repr=False)
 
     def as_dict(self, *, with_result: bool = True) -> dict:
         data = {
@@ -95,12 +97,15 @@ class JobManager:
         self._lock = threading.Lock()
         self.max_jobs = max_jobs
 
-    def create(self, filename: str, input_path: str, options: dict) -> Job:
+    def create(
+        self, filename: str, input_path: str, options: dict, *, dramatic_script: DramaticScript | None = None,
+    ) -> Job:
         job = Job(
             id=uuid.uuid4().hex[:12],
             filename=filename,
             input_path=input_path,
             options=options,
+            _dramatic_script=dramatic_script,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -143,7 +148,17 @@ class JobManager:
 
     def run_async(self, job: Job) -> None:
         thread = threading.Thread(target=self._run, args=(job,), daemon=True)
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError:
+            with self._lock:
+                if job.status != "pending":
+                    return
+                job.error = "暂时无法启动转换任务，请稍后重试。"
+                job.message = job.error
+                job.finished_at = time.time()
+                job.status = "error"
+                self._evict_locked(keep_id=job.id)
 
     def _run(self, job: Job) -> None:
         job.status = "running"
@@ -174,6 +189,7 @@ class JobManager:
                 title_page=bool(opts.get("title_page", True)),
                 page_ornament=str(opts.get("page_ornament") or "chapter"),
                 vertical=bool(opts.get("vertical", False)),
+                dramatic_script=job._dramatic_script,
             )
             result: PipelineResult = pipeline.run(job.input_path, options, self._update_progress(job))
             if result.success:

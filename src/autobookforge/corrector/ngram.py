@@ -51,12 +51,16 @@ def load_lexicon(path: Optional[str] = None) -> set[str]:
     if not p.exists():
         return words
     try:
-        for line in p.read_text(encoding="utf-8").splitlines():
-            w = line.strip()
-            if 2 <= len(w) <= 4 and _CJK.match(w):
-                words.add(w)
+        with p.open(encoding="utf-8") as handle:
+            for physical_line in handle:
+                # Keep the old splitlines handling of Unicode line separators.
+                for line in physical_line.splitlines():
+                    w = line.strip()
+                    if 2 <= len(w) <= 4 and _CJK.match(w):
+                        words.add(w)
     except Exception:
-        pass
+        # A failed read used to leave the entire lexicon empty, not partly loaded.
+        return set()
     return words
 
 
