@@ -1,0 +1,87 @@
+import type { ChapterDto } from '../types';
+
+interface NoteReference {
+  blockIndex: number;
+  offset: number;
+  number: number;
+  marker: string;
+  before: string;
+  after: string;
+  state: 'linked' | 'missing' | 'duplicate';
+  note?: string;
+  definitionBlock?: number;
+}
+
+interface NoteDefinition {
+  blockIndex: number;
+  number: number;
+  text: string;
+  state: 'linked' | 'orphan' | 'duplicate' | 'empty';
+  references: NoteReference[];
+}
+
+type Notes = { status: 'limit' } | { status: 'ready'; refs: NoteReference[]; unreferenced: number; definitionNumbers: number[]; definitions: NoteDefinition[] };
+
+const noteNumber = (value: string) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n <= 0xffffffff ? n : null;
+};
+
+export function chapterNotes(chapter: ChapterDto): Notes {
+  if (chapter.blocks.length > 1000 || chapter.blocks.reduce((size, block) => size + block.text.length, 0) > 128_000) {
+    return { status: 'limit' };
+  }
+  const definitions = new Map<number, { text: string; block: number }[]>();
+  const refs: NoteReference[] = [];
+  const considered = new Set<number>();
+  for (const [blockIndex, { text, kind }] of chapter.blocks.entries()) {
+    const def = /^\[\^(\d{1,10})\][ \t]*[:\uFF1A]/.exec(text);
+    if (def) {
+      const number = noteNumber(def[1]);
+      if (number != null) {
+        const bodies = definitions.get(number) ?? [];
+        bodies.push({ text: text.slice(def[0].length).trim(), block: blockIndex });
+        definitions.set(number, bodies);
+      }
+      continue;
+    }
+    if (kind === 'separator') continue;
+    for (const m of text.matchAll(/\[\^(\d{1,10})\]/g)) {
+      const number = noteNumber(m[1]);
+      if (number == null) continue;
+      const offset = m.index!;
+      let slashes = 0;
+      for (let i = offset - 1; text[i] === '\\'; i--) slashes++;
+      if (slashes % 2 !== 0) continue;
+      if (refs.length >= 100) return { status: 'limit' };
+      const left = text.slice(Math.max(0, offset - 40), offset).replace(/^[\uDC00-\uDFFF]/, '');
+      const right = text.slice(offset + m[0].length, offset + m[0].length + 40).replace(/[\uD800-\uDBFF]$/, '');
+      refs.push({ blockIndex, offset, number, marker: m[0], before: left, after: right, state: 'missing' });
+      considered.add(number);
+    }
+  }
+  for (const ref of refs) {
+    const bodies = definitions.get(ref.number);
+    if (bodies && bodies.length > 1) ref.state = 'duplicate';
+    else if (bodies?.[0]?.text) {
+      ref.state = 'linked';
+      ref.note = bodies[0].text;
+      ref.definitionBlock = bodies[0].block;
+    }
+  }
+  const definitionNumbers = [...definitions.entries()]
+    .filter(([, bodies]) => bodies.some(body => body.text)).map(([number]) => number);
+  const rows: NoteDefinition[] = [];
+  for (const [number, bodies] of definitions) {
+    for (const body of bodies) {
+      const references = bodies.length === 1 && body.text
+        ? refs.filter(ref => ref.definitionBlock === body.block && ref.state === 'linked') : [];
+      rows.push({
+        blockIndex: body.block, number, text: body.text, references,
+        state: bodies.length > 1 ? 'duplicate' : !body.text ? 'empty' : references.length ? 'linked' : 'orphan',
+      });
+    }
+  }
+  rows.sort((a, b) => a.blockIndex - b.blockIndex);
+  return { status: 'ready', refs, definitionNumbers, definitions: rows, unreferenced: definitionNumbers.filter(number => !considered.has(number)).length };
+}
