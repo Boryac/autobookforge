@@ -6,7 +6,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use abf_export::ExportFormat;
-use abf_pipeline::{build_from_bookfile, build_from_input, BuildReport};
+use abf_pipeline::{build_from_bookfile, build_from_input_with_heading_policy, BuildReport};
+use abf_ingest::HeadingPolicy;
 
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
 use abf_assets::routing::{plan as route_plan, CostTier, RouteRequest};
@@ -48,6 +49,9 @@ enum Cmd {
         /// 逗号分隔：epub,pdf
         #[arg(short, long, default_value = "epub")]
         formats: String,
+        /// Preserve Markdown ##/### inside # chapters; writes under out/markdown-atx-hierarchy.
+        #[arg(long, value_enum, default_value = "legacy")]
+        heading_policy: ConvertHeadingPolicy,
     },
     /// 查看摄取信息
     Info { input: PathBuf },
@@ -183,6 +187,12 @@ enum SkillsRepoCmd {
     Review { dir: PathBuf },
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ConvertHeadingPolicy {
+    Legacy,
+    MarkdownAtxHierarchy,
+}
+
 fn parse_formats(s: &str) -> Vec<ExportFormat> {
     s.split(',')
         .map(|x| {
@@ -245,8 +255,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             out,
             preset,
             formats,
+            heading_policy,
         } => {
-            let r = build_from_input(&input, &out, parse_formats(&formats), &preset)?;
+            let policy = match heading_policy {
+                ConvertHeadingPolicy::Legacy => HeadingPolicy::Legacy,
+                ConvertHeadingPolicy::MarkdownAtxHierarchy => HeadingPolicy::MarkdownAtxHierarchy,
+            };
+            let r = build_from_input_with_heading_policy(&input, &out, parse_formats(&formats), &preset, policy)?;
             print_report(&r);
         }
         Cmd::Info { input } => {
