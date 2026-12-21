@@ -1,0 +1,362 @@
+{
+  "schema": 1,
+  "digestProvenance": "Computed from pinned official GitHub release/pinned upstream HTTPS bytes; no independent publisher checksum asserted.",
+  "fonts": [
+    {
+      "id": "smiley-sans",
+      "source": "https://github.com/atelier-anchor/smiley-sans/releases/tag/v2.0.1",
+      "revision": "67e3821f4b06cbd7155fa6fa69daff4b6f311b76",
+      "tag": "v2.0.1",
+      "archiveUrl": "https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip",
+      "archiveSha256": "299c0be6c960ae37361762eca76f7d0cd516615435bb96c0d4b98a1e70178a07",
+      "files": [
+        {
+          "size": 2629764,
+          "sha256": "b447d7e781f08bc95c4c9f23ba71ed2b8ebb639aa7184485c71c4ca5afcd25c4",
+          "path": "smiley-sans/SmileySans-Oblique.ttf"
+        }
+      ],
+      "license": {
+        "size": 4422,
+        "source": "https://raw.githubusercontent.com/atelier-anchor/smiley-sans/67e3821f4b06cbd7155fa6fa69daff4b6f311b76/LICENSE",
+        "identifier": "OFL-1.1",
+        "sha256": "9401f4050f1b66c26b6ccdc8b0e14a3c1cc37aac122eda84386f25854a9bec72",
+        "path": "smiley-sans/LICENSE"
+      }
+    },
+    {
+      "id": "jetbrains-mono",
+      "source": "https://github.com/JetBrains/JetBrainsMono/commit/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9",
+      "revision": "cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9",
+      "tag": "v2.304",
+      "files": [
+        {
+          "size": 273900,
+          "sha256": "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f",
+          "source": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9/fonts/ttf/JetBrainsMono-Regular.ttf",
+          "path": "jetbrains-mono/JetBrainsMono-Regular.ttf"
+        }
+      ],
+      "license": {
+        "size": 4399,
+        "source": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9/OFL.txt",
+        "identifier": "OFL-1.1",
+        "sha256": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
+        "path": "jetbrains-mono/OFL.txt"
+      }
+    },
+    {
+      "id": "noto-sans-cjk-sc",
+      "source": "https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004",
+      "revision": "523d033d6cb47f4a80c58a35753646f5c3608a78",
+      "tag": "Sans2.004",
+      "files": [
+        {
+          "size": 16437364,
+          "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+          "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+          "path": "noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf"
+        }
+      ],
+      "license": {
+        "size": 4301,
+        "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE",
+        "identifier": "OFL-1.1",
+        "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        "path": "noto-sans-cjk-sc/LICENSE"
+      },
+      "embeddedCopyright": "© 2014-2021 Adobe (http://www.adobe.com/)."
+    },
+    {
+      "id": "noto-serif-cjk-sc",
+      "source": "https://github.com/notofonts/noto-cjk/releases/tag/Serif2.003",
+      "revision": "9b0f1436e455d902de067a2501422e5dc71ad16b",
+      "tag": "Serif2.003",
+      "files": [
+        {
+          "size": 24543080,
+          "sha256": "2a2eae2628df83556c54018c41e20fa532c1b862c5256ae8b3f23feb918d12ca",
+          "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf",
+          "path": "noto-serif-cjk-sc/NotoSerifCJKsc-Regular.otf"
+        }
+      ],
+      "license": {
+        "size": 4301,
+        "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/LICENSE",
+        "identifier": "OFL-1.1",
+        "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        "path": "noto-serif-cjk-sc/LICENSE"
+      }
+    },
+    {
+      "id": "lxgw-wenkai",
+      "source": "https://github.com/lxgw/LxgwWenKai/commit/ead4f5c9853607f30497f73382288ed2018daf13",
+      "revision": "ead4f5c9853607f30497f73382288ed2018daf13",
+      "tag": "v1.511",
+      "files": [
+        {
+          "size": 19309968,
+          "sha256": "d6a4476dbde25c7645f9e97c860eede47044d390797edd64a5170b9a8837e151",
+          "source": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/ead4f5c9853607f30497f73382288ed2018daf13/fonts/TTF/LXGWWenKai-Regular.ttf",
+          "path": "lxgw-wenkai/LXGWWenKai-Regular.ttf"
+        }
+      ],
+      "license": {
+        "size": 4448,
+        "source": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/ead4f5c9853607f30497f73382288ed2018daf13/OFL.txt",
+        "identifier": "OFL-1.1",
+        "sha256": "5c0f0d98a8b71a401063c9a9e814e608fef6824fefab0c2ab73fe0955a5551b1",
+        "path": "lxgw-wenkai/OFL.txt"
+      }
+    },
+    {
+      "id": "eb-garamond",
+      "source": "https://github.com/octaviopardo/EBGaramond12/commit/e608414f52e532b68e2182f96b4ce9db35335593",
+      "revision": "e608414f52e532b68e2182f96b4ce9db35335593",
+      "files": [
+        {
+          "size": 737596,
+          "sha256": "9a976a3e4b61a1eef1db06d4ee8a9f4c547a6550be50f199fdea661de33b350a",
+          "source": "https://raw.githubusercontent.com/octaviopardo/EBGaramond12/e608414f52e532b68e2182f96b4ce9db35335593/fonts/ttf/EBGaramond-Regular.ttf",
+          "path": "eb-garamond/EBGaramond-Regular.ttf"
+        }
+      ],
+      "license": {
+        "size": 4397,
+        "source": "https://raw.githubusercontent.com/octaviopardo/EBGaramond12/e608414f52e532b68e2182f96b4ce9db35335593/OFL.txt",
+        "identifier": "OFL-1.1",
+        "sha256": "6f9e3a1c51f617e7b110862426204ec7a56d8c6d2f731373b5de6b8d069099b6",
+        "path": "eb-garamond/OFL.txt"
+      }
+    },
+    {
+      "id": "inter",
+      "source": "https://github.com/rsms/inter/commit/e3a3d4c57d5ecc01453a575621882a384c1995a3",
+      "revision": "e3a3d4c57d5ecc01453a575621882a384c1995a3",
+      "tag": "v4.1",
+      "files": [
+        {
+          "size": 111268,
+          "sha256": "e06f6b1bc553aaea4e4668023ed0ab0a147129c3107f511bc7d03d361b0ae085",
+          "source": "https://raw.githubusercontent.com/rsms/inter/e3a3d4c57d5ecc01453a575621882a384c1995a3/docs/font-files/Inter-Regular.woff2",
+          "path": "inter/Inter-Regular.woff2"
+        }
+      ],
+      "license": {
+        "size": 4380,
+        "source": "https://raw.githubusercontent.com/rsms/inter/e3a3d4c57d5ecc01453a575621882a384c1995a3/LICENSE.txt",
+        "identifier": "OFL-1.1",
+        "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+        "path": "inter/LICENSE.txt"
+      }
+    },
+    {
+      "id": "noto-serif-cjk-tc",
+      "source": "https://github.com/notofonts/noto-cjk/releases/tag/Serif2.003",
+      "revision": "9b0f1436e455d902de067a2501422e5dc71ad16b",
+      "tag": "Serif2.003",
+      "variant": "Official Taiwan region-specific static OTF subset (Noto Serif TC Regular); not language-specific full Pan-CJK OTF",
+      "files": [
+        {
+          "path": "noto-serif-cjk-tc/NotoSerifTC-Regular.otf",
+          "size": 7936104,
+          "sha256": "63515eb0622d589a2f4062e8757c598b3da3bffd053f69abd181c210158ef10c",
+          "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/SubsetOTF/TC/NotoSerifTC-Regular.otf"
+        }
+      ],
+      "license": {
+        "identifier": "OFL-1.1",
+        "path": "noto-serif-cjk-tc/LICENSE",
+        "size": 4301,
+        "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/LICENSE"
+      }
+    },
+    {
+      "id": "source-serif-4",
+      "source": "https://github.com/adobe-fonts/source-serif/releases/tag/4.005R",
+      "revision": "2823e993c53fca27c5c8749f529b56a5a7c77b6b",
+      "tag": "4.005R",
+      "files": [
+        {
+          "size": 1204208,
+          "sha256": "14d360ee1b76655da9276628b229e11671bc1f5d1083636144db6677d452cf55",
+          "source": "https://raw.githubusercontent.com/adobe-fonts/source-serif/2823e993c53fca27c5c8749f529b56a5a7c77b6b/VAR/SourceSerif4Variable-Roman.ttf",
+          "path": "source-serif-4/SourceSerif4Variable-Roman.ttf"
+        },
+        {
+          "size": 850036,
+          "sha256": "6a059a64838978d54e8fab71ed86b0d82e948c0e12b2664d0c15166326dcff82",
+          "source": "https://raw.githubusercontent.com/adobe-fonts/source-serif/2823e993c53fca27c5c8749f529b56a5a7c77b6b/VAR/SourceSerif4Variable-Italic.ttf",
+          "path": "source-serif-4/SourceSerif4Variable-Italic.ttf"
+        }
+      ],
+      "license": {
+        "size": 4492,
+        "sha256": "75784a295293a8992f5a8d99210566e0064a012e6dab6731305e3787f15896c7",
+        "source": "https://raw.githubusercontent.com/adobe-fonts/source-serif/2823e993c53fca27c5c8749f529b56a5a7c77b6b/LICENSE.md",
+        "path": "source-serif-4/LICENSE.md",
+        "identifier": "OFL-1.1"
+      }
+    },
+    {
+      "id": "ma-shan-zheng",
+      "source": "https://github.com/googlefonts/mashanzheng/commit/72c50ec001cea63d223d35562eeb2ba42f0fe67a",
+      "revision": "72c50ec001cea63d223d35562eeb2ba42f0fe67a",
+      "files": [
+        {
+          "size": 5857936,
+          "sha256": "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb",
+          "source": "https://raw.githubusercontent.com/googlefonts/mashanzheng/72c50ec001cea63d223d35562eeb2ba42f0fe67a/fonts/ttf/MaShanZheng-Regular.ttf",
+          "path": "ma-shan-zheng/MaShanZheng-Regular.ttf"
+        }
+      ],
+      "license": {
+        "size": 4397,
+        "sha256": "d7bdb1cee215b689e23c2f95672a6084c790542170648267a55114103d756a08",
+        "source": "https://raw.githubusercontent.com/googlefonts/mashanzheng/72c50ec001cea63d223d35562eeb2ba42f0fe67a/OFL.txt",
+        "path": "ma-shan-zheng/OFL.txt",
+        "identifier": "OFL-1.1"
+      }
+    },
+    {
+      "id": "newsreader",
+      "source": "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/newsreader",
+      "designSource": "https://github.com/productiontype/Newsreader",
+      "revision": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+      "files": [
+        {
+          "path": "newsreader/Newsreader[opsz,wght].ttf",
+          "size": 451664,
+          "sha256": "8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/newsreader/Newsreader%5Bopsz%2Cwght%5D.ttf"
+        },
+        {
+          "path": "newsreader/Newsreader-Italic[opsz,wght].ttf",
+          "size": 495684,
+          "sha256": "796668611f80b64d5adf182fde3b6f29ed83b4e7cbec7b96937e84ac01364792",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/newsreader/Newsreader-Italic%5Bopsz%2Cwght%5D.ttf"
+        }
+      ],
+      "license": {
+        "path": "newsreader/OFL.txt",
+        "size": 4394,
+        "sha256": "fdfad38143ec470553cae82a1e45320bdd1b9ec70415d37bd0171051d8a4ded8",
+        "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/newsreader/OFL.txt",
+        "identifier": "OFL-1.1"
+      }
+    },
+    {
+      "id": "cinzel",
+      "source": "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cinzel",
+      "designSource": "https://github.com/NDISCOVER/Cinzel",
+      "revision": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+      "files": [
+        {
+          "path": "cinzel/Cinzel[wght].ttf",
+          "size": 125468,
+          "sha256": "f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cinzel/Cinzel%5Bwght%5D.ttf"
+        }
+      ],
+      "license": {
+        "path": "cinzel/OFL.txt",
+        "size": 4383,
+        "sha256": "f2b3029aba64c378bf0963b62945eee15e564fe4330b934c8f2eb058282b5e83",
+        "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cinzel/OFL.txt",
+        "identifier": "OFL-1.1"
+      }
+    },
+    {
+      "id": "lxgw-marker-gothic",
+      "source": "https://github.com/lxgw/LxgwMarkerGothic/releases/tag/v1.016",
+      "revision": "6a16cacf0f8527bbcb6e9b58258ea84c57840fd5",
+      "files": [
+        {
+          "path": "lxgw-marker-gothic/LXGWMarkerGothic-Regular.ttf",
+          "size": 3621024,
+          "sha256": "02e65ebaa3d860df8b93b743539526d100fdab12f98f80734442b2f7f7d26c9f",
+          "archiveMember": "LxgwMarkerGothic-v1.016/fonts/ttf/LXGWMarkerGothic-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "lxgw-marker-gothic/OFL.txt",
+        "size": 4406,
+        "sha256": "a5e70c8b156c4103b96a4f6af65ad6562e03c0e87373dc3ab43e04d6997ec46e",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/lxgw/LxgwMarkerGothic/6a16cacf0f8527bbcb6e9b58258ea84c57840fd5/OFL.txt"
+      },
+      "tag": "v1.016",
+      "archiveUrl": "https://github.com/lxgw/LxgwMarkerGothic/releases/download/v1.016/LxgwMarkerGothic-v1.016.zip",
+      "archiveSha256": "662fceccc19587e66d659e866a8dfa596b33fb2ca945dc773fe2429254b259f9"
+    },
+    {
+      "id": "long-cang",
+      "source": "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/longcang",
+      "revision": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+      "files": [
+        {
+          "path": "long-cang/LongCang-Regular.ttf",
+          "size": 5162508,
+          "sha256": "e5bf2c3f24ef2327c6f136d8f73e2f9dfdf44896fdbeb35a9515f44777bb91bc",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/longcang/LongCang-Regular.ttf"
+        }
+      ],
+      "license": {
+        "path": "long-cang/OFL.txt",
+        "size": 4390,
+        "sha256": "603546b7219a94bb59bf8294458194a5010119486354092b66a09a3fd61aeacc",
+        "identifier": "OFL-1.1",
+        "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/longcang/OFL.txt"
+      }
+    },
+    {
+      "id": "libre-baskerville",
+      "source": "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/librebaskerville",
+      "designSource": "https://github.com/impallari/Libre-Baskerville",
+      "revision": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+      "files": [
+        {
+          "path": "libre-baskerville/LibreBaskerville[wght].ttf",
+          "size": 171900,
+          "sha256": "05a95421961341c5b2556285e8415df9db27dab4f4abe22b446b3c6a8b916c5d",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/librebaskerville/LibreBaskerville%5Bwght%5D.ttf"
+        },
+        {
+          "path": "libre-baskerville/LibreBaskerville-Italic[wght].ttf",
+          "size": 167456,
+          "sha256": "223959683dc73ec4437bd61fabaa4b3f22209e22855ffd3aee36ba61a5116e97",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/librebaskerville/LibreBaskerville-Italic%5Bwght%5D.ttf"
+        }
+      ],
+      "license": {
+        "path": "libre-baskerville/OFL.txt",
+        "size": 4542,
+        "sha256": "3624eddd4c8f8a908130a417ae7cd089c9da69899c4e0ca1a5217d0a6fae16fd",
+        "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/librebaskerville/OFL.txt",
+        "identifier": "OFL-1.1"
+      }
+    },
+    {
+      "id": "fira-code",
+      "source": "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/firacode",
+      "designSource": "https://github.com/tonsky/FiraCode",
+      "revision": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+      "files": [
+        {
+          "path": "fira-code/FiraCode[wght].ttf",
+          "size": 260364,
+          "sha256": "9335b082b3c7850d98a64b584f3417f65355f3471278bb5eeb8c6c0e8657aeeb",
+          "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/firacode/FiraCode%5Bwght%5D.ttf"
+        }
+      ],
+      "license": {
+        "path": "fira-code/OFL.txt",
+        "size": 4391,
+        "sha256": "926041dac670e6922505e35ac1661a4e8d20f1ffeabbbcb5edb5544370702369",
+        "source": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/firacode/OFL.txt",
+        "identifier": "OFL-1.1"
+      }
+    }
+  ]
+}

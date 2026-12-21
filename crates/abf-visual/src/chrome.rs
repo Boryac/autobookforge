@@ -124,7 +124,7 @@ fn svg_open(w: u32, h: u32) -> String {
 }
 
 /// 在 (cx, cy) 处画一个母题装饰，`size` 为标称半径。
-fn motif_ornament(sheet: &VisualStyleSheet, cx: f64, cy: f64, size: f64, rng: &mut Rng) -> String {
+pub(crate) fn motif_ornament(sheet: &VisualStyleSheet, cx: f64, cy: f64, size: f64, rng: &mut Rng) -> String {
     let accent = sheet.accent();
     let fg = sheet.foreground();
     let sw = (2.0 * sheet.line_weight).max(0.5);

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '../../state/store';
 import { api } from '../../ipc';
-import { Contrast, Download, Droplet } from '../icons';
+import { ArrowRight, Contrast, Droplet } from '../icons';
 import { stagger } from '../stagger';
 import { useCachedResource } from '../useCachedResource';
 import { createLocalStore } from '../useLocalStore';
@@ -185,7 +185,7 @@ export function CoverContext() {
 }
 
 export function CoverCanvas() {
-  const { t, ast, options, build, busy, report } = useStudio();
+  const { t, ast, options, setView, busy, report } = useStudio();
   const [cover, setCover] = coverStore.use();
   const preview = useVisualPreview(ast?.title ?? '', options.art_direction, options.palette);
   const [tilting, setTilting] = useState(false);
@@ -211,6 +211,10 @@ export function CoverCanvas() {
 
   const title = ast?.title ?? 'AutoBookForge';
   const author = ast?.author ?? '';
+  const enteredIsbn = ast?.isbn?.trim() || '';
+  const visibleIsbn = enteredIsbn.length > 64
+    ? enteredIsbn.slice(0, 64).replace(/[\uD800-\uDBFF]$/, '') + '…'
+    : enteredIsbn;
   const titleChars = chars(title);
   const pages = Math.max(1, Math.ceil((ast?.word_count ?? 0) / CHARS_PER_PAGE));
   const spineMm = (pages * SPINE_MM_PER_PAGE).toFixed(1);
@@ -275,11 +279,15 @@ export function CoverCanvas() {
             <button key={f.key} className={`seg-btn ${cover.format === f.key ? 'active' : ''}`} style={{ padding: '6px 12px' }} onClick={() => setCover({ format: f.key })}>{t(f.label)}</button>
           ))}
         </div>
-        <button className="btn-vermilion" style={{ padding: '8px 16px', fontSize: 12.5 }} disabled={busy || !ast} onClick={() => void build(t('cov_export_forge'))}>
-          <Download /> {t('cov_export')}
+        <button type="button" className="btn-vermilion" style={{ padding: '8px 16px', fontSize: 12.5 }}
+          disabled={busy || !ast} aria-describedby="cover-mockup-scope" onClick={event => setView('preflight', event.currentTarget)}>
+          <ArrowRight /> {t('cov_export')}
         </button>
       </div>
 
+      <p id="cover-mockup-scope" className="panel-subtitle">
+        {t('cov_mockup_scope')}
+      </p>
       <div className="mono stagger-item" style={stagger(1, { fontSize: 11, color: 'var(--slate-light)', marginTop: 10 })}>
         {t('cov_spec', { spine: spineMm, pages, grid: t(gridLabel) })}
       </div>
@@ -327,9 +335,12 @@ export function CoverCanvas() {
             </div>
             <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between' }}>
               <Seal lines={[titleChars.slice(0, 2).join(''), titleChars.slice(2, 4).join('')]} style={{ borderColor: seal, color: seal }} />
-              <div style={{ textAlign: 'right' }}>
-                <div className="mono" style={{ fontSize: 8.5, color: 'var(--slate)' }}>ISBN {ast?.isbn ?? t('cov_no_isbn')}</div>
-                <BarcodeSvg color={ink} />
+              <div style={{ textAlign: 'right', maxWidth: '68%', overflowWrap: 'anywhere' }}>
+                <dl id="cover-isbn-metadata" className="mono" style={{ fontSize: 8.5, color: 'var(--slate)', margin: 0 }}>
+                  <dt>{t('cov_isbn_metadata')}</dt>
+                  <dd style={{ margin: 0 }}><bdi>{visibleIsbn || t('cov_no_isbn')}</bdi></dd>
+                </dl>
+                <small>{t('cov_no_barcode_mockup')}</small>
               </div>
             </div>
           </div>
@@ -365,19 +376,5 @@ export function CoverCanvas() {
         </div>
       )}
     </>
-  );
-}
-
-function BarcodeSvg({ color }: { color: string }) {
-  const bars: Array<[number, number]> = [
-    [2, 2], [6, 1], [9, 3], [15, 1], [19, 2], [24, 3], [30, 1], [34, 2], [39, 1],
-    [43, 3], [49, 2], [54, 1], [58, 3], [64, 1], [68, 2], [73, 3], [79, 1], [83, 2],
-  ];
-  return (
-    <svg width="88" height="28" viewBox="0 0 88 28" style={{ marginTop: 2 }} aria-hidden="true">
-      <g fill={color}>
-        {bars.map(([x, w], i) => <rect key={i} x={x} y={0} width={w} height={24} />)}
-      </g>
-    </svg>
   );
 }

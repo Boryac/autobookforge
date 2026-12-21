@@ -80,15 +80,24 @@ pub fn run(book: &Book, opts: &PreflightOptions) -> Vec<Diagnostic> {
         let mut prev_level = 0u8;
         for (bi, block) in chapter.blocks.iter().enumerate() {
             if let BlockKind::Heading { level } = block.kind {
-                if prev_level != 0 && level > prev_level + 1 {
+                if !(1..=6).contains(&level) {
                     out.push(Diagnostic::new(
-                        Severity::Warning,
-                        "HeadingSkip",
-                        format!("标题层级跳跃：{prev_level} → {level}"),
+                        Severity::Error,
+                        "InvalidHeadingLevel",
+                        format!("无效标题层级 {level}，请使用 1–6"),
                         loc_of(block, &chapter_node, bi),
                     ));
+                } else {
+                    if prev_level != 0 && level > prev_level + 1 {
+                        out.push(Diagnostic::new(
+                            Severity::Warning,
+                            "HeadingSkip",
+                            format!("标题层级跳跃：{prev_level} → {level}"),
+                            loc_of(block, &chapter_node, bi),
+                        ));
+                    }
+                    prev_level = level;
                 }
-                prev_level = level;
             }
             check_block(block, &chapter_node, bi, opts, &mut out);
         }
@@ -262,6 +271,39 @@ mod tests {
         let diags = run(&book, &PreflightOptions::default());
         assert!(diags.iter().any(|d| d.code == "HeadingSkip"));
     }
+
+
+    #[test]
+    fn invalid_imported_heading_levels_are_located_without_resetting_hierarchy() {
+        use abf_ir::Span;
+
+        let book = book_with(vec![
+            Block::heading(1, "Title"),
+            Block::heading(0, "Invalid zero").with_span(Span::new(10, 22)),
+            Block::heading(255, "Invalid maximum").with_span(Span::new(23, 44)),
+            Block::heading(3, "Skipped level").with_span(Span::new(45, 58)),
+        ]);
+        let before = serde_json::to_value(&book).unwrap();
+        let options = PreflightOptions { run_proofread: false, ..Default::default() };
+        let diags = run(&book, &options);
+        assert_eq!(diags.len(), 3);
+        for (diag, node, span) in [
+            (&diags[0], "chapter[0].block[1]", Span::new(10, 22)),
+            (&diags[1], "chapter[0].block[2]", Span::new(23, 44)),
+        ] {
+            assert_eq!(diag.code, "InvalidHeadingLevel");
+            assert_eq!(diag.severity, Severity::Error);
+            assert_eq!(diag.location, Location::doc("book").with_node(node).with_span(span));
+            assert!(!diag.auto_fixable);
+            assert!(diag.suggested_fixes.is_empty());
+        }
+        assert_eq!(diags[2].code, "HeadingSkip");
+        assert_eq!(diags[2].location.span, Some(Span::new(45, 58)));
+        assert_eq!(serde_json::to_value(&book).unwrap(), before);
+        let valid = book_with((1..=6).map(|level| Block::heading(level, "Valid")).collect());
+        assert!(run(&valid, &options).is_empty());
+    }
+
 
     #[test]
     fn clean_book_has_no_errors() {

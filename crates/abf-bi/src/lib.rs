@@ -4,6 +4,41 @@
 //! 重复段落检测，以及**非侵入式**结构优化建议（只提议，不修改原文）。
 //! 输出可序列化为 [`BookBiReport`]，并渲染为可归档 Markdown。
 
+mod continuity;
+mod dialogue_turns;
+mod editorial;
+mod entities;
+mod event_dates;
+mod semantic_diff;
+mod volume_intent;
+
+pub use volume_intent::{analyze_volume_intent, DeclaredVolume, VolumeIntentReport, VolumeIntentStatus, VolumeIssue, VolumeIssueKind};
+
+pub use continuity::{
+    analyze_narrative_continuity, CalendarDay, DateIssue, DateReversal, DeclaredTime,
+    NarrativeContinuityReport, NarrativeTimePoint, ThreadContinuity, ThreadObservation,
+};
+
+pub use dialogue_turns::{analyze_dialogue_turns, ChapterDialogueTurns, DialogueCoverage, DialogueTurnReport, LiteralSpeakerTurns};
+
+pub use editorial::{
+    BiOptions, Cooccurrence, EditorialReport, Evidence, Foreshadowing, MarketingDraft,
+    MoodPoint, NamedCount, SourceAnchor, StoryMarker, StructureFinding, TermFinding,
+    TermRule, VariantCount,
+};
+
+pub use event_dates::{analyze_event_dates, EventDateConflict, EventDateReview, EventDayClaim};
+
+pub use entities::{
+    build_entity_index, EntityDefinition, EntityEntry, EntityIndex, EntityIndexError,
+    EntityIndexOptions, EntityKind, EntityMention,
+};
+
+pub use semantic_diff::{
+    compare_book_versions, BlockAmbiguity, BlockChange, BlockLocation, BookSemanticDiff, ChangeKind,
+    ChapterAmbiguity, ChapterChange, ChapterLocation, MetaChange, SemanticDiffError,
+};
+
 use std::collections::BTreeMap;
 
 use abf_ir::{BlockKind, Book};
@@ -58,6 +93,12 @@ pub struct BookBiReport {
     pub rhythm: String,
     pub repeated_paragraphs: Vec<RepeatedSegment>,
     pub suggestions: Vec<Suggestion>,
+    #[serde(default)]
+    pub editorial: EditorialReport,
+    #[serde(default)]
+    pub marketing: MarketingDraft,
+    #[serde(default)]
+    pub entity_index: EntityIndex,
 }
 
 fn is_sentence_end(c: char) -> bool {
@@ -106,7 +147,22 @@ fn readability_of(avg_sentence_len: f32) -> f32 {
 
 /// 对整本书做确定性体检。
 pub fn analyze(book: &Book) -> BookBiReport {
+    analyze_with_options(book, &BiOptions::default())
+}
+
+/// 对原文做只读体检；可补充人物、术语规范和人工复核词表。
+pub fn analyze_with_options(book: &Book, options: &BiOptions) -> BookBiReport {
+    let mut report = analyze_base(book);
+    report.editorial = editorial::editorial(book, options, &report.suggestions);
+    report.marketing = editorial::marketing(book);
+    report.entity_index = entities::defaults_for_bi(book, options);
+    report
+}
+
+fn analyze_base(book: &Book) -> BookBiReport {
     let mut chapters = Vec::with_capacity(book.chapters.len());
+    let mut total_sentence_chars = 0;
+    let mut total_sentences = 0;
     // 段落规范化文本 → (出现次数, 所在章节集合)
     let mut para_seen: BTreeMap<String, (usize, Vec<usize>)> = BTreeMap::new();
 
@@ -115,15 +171,22 @@ pub fn analyze(book: &Book) -> BookBiReport {
         let mut paragraphs = 0usize;
         let mut dialogue_chars = 0usize;
         let mut sentences = 0usize;
+        let mut sentence_chars = 0usize;
         let mut headings = 0usize;
         for b in &ch.blocks {
             let n = b.text.chars().count();
             chars += n;
+            if !matches!(b.kind, BlockKind::Heading { .. } | BlockKind::Separator) {
+                let count = sentence_count(&b.text);
+                if count > 0 {
+                    sentence_chars += n;
+                    sentences += count;
+                }
+            }
             match b.kind {
                 BlockKind::Paragraph => {
                     paragraphs += 1;
                     dialogue_chars += quoted_chars(&b.text);
-                    sentences += sentence_count(&b.text);
                     let norm: String = b.text.split_whitespace().collect();
                     if norm.chars().count() >= 12 {
                         let entry = para_seen.entry(norm).or_insert((0, Vec::new()));
@@ -136,7 +199,6 @@ pub fn analyze(book: &Book) -> BookBiReport {
                 BlockKind::Dialogue => {
                     paragraphs += 1;
                     dialogue_chars += n;
-                    sentences += sentence_count(&b.text);
                 }
                 BlockKind::StageDirection
                 | BlockKind::Exercise
@@ -145,14 +207,16 @@ pub fn analyze(book: &Book) -> BookBiReport {
                 | BlockKind::Quote
                 | BlockKind::Verse => {
                     paragraphs += 1;
-                    sentences += sentence_count(&b.text);
                 }
                 BlockKind::Heading { .. } => headings += 1,
                 BlockKind::Separator => {}
             }
         }
+        total_sentence_chars += sentence_chars;
+        total_sentences += sentences;
+        // A length-based estimate over the sentence-scored text, not a reading grade.
         let avg = if sentences > 0 {
-            chars as f32 / sentences as f32
+            sentence_chars as f32 / sentences as f32
         } else {
             0.0
         };
@@ -170,15 +234,8 @@ pub fn analyze(book: &Book) -> BookBiReport {
 
     let total_chars: usize = chapters.iter().map(|c| c.chars).sum();
     let total_paragraphs: usize = chapters.iter().map(|c| c.paragraphs).sum();
-    let total_sentences: usize = book
-        .chapters
-        .iter()
-        .flat_map(|c| c.blocks.iter())
-        .filter(|b| !matches!(b.kind, BlockKind::Heading { .. } | BlockKind::Separator))
-        .map(|b| sentence_count(&b.text))
-        .sum();
     let overall_avg = if total_sentences > 0 {
-        total_chars as f32 / total_sentences as f32
+        total_sentence_chars as f32 / total_sentences as f32
     } else {
         0.0
     };
@@ -252,6 +309,9 @@ pub fn analyze(book: &Book) -> BookBiReport {
             rhythm: rhythm.to_string(),
             repeated_paragraphs: repeated,
             suggestions,
+            editorial: EditorialReport::default(),
+            marketing: MarketingDraft::default(),
+        entity_index: EntityIndex::default(),
         };
         if overall_avg > 45.0 {
             report.suggestions.push(Suggestion {
@@ -304,6 +364,9 @@ pub fn analyze(book: &Book) -> BookBiReport {
         rhythm: "节奏平稳".into(),
         repeated_paragraphs: repeated,
         suggestions,
+        editorial: EditorialReport::default(),
+        marketing: MarketingDraft::default(),
+        entity_index: EntityIndex::default(),
     }
 }
 
@@ -360,9 +423,92 @@ pub fn render_markdown(report: &BookBiReport) -> String {
             out.push_str(&format!("- [{}] {}\n", s.kind, s.message));
         }
     }
+    render_editorial(report, &mut out);
     out.push_str("\n> 本报告由 AutoBookForge 确定性 BI 统计生成（无模型、零网络）。\n");
     out
 }
+
+
+fn render_editorial(report: &BookBiReport, out: &mut String) {
+    let editor = &report.editorial;
+    let line = |anchor: &SourceAnchor| {
+        if let Some(block) = anchor.block_index {
+            format!("第 {} 章，第 {} 块", anchor.chapter_index + 1, block + 1)
+        } else {
+            format!("第 {} 章", anchor.chapter_index + 1)
+        }
+    };
+    if !editor.characters.is_empty() {
+        out.push_str("\n## 人物频次与同段出现\n\n");
+        for hit in &editor.characters {
+            if let Some(first) = hit.evidence.first() {
+                out.push_str(&format!("- {}：{} 次，首见 {}\n", hit.name, hit.count, line(&first.anchor)));
+            }
+        }
+        for edge in &editor.cooccurrences {
+            out.push_str(&format!("- {} / {}：同段 {} 次（不推断关系）\n", edge.first, edge.second, edge.count));
+        }
+    }
+    for (heading, marks) in [("时间标记", &editor.timeline), ("场景标记", &editor.scenes)] {
+        if !marks.is_empty() {
+            out.push_str(&format!("\n## {heading}\n\n"));
+            for mark in marks {
+                out.push_str(&format!("- {}（{}）\n", continuity::markdown_label(&mark.label), line(&mark.evidence.anchor)));
+            }
+        }
+    }
+    if !editor.foreshadowing.is_empty() {
+        out.push_str("\n## 伏笔标记\n\n");
+        for item in &editor.foreshadowing {
+            out.push_str(&format!("- {}：埋设 {} 处，回收 {} 处\n", continuity::markdown_label(&item.label), item.setups.len(), item.payoffs.len()));
+        }
+    }
+    continuity::render_continuity(&editor.continuity, out);
+    if let Some(events) = &editor.event_dates {
+        event_dates::render(events, out);
+    }
+    dialogue_turns::render(&editor.dialogue_turns, out);
+    if editor.mood.iter().any(|m| m.positive > 0 || m.negative > 0) {
+        out.push_str("\n## 情绪词频（词表线索）\n\n");
+        for m in &editor.mood {
+            out.push_str(&format!("- 第 {} 章：正向 {}，负向 {}\n", m.chapter_index+1, m.positive, m.negative));
+        }
+    }
+    if !editor.terms.is_empty() || !editor.watch_hits.is_empty() {
+        out.push_str("\n## 术语与人工复核词\n\n");
+        for t in &editor.terms {
+            out.push_str(&format!("- 建议术语「{}」：{} 次\n", t.preferred, t.preferred_count));
+            for v in &t.variants {
+                out.push_str(&format!("  - 变体「{}」：{} 次\n", v.value, v.count));
+            }
+        }
+        for hit in &editor.watch_hits {
+            out.push_str(&format!("- 复核词「{}」：{} 次（待人工判读）\n", hit.name, hit.count));
+        }
+    }
+    if !editor.structure.is_empty() {
+        out.push_str("\n## 可定位的结构建议\n\n");
+        for recommendation in &editor.structure {
+            out.push_str(&format!("- {}：{}\n", line(&recommendation.anchor), recommendation.rationale));
+        }
+    }
+    let draft = &report.marketing;
+    if !draft.basis.is_empty() {
+        out.push_str(&format!("\n## 宣发草稿与投稿方向\n\n> {}\n\n", draft.basis));
+        for (label, values) in [
+            ("书名", &draft.title_candidates),
+            ("简介", &draft.description_candidates),
+            ("卖点", &draft.selling_points),
+            ("方向", &draft.channel_suggestions),
+        ] {
+            for value in values {
+                out.push_str(&format!("- {label}：{value}\n"));
+            }
+        }
+        out.push_str(&format!("- 读者：{}\n", draft.audience_profile));
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -411,6 +557,39 @@ mod tests {
         let md = render_markdown(&r);
         assert!(md.contains("书稿体检 BI 报告"));
         assert!(md.contains("| 1 | 第一章 |"));
+    }
+
+
+    #[test]
+    fn sentence_length_and_readability_ignore_heading_and_separator_text() {
+        let body = "灯亮了。";
+        let heading = "🌙目录".repeat(90);
+        let separator = "——".repeat(80);
+        let book = book_with(vec![
+            ("Plain", vec![Block::paragraph(body)]),
+            ("Styled", vec![
+                Block::heading(2, heading.clone()),
+                Block { kind: BlockKind::Separator, text: separator.clone(), span: None, translation: None },
+                Block::paragraph(body),
+            ]),
+        ]);
+        let baseline = analyze(&book_with(vec![
+            ("Plain", vec![Block::paragraph(body)]),
+            ("Styled", vec![Block::paragraph(body)]),
+        ]));
+        let report = analyze(&book);
+        assert_eq!(report.chapters[0].avg_sentence_len, 4.0);
+        assert_eq!(report.chapters[1].avg_sentence_len, 4.0);
+        assert_eq!(report.chapters[1].readability, baseline.chapters[1].readability);
+        assert_eq!(report.readability, baseline.readability);
+        assert_eq!(report.chapters[1].headings, 1);
+        assert_eq!(report.total_chars, baseline.total_chars + heading.chars().count() + separator.chars().count());
+        assert!(!report.suggestions.iter().any(|item| item.kind == "long_sentence"));
+
+        let long = analyze(&book_with(vec![("Body", vec![Block::paragraph(format!("{}。", "灯".repeat(60)))])]));
+        assert_eq!(long.chapters[0].avg_sentence_len, 61.0);
+        assert!(long.readability < report.readability);
+        assert!(long.suggestions.iter().any(|item| item.kind == "long_sentence"));
     }
 
     #[test]

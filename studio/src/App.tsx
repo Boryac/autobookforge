@@ -7,7 +7,8 @@ import { CoverContext, CoverCanvas } from './components/views/CoverForge';
 import { ProofreadContext, ProofreadCanvas } from './components/views/Proofread';
 import { PreflightContext, PreflightCanvas } from './components/views/Preflight';
 import { AssetsContext, AssetsCanvas } from './components/views/Assets';
-import { SettingsContext, SettingsCanvas } from './components/views/Settings';
+import { SettingsContext, SettingsCanvas, openShortcutSettings, useCommandShortcutBindings } from './components/views/Settings';
+import { COMMAND_REGISTRY, describeCommand, resolveShortcut, type CommandId } from './core/commandRegistry';
 import { CommandPalette } from './components/CommandPalette';
 import { WindowControls } from './components/WindowControls';
 import { startCinemaTour, stopCinemaTour, isTourActive } from './components/cinema';
@@ -46,9 +47,10 @@ const NAV_ITEMS: Array<{ view: ViewName; i18n: I18nKey; badge?: NavBadge; svg: J
   },
 ];
 
-const VIEW_KEYS: Record<string, ViewName> = {
-  '1': 'overview', '2': 'layout', '3': 'cover', '4': 'proofread', '5': 'preflight', '6': 'assets', '7': 'settings',
-};
+const SHOW_VIEW_SHORTCUT = new Map((Object.keys(COMMAND_REGISTRY) as CommandId[]).flatMap(id => {
+  const view = describeCommand(id).view;
+  return view ? [[view, id] as const] : [];
+}));
 
 const MODAL_BLUR_MS = 450;
 
@@ -60,6 +62,8 @@ export function App() {
   const wsRef = useRef<HTMLDivElement>(null);
   const navListRef = useRef<HTMLDivElement>(null);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const shortcuts = useCommandShortcutBindings();
+  const showShortcut = (id: CommandId | undefined) => id ? shortcuts[id]?.replace('Primary+', 'Ctrl/⌘+') : undefined;
   const [pill, setPill] = useState({ top: 10, hidden: false });
   // 覆盖层关闭后保留短暂模糊，配合 0.45s 的过渡。
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -109,26 +113,31 @@ export function App() {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCmdOpen(true);
-        return;
-      }
+      if (e.defaultPrevented || e.isComposing || e.key === 'Process') return;
       if (e.key === 'Escape') {
         setCmdOpen(false);
         closeForge();
         stopCinemaTour();
         return;
       }
+      const command = resolveShortcut(e, { hasBook: Boolean(ast), busy, paletteOpen: cmdOpen || forge.open }, shortcuts);
+      if (command) {
+        const target = describeCommand(command).view;
+        if (command === 'palette_open') {
+          e.preventDefault();
+          setCmdOpen(true);
+        } else if (target) {
+          e.preventDefault();
+          setView(target);
+        }
+        return;
+      }
       const el = document.activeElement;
-      if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
-      const mapped = VIEW_KEYS[e.key];
-      if (mapped && !e.metaKey && !e.ctrlKey && !e.altKey) setView(mapped);
-      if (isTourActive() && e.key === ' ') e.preventDefault();
+      if (isTourActive() && e.key === ' ' && !el?.closest('input,textarea,select,[contenteditable],[role="textbox"]')) e.preventDefault();
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [setView, closeForge]);
+  }, [ast, busy, cmdOpen, forge.open, shortcuts, setView, closeForge]);
 
   function renderContext() {
     switch (view) {
@@ -196,7 +205,7 @@ export function App() {
 
             <nav className="nav-list" ref={navListRef}>
               <div className="nav-pill" id="nav-pill" style={{ top: pill.top, opacity: pill.hidden ? 0 : 1 }} />
-              {NAV_ITEMS.map((item, idx) => (
+              {NAV_ITEMS.map(item => (
                 <button
                   key={item.view}
                   className={`nav-btn ${view === item.view ? 'active' : ''}`}
@@ -207,16 +216,16 @@ export function App() {
                   {item.svg}
                   {item.badge && badgeCount[item.badge] > 0 && <span className="nav-badge" id={`badge-${item.badge}`} />}
                   <span className="nav-tooltip">
-                    <span>{t(item.i18n)}</span> <kbd>{idx + 1}</kbd>
+                    <span>{t(item.i18n)}</span> {showShortcut(SHOW_VIEW_SHORTCUT.get(item.view)) && <kbd>{showShortcut(SHOW_VIEW_SHORTCUT.get(item.view))}</kbd>}
                   </span>
                 </button>
               ))}
             </nav>
 
             <div className="nav-bottom">
-              <button className="nav-btn" aria-label={t('shell_shortcuts')} onClick={() => toast(t('shell_shortcuts_toast'), '#F04438')}>
+              <button className="nav-btn" aria-label={t('shell_shortcuts')} onClick={() => { openShortcutSettings(); setView('settings'); }}>
                 <Help />
-                <span className="nav-tooltip"><span>{t('shell_shortcuts')}</span> <kbd>?</kbd></span>
+                <span className="nav-tooltip"><span>{t('shell_shortcuts')}</span></span>
               </button>
 
               <button className="avatar-btn" title="Editorial Director" onClick={() => toast(t('shell_profile_toast'), '#111113')}>
@@ -231,7 +240,7 @@ export function App() {
                 onClick={() => setView('settings')}
               >
                 <Settings />
-                <span className="nav-tooltip"><span>{t('nav_settings')}</span> <kbd>7</kbd></span>
+                <span className="nav-tooltip"><span>{t('nav_settings')}</span>{showShortcut('cmd_go_settings') && <kbd>{showShortcut('cmd_go_settings')}</kbd>}</span>
               </button>
             </div>
           </aside>
@@ -249,7 +258,7 @@ export function App() {
               <button className="search-trigger" onClick={() => setCmdOpen(true)}>
                 <Search />
                 <span>{t('shell_search')}</span>
-                <kbd>⌘K</kbd>
+                {showShortcut('palette_open') && <kbd>{showShortcut('palette_open')}</kbd>}
               </button>
 
               <div className="top-actions">

@@ -15,6 +15,7 @@ import type {
   SearchRequest,
 } from '../types';
 import { computePreflight } from './preflight';
+import { validateChapterSet } from './searchChapterScope';
 import { byteLength, byteOffset, charIndex } from './text';
 
 const HALF_TO_FULL: Record<string, string> = {
@@ -151,45 +152,45 @@ export function mockProofread(ast: BookAst, options: ProofreadOptions): Proofrea
   };
 }
 
-/** 把采纳的补丁写回 AST（块内偏移优先，失配回退字符串查找）。 */
+/**
+ * Validates all source spans against the untouched snapshot, then applies
+ * disjoint patches back-to-front as a single candidate transaction.
+ */
 export function mockApplyPatches(ast: BookAst, patches: PatchApplyInput[]): ApplyPatchesResult {
-  const next: BookAst = JSON.parse(JSON.stringify(ast));
   const sorted = [...patches].sort(
     (a, b) =>
       b.chapter_index - a.chapter_index ||
       b.block_index - a.block_index ||
       b.block_start - a.block_start,
   );
-  let applied = 0;
-  let skipped = 0;
-  const details: string[] = [];
+  const plan: { patch: PatchApplyInput; start: number; end: number }[] = [];
+  const hold = (detail: string): ApplyPatchesResult => ({
+    ast: JSON.parse(JSON.stringify(ast)), applied: 0, skipped: patches.length, details: [detail],
+  });
   for (const p of sorted) {
-    const block = next.chapters[p.chapter_index]?.blocks[p.block_index];
-    if (!block) {
-      skipped++;
-      details.push(`跳过：块坐标越界 ${p.chapter_index}:${p.block_index}`);
-      continue;
+    const location = p.chapter_index + ':' + p.block_index;
+    const block = ast.chapters[p.chapter_index]?.blocks[p.block_index];
+    if (!block || !p.original || !Number.isSafeInteger(p.block_start) || p.block_start < 0) {
+      return hold('Stale patch at ' + location);
     }
-    const replacement = p.replacement ?? '';
     const start = charIndex(block.text, p.block_start);
-    if (
-      p.block_start + p.original.length <= byteLength(block.text) &&
-      block.text.slice(start, start + p.original.length) === p.original
-    ) {
-      block.text = block.text.slice(0, start) + replacement + block.text.slice(start + p.original.length);
-      applied++;
-      continue;
+    const end = start + p.original.length;
+    if (byteOffset(block.text, start) !== p.block_start || !block.text.startsWith(p.original, start) ||
+        /[\uDC00-\uDFFF]/.test(block.text.charAt(end))) {
+      return hold('Stale patch at ' + location);
     }
-    const pos = block.text.indexOf(p.original);
-    if (pos >= 0) {
-      block.text = block.text.slice(0, pos) + replacement + block.text.slice(pos + p.original.length);
-      applied++;
-    } else {
-      skipped++;
-      details.push(`跳过：原文已变化，未找到「${p.original}」`);
+    const prior = plan[plan.length - 1];
+    if (prior?.patch.chapter_index === p.chapter_index && prior.patch.block_index === p.block_index && end > prior.start) {
+      return hold('Overlapping patches at ' + location);
     }
+    plan.push({ patch: p, start, end });
   }
-  return { ast: next, applied, skipped, details };
+  const next: BookAst = JSON.parse(JSON.stringify(ast));
+  for (const { patch, start, end } of plan) {
+    const block = next.chapters[patch.chapter_index].blocks[patch.block_index];
+    block.text = block.text.slice(0, start) + (patch.replacement ?? '') + block.text.slice(end);
+  }
+  return { ast: next, applied: plan.length, skipped: 0, details: [] };
 }
 
 /** 体检低风险项一键自动修复（半角标点归一）+ 复检。 */
@@ -225,37 +226,51 @@ export function mockAutoFix(ast: BookAst, options: BuildOptions): AutoFixResult 
 
 /** 全文检索替换（字符索引坐标 + 上下文预览）。 */
 export function mockSearchReplace(ast: BookAst, req: SearchRequest): SearchReport {
+  const chapterSet = req.scope_chapter_ids === undefined ? null : validateChapterSet(ast, req.scope_chapter_ids);
+  if (req.scope_chapter_ids !== undefined && (!chapterSet || req.scope_chapter != null)) {
+    return { error: 'select 1–100 unique chapters in current manuscript order', matches: [], total: 0, truncated: false, replaced_blocks: 0 };
+  }
+  if (!req.query) return { matches: [], total: 0, truncated: false, replaced_blocks: 0 };
   const next: BookAst = JSON.parse(JSON.stringify(ast));
   const matches: SearchMatch[] = [];
   const MAX = 500;
   const CONTEXT = 20;
   let truncated = false;
+  let total = 0;
   let replaced_blocks = 0;
 
   let re: RegExp | null = null;
   if (req.regex) {
     try {
       re = new RegExp(req.query, req.case_insensitive ? 'giu' : 'gu');
-    } catch {
-      re = null;
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error), matches: [], total: 0, truncated: false, replaced_blocks: 0 };
     }
   }
   const needle = req.case_insensitive ? req.query.toLowerCase() : req.query;
 
-  next.chapters.forEach((ch, ci) => {
-    if (req.scope_chapter != null && ci !== req.scope_chapter) return;
-    ch.blocks.forEach((b, bi) => {
-      if (!b.text || !['paragraph', 'quote', 'heading'].includes(b.kind)) return;
+  const hold = (reason: NonNullable<SearchReport['replacement_hold']>): SearchReport => ({
+    replacement_hold: reason,
+    matches: reason === 'match_limit' ? matches : [],
+    total: reason === 'match_limit' ? MAX + 1 : 0,
+    truncated: reason === 'match_limit',
+    replaced_blocks: 0,
+  });
+
+  for (const [ci, ch] of next.chapters.entries()) {
+    if (chapterSet && !chapterSet.has(ci)) continue;
+    if (req.scope_chapter != null && ci !== req.scope_chapter) continue;
+    for (const [bi, b] of ch.blocks.entries()) {
+      if (!b.text || !['paragraph', 'quote', 'heading'].includes(b.kind)) continue;
       const ranges: Array<[number, number]> = [];
       if (re) {
         re.lastIndex = 0;
         let m: RegExpExecArray | null;
         while ((m = re.exec(b.text)) !== null) {
-          if (m[0].length === 0) {
-            re!.lastIndex++;
-            continue;
-          }
+          if (req.replace && m[0].length === 0) return hold('zero_width_match');
           ranges.push([m.index, m.index + m[0].length]);
+          if (req.replace && total + ranges.length > MAX) break;
+          if (m[0].length === 0) re.lastIndex += (b.text.codePointAt(m.index) ?? 0) > 0xffff ? 2 : 1;
         }
       } else {
         const hay = req.case_insensitive ? b.text.toLowerCase() : b.text;
@@ -264,10 +279,12 @@ export function mockSearchReplace(ast: BookAst, req: SearchRequest): SearchRepor
           const pos = hay.indexOf(needle, from);
           if (pos < 0) break;
           ranges.push([pos, pos + needle.length]);
+          if (req.replace && total + ranges.length > MAX) break;
           from = pos + Math.max(1, needle.length);
         }
       }
-      if (ranges.length === 0) return;
+      if (ranges.length === 0) continue;
+      total += ranges.length;
 
       const chars = Array.from(b.text);
       for (const [rs, re_] of ranges) {
@@ -285,6 +302,7 @@ export function mockSearchReplace(ast: BookAst, req: SearchRequest): SearchRepor
             block_kind: b.kind,
           });
         } else {
+          if (req.replace) return hold('match_limit');
           truncated = true;
         }
       }
@@ -298,17 +316,18 @@ export function mockSearchReplace(ast: BookAst, req: SearchRequest): SearchRepor
           last = re_;
         }
         out += b.text.slice(last);
+        if (re) out = b.text.replace(re, req.replacement);
         if (out !== b.text) {
           b.text = out;
           replaced_blocks++;
         }
       }
-    });
-  });
+    }
+  }
 
   return {
     matches,
-    total: matches.length,
+    total,
     truncated,
     ast: req.replace ? next : undefined,
     replaced_blocks,

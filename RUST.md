@@ -10,7 +10,7 @@
 > 品类模板包与诗行组（详见文末「M3.5」与 `STUDIO.md`）。
 > WASM/Rhai 插件市场与 ONNX 端侧模型留 M4，本仓库不含。
 
-## Workspace（13 crate）
+## Workspace（15 crate）
 
 ```
 crates/
@@ -26,6 +26,8 @@ crates/
 ├── abf-preflight # M3 出版前体检中心：Diagnostic & Fix Bus，error 归零才签发
 ├── abf-skills    # M3 Editorial Skills 引擎：SKILL.md 声明式技能 + Schema 校验 + 幻觉防火墙
 ├── abf-mcp       # M3 MCP Server（stdio JSON-RPC 2.0），供外部 AI Agent 调用
+├── abf-bi       # 书稿 BI、人物与结构诊断
+├── abf-studio-core # Studio IPC 对接、草稿和本地编校会话
 └── abf-cli       # Headless CLI：build/convert/info/visual/assets/proofread/preflight/skills/run-skill/diff/clean
 ```
 
@@ -65,7 +67,71 @@ blake3（指纹）、clap（CLI）、criterion（基线）；M3 新增 unicode-n
   abf clean --out output
   ```
 
+## 互动书与杂志校样
+
+这两个示例使用项目附带的合成中文内容。在仓库根目录执行，输出文件名须尚未存在。
+
+```powershell
+# 互动书：先查自己书稿的章节 ID；示例清单已配好 ID
+cargo run --locked -p abf-cli -- interactive-book map crates/abf-cli/examples/interactive-book/book.md
+cargo run --locked -p abf-cli -- interactive-book build crates/abf-cli/examples/interactive-book/book.md --interactions crates/abf-cli/examples/interactive-book/interactions.json --out interactive-example.html
+
+# 杂志校样：两页各 100×100 mm，加外侧出血后 206×106 mm
+cargo run --locked -p abf-cli -- magazine-print-proof crates/abf-cli/examples/magazine-print-proof/spread.json --out magazine-example.svg
+```
+
+- 互动书的 HTML 可在浏览器离线查看自测、词条解释和书内章节跳转；不是互动 EPUB，也不执行脚本。自定义清单使用 `map` 返回的章节 ID；选择题的答案序号从 0 起。
+- 杂志的 SVG 是可量测的版式校样。示例使用占位图；需要实际插图时，在 `artwork` 中指定相对于清单的 `png`。当前支持有边界限制的本地静态 RGB/RGBA PNG，并保留折缝；这不是印厂的最终校样。
+
+单折拉页可用独立入口：`cargo run --locked -p abf-cli -- foldout-proof crates/abf-cli/examples/magazine-print-proof/foldout.json --out foldout-example.svg`。该示例输出 261×106 mm 的展开几何校样，标出折线、出血、折回占位及尺标；不作为印厂刀模。
+
+## 翻译交接与回收
+
+交接只选需要翻译的段落，按稳定段落 ID 和目标语种匹配。出件方保留一份原封不动的本地交接文件，仅分享副本。下面的 `BOOK` 指已有翻译记忆的项目目录。
+
+```powershell
+abf translation BOOK handoff selection.json --handoff-id book-2026-01 --out original.json
+abf translation BOOK preview-return --handoff original.json --returned returned.json --out checked.json
+# 打开 BOOK/checked.json，看清修改前后的译文，不编辑这份预览
+abf translation BOOK apply-return --handoff original.json --returned returned.json --checked-preview checked.json
+```
+
+- 选段清单示例：`[{"key":{"id":"p1","target":"ja"},"source_text":null}]`。将示例 ID 替换为实际段落 ID。默认不携带原文；明确填写原文才会验证并包含。
+- 译者返回形如 `{"version":1,"handoff_id":"book-2026-01","edits":[{"key":{"id":"p1","target":"ja"},"text":"見本"}]}` 的 JSON。创建或预览输出均不覆盖文件。
+- 确认后如果原文、当前译文或返回文件已改变，整批拒绝，不写部分译文。采纳的变化只作为草稿，仍须显式审阅才能导出。这是本地 JSON 工作流，不是 XLIFF 或线上多人协同。
+
+## EPUB 导入时核对插图与分卷
+
+- **在 Studio 保留分卷目录**：打开带卷章的 `.abfstudio` 草稿，确认导入后，到「印前预检」选中 EPUB，再启用「在 EPUB 目录中显示卷标题」。默认关闭。同一卷的多个不连续片段会在原地显示续卷，正文和阅读顺序不会重排。
+- **在 Windows 另存插图核对包**：从仓库根目录执行 `cargo run --locked -p abf-cli -- epub-art-bundle source.epub --out review-bundle`，目标必须是新目录。包内的 `book.json` 是归一化稿件，`epub-art.json` 记录识别到的封面、插图来源位置与省略项，`assets/epub/` 保存符合条件的原始 PNG/JPEG。它不是固定版式副本，默认导入不会复制附件，包内可能含原稿正文与未授权转发的插图。
+
+## 精品 EPUB 样章
+
+`crates/abf-cli/examples/editorial-edition/` 自带原创《潮线手记》及该版本源文件的样式配置。它演示三种章首纹样、明确对白和系统提示、脚注跳转；没有嵌入馆藏图片，也不调用 LLM。
+
+```powershell
+cargo run --locked -p abf-cli -- editorial-edition plan "crates/abf-cli/examples/editorial-edition/潮线手记.md" --recipe crates/abf-cli/examples/editorial-edition/edition.json
+cargo run --locked -p abf-cli -- editorial-edition build "crates/abf-cli/examples/editorial-edition/潮线手记.md" --recipe crates/abf-cli/examples/editorial-edition/edition.json --out tideline.epub
+```
+
+只想查看章节 ID 与书稿摘要时，省去 `--recipe`。章节样式配置绑定正文版本；编辑、插入或重排章节后，先重新生成计划、更新配置再导出，目标 EPUB 不能已存在。馆藏素材及默认精排验收原则见 [精品排版设计](PREMIUM-EDITION-DESIGN.md)。
+
 ## Bookfile.toml
+
+### 从模板新建项目并预检（Windows）
+
+在仓库根目录使用已构建的 `abf.exe`。例如新建小说项目：`my-first-book` 必须是尚不存在的目录，重复运行不会覆盖已有项目。
+
+```powershell
+$abf = '.\target\debug\abf.exe'
+& $abf init my-first-book --category novel --title '海边笔记' --author '作者示例' --language zh-CN
+& $abf preflight --bookfile 'my-first-book\Bookfile.toml'
+```
+
+初始化会生成 `Bookfile.toml`、空的 `assets/`，以及 `manuscript/` 中两份带写作提示的 Markdown。提示不是成稿：把内容写进这两个文件并保存，再运行预检。除小说 `novel` 外，还可选教材 `textbook`、学术 `academic`、童书 `children`、诗集 `poetry` 或剧本 `script`，都会选用对应的模板。
+
+预检只读已保存的项目。先看 `ready_for_export_review`，再按 `action_items` 查看问题；章、段编号从解析后的书稿起算（从 1 开始），不是原文件的行号或字节位置。预检通过不代表已渲染或可以发布。需要按已复核的输入构建本地 EPUB，可继续看 [Windows 本地复核与构建流程](tools/ci/README.md)。
+
 
 ```toml
 [book]
@@ -333,3 +399,37 @@ Rust 侧对应接口：`abf_visual::{style_sheet, render_book_artwork, render_co
 - CLI 冒烟：`abf bib` / `convert --bib`（正文 `方法见 [1]，另见 [2,1]。` + 参考文献章）、
   `abf promo`（5 个 SVG）、`abf batch`（1 成功 / 0 失败）、`abf compat`（3 特性 × 5 阅读器，
   14 通过 / 1 警告）。
+
+## 整本 EPUB 的离线审阅轮次
+
+要对某一版 EPUB 给出整轮审阅意见，见 [离线审阅指南](OFFLINE-REVIEW.md)（`abf review-round`）。下面的 `abf review` 则用于审阅 HTML 的逐条批注，两条流程不混用。
+
+## 离线审阅反馈：核对版次，不改原稿
+
+1. 生成新的审阅 HTML，保留终端 JSON 返回的 `blake3`。HTML 可以离线打开；点击批注总览中的编号可跳到正文并原路返回。
+   `abf review chapter.md --levels L1,L2 --out review.html --json`
+2. 审阅人将批注编号与意见写入 `returned.json`（下例的摘要须替换为实际回执值）：
+
+   ```json
+   [1, "<原回执 blake3>", [[1, "request_change"], [2, "needs_discussion"]]]
+   ```
+
+   第一项是格式版本；每条意见由可见的批注编号和固定用语组成：`request_change`（建议修改）、`needs_discussion`（需要讨论）、`no_objection`（无异议）。可只反馈部分批注。
+3. 用原稿、原 HTML、原样的 `--levels` 和原回执核对：
+
+   ```powershell
+   abf review chapter.md --levels L1,L2 --feedback returned.json --package review.html --package-blake3 '<原回执 blake3>'
+   ```
+
+   成功后只在终端显示逐条意见与数量。若原稿字节、选项、HTML、工具渲染结果或意见绑定的摘要不一致，或编号重复/不存在，命令会拒绝。旧版未绑定输入的 HTML 请重新导出。本命令不修改原稿、不应用建议、不验证审阅人身份，也不表示同意出版。
+
+## 恢复旧版导出到新目录（Windows 本地 NTFS）
+
+在导出历史中选中旧版的完整快照 ID，然后先只读检查，保留返回的 `snapshot_blake3`。旧版文件与当前文件可能不同；这一步不会替换当前文件。
+
+```powershell
+abf history output --inspect-snapshot '<完整快照 ID>'
+abf history output --inspect-snapshot '<完整快照 ID>' --snapshot-blake3 '<刚才的 snapshot_blake3>' --recover-to '.\recovered-old'
+```
+
+恢复目标须位于当前导出目录之外，父目录已存在，而目标目录尚不存在。请选用自己信任的本地目录，恢复时不要让其他程序同时编辑该目录和归档。检查通过后会在新目录放入已登记的旧版产物；不会改动当前导出、旧归档或历史，也不会发布。摘要只验证这次读到的归档与此前核对的字节一致，不证明历史来源或出版批准。不要用会覆盖文件的旧 `rollback` 命令来做对照。

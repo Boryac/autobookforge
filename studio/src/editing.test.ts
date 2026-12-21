@@ -19,6 +19,44 @@ function astWith(text: string): BookAst {
   return base;
 }
 
+it('keeps stale and split UTF-8/UTF-16 patches away from other occurrences', () => {
+  const ast = astWith('雪😀 word word');
+  const patch = { chapter_index: 0, block_index: 0, original: 'word', replacement: 'fixed' };
+  for (const [block_start, original] of [[0, 'word'], [4, '😀'], [3, '\uD83D'], [0, '']] as const) {
+    expect(mockApplyPatches(ast, [{ ...patch, block_start, original }])).toMatchObject({ applied: 0, skipped: 1, ast });
+  }
+  expect(mockApplyPatches(ast, [{ ...patch, block_start: 13 }]).ast.chapters[0].blocks[0].text).toBe('雪😀 word fixed');
+  expect(ast.chapters[0].blocks[0].text).toBe('雪😀 word word');
+});
+
+
+it('rejects a conflicting or stale proof transaction directly, but permits touching exact UTF-8 spans', () => {
+  const source = '雪😀word word';
+  const ast = astWith(source);
+  ast.chapters[0].blocks.push({ kind: 'paragraph', text: 'word' });
+  const patch = (block_start: number, original: string, replacement: string, block_index = 0): PatchApplyInput => ({
+    chapter_index: 0, block_index, block_start, original, replacement,
+  });
+  const left = patch(7, 'word ', 'left ');
+  const right = patch(12, 'word', 'right');
+  const other = patch(0, 'word', 'other', 1);
+  for (const inputs of [
+    [patch(7, 'word', 'word-prefix'), other, patch(7, 'word', 'word-tail')],
+    [patch(7, 'word word', 'new'), right],
+    [right, patch(4, '😀', 'invalid')],
+    [right, patch(7, '', 'invalid')],
+  ]) {
+    const result = mockApplyPatches(ast, inputs);
+    expect(result).toMatchObject({ applied: 0, skipped: inputs.length, ast });
+    expect(result.details.join(' ')).not.toContain('word');
+  }
+  for (const inputs of [[left, right, other], [other, right, left]]) {
+    const result = mockApplyPatches(ast, inputs);
+    expect(result).toMatchObject({ applied: 3, skipped: 0 });
+    expect(result.ast.chapters[0].blocks.map(block => block.text)).toEqual(['雪😀left right', 'other']);
+  }
+  expect(ast.chapters[0].blocks.map(block => block.text)).toEqual([source, 'word']);
+});
 describe('editing 前端副本（mock 与 Rust 同语义）', () => {
   it('精校检出成语错字与半角标点，映射块坐标', () => {
     const dto = mockProofread(astWith('他迫不急待地跑了,很快。'), {

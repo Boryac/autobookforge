@@ -5,10 +5,17 @@ import { CountUp } from '../CountUp';
 import { AlertTriangle, Bolt, Check, Clock, Flame } from '../icons';
 import { stagger } from '../stagger';
 import { SAMPLES } from '../../samples';
-import { api } from '../../ipc';
-import { useFileDrop } from '../../filedrop';
+import { api, isTauri } from '../../ipc';
+import { LocalPublicationWorkflow } from './LocalPublicationWorkflow';
+import { ImportWizard } from './ImportWizard';
+import { WorkspaceShelf } from './WorkspaceShelf';
 import type { I18nKey } from '../../i18n';
-import type { BookBiReport } from '../../types';
+import type { BookAst, BookBiReport } from '../../types';
+import { EditorialInsights, type EditorialSignals, type MarketingSignals } from './EditorialInsights';
+import { EntityIndexView } from './EntityIndexView';
+import type { EntityIndex } from '../../core/entities';
+
+type StudioBiReport = BookBiReport & { editorial?: EditorialSignals; marketing?: MarketingSignals; entity_index?: EntityIndex };
 
 const SHELF_COLORS = [
   'linear-gradient(135deg,#271816,#7A2018)',
@@ -167,11 +174,11 @@ export function OverviewContext() {
 }
 
 export function OverviewCanvas() {
-  const { t, ast, importBook, build, busy, options, setOptions, setView, setLayout, toast, proof, setProofSelectedId } = useStudio();
+  const { t, lang, ast, importBook, build, busy, options, setOptions, setView, setLayout, toast, proof, setProofSelectedId } = useStudio();
   const [sampleIdx, setSampleIdx] = useState(0);
-  const [dragOver, setDragOver] = useState(false);
   const [importedName, setImportedName] = useState<string | null>(null);
-  const [bi, setBi] = useState<BookBiReport | null>(null);
+  const [report, setBi] = useState<{ ast: BookAst; report: StudioBiReport } | null>(null);
+  const bi = report && report.ast === ast ? report.report : null;
 
   // 书稿变化时刷新 BI 体检（确定性统计，无模型）。
   useEffect(() => {
@@ -182,7 +189,7 @@ export function OverviewCanvas() {
     }
     api
       .bookBi(ast)
-      .then((r) => { if (alive) setBi(r); })
+      .then((r) => { if (alive) setBi({ ast, report: r }); })
       .catch(() => { if (alive) setBi(null); });
     return () => { alive = false; };
   }, [ast]);
@@ -191,7 +198,6 @@ export function OverviewCanvas() {
     void importBook(() => api.ingestSample(id), label).then((book) => {
       if (book) setImportedName(book.title);
     });
-  useFileDrop((p) => void importBook(() => api.ingestBook(p), p.split(/[\\/]/).pop() ?? p), setDragOver);
 
   const rows = useMemo(
     () =>
@@ -223,18 +229,21 @@ export function OverviewCanvas() {
 
       <div className="glass-card stagger-item" style={stagger(1, { padding: 18 })}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>{t('ov_qf_title')}</div>
-        <div className={`dropzone ${dragOver ? 'dragover' : ''}`} id="ov-dropzone" role="button" tabIndex={0} onClick={importNextSample}
+        <div className="dropzone" id="ov-dropzone" role="button" tabIndex={0} onClick={importNextSample}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); importNextSample(); } }}>
           <div className="file-icons-row">
-            {['TXT', 'MD', 'EPUB', 'DOCX'].map((x) => <div className="file-badge-ico" key={x}>{x}</div>)}
+            {['TXT', 'MD', 'EPUB'].map((x) => <div className="file-badge-ico" key={x}>{x}</div>)}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--obsidian)' }}>
             {importedName && <Check size={14} style={{ color: 'var(--emerald)' }} />}
-            {importedName ? t('ov_drop_ready', { name: importedName }) : t('ov_drop_idle')}
+            {importedName ? t('ov_drop_ready', { name: importedName }) : (lang === 'en' ? 'Open a sample' : '打开示例书稿')}
           </div>
-          <div style={{ fontSize: 11.5, color: 'var(--slate-light)', marginTop: 4 }}>{t('ov_drop_sub')}</div>
+          <div style={{ fontSize: 11.5, color: 'var(--slate-light)', marginTop: 4 }}>{lang === 'en' ? 'Click to cycle through the included samples.' : '点击切换内置示例。'}</div>
         </div>
-        <button className="btn-vermilion" style={{ width: '100%', marginTop: 14, height: 44, fontSize: 14 }} disabled={busy || !ast} onClick={() => void build()}>
+        <ImportWizard />
+        <WorkspaceShelf />
+        {ast && <LocalPublicationWorkflow />}
+        <button className="btn-vermilion" style={{ width: '100%', marginTop: 14, height: 44, fontSize: 14 }} disabled={busy || !ast || !isTauri()} onClick={() => void build()}>
           <Flame /> {t('ov_forge_cta')}
         </button>
         {!ast && <div style={{ fontSize: 11.5, color: 'var(--slate-light)', marginTop: 8, textAlign: 'center' }}>{t('ov_import_hint')}</div>}
@@ -312,6 +321,8 @@ export function OverviewCanvas() {
               ))}
             </div>
           )}
+          <EditorialInsights editorial={bi.editorial} marketing={bi.marketing} />
+          {bi.entity_index && <EntityIndexView index={bi.entity_index} />}
         </div>
       )}
 

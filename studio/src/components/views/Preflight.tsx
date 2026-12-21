@@ -1,13 +1,20 @@
 // 模块 5：印前预检中心。上下文 = 得分卡 + 分类审计；画布 = 真实体检诊断 + 一键修复 + 签发。
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStudio } from '../../state/store';
-import { api } from '../../ipc';
+import { api, isTauri } from '../../ipc';
+import { ExportHistory } from './ExportHistory';
+import { TrialEpubHandoff } from './TrialEpubHandoff';
+import { NativeWholeBookHelp } from './NativeWholeBookHelp';
+import { LocalPublicationWorkflow } from './LocalPublicationWorkflow';
+import { ReaderCompatibility } from './ReaderCompatibility';
+import { QualityDossierPanel } from './QualityDossierPanel';
 import { downloadText } from '../../download';
+import { findReplacementLocations } from '../../core/replacementLocations';
 import { anchorOf, replayClass, shootSightline } from '../fx';
 import { AlertTriangle, Bolt, Check, ShieldCheck } from '../icons';
 import { stagger } from '../stagger';
 import type { I18nKey } from '../../i18n';
-import type { Severity } from '../../types';
+import type { BookAst, BuildOptions, PreflightReport, Severity } from '../../types';
 
 const CATEGORY: Record<string, I18nKey> = {
   'book.empty': 'pre_cat_structure',
@@ -104,55 +111,89 @@ export function PreflightContext() {
 }
 
 export function PreflightCanvas() {
-  const { t, ast, options, pfReport, setPfReport, runPreflight, toast, build, setAst, busy, report } = useStudio();
+  const { t, lang, ast, options, setOptions, pfReport, runPreflight, toast, buildCheckedDraft, fixPreflightDraft, busy, currentExportReport } = useStudio();
   const [filter, setFilter] = useState<'all' | 'issues'>('all');
   const [fixing, setFixing] = useState(false);
+  const [repairChoice, setRepairChoice] = useState<{ source: BookAst; options: BuildOptions; report: PreflightReport } | null>(null);
+  const repairOpener = useRef<HTMLButtonElement>(null);
+  const repairCancel = useRef<HTMLButtonElement>(null);
+  const preflightHeading = useRef<HTMLDivElement>(null);
+  const currentRepair = repairChoice && repairChoice.source === ast && repairChoice.options === options && repairChoice.report === pfReport ? repairChoice : null;
+  useLayoutEffect(() => {
+    if (currentRepair) repairCancel.current?.focus();
+    else if (repairChoice) {
+      setRepairChoice(null);
+      if (repairOpener.current && !repairOpener.current.disabled) repairOpener.current.focus();
+      else preflightHeading.current?.focus();
+    }
+  }, [repairChoice, currentRepair]);
+  const [locationScan, setLocationScan] = useState<{ source: BookAst; report: PreflightReport; result: ReturnType<typeof findReplacementLocations> } | null>(null);
+  const currentLocations = locationScan && locationScan.source === ast && locationScan.report === pfReport ? locationScan.result : null;
+  useEffect(() => { setLocationScan(null); }, [ast, pfReport]);
+  const copy = (zh: string, en: string) => lang === 'en' ? en : zh;
+  const [reportPending, setReportPending] = useState(false);
+  const reportRequest = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    setReportPending(false);
+    return () => { reportRequest.current = null; };
+  }, [ast, options]);
 
   // 进入视图或 AST / 选项变化时重跑体检（报告与导航徽标共用）。
   useEffect(() => {
     void runPreflight();
   }, [runPreflight]);
 
+  function cancelRepair() {
+    setRepairChoice(null);
+    repairOpener.current?.focus();
+  }
+
   async function autoFix(btn: HTMLElement) {
-    if (!ast || fixing) return;
+    if (!currentRepair || fixing || busy) return;
+    cancelRepair();
     setFixing(true);
-    replayClass(btn.closest('.diag-card'), 'scanning');
+    replayClass(btn.closest('.glass-card'), 'scanning');
     shootSightline(anchorOf(btn), document.getElementById('pf-score-num'));
     try {
-      const res = await api.preflightAutoFix(ast, options);
-      setAst(res.ast);
-      setPfReport(res.report);
-      toast(t(res.applied > 0 ? 'toast_pf_fixed' : 'toast_pf_nothing', { n: res.applied }), '#12B76A');
-    } catch (e) {
-      toast(t('toast_fix_fail', { msg: (e as Error).message }), '#F04438');
+      await fixPreflightDraft();
     } finally {
       setFixing(false);
     }
   }
 
   const rep = pfReport;
+  const historyDir = currentExportReport?.local_quality && options.local_quality ? currentExportReport.output_dir ?? options.out_dir : options.out_dir;
   const issueCount = rep ? rep.summary.errors + rep.summary.warns : 0;
   const checks = (rep?.checks ?? []).filter((c) => filter === 'all' || isIssue(c.severity));
 
   async function exportA11y() {
-    if (!ast) return;
+    if (!ast || reportRequest.current) return;
+    const request = Symbol();
+    reportRequest.current = request;
+    setReportPending(true);
     try {
       const dto = await api.a11yReport(ast, options);
+      if (reportRequest.current !== request) return;
       downloadText(`${ast.title || 'book'}-a11y.md`, dto.markdown, 'text/markdown;charset=utf-8');
       toast(t('toast_a11y_done', { passed: dto.report.passed, warn: dto.report.warnings, fail: dto.report.failures }), dto.report.compliant ? '#12B76A' : '#F04438');
     } catch (e) {
-      toast(t('toast_export_fail', { msg: (e as Error).message }), '#F04438');
+      if (reportRequest.current === request) toast(t('toast_export_fail', { msg: (e as Error).message }), '#F04438');
+    } finally {
+      if (reportRequest.current === request) {
+        reportRequest.current = null;
+        setReportPending(false);
+      }
     }
   }
 
   return (
     <>
       <div className="stagger-item" style={stagger(0, { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 10, flexWrap: 'wrap' })}>
-        <div style={{ fontSize: 19, fontWeight: 700 }}>{t('pre_diag')}</div>
+        <div ref={preflightHeading} tabIndex={-1} style={{ fontSize: 19, fontWeight: 700 }}>{t('pre_diag')}</div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className={`tag-pill ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>{t('pre_filter_all', { n: rep?.checks.length ?? 0 })}</button>
           <button className={`tag-pill ${filter === 'issues' ? 'active' : ''}`} onClick={() => setFilter('issues')}>{t('pre_filter_issues', { n: issueCount })}</button>
-          <button className="btn-secondary" style={{ padding: '5px 12px', fontSize: 11.5, marginLeft: 4 }} disabled={!ast} onClick={() => void exportA11y()}>
+          <button className="btn-secondary" style={{ padding: '5px 12px', fontSize: 11.5, marginLeft: 4 }} disabled={!ast || reportPending} aria-busy={reportPending} onClick={() => void exportA11y()}>
             {t('pre_a11y')}
           </button>
         </div>
@@ -162,11 +203,33 @@ export function PreflightCanvas() {
         <div className="glass-card stagger-item" style={stagger(1, { padding: 20, fontSize: 12.5, color: 'var(--slate)' })}>{t('pre_import_first')}</div>
       )}
 
-      {ast && checks.length === 0 && (
+      {ast && !rep && <p className="panel-subtitle">{t('pre_run_hint')}</p>}
+      {ast && rep?.ready && checks.length === 0 && (
         <div className="glass-card stagger-item" style={stagger(1, { padding: 26, textAlign: 'center', color: 'var(--emerald)', fontWeight: 700 })}>
           {t('pre_ready')}
         </div>
       )}
+
+      {ast && rep && issueCount > 0 && <section className="glass-card" style={{ marginBottom: 10, padding: 12 }}
+        aria-label={copy('草稿自动修复', 'Draft-wide automatic repair')}>
+        <button type="button" ref={repairOpener} className="btn-secondary" disabled={fixing || busy}
+          aria-expanded={!!currentRepair} aria-controls={currentRepair ? 'confirm-draft-repair' : undefined}
+          onClick={() => setRepairChoice({ source: ast, options, report: rep })}>
+          <Bolt /> {copy('审阅自动修复', 'Review automatic repair')}
+        </button>
+        {currentRepair && <div id="confirm-draft-repair" role="group"
+          aria-label={copy('确认修复草稿', 'Confirm draft repair')}
+          onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cancelRepair(); } }}>
+          <p>{copy(
+            '修复针对整份当前草稿，不限于某一项诊断。只应用引擎支持的低风险修复，不会改写原文件或导出。',
+            'This may change eligible text anywhere in the current draft, not just one diagnostic. It applies only supported low-risk repairs, does not write to the source file, and does not export.',
+          )}</p>
+          <button ref={repairCancel} type="button" className="btn-secondary" onClick={cancelRepair}>{copy('取消修复', 'Cancel repair')}</button>{' '}
+          <button type="button" className="btn-vermilion" disabled={busy || fixing} onClick={e => void autoFix(e.currentTarget)}>
+            {copy('应用低风险修复', 'Apply low-risk repairs')}
+          </button>
+        </div>}
+      </section>}
 
       {checks.map((c, i) => {
         const bad = isIssue(c.severity);
@@ -187,16 +250,37 @@ export function PreflightCanvas() {
                 {c.fix ?? t('pre_no_action')}
               </div>
             </div>
-            {bad && c.fix && (
-              <div style={{ textAlign: 'right', marginTop: 10 }}>
-                <button className="btn-vermilion" style={{ padding: '7px 14px', fontSize: 12 }} disabled={fixing || busy} onClick={(e) => void autoFix(e.currentTarget)}>
-                  <Bolt /> {t('pre_autofix')}
-                </button>
-              </div>
-            )}
+            {ast && rep && c.id === 'encoding.replacement' && c.severity === 'error' && <div style={{ marginTop: 8 }}>
+              <button type="button" aria-expanded={!!currentLocations} className="btn-secondary" onClick={() => {
+                setLocationScan(currentLocations ? null : { source: ast, report: rep, result: findReplacementLocations(ast) });
+              }}>{copy('查看替换字符位置', 'Inspect replacement character locations')}</button>
+              {currentLocations?.limited && <p role="status">{copy('超出定位扫描上限，未显示部分结果。', 'Draft exceeds the location scan limit. No partial results shown.')}</p>}
+              {currentLocations && !currentLocations.limited && <>
+                <p role="status">{copy(
+                  `当前草稿有 ${currentLocations.total} 处 U+FFFD，显示 ${currentLocations.locations.length} 处。未修改文本。`,
+                  `${currentLocations.total} U+FFFD characters in this draft; showing ${currentLocations.locations.length}. No text changed.`,
+                )}</p>
+                <ol style={{ maxHeight: 220, overflow: 'auto', paddingInlineStart: 22 }}>
+                  {currentLocations.locations.map(hit => <li key={`${hit.chapter}:${hit.block}:${hit.position}`} style={{ overflowWrap: 'anywhere' }}>
+                    <small>{copy(`第 ${hit.chapter} 章 · 第 ${hit.block} 块 · 第 ${hit.position} 字符`,
+                      `Chapter ${hit.chapter} · Block ${hit.block} · Character ${hit.position}`)}: {hit.title} ({hit.id})</small>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{hit.before}<mark>{'\uFFFD'}</mark>{hit.after}</div>
+                  </li>)}
+                </ol>
+              </>}
+            </div>}
+
           </div>
         );
       })}
+
+      <ReaderCompatibility />
+      <details className="glass-card" style={{ padding: 14, marginTop: 16 }}>
+        <summary>{lang === 'en' ? 'Review internal quality evidence' : '查看内部质量证据'}</summary>
+        <QualityDossierPanel locale={lang} evaluate={api.internalQualityReview} />
+      </details>
+      <NativeWholeBookHelp lang={lang} />
+      <ExportHistory key={historyDir} outDir={historyDir} busy={busy} />
 
       {ast && (
         <>
@@ -227,12 +311,37 @@ export function PreflightCanvas() {
           <div className="glass-card stagger-item" style={stagger(10, { marginTop: 16, padding: '14px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 })}>
             <div className="mono" style={{ fontSize: 12, color: rep?.ready ? '#067647' : '#B54708' }}>
               {t(rep?.ready ? 'pre_gate_green' : 'pre_gate_red')} • {t('pre_target')}
-              {report ? ` • ${report.elapsed_ms}ms • cache=${report.cache_hit ? 'hit' : 'miss'}` : ''}
+              {currentExportReport ? ` • ${currentExportReport.elapsed_ms}ms • cache=${currentExportReport.cache_hit ? 'hit' : 'miss'}` : ''}
             </div>
-            <button className="btn-vermilion" disabled={busy || !rep?.ready} onClick={() => void build(t('pre_sign_title'))}>
+            <LocalPublicationWorkflow />
+            {isTauri() && options.formats.includes('epub') && ast?.studio_volumes?.some(volume => volume.chapter_ids.length > 0) && <div style={{ margin: '8px 0 12px' }}>
+              <label>
+                <input type="checkbox" checked={options.epub_volume_toc ?? false} disabled={busy}
+                  onChange={e => setOptions({ epub_volume_toc: e.target.checked })} />{' '}
+                {lang === 'en' ? 'Include volume headings in the EPUB table of contents' : '在 EPUB 目录中显示卷标题'}
+              </label>
+              <p className="panel-subtitle">{lang === 'en'
+                ? 'Reading order stays the same. Noncontiguous volumes appear again as continuations.'
+                : '正文顺序不变；不连续的同卷章节会在原位置标为续卷。'}</p>
+            </div>}
+            {isTauri() && options.formats.includes('pdf') && <div style={{ margin: '8px 0 12px' }}>
+              <label>
+                <input type="checkbox" checked={options.pdf_book_endnotes ?? false}
+                  disabled={busy || (!rep?.pdf_typst_on_path && !options.pdf_book_endnotes)}
+                  onChange={e => setOptions({ pdf_book_endnotes: e.target.checked })} />{' '}
+                {lang === 'en' ? 'Move PDF notes to the end of the book' : '在 PDF 末尾集中显示全书尾注'}
+              </label>
+              <p className="panel-subtitle">{rep?.pdf_typst_on_path
+                ? (lang === 'en' ? 'Typst was found on PATH. Export will not fall back to a different renderer.' : '已在 PATH 找到 Typst。此选项不会回退到其他渲染方式。')
+                : (lang === 'en' ? 'Book endnotes require local Typst on PATH. Ordinary PDF export is unchanged.' : '全书尾注需要 PATH 上的本地 Typst。普通 PDF 导出不受影响。')}</p>
+            </div>}
+            <button className="btn-vermilion" disabled={busy || !isTauri() || fixing || !rep?.ready || (options.formats.includes('pdf') && !!options.pdf_book_endnotes && !rep?.pdf_typst_on_path)} onClick={() => void buildCheckedDraft(t('pre_sign_title'))}>
               <ShieldCheck /> {t('pre_sign')}
             </button>
           </div>
+          {isTauri() && options.studio_sample && currentExportReport?.trial_copy_id != null &&
+            <TrialEpubHandoff key={currentExportReport.trial_copy_id}
+              copyId={currentExportReport.trial_copy_id} busy={busy} lang={lang} />}
         </>
       )}
     </>

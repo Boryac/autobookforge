@@ -8,6 +8,7 @@ description = "AutoBookForge EPUB 3.3（Reflowable）与 PDF 导出"
 [dependencies]
 abf-ir.workspace = true
 abf-layout.workspace = true
+abf-visual.workspace = true
 regex.workspace = true
 blake3.workspace = true
 zip.workspace = true

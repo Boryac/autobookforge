@@ -10,6 +10,7 @@ import type {
 } from './types';
 import { diffText } from './core/diff';
 import { computePreflight } from './core/preflight';
+import { orderedChapters } from './core/outline';
 import { mockApplyPatches, mockAutoFix, mockPreviewHtml, mockProofread, mockSearchReplace } from './core/editing';
 
 // 与 samples/*.txt（abf-studio-core 内嵌示例）同构的样例书稿，供浏览器 mock 模式演示。
@@ -467,11 +468,14 @@ function mockBookBi(ast: BookAst): import('./types').BookBiReport {
     return n;
   };
   const readability = (avg: number) => Math.max(0, Math.min(100, Math.round(100 - Math.max(0, avg - 8) * 2.5)));
+  let totalSentenceChars = 0;
+  let totalSentences = 0;
   const chapters = ast.chapters.map((ch, index) => {
     let chars = 0;
     let paragraphs = 0;
     let dialogueChars = 0;
     let sents = 0;
+    let sentenceChars = 0;
     let headings = 0;
     for (const b of ch.blocks) {
       const n = Array.from(b.text).length;
@@ -481,9 +485,16 @@ function mockBookBi(ast: BookAst): import('./types').BookBiReport {
       paragraphs++;
       if (b.kind === 'dialogue') dialogueChars += n;
       else if (b.kind === 'paragraph') dialogueChars += quoted(b.text);
-      sents += sentences(b.text);
+      const count = sentences(b.text);
+      if (count > 0) {
+        sentenceChars += n;
+        sents += count;
+      }
     }
-    const avg = sents > 0 ? chars / sents : 0;
+    totalSentenceChars += sentenceChars;
+    totalSentences += sents;
+    // Same sentence-scored body scope as native; raw character counts stay separate.
+    const avg = sents > 0 ? sentenceChars / sents : 0;
     return {
       index,
       title: ch.title,
@@ -496,11 +507,7 @@ function mockBookBi(ast: BookAst): import('./types').BookBiReport {
     };
   });
   const totalChars = chapters.reduce((s, c) => s + c.chars, 0);
-  const totalSentences = ast.chapters.reduce(
-    (s, ch) => s + ch.blocks.filter((b) => b.kind !== 'heading' && b.kind !== 'separator').reduce((x, b) => x + sentences(b.text), 0),
-    0,
-  );
-  const overallAvg = totalSentences > 0 ? totalChars / totalSentences : 0;
+  const overallAvg = totalSentences > 0 ? totalSentenceChars / totalSentences : 0;
   const dialogueChars = ast.chapters.reduce(
     (s, ch) => s + ch.blocks.reduce((x, b) => x + (b.kind === 'dialogue' ? Array.from(b.text).length : b.kind === 'paragraph' ? quoted(b.text) : 0), 0),
     0,
@@ -522,6 +529,8 @@ function mockBookBi(ast: BookAst): import('./types').BookBiReport {
 }
 
 // 浏览器 mock 版结构编辑（与 studio_core::structure_edit 同语义）。
+import { validateRenameEntries } from './core/batchOutlineRename';
+
 function mockStructureEdit(ast: BookAst, op: import('./types').StructureOp): BookAst {
   const next: BookAst = JSON.parse(JSON.stringify(ast)) as BookAst;
   const chapters = next.chapters;
@@ -532,6 +541,8 @@ function mockStructureEdit(ast: BookAst, op: import('./types').StructureOp): Boo
       const [ch] = chapters.splice(op.from, 1);
       chapters.splice(op.to, 0, ch);
     }
+  } else if (op.kind === 'reorder') {
+    chapters.splice(0, chapters.length, ...orderedChapters(chapters, op.chapter_ids));
   } else if (op.kind === 'merge') {
     if (op.index + 1 >= n) throw new Error('最后一章没有可合并的下一章');
     const tail = chapters.splice(op.index + 1, 1)[0];
@@ -546,6 +557,10 @@ function mockStructureEdit(ast: BookAst, op: import('./types').StructureOp): Boo
     let k = 2;
     while (chapters.some((c) => c.id === id)) { id = `${baseId}b${k}`; k += 1; }
     chapters.splice(op.index + 1, 0, { id, title: `${chapters[op.index].title}（续）`, blocks: tail, word_count: 0 });
+  } else if (op.kind === 'rename_batch') {
+    validateRenameEntries(chapters, op.entries);
+    const proposed = new Map(op.entries.map(row => [row.chapter_id, row.title]));
+    for (const chapter of chapters) if (proposed.has(chapter.id)) chapter.title = proposed.get(chapter.id)!;
   } else if (op.kind === 'rename') {
     if (op.index >= n) throw new Error(`章节索引越界：${op.index}`);
     const title = op.title.trim();

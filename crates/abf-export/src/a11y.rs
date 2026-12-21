@@ -40,13 +40,17 @@ pub struct A11yReport {
     pub passed: usize,
     pub warnings: usize,
     pub failures: usize,
-    /// 无 fail 即视为通过（warn 记录为改进项）。
+    /// 自动规则无阻断项；不是法律或人工合规认证（warn 仍需复核）。
     pub compliant: bool,
 }
 
 /// 解析 `#rgb` / `#rrggbb` 为 (r, g, b)。
 fn parse_hex(color: &str) -> Option<(u8, u8, u8)> {
-    let h = color.trim().trim_start_matches('#');
+    let h = color.trim();
+    let h = h.strip_prefix('#').unwrap_or(h);
+    if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let expand = |c: char| -> Option<u8> { c.to_digit(16).map(|v| (v * 17) as u8) };
     match h.len() {
         3 => {
@@ -67,7 +71,7 @@ fn parse_hex(color: &str) -> Option<(u8, u8, u8)> {
 fn luminance(rgb: (u8, u8, u8)) -> f32 {
     let ch = |v: u8| -> f32 {
         let s = f32::from(v) / 255.0;
-        if s <= 0.03928 {
+        if s <= 0.04045 {
             s / 12.92
         } else {
             ((s + 0.055) / 1.055).powf(2.4)
@@ -81,7 +85,7 @@ pub fn contrast_ratio(fg: &str, bg: &str) -> Option<f32> {
     let a = luminance(parse_hex(fg)?);
     let b = luminance(parse_hex(bg)?);
     let (hi, lo) = if a >= b { (a, b) } else { (b, a) };
-    Some(((hi + 0.05) / (lo + 0.05) * 100.0).round() / 100.0)
+    Some((hi + 0.05) / (lo + 0.05))
 }
 
 fn level_of(ratio: f32) -> &'static str {
@@ -140,7 +144,7 @@ pub fn accessibility_report(book: &Book, tokens: &DesignTokens, lang: &str) -> A
         for b in &ch.blocks {
             if let BlockKind::Heading { level } = b.kind {
                 headings += 1;
-                if prev_level > 0 && level > prev_level + 1 {
+                if prev_level > 0 && level > prev_level.saturating_add(1) {
                     bad_jump = Some((prev_level, level));
                 }
                 prev_level = level;
@@ -163,14 +167,34 @@ pub fn accessibility_report(book: &Book, tokens: &DesignTokens, lang: &str) -> A
     checks.push(check(
         "navigation.toc",
         "导航目录",
-        "pass",
-        "EPUB 3 Navigation Document 自动生成（epub:type=\"toc\"）",
+        if book.chapters.is_empty() { "fail" } else { "pass" },
+        if book.chapters.is_empty() {
+            "无正文可加入导航目录"
+        } else {
+            "EPUB 导出器按章节顺序生成目录（epub:type=\"toc\"）"
+        },
+    ));
+    checks.push(check(
+        "navigation.landmarks",
+        "阅读地标",
+        if book.chapters.is_empty() { "fail" } else { "pass" },
+        if book.chapters.is_empty() {
+            "没有正文起点"
+        } else {
+            "EPUB 导出模板提供正文起点和 main 地标；请在目标阅读器中验收"
+        },
+    ));
+    checks.push(check(
+        "structure.reading_order",
+        "阅读顺序",
+        if book.chapters.is_empty() { "fail" } else { "warn" },
+        "导出器保留书稿章节与段落顺序；请用辅助技术核对最终阅读顺序",
     ));
     checks.push(check(
         "media.images",
         "图片替代文本",
-        "pass",
-        "纯文本 Book IR 不含图片节点（封面 SVG 由阅读器作为封面处理）",
+        "warn",
+        "Book IR 不含图片节点；封面和外部图像的替代文本需对最终出版物人工验收",
     ));
 
     // 字号与行距。
@@ -198,7 +222,7 @@ pub fn accessibility_report(book: &Book, tokens: &DesignTokens, lang: &str) -> A
     for (label, fg, required) in [
         ("正文", &tokens.color_text, 4.5f32),
         ("弱化文字", &tokens.color_muted, 4.5),
-        ("强调色", &tokens.color_accent, 3.0),
+        ("强调色", &tokens.color_accent, 4.5),
     ] {
         if let Some(ratio) = contrast_ratio(fg, &tokens.color_bg) {
             contrast.push(ContrastPair {
@@ -215,8 +239,6 @@ pub fn accessibility_report(book: &Book, tokens: &DesignTokens, lang: &str) -> A
             };
             let status = if ratio >= required {
                 "pass"
-            } else if ratio >= 3.0 {
-                "warn"
             } else {
                 "fail"
             };
@@ -230,8 +252,8 @@ pub fn accessibility_report(book: &Book, tokens: &DesignTokens, lang: &str) -> A
             checks.push(check(
                 "color.parse",
                 &format!("对比度 · {label}"),
-                "warn",
-                format!("颜色值 {fg} / {} 无法解析为十六进制，跳过对比度计算", tokens.color_bg),
+                "fail",
+                format!("颜色值 {fg} / {} 无法解析为十六进制，不能确认达标", tokens.color_bg),
             ));
         }
     }
@@ -258,7 +280,7 @@ pub fn render_a11y_markdown(book_title: &str, report: &A11yReport) -> String {
     out.push_str(&format!(
         "- 结论：{}\n",
         if report.compliant {
-            "通过（无阻断项）"
+            "自动检查无阻断项（仍需人工验收）"
         } else {
             "未通过（存在阻断项）"
         }
@@ -285,7 +307,7 @@ pub fn render_a11y_markdown(book_title: &str, report: &A11yReport) -> String {
             ));
         }
     }
-    out.push_str("\n> 本报告由 AutoBookForge 确定性无障碍规则引擎生成，可随出版物归档。\n");
+    out.push_str("\n> 本报告仅涵盖自动规则，不证明符合 EAA 或 WCAG 的全部要求。发布前须对最终产物进行人工及辅助技术验收。\n");
     out
 }
 
@@ -318,12 +340,15 @@ mod tests {
         assert_eq!(level_of(r), "AA");
         assert!(contrast_ratio("rgb(0,0,0)", "#fff").is_none());
         assert_eq!(parse_hex("#abc"), Some((0xaa, 0xbb, 0xcc)));
+        assert_eq!(contrast_ratio("f０ab", "#fff"), None);
+        assert_eq!(contrast_ratio("##abc", "#fff"), None);
     }
 
     #[test]
-    fn report_for_default_tokens_is_compliant() {
+    fn report_for_aa_tokens_has_no_automated_blockers() {
         let book = sample();
-        let tokens = DesignTokens::from_preset("simple");
+        let mut tokens = DesignTokens::from_preset("simple");
+        tokens.color_muted = "#767676".into();
         let report = accessibility_report(&book, &tokens, "zh-CN");
         assert_eq!(report.failures, 0, "检查项：{:?}", report.checks);
         assert!(report.compliant);
@@ -332,6 +357,24 @@ mod tests {
         assert!(md.contains("无障碍合规报告"));
         assert!(md.contains("WCAG 2.1"));
         assert!(md.contains("color.text"));
+    }
+
+    #[test]
+    fn ordinary_text_below_aa_blocks_and_placeholder_checks_are_not_passes() {
+        let mut tokens = DesignTokens::from_preset("simple");
+        tokens.color_text = "#777777".into();
+        let report = accessibility_report(&sample(), &tokens, "zh-CN");
+        assert!(report.checks.iter().any(|c| c.id == "color.text" && c.status == "fail"));
+        assert!(report.checks.iter().any(|c| c.id == "media.images" && c.status == "warn"));
+        assert!(!report.compliant);
+        assert!(render_a11y_markdown("样书", &report).contains("不证明符合 EAA"));
+    }
+
+    #[test]
+    fn empty_book_has_no_navigation_or_landmarks() {
+        let report = accessibility_report(&Book::default(), &DesignTokens::from_preset("simple"), "zh-CN");
+        assert!(report.checks.iter().any(|c| c.id == "navigation.toc" && c.status == "fail"));
+        assert!(report.checks.iter().any(|c| c.id == "navigation.landmarks" && c.status == "fail"));
     }
 
     #[test]

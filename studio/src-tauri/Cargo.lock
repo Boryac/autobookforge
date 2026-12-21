@@ -7,6 +7,7 @@ name = "abf-assets"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -24,6 +25,7 @@ version = "0.1.0"
 dependencies = [
  "abf-ir",
  "abf-layout",
+ "abf-visual",
  "blake3",
  "regex",
  "serde",
@@ -39,6 +41,7 @@ dependencies = [
  "encoding_rs",
  "quick-xml 0.36.2",
  "regex",
+ "serde",
  "thiserror 2.0.21",
  "zip",
 ]
@@ -70,7 +73,9 @@ dependencies = [
  "abf-ingest",
  "abf-ir",
  "abf-layout",
+ "abf-preflight",
  "abf-project",
+ "abf-proofread",
  "abf-visual",
  "blake3",
  "serde",
@@ -114,14 +119,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "abf-skills"
+version = "0.1.0"
+dependencies = [
+ "abf-proofread",
+ "abf-visual",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "abf-studio"
 version = "0.1.0"
 dependencies = [
+ "abf-export",
+ "abf-ingest",
+ "abf-ir",
+ "abf-layout",
  "abf-studio-core",
+ "abf-visual",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "windows",
 ]
 
 [[package]]
@@ -138,6 +160,7 @@ dependencies = [
  "abf-preflight",
  "abf-project",
  "abf-proofread",
+ "abf-skills",
  "abf-visual",
  "regex",
  "serde",

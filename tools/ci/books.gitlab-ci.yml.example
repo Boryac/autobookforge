@@ -1,0 +1,47 @@
+# Example only. If explicitly adopted, copy to .gitlab-ci.yml in a trusted book
+# repository whose prepared runner already has the locked Rust dependencies.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - when: never
+
+stages:
+  - validate
+  - build
+
+variables:
+  CARGO_NET_OFFLINE: "true"
+  CARGO_TERM_COLOR: "never"
+  ABF_BUILD_BOOKS: "0"
+
+.abf-offline:
+  tags:
+    - abf-offline
+  before_script:
+    - cargo build --offline --locked -p abf-cli
+
+validate-books:
+  extends: .abf-offline
+  stage: validate
+  script:
+    - cargo test --offline --locked --workspace
+    - python3 -B -m unittest discover -s tools/ci -p test_books_ci.py
+    - python3 -B tools/ci/books_ci.py --abf target/debug/abf --books books --stage .abf-ci-validation
+  artifacts:
+    when: always
+    paths:
+      - .abf-ci-validation/report.json
+
+build-books:
+  extends: .abf-offline
+  stage: build
+  rules:
+    - if: '$ABF_BUILD_BOOKS == "1"'
+  script:
+    - python3 -B tools/ci/books_ci.py --abf target/debug/abf --books books --stage .abf-ci-build --build
+  artifacts:
+    when: always
+    paths:
+      - .abf-ci-build/report.json
+      - .abf-ci-build/books/**/*.epub
+      - .abf-ci-build/books/**/*.pdf

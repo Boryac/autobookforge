@@ -411,7 +411,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_KAITI),
             color_text: Some("#3b3226"),
-            color_muted: Some("#8b7d68"),
+            color_muted: Some("#776b59"),
             color_bg: Some("#F6F0E4"),
             color_accent: Some("#8C5A3C"),
             line_height: Some(1.95),
@@ -433,7 +433,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_HEI),
             color_text: Some("#222222"),
-            color_muted: Some("#7a7a7a"),
+            color_muted: Some("#757575"),
             color_bg: Some("#FFFFFF"),
             color_accent: Some("#5B6770"),
             line_height: Some(2.0),
@@ -476,7 +476,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_SONG),
             color_text: Some("#2b2320"),
-            color_muted: Some("#8a7a70"),
+            color_muted: Some("#7f7067"),
             color_bg: Some("#FCFAF7"),
             color_accent: Some("#8C3B3B"),
             line_height: Some(1.8),
@@ -498,7 +498,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_GARAMOND),
             color_text: Some("#2f2a24"),
-            color_muted: Some("#8a8275"),
+            color_muted: Some("#787165"),
             color_bg: Some("#FBF8F1"),
             color_accent: Some("#7A5C3E"),
             font_scale: 1.05,
@@ -544,7 +544,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_SONG),
             color_text: Some("#33291e"),
-            color_muted: Some("#8b7b63"),
+            color_muted: Some("#7d6e59"),
             color_bg: Some("#FBF6EC"),
             color_accent: Some("#6B4F2A"),
             line_height: Some(1.9),
@@ -566,7 +566,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_INTER),
             color_text: Some("#111113"),
-            color_muted: Some("#8a8a92"),
+            color_muted: Some("#75757c"),
             color_bg: Some("#FFFFFF"),
             color_accent: Some("#111113"),
             line_height: Some(1.75),
@@ -635,7 +635,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_GARAMOND),
             color_text: Some("#26262b"),
-            color_muted: Some("#7c7c85"),
+            color_muted: Some("#73737c"),
             color_bg: Some("#FCFCFA"),
             color_accent: Some("#3F3F46"),
             line_height: Some(1.9),
@@ -656,7 +656,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_KAITI),
             color_text: Some("#3a2f26"),
-            color_muted: Some("#8b7d6b"),
+            color_muted: Some("#7c6f5f"),
             color_bg: Some("#FBF7F1"),
             color_accent: Some("#7C5E4C"),
             line_height: Some(1.95),
@@ -677,7 +677,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_HEI),
             color_text: Some("#1f2a2b"),
-            color_muted: Some("#6b7a7b"),
+            color_muted: Some("#677576"),
             color_bg: Some("#F9FAFA"),
             color_accent: Some("#2F5D62"),
             font_scale: 0.95,
@@ -699,7 +699,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_KAITI),
             color_text: Some("#3b3226"),
-            color_muted: Some("#8b7d68"),
+            color_muted: Some("#786c5a"),
             color_bg: Some("#F7F1E3"),
             color_accent: Some("#5C3D2E"),
             line_height: Some(1.9),
@@ -743,7 +743,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_SONG),
             color_text: Some("#2d2722"),
-            color_muted: Some("#857a6c"),
+            color_muted: Some("#7b7064"),
             color_bg: Some("#FBF9F4"),
             color_accent: Some("#5A4632"),
             line_height: Some(1.85),
@@ -764,7 +764,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_SONG),
             color_text: Some("#2a2f27"),
-            color_muted: Some("#7a8172"),
+            color_muted: Some("#6d7366"),
             color_bg: Some("#F9F7F0"),
             color_accent: Some("#3E4E3A"),
             font_scale: 0.95,
@@ -834,7 +834,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_SONG),
             color_text: Some("#2f261e"),
-            color_muted: Some("#87765f"),
+            color_muted: Some("#7d6d58"),
             color_bg: Some("#FBF4E8"),
             color_accent: Some("#7B2D26"),
             line_height: Some(1.9),
@@ -856,7 +856,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_KAITI),
             color_text: Some("#33261f"),
-            color_muted: Some("#8a7365"),
+            color_muted: Some("#826c5f"),
             color_bg: Some("#FBF6EC"),
             color_accent: Some("#8B3A2F"),
             line_height: Some(1.85),
@@ -878,7 +878,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_SONG),
             color_text: Some("#2a2433"),
-            color_muted: Some("#7c748c"),
+            color_muted: Some("#756d84"),
             color_bg: Some("#F8F6FC"),
             color_accent: Some("#6D4C9F"),
             line_height: Some(1.85),
@@ -900,7 +900,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_INTER),
             color_text: Some("#1b2426"),
-            color_muted: Some("#6b7c80"),
+            color_muted: Some("#657579"),
             color_bg: Some("#F7FAFA"),
             color_accent: Some("#0F766E"),
             line_height: Some(1.7),
@@ -944,7 +944,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_HEI),
             color_text: Some("#2b2730"),
-            color_muted: Some("#8a8494"),
+            color_muted: Some("#797381"),
             color_bg: Some("#FFFFFF"),
             color_accent: Some("#EC4899"),
             line_height: Some(1.75),
@@ -965,7 +965,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_SONG),
             color_text: Some("#2f2529"),
-            color_muted: Some("#8d7b83"),
+            color_muted: Some("#7f6e76"),
             color_bg: Some("#FFF9FA"),
             color_accent: Some("#C2416B"),
             line_height: Some(1.85),
@@ -986,7 +986,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_HEI),
             color_text: Some("#1c2620"),
-            color_muted: Some("#6b7d71"),
+            color_muted: Some("#66776b"),
             color_bg: Some("#F7FBF7"),
             color_accent: Some("#16A34A"),
             line_height: Some(1.7),
@@ -1029,7 +1029,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_HEI),
             color_text: Some("#1f2a3a"),
-            color_muted: Some("#6f7f95"),
+            color_muted: Some("#667488"),
             color_bg: Some("#F8FAFF"),
             color_accent: Some("#2563EB"),
             line_height: Some(1.85),
@@ -1050,7 +1050,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_GARAMOND),
             color_text: Some("#2e2619"),
-            color_muted: Some("#8a7a5f"),
+            color_muted: Some("#7e6f57"),
             color_bg: Some("#FBF7EE"),
             color_accent: Some("#B45309"),
             line_height: Some(1.85),
@@ -1144,7 +1144,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_KAITI),
             color_text: Some("#2b2a33"),
-            color_muted: Some("#7a7890"),
+            color_muted: Some("#747289"),
             color_bg: Some("#FFFDF7"),
             color_accent: Some("#F59E0B"),
             font_scale: 1.25,
@@ -1189,7 +1189,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SANS_HEI),
             color_text: Some("#22222a"),
-            color_muted: Some("#77778a"),
+            color_muted: Some("#747487"),
             color_bg: Some("#FFFFFF"),
             color_accent: Some("#7C3AED"),
             font_scale: 0.95,
@@ -1234,7 +1234,7 @@ pub static TEMPLATES: [TemplateDef; 40] = [
         tokens: TokenOverrides {
             font_serif: Some(SERIF_GARAMOND),
             color_text: Some("#1f2b2e"),
-            color_muted: Some("#6f8285"),
+            color_muted: Some("#647578"),
             color_bg: Some("#F7FAF9"),
             color_accent: Some("#0E7490"),
             line_height: Some(1.85),
@@ -1252,6 +1252,28 @@ pub static TEMPLATES: [TemplateDef; 40] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_default_text_tokens_clear_contrast_on_their_own_background() {
+        fn luminance(hex: &str) -> f64 {
+            let hex = hex.strip_prefix('#').expect("six-digit hex color");
+            assert_eq!(hex.len(), 6);
+            let channel = |offset| {
+                let s = f64::from(u8::from_str_radix(&hex[offset..offset + 2], 16).unwrap()) / 255.0;
+                if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+        }
+        for template in TemplateDef::all() {
+            let tokens = DesignTokens::default_simple().with_overrides(&template.tokens);
+            let bg = luminance(&tokens.color_bg);
+            for (name, fg_hex) in [("main", &tokens.color_text), ("muted", &tokens.color_muted)] {
+                let fg = luminance(fg_hex);
+                let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                assert!(ratio >= 4.5, "{} {name}: {ratio:.3}:1", template.id);
+            }
+        }
+    }
 
     #[test]
     fn parse_is_case_insensitive_and_rejects_unknown() {

@@ -26,7 +26,11 @@ export interface ChapterDto {
   word_count: number;
 }
 
+export interface StudioVolume { id: string; name: string; chapter_ids: string[] }
+
 export interface BookAst {
+  /** Studio-only grouping; chapter sequence and export are independent. */
+  studio_volumes?: StudioVolume[];
   title: string;
   author?: string;
   language?: string;
@@ -50,6 +54,9 @@ export interface BookAst {
 }
 
 export interface BuildOptions {
+  epub_volume_toc?: boolean;
+  pdf_book_endnotes?: boolean;
+  local_quality?: boolean;
   preset: string;
   /** 内容品类：叠加品类模板包（novel / textbook / poetry / academic / children）。 */
   category: string;
@@ -74,6 +81,15 @@ export interface BuildOptions {
   channel?: string | null;
   /** 试读样章：仅导出前 N 章并追加试读尾页；null 为完整导出。 */
   sample_chapters?: number | null;
+  /** Null/absent means full export unless legacy chapters are set. An invalid active trial remains explicit. */
+  studio_sample?: StudioSampleOptions | null;
+}
+
+export interface StudioSampleOptions {
+  mode: 'chapters' | 'percent';
+  amount: string;
+  purchase_url?: string | null;
+  public_synopsis?: string | null;
 }
 
 /** 无障碍合规报告（EAA / WCAG 2.1）。 */
@@ -144,11 +160,15 @@ export interface BookBiReport {
 }
 
 /** 结构编辑操作（对应 studio_core::StructureOp，serde tag = kind）。 */
+export interface ChapterRenameEntry { chapter_id: string; expected_title: string; title: string }
+
 export type StructureOp =
   | { kind: 'move'; from: number; to: number }
+  | { kind: 'reorder'; chapter_ids: string[] }
   | { kind: 'merge'; index: number }
   | { kind: 'split'; index: number; at_block: number }
-  | { kind: 'rename'; index: number; title: string };
+  | { kind: 'rename'; index: number; title: string }
+  | { kind: 'rename_batch'; entries: ChapterRenameEntry[] };
 
 /** 品类 / 精排模板目录项（template_catalog / category_catalog）。 */
 export interface TemplateInfo {
@@ -167,6 +187,8 @@ export interface TemplateInfo {
 }
 
 export interface BuildReportDto {
+  /** Ephemeral capability from a fresh verified native trial only. */
+  trial_copy_id?: number;
   book_title: string;
   chapters: number;
   blocks: number;
@@ -179,6 +201,31 @@ export interface BuildReportDto {
   epub?: string;
   pdf?: string;
   elapsed_ms: number;
+  output_dir?: string;
+  local_quality?: LocalQualityReport;
+}
+
+export interface LocalQualityReport {
+  workflow_version: string;
+  bounded_skips: number;
+  normalization_count: number;
+  review?: LocalReviewReport;
+  preflight_warning_count: number;
+  designed_chapters: number;
+  epub_editorial: boolean;
+  pdf_standard_layout: boolean;
+  audit_path?: string | null;
+}
+
+export interface LocalReviewReport {
+  total: number;
+  scanned_blocks: number;
+  non_paragraph: number;
+  source_protection: number;
+  structured_or_ambiguous: number;
+  budget: number;
+  coverage_limited: boolean;
+  items_truncated: boolean;
 }
 
 export interface SlotPlanDto {
@@ -243,6 +290,7 @@ export interface PreflightSummary {
 }
 
 export interface PreflightReport {
+  pdf_typst_on_path?: boolean;
   checks: CheckDto[];
   summary: PreflightSummary;
   ready: boolean;
@@ -315,6 +363,7 @@ export interface SearchRequest {
   regex: boolean;
   case_insensitive: boolean;
   scope_chapter?: number | null;
+  scope_chapter_ids?: string[];
   replacement: string;
   replace: boolean;
 }
@@ -331,6 +380,8 @@ export interface SearchMatch {
 }
 
 export interface SearchReport {
+  replacement_hold?: 'match_limit' | 'zero_width_match';
+  error?: string;
   matches: SearchMatch[];
   total: number;
   truncated: boolean;

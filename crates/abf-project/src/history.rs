@@ -6,6 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+#[path = "history_preview.rs"]
+pub mod preview;
+
 /// 历史记录文件名（位于输出目录）。
 pub const HISTORY_FILE: &str = ".abf-history.json";
 /// 快照目录名（位于输出目录）。

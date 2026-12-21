@@ -234,7 +234,7 @@ fn push_checked(
 pub fn detect_protect_regions(text: &str) -> Vec<Span> {
     let mut regions = Vec::new();
     let mut offset = 0usize;
-    let mut fence_open: Option<usize> = None;
+    let mut fence_open: Option<(usize, u8, usize)> = None;
     // ASCII 表：连续含 '|' 的行组成的块。
     let mut table_start: Option<usize> = None;
     let mut table_end = 0usize;
@@ -246,20 +246,30 @@ pub fn detect_protect_regions(text: &str) -> Vec<Span> {
         let line_end = offset + chunk.len();
         offset = line_end;
 
-        // 代码围栏。
-        if line.starts_with("```") {
-            match fence_open {
-                None => fence_open = Some(line_start),
-                Some(start) => {
-                    regions.push(Span::new(start, line_end));
-                    fence_open = None;
+        // A closing run must use the opening marker and be at least as long.
+        let marker = line.as_bytes().first().copied().filter(|b| matches!(b, b'\x60' | b'~'));
+        if let Some(marker) = marker {
+            let count = line.bytes().take_while(|b| *b == marker).count();
+            if count >= 3 {
+                match fence_open {
+                    None => {
+                        fence_open = Some((line_start, marker, count));
+                        flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
+                        table_has_sep = false;
+                        continue;
+                    }
+                    Some((start, opening, minimum))
+                        if marker == opening && count >= minimum && line[count..].is_empty() =>
+                    {
+                        regions.push(Span::new(start, line_end));
+                        fence_open = None;
+                        continue;
+                    }
+                    _ => {}
                 }
             }
-            // 围栏行本身不属于表格。
-            flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
-            table_has_sep = false;
-            continue;
         }
+
         if fence_open.is_some() {
             continue;
         }
@@ -280,12 +290,74 @@ pub fn detect_protect_regions(text: &str) -> Vec<Span> {
         }
     }
     // 未闭合的围栏 / 表格也要保护到文末。
-    if let Some(start) = fence_open {
+    if let Some((start, _, _)) = fence_open {
         regions.push(Span::new(start, text.len()));
     }
     flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
+
+    // Block spans are in source order and have priority over inline spans.
+    let mut inline = Vec::new();
+    let mut blocks = regions.iter().peekable();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let end = offset + line.len();
+        while blocks.peek().is_some_and(|span| span.end <= offset) {
+            blocks.next();
+        }
+        if !blocks.peek().is_some_and(|span| span.start < end) && line.contains('\x60') {
+            inline_code_spans(line, offset, &mut inline);
+        }
+        offset = end;
+    }
+    regions.extend(inline);
+    regions.sort_unstable_by_key(|span| span.start);
+
     regions
 }
+
+// Same-line code spans only. Index matching runs from right to left to
+// avoid repeatedly scanning the remainder for unmatched delimiters.
+fn inline_code_spans(line: &str, offset: usize, into: &mut Vec<Span>) {
+    let bytes = line.as_bytes();
+    let mut runs = Vec::new();
+    let (mut i, mut escape) = (0, false);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\x60' => {
+                let start = i;
+                while i < bytes.len() && bytes[i] == b'\x60' {
+                    i += 1;
+                }
+                runs.push((start, i - start, escape, None));
+                escape = false;
+            }
+            b'\\' => {
+                escape = !escape;
+                i += 1;
+            }
+            _ => {
+                escape = false;
+                i += 1;
+            }
+        }
+    }
+    let mut next = std::collections::HashMap::new();
+    for (i, (_, len, _, matching)) in runs.iter_mut().enumerate().rev() {
+        *matching = next.insert(*len, i);
+    }
+    let mut i = 0;
+    while i < runs.len() {
+        let (start, _, escaped_open, matching) = runs[i];
+        if let Some(j) = matching.filter(|_| !escaped_open) {
+            let (close, len, _, _) = runs[j];
+            into.push(Span::new(offset + start, offset + close + len));
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
 
 /// 按类别探测受保护区。`code` / `ascii_table` 已由 [`detect_protect_regions`]
 /// 恒开探测，这里只补充 `poetry`：保守的短行群启发式——空行围定的 ≥4 行连续短行
@@ -389,6 +461,60 @@ mod tests {
         let patches = cleaning::run(src.as_str(), &regions, &mut id);
         assert!(patches.is_empty(), "代码块内的零宽字符不应被处理");
     }
+
+    #[test]
+    fn exact_fences_protect_l1_l2_until_matching_closer() {
+        for (opening, body, closing) in [
+            ("   ~~~text", "\x60\x60\x60\n~~\n~~~ not a closer", "  ~~~~  "),
+            ("\x60\x60\x60\x60text", "\x60\x60\x60\n~~~~\n\x60\x60\x60\x60 not a closer", "\x60\x60\x60\x60\x60"),
+        ] {
+            let fenced = format!("{opening}\r\n{body}\n迫不急待\u{200B}。\n{closing}\n");
+            let outside = "迫不急待\u{200B}。";
+            let src = AuthorSource::new(format!("{fenced}{outside}"));
+            assert_eq!(detect_protect_regions(src.as_str()), vec![Span::new(0, fenced.len())]);
+            let report = ProofreadEngine::run(&src, &ProofreadConfig::default(), None, None);
+            assert_eq!(report.patches.len(), 2);
+            assert!(report.patches.iter().any(|p| p.level == ProofLevel::L2
+                && p.span == Span::new(fenced.len(), fenced.len() + "迫不急待".len())));
+            assert!(report.patches.iter().any(|p| p.level == ProofLevel::L1
+                && p.span == Span::new(fenced.len() + "迫不急待".len(), fenced.len() + "迫不急待\u{200B}".len())));
+            assert!(src.as_str().starts_with(&fenced));
+        }
+
+        let unclosed = "~~~text\n~~~ not a closer\n迫不急待\u{200B}。";
+        assert_eq!(detect_protect_regions(unclosed), vec![Span::new(0, unclosed.len())]);
+        let report = ProofreadEngine::run(&AuthorSource::new(unclosed), &ProofreadConfig::default(), None, None);
+        assert!(report.patches.is_empty());
+    }
+
+
+    #[test]
+    fn inline_code_pairs_preserve_literals_and_exact_outside_offsets() {
+        let word = "迫不急待\u{200B}";
+        let line = format!("标题 \x60\x60 {word} \x60 byte \x60\x60 ， {word}。");
+        let source = AuthorSource::new(line.as_str());
+        let start = line.find("\x60\x60").unwrap();
+        let end = line.rfind("\x60\x60").unwrap() + 2;
+        assert_eq!(detect_protect_regions(&line), vec![Span::new(start, end)]);
+        let report = ProofreadEngine::run(&source, &ProofreadConfig::default(), None, None);
+        let outside = line.rfind(word).unwrap();
+        assert_eq!(report.patches.len(), 2);
+        let typo_end = outside + "迫不急待".len();
+        assert!(report.patches.iter().any(|p| p.level == ProofLevel::L2
+            && p.span == Span::new(outside, typo_end)));
+        assert!(report.patches.iter().any(|p| p.level == ProofLevel::L1
+            && p.span == Span::new(typo_end, outside + word.len())));
+        assert_eq!(source.as_str().as_bytes(), line.as_bytes());
+
+        assert!(detect_protect_regions("escaped \\\x60first\x60\nunclosed \x60\x60\nnext \x60\x60").is_empty());
+        let multiple = "plain \x60one\x60 and \x60\x60two\x60two\x60\x60";
+        let regions = detect_protect_regions(multiple);
+        assert_eq!(regions.iter().map(|s| &multiple[s.start..s.end]).collect::<Vec<_>>(),
+            vec!["\x60one\x60", "\x60\x60two\x60two\x60\x60"]);
+        let block = "~~~text\nliteral \x60one\x60\n~~~\n| a \x60b\x60 |\n| --- |\n";
+        assert_eq!(detect_protect_regions(block).len(), 2);
+    }
+
 
     #[test]
     fn poetry_category_protects_short_line_runs() {

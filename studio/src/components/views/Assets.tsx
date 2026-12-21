@@ -1,6 +1,7 @@
 // 模块 6：资产与技能注册表。上下文 = 分类 / 成本路由 / 搜索；画布 = 字体卡 + 纹样库 + CC0 博物馆 + 内置技能卡。
 import { useStudio } from '../../state/store';
 import { api } from '../../ipc';
+import { SkillsPlayground } from './SkillsPlayground';
 import type { AssetsReportDto } from '../../types';
 import { Book, Copyright, Diamond, Plus } from '../icons';
 import { anchorOf, replayClass, shootSightline } from '../fx';
@@ -127,7 +128,7 @@ function SearchBox({ value, placeholder, onChange }: { value: string; placeholde
 }
 
 export function AssetsCanvas() {
-  const { t, ast, options, toast, setView, setLayout } = useStudio();
+  const { t, lang, ast, options, toast, setView, setLayout } = useStudio();
   const [ui, setUi] = assetsStore.use();
   const assets = useAssetsPlan(options.cost_tier, ast?.chapters.length ?? 12, options.commercial);
 
@@ -200,6 +201,13 @@ export function AssetsCanvas() {
                 </div>
               )}
             </div>
+          )}
+
+          {(ui.category === 'all' || ui.category === 'skills') && !q && (
+            <details className="glass-card" style={{ padding: 14 }}>
+              <summary>{lang === 'en' ? 'Skills Playground' : '技能调试'}</summary>
+              <SkillsPlayground locale={lang} initialManuscript={Array.from(ast?.chapters[0]?.blocks.slice(0, 12).map(block => block.text).join('\n') ?? '').slice(0, 4000).join('')} runPlayground={api.skillPlayground} />
+            </details>
           )}
 
           {SKILLS.some((s) => visible('skills', t(s.key))) && (

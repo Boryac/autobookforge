@@ -3,6 +3,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -18,9 +19,11 @@ import type {
   ProofreadOptions,
 } from '../types';
 import { translate, type I18nKey, type Lang } from '../i18n';
-import { api } from '../ipc';
+import { api, isTauri } from '../ipc';
 import { anchorOf, pulseStatusBar, shootSightline, triggerCameraSweep } from '../components/fx';
-import { charIndex } from '../core/text';
+import { byteOffset, charIndex } from '../core/text';
+import type { EntityFocus } from '../core/entities';
+import { applyMetadata, metadataRevision, METADATA_HISTORY_LIMIT, type MetadataDraft, type MetadataRevision } from '../core/metadata';
 
 export type ViewName = 'overview' | 'layout' | 'cover' | 'proofread' | 'preflight' | 'assets' | 'settings';
 
@@ -67,6 +70,7 @@ export interface ProofItem {
   note: string;
   /** 所在块的完整原文与命中点的 UTF-16 下标（-1 表示失配，展示时回退到首次出现）。 */
   src: string;
+  sourceChapterId?: string;
   at: number;
   patch: ProofPatchDto;
 }
@@ -78,6 +82,7 @@ export interface StatusNote {
 }
 
 export const DEFAULT_OPTIONS: BuildOptions = {
+  local_quality: true,
   preset: 'classic',
   category: 'novel',
   template: null,
@@ -138,7 +143,7 @@ function clip(s: string): string {
 
 /** 以命中点为中心截取上下文片段，返回 [原文片段, 改后片段]。 */
 function snippets(text: string, at: number, original: string, replacement: string): [string, string] {
-  const start = text.startsWith(original, at) ? at : text.indexOf(original);
+  const start = at >= 0 && text.startsWith(original, at) ? at : -1;
   if (start < 0) return [clip(original), clip(replacement)];
   const end = start + original.length;
   const left = text.slice(Math.max(0, start - SNIPPET_CONTEXT), start);
@@ -151,7 +156,8 @@ function snippets(text: string, at: number, original: string, replacement: strin
 function toItem(p: ProofPatchDto, ast: BookAst): ProofItem {
   const block = ast.chapters[p.chapter_index]?.blocks[p.block_index];
   const src = block?.text ?? p.original;
-  const at = block ? charIndex(block.text, p.block_start) : -1;
+  const index = block ? charIndex(block.text, p.block_start) : -1;
+  const at = block && byteOffset(block.text, index) === p.block_start ? index : -1;
   const replacement = p.replacement ?? '';
   const [from, to] = snippets(src, at, p.original, replacement);
   return {
@@ -165,6 +171,7 @@ function toItem(p: ProofPatchDto, ast: BookAst): ProofItem {
     status: 'Proposed',
     note: p.reason,
     src,
+    sourceChapterId: block ? ast.chapters[p.chapter_index]?.id : undefined,
     at,
     patch: p,
   };
@@ -181,16 +188,21 @@ export interface StudioState {
   original: BookAst | null;
   options: BuildOptions;
   report: BuildReportDto | null;
+  currentExportReport: BuildReportDto | null;
   busy: boolean;
   error: string | null;
   layout: LayoutTokens;
+  entityFocus: EntityFocus | null;
+  setEntityFocus: (focus: EntityFocus | null) => void;
   setLayout: (patch: Partial<LayoutTokens>) => void;
   setOptions: (patch: Partial<BuildOptions>) => void;
   setAst: (ast: BookAst) => void;
   loadAst: (ast: BookAst) => void;
+  captureImportWorkspace: (draft: BookAst | null, options: BuildOptions) => () => boolean;
+  metadataHistory: readonly MetadataRevision[];
+  applyDraftMetadata: (source: BookAst, draft: MetadataDraft) => boolean;
   /** 经 IPC 摄取书稿并载入（文件 / 内置示例 / 拖放共用）；失败时提示并返回 null。 */
   importBook: (load: () => Promise<BookAst>, label: string) => Promise<BookAst | null>;
-  setReport: (r: BuildReportDto | null) => void;
   setBusy: (b: boolean) => void;
   setError: (e: string | null) => void;
   resetToOriginal: () => void;
@@ -204,6 +216,8 @@ export interface StudioState {
   closeForge: () => void;
   /** 真实构建流水线：锻造弹窗 + build_from_ast + 报告与状态栏。 */
   build: (title?: string) => Promise<void>;
+  buildCheckedDraft: (title?: string) => Promise<void>;
+  fixPreflightDraft: () => Promise<void>;
   /** 四层校对队列（真实引擎补丁，进视图自动运行）。 */
   proof: ProofItem[];
   proofLayer: ProofLevelName;
@@ -215,11 +229,10 @@ export interface StudioState {
   /** 校对引擎设置（层级 / 保护区域），由「项目配置」编辑。 */
   proofOpts: ProofreadOptions;
   setProofOpts: (patch: Partial<ProofreadOptions>) => void;
-  decidePatch: (item: ProofItem, status: 'Approved' | 'Rejected') => Promise<void>;
+  decidePatch: (item: ProofItem, status: 'Approved' | 'Rejected') => Promise<boolean>;
   acceptL12: () => Promise<void>;
   /** 出版前体检报告（画布运行，上下文栏与导航徽标消费）。 */
   pfReport: PreflightReport | null;
-  setPfReport: (r: PreflightReport | null) => void;
   /** 按当前 AST 与构建选项重跑体检。 */
   runPreflight: () => Promise<void>;
   /** 状态栏左侧提示；为空时回落到书稿 / 空闲文案。 */
@@ -243,18 +256,60 @@ function sameAst(a: BookAst | null, b: BookAst | null): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+// Native conversion can reformat AST metadata as it bridges the IR. Apply
+// only the explicit text changes to the exact draft, never its reconstructed
+// metadata, volumes, structural annotations, IDs, or original baseline.
+function mergePreflightRepair(source: BookAst, repaired: BookAst): BookAst | null {
+  if (source.chapters.length !== repaired.chapters.length) return null;
+  const chapters = [...source.chapters];
+  let changed = false;
+  for (const [index, before] of source.chapters.entries()) {
+    const after = repaired.chapters[index];
+    if (!after || before.id !== after.id || before.blocks.length !== after.blocks.length) return null;
+    const blocks = [...before.blocks];
+    let chapterChanged = false;
+    for (const [offset, block] of before.blocks.entries()) {
+      const updated = after.blocks[offset];
+      if (!updated || block.kind !== updated.kind || block.level !== updated.level) return null;
+      if (block.text !== updated.text) {
+        blocks[offset] = { ...block, text: updated.text };
+        chapterChanged = true;
+      }
+    }
+    if (chapterChanged) {
+      chapters[index] = { ...before, blocks,
+        word_count: blocks.reduce((count, block) => count + Array.from(block.text).length, 0) };
+      changed = true;
+    }
+  }
+  return changed ? { ...source, chapters } : source;
+}
+
 let toastSeq = 1;
 
 export function StudioProvider({ children }: { children: ReactNode }) {
   const [view, setViewState] = useState<ViewName>('overview');
   const [lang, setLangState] = useState<Lang>(initialLang);
   const [ast, setAstState] = useState<BookAst | null>(null);
+  const currentAst = useRef<BookAst | null>(null);
+  const currentOptions = useRef<BuildOptions>(DEFAULT_OPTIONS);
+  const preflightEpoch = useRef(0);
+  const preflightRequest = useRef(0);
+  const preflightAction = useRef(false);
+  const proofGeneration = useRef(0);
+  const proofApplying = useRef(false);
+  const [metadataHistory, setMetadataHistory] = useState<readonly MetadataRevision[]>([]);
   const [original, setOriginal] = useState<BookAst | null>(null);
   const [options, setOptionsState] = useState<BuildOptions>(DEFAULT_OPTIONS);
-  const [report, setReport] = useState<BuildReportDto | null>(null);
-  const [busy, setBusy] = useState(false);
+  const exportImportEpoch = useRef(0);
+  const [exportRecord, setExportRecord] = useState<{ ast: BookAst; options: BuildOptions; report: BuildReportDto } | null>(null);
+  const report = exportRecord?.report ?? null;
+  const currentExportReport = exportRecord && exportRecord.ast === ast && exportRecord.options === options ? exportRecord.report : null;
+  const [busy, setBusyState] = useState(false);
+  const busyNow = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [layout, setLayoutState] = useState<LayoutTokens>(DEFAULT_LAYOUT);
+  const [entityFocus, setEntityFocus] = useState<EntityFocus | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [forge, setForge] = useState<ForgeState>({ open: false, title: '', pct: 0, logs: [] });
   const [proof, setProof] = useState<ProofItem[]>([]);
@@ -265,6 +320,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [pfReport, setPfReport] = useState<PreflightReport | null>(null);
   const [statusNote, setStatusNote] = useState<StatusNote | null>(null);
   const viewRef = useRef<ViewName>('overview');
+  const viewRevision = useRef(0);
   const layoutRef = useRef(layout);
 
   // 消失动画由 <ToastItem> 负责：到点后先淡出再调用 dismissToast。
@@ -293,9 +349,32 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [toast],
   );
 
+  const invalidatePreflight = useCallback(() => {
+    ++preflightEpoch.current;
+    ++preflightRequest.current;
+    setPfReport(null);
+  }, []);
+  // Unmount must also invalidate pending confirmation before native rendering.
+  useEffect(() => () => { ++preflightEpoch.current; ++preflightRequest.current; }, []);
+
+  const setBusy = useCallback((next: boolean) => {
+    busyNow.current = next;
+    setBusyState(next);
+  }, []);
+
+  const snapshotIsCurrent = useCallback((draft: BookAst, opts: BuildOptions, epoch: number) =>
+    currentAst.current === draft && currentOptions.current === opts && preflightEpoch.current === epoch, []);
+  const stalePreflight = useCallback(() => toast(lang === 'en'
+    ? 'The draft, export options or view changed. Run the check again; no changes were made.'
+    : '草稿、导出选项或视图已变化。没有应用修改，请重新检查。', '#F79009'), [lang, toast]);
+
   const setView = useCallback((v: ViewName, sourceEl?: Element | null) => {
     const from = sourceEl ? anchorOf(sourceEl) : null;
-    if (v !== viewRef.current) triggerCameraSweep();
+    if (v !== viewRef.current) {
+      ++viewRevision.current;
+      if (viewRef.current === 'preflight') ++preflightEpoch.current;
+      triggerCameraSweep();
+    }
     viewRef.current = v;
     setViewState(v);
     if (from) {
@@ -304,8 +383,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setOptions = useCallback((patch: Partial<BuildOptions>) => {
-    setOptionsState((o) => ({ ...o, ...patch }));
-  }, []);
+    const next = { ...currentOptions.current, ...patch };
+    currentOptions.current = next;
+    invalidatePreflight();
+    setOptionsState(next);
+  }, [invalidatePreflight]);
 
   const setLayout = useCallback((patch: Partial<LayoutTokens>) => {
     const next = { ...layoutRef.current, ...patch };
@@ -327,23 +409,68 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setAst = useCallback((next: BookAst) => {
-    setAstState(recompute(next));
-  }, []);
+    currentAst.current = recompute(next);
+    invalidatePreflight();
+    setAstState(currentAst.current);
+  }, [invalidatePreflight]);
+
+  const applyDraftMetadata = useCallback((source: BookAst, draft: MetadataDraft) => {
+    if (source !== ast) return false;
+    const next = applyMetadata(source, draft);
+    const revision = metadataRevision(source, next);
+    if (!revision) return false;
+    setAst(next);
+    setMetadataHistory(history => [revision, ...history].slice(0, METADATA_HISTORY_LIMIT));
+    return true;
+  }, [ast, setAst]);
 
   const loadAst = useCallback((next: BookAst) => {
+    setMetadataHistory([]);
     const n = recompute(next);
+    currentAst.current = n;
+    invalidatePreflight();
+    ++proofGeneration.current;
+    setProof([]);
+    setProofScanned(null);
+    setProofSelectedId(null);
     setAstState(n);
     setOriginal(n);
-    setReport(null);
+    setEntityFocus(null);
+    if (currentOptions.current.epub_volume_toc || currentOptions.current.pdf_book_endnotes) {
+      setOptions({ epub_volume_toc: false, pdf_book_endnotes: false });
+    }
+    ++exportImportEpoch.current;
+    setExportRecord(null);
     setError(null);
+  }, [invalidatePreflight, setOptions]);
+
+  // Read live host state, not a render closure: another import or edit can
+  // replace the workspace before React publishes the next context value.
+  const captureImportWorkspace = useCallback((draft: BookAst | null, opts: BuildOptions) => {
+    const source = exportImportEpoch.current;
+    const draftRevision = preflightEpoch.current;
+    const navigation = viewRevision.current;
+    return () => currentAst.current === draft && currentOptions.current === opts && !busyNow.current
+      && exportImportEpoch.current === source && preflightEpoch.current === draftRevision
+      && viewRevision.current === navigation;
   }, []);
 
   const resetToOriginal = useCallback(() => {
-    if (original) setAstState(original);
-  }, [original]);
+    if (original) {
+      currentAst.current = original;
+      invalidatePreflight();
+      ++proofGeneration.current;
+      setProof([]);
+      setProofScanned(null);
+      setProofSelectedId(null);
+      setAstState(original);
+      setMetadataHistory([]);
+    }
+  }, [original, invalidatePreflight]);
 
   const importBook = useCallback(
     async (load: () => Promise<BookAst>, label: string) => {
+      ++preflightEpoch.current;
       setBusy(true);
       // 瞬时完成的导入不弹「解析中」，仅在超过 400ms 时才提示。
       const hint = window.setTimeout(() => toast(t('toast_importing'), '#F79009'), IMPORT_HINT_MS);
@@ -360,7 +487,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [loadAst, t, toast],
+    [loadAst, setBusy, t, toast],
   );
 
   const dirty = useMemo(() => !sameAst(ast, original), [ast, original]);
@@ -380,21 +507,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setForge((f) => ({ ...f, open: false }));
   }, []);
 
-  const build = useCallback(
-    async (title?: string) => {
-      if (!ast) return;
-      setBusy(true);
+  const exportSnapshot = useCallback(
+    async (ast: BookAst, options: BuildOptions, title?: string) => {
+      const importEpoch = exportImportEpoch.current;
       openForge(title);
       stepForge(18, `[ingest] Book IR AST: ${ast.chapters.length} chapters / ${ast.total_blocks} blocks…`);
       stepForge(42, `[layout] Safe CSS subset + tokens (${options.preset})…`);
       try {
         const r = await api.buildFromAst(ast, options);
         stepForge(74, '[export] EPUB 3.3 + Typst/PDF pipeline…');
+        if (r.local_quality) {
+          stepForge(88, t('export_offline_summary', { n: r.local_quality.normalization_count, warnings: r.local_quality.preflight_warning_count }));
+        }
         stepForge(
           100,
           `[done] ✓ ${r.epub ?? ''}${r.pdf ? ` + ${r.pdf}` : ''} — ${r.chapters}ch · ${r.elapsed_ms}ms · cache=${r.cache_hit ? 'hit' : 'miss'}`,
         );
-        setReport(r);
+        // A real completed export remains historical within this import. It cannot
+        // populate a different manuscript loaded while that export was running.
+        if (importEpoch === exportImportEpoch.current) setExportRecord({ ast, options, report: r });
         const note: StatusNote = { key: 'toast_forge_done', vars: { ch: r.chapters, ms: r.elapsed_ms } };
         setStatusNote(note);
         pulseStatusBar();
@@ -402,12 +533,77 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         stepForge(100, `[error] ${(e as Error).message}`);
         toast(t('toast_forge_fail', { msg: (e as Error).message }), '#F04438');
-      } finally {
-        setBusy(false);
       }
     },
-    [ast, options, openForge, stepForge, t, toast],
+    [openForge, stepForge, t, toast],
   );
+
+  const build = useCallback(async (title?: string) => {
+    const draft = currentAst.current;
+    if (!draft || !isTauri() || busyNow.current || preflightAction.current) return;
+    setBusy(true);
+    try {
+      await exportSnapshot(draft, currentOptions.current, title);
+    } finally {
+      setBusy(false);
+    }
+  }, [exportSnapshot, setBusy]);
+
+  const buildCheckedDraft = useCallback(async (title?: string) => {
+    const draft = currentAst.current;
+    const opts = currentOptions.current;
+    const epoch = preflightEpoch.current;
+    if (!draft || !isTauri() || busyNow.current || preflightAction.current) return;
+    preflightAction.current = true;
+    setBusy(true);
+    try {
+      const checked = await api.preflight(draft, opts);
+      if (!snapshotIsCurrent(draft, opts, epoch)) {
+        stalePreflight();
+        return;
+      }
+      ++preflightRequest.current;
+      setPfReport(checked);
+      if (!checked.ready || checked.summary.errors !== 0 ||
+          (opts.formats.includes('pdf') && opts.pdf_book_endnotes && !checked.pdf_typst_on_path)) {
+        toast(lang === 'en' ? 'Export stopped: this draft did not pass preflight.' : '当前草稿未通过预检，未导出。', '#F79009');
+        return;
+      }
+      await exportSnapshot(draft, opts, title);
+    } catch (e) {
+      if (snapshotIsCurrent(draft, opts, epoch)) toast(t('toast_pf_fail', { msg: (e as Error).message }), '#F04438');
+    } finally {
+      preflightAction.current = false;
+      setBusy(false);
+    }
+  }, [exportSnapshot, lang, setBusy, snapshotIsCurrent, stalePreflight, t, toast]);
+
+  const fixPreflightDraft = useCallback(async () => {
+    const draft = currentAst.current;
+    const opts = currentOptions.current;
+    const epoch = preflightEpoch.current;
+    if (!draft || busyNow.current || preflightAction.current) return;
+    preflightAction.current = true;
+    try {
+      const result = await api.preflightAutoFix(draft, opts);
+      if (!snapshotIsCurrent(draft, opts, epoch)) {
+        stalePreflight();
+        return;
+      }
+      const repaired = result.skipped === 0 ? mergePreflightRepair(draft, result.ast) : null;
+      if (!repaired || (result.applied === 0 && repaired !== draft)) {
+        toast(lang === 'en' ? 'No changes applied: the repair was incomplete or changed document structure.'
+          : '没有应用修改：修复不完整，或返回的文档结构有变化。', '#F79009');
+        return;
+      }
+      if (repaired !== draft) setAst(repaired);
+      toast(t(repaired !== draft ? 'toast_pf_fixed' : 'toast_pf_nothing', { n: result.applied }), '#12B76A');
+    } catch (e) {
+      if (snapshotIsCurrent(draft, opts, epoch)) toast(t('toast_fix_fail', { msg: (e as Error).message }), '#F04438');
+    } finally {
+      preflightAction.current = false;
+    }
+  }, [lang, setAst, snapshotIsCurrent, stalePreflight, t, toast]);
 
   const setProofOpts = useCallback((patch: Partial<ProofreadOptions>) => {
     setProofOptsState((o) => ({ ...o, ...patch }));
@@ -416,8 +612,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const runProofread = useCallback(async () => {
     if (!ast) return;
     try {
+      const generation = ++proofGeneration.current;
       const dto = await api.proofreadText(ast, proofOpts);
+      if (currentAst.current !== ast || proofGeneration.current !== generation) return;
       const mapped = dto.patches.map((p) => toItem(p, ast));
+      ++proofGeneration.current;
       setProof(mapped);
       setProofScanned({ scanned: dto.scanned_bytes, protected: dto.protected_bytes });
       setProofSelectedId(mapped[0]?.id ?? null);
@@ -427,63 +626,84 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [ast, proofOpts, t, toast]);
 
   const runPreflight = useCallback(async () => {
-    if (!ast) return;
+    if (!ast || currentAst.current !== ast || currentOptions.current !== options) return;
+    const epoch = preflightEpoch.current;
+    const request = ++preflightRequest.current;
+    const currentRequest = () => preflightRequest.current === request && snapshotIsCurrent(ast, options, epoch);
     try {
-      setPfReport(await api.preflight(ast, options));
+      const checked = await api.preflight(ast, options);
+      if (currentRequest()) setPfReport(checked);
     } catch (e) {
-      toast(t('toast_pf_fail', { msg: (e as Error).message }), '#F04438');
+      if (currentRequest()) toast(t('toast_pf_fail', { msg: (e as Error).message }), '#F04438');
     }
-  }, [ast, options, t, toast]);
+  }, [ast, options, snapshotIsCurrent, t, toast]);
 
-  const applyPatches = useCallback(
-    async (patches: ProofItem[]) => {
-      if (!ast || patches.length === 0) return null;
-      const res = await api.applyProofPatches(
-        ast,
-        patches.map((x) => ({
-          chapter_index: x.patch.chapter_index,
-          block_index: x.patch.block_index,
-          block_start: x.patch.block_start,
-          original: x.patch.original,
-          replacement: x.patch.replacement,
-        })),
-      );
-      if (res.applied > 0) setAst(res.ast);
-      return res;
-    },
-    [ast, setAst],
-  );
+  const applyPatches = useCallback(async (patches: ProofItem[]) => {
+    if (!ast || currentAst.current !== ast || patches.length === 0 || proofApplying.current) return false;
+    const generation = proofGeneration.current;
+    const warn = () => toast(lang === 'en'
+      ? 'No patches applied. The draft or source anchors changed. Rescan before applying again.'
+      : '未应用补丁。草稿或原文位置已变化，请重新校对后再应用。', '#F79009');
+    if (patches.some(item => {
+      const chapter = ast.chapters[item.patch.chapter_index];
+      const block = chapter?.blocks[item.patch.block_index];
+      return !item.sourceChapterId || chapter?.id !== item.sourceChapterId || block?.text !== item.src;
+    })) {
+      warn();
+      return false;
+    }
+    proofApplying.current = true;
+    try {
+      const res = await api.applyProofPatches(ast, patches.map(({ patch }) => ({
+        chapter_index: patch.chapter_index,
+        block_index: patch.block_index,
+        block_start: patch.block_start,
+        original: patch.original,
+        replacement: patch.replacement,
+      })));
+      if (currentAst.current !== ast || proofGeneration.current !== generation ||
+          res.applied !== patches.length || res.skipped !== 0) {
+        warn();
+        return false;
+      }
+      setAst(res.ast);
+      return true;
+    } finally {
+      proofApplying.current = false;
+    }
+  }, [ast, setAst, toast, lang]);
 
   const decidePatch = useCallback(
     async (item: ProofItem, status: 'Approved' | 'Rejected') => {
+      if (!proof.includes(item) || item.status !== 'Proposed' || proofApplying.current) return false;
       if (status === 'Approved') {
         try {
-          const res = await applyPatches([item]);
-          if (res && res.skipped > 0) {
-            toast(t('toast_apply_partial', { applied: res.applied, skipped: res.skipped }), '#F79009');
-          }
+          if (!await applyPatches([item])) return false;
         } catch (e) {
           toast(t('toast_apply_fail', { msg: (e as Error).message }), '#F04438');
-          return;
+          return false;
         }
       }
-      setProof((prev) => prev.map((x) => (x.id === item.id ? { ...x, status } : x)));
+      setProof(prev => prev.map(x => x === item ? { ...x, status } : x));
       toast(t(status === 'Approved' ? 'toast_approved' : 'toast_rejected', { ch: item.ch }), status === 'Approved' ? '#12B76A' : '#F04438');
-      // 印章动画（0.9s）播放过半后，再前进到下一条待审补丁。
-      const next = proof.find((x) => x.status === 'Proposed' && x.id !== item.id);
-      setTimeout(() => setProofSelectedId((cur) => (cur === item.id && next ? next.id : cur)), 650);
+      const next = proof.find(x => x.status === 'Proposed' && x !== item);
+      const generation = proofGeneration.current;
+      setTimeout(() => {
+        if (proofGeneration.current === generation) setProofSelectedId(cur => cur === item.id && next ? next.id : cur);
+      }, 650);
+      return true;
     },
     [applyPatches, proof, t, toast],
   );
 
   const acceptL12 = useCallback(async () => {
-    const l12 = proof.filter((x) => (x.layer === 'L1' || x.layer === 'L2') && x.status === 'Proposed');
+    const l12 = proof.filter(x => (x.layer === 'L1' || x.layer === 'L2') && x.status === 'Proposed');
     if (l12.length === 0) return;
     try {
-      const res = await applyPatches(l12);
-      const done = new Set(l12.map((x) => x.id));
-      setProof((prev) => prev.map((x) => (done.has(x.id) ? { ...x, status: 'Approved' as const } : x)));
-      toast(t('toast_batch', { n: res?.applied ?? 0 }), '#12B76A');
+      if (!await applyPatches(l12)) return;
+      const done = new Set(l12);
+      setProof(prev => prev.map(x => done.has(x) ? { ...x, status: 'Approved' as const } : x));
+      toast(t('toast_batch', { n: l12.length }), '#12B76A');
     } catch (e) {
       toast(t('toast_batch_fail', { msg: (e as Error).message }), '#F04438');
     }
@@ -499,15 +719,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     original,
     options,
     report,
+    currentExportReport,
     busy,
     error,
     layout,
+    entityFocus,
+    setEntityFocus,
     setLayout,
     setOptions,
     setAst,
     loadAst,
+    captureImportWorkspace,
+    metadataHistory,
+    applyDraftMetadata,
     importBook,
-    setReport,
     setBusy,
     setError,
     resetToOriginal,
@@ -520,6 +745,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     stepForge,
     closeForge,
     build,
+    buildCheckedDraft,
+    fixPreflightDraft,
     proof,
     proofLayer,
     proofScanned,
@@ -532,7 +759,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     decidePatch,
     acceptL12,
     pfReport,
-    setPfReport,
     runPreflight,
     statusNote,
     setStatusNote,

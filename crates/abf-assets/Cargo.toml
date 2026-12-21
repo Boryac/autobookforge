@@ -7,4 +7,5 @@ description = "AutoBookForge 字体 / 样式 / 矢量资产引用与校验"
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true

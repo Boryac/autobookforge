@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateCatalog} from './catalog.mjs';
+import {readingProfile, paginateChapter, pageAtAnchor, pageAnchor, readingDirection} from './pagination.mjs';
+test('limited pages preserve Unicode text and original paragraph coordinates',()=>{
+ const paragraph='海🧑🏽‍🚀。晴。'.repeat(160);
+ const source=['开头。',paragraph,'结尾。'];
+ const pages=paginateChapter(source,'compact',{font:19,line:1.8});
+ assert.ok(pages.length>2);
+ assert.equal(pages.flat().filter(p=>p.paragraph===2).map(p=>p.text).join(''),paragraph);
+ for(const part of pages.flat()){
+   assert.equal(source[part.paragraph-1].slice(part.start,part.end),part.text);
+   assert.equal(part.text.endsWith('\u200d'),false);
+ }
+ const last=pages.at(-1);
+ assert.equal(last.at(-1).paragraph,3);
+ assert.equal(last.at(-1).final,true);
+});
+test('retains page anchors across profile changes and clips chapter end navigation',()=>{
+ const source=['一'.repeat(900), '二'.repeat(800)];
+ const wide=paginateChapter(source,'paged',{font:18,line:1.5});
+ const compact=paginateChapter(source,'compact',{font:27,line:2.2});
+ assert.ok(compact.length > wide.length);
+ const anchor=pageAnchor(wide,2);
+ const destination=pageAtAnchor(compact,anchor);
+ assert.ok(compact[destination].some(p=>p.paragraph===anchor.paragraph && p.start<=anchor.offset && p.end>anchor.offset));
+ assert.equal(readingProfile('hijack'),'continuous');
+ assert.deepEqual(paginateChapter([], 'compact'),[[]]);
+ assert.equal(readingDirection('ArrowRight','ltr'),1);
+ assert.equal(readingDirection('ArrowRight','rtl'),-1);
+ assert.equal(readingDirection('PageDown','rtl'),1);
+ assert.equal(readingDirection('a','ltr'),null);
+});
+test('accepts only explicit authored annotation text and valid paragraph links',()=>{
+ const model={version:1,authors:[{id:'author',name:'作者'}],works:[{id:'fiction',author:'author',title:'书',editions:[{id:'first',label:'一版',format:'web',chapters:[{id:'chapter',title:'章',paragraphs:['正文']}]}]}]};
+ const chapter=model.works[0].editions[0].chapters[0];
+ const loaded=()=>validateCatalog(model).works[0].editions[0].chapters[0];
+ assert.deepEqual(loaded().annotations,[]);
+ chapter.annotations=[{id:'word',paragraph:1,text:'<em>注释纯文字</em>'}];
+ assert.equal(loaded().annotations[0].text,'<em>注释纯文字</em>');
+ chapter.annotations[0].paragraph=99;
+ assert.throws(loaded,/注释段落/);
+ chapter.annotations=[{id:'word',paragraph:1,text:'甲'},{id:'word',paragraph:1,text:'乙'}];
+ assert.throws(loaded,/重复/);
+});

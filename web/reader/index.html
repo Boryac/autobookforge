@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="AutoBookForge 离线书库与阅读室">
+<meta property="og:title" content="AutoBookForge 阅读室">
+<meta property="og:description" content="浏览作者、书系与作品版本。">
+<meta property="og:type" content="website">
+<title>书库 · AutoBookForge 阅读室</title>
+<link rel="stylesheet" href="./reader.css">
+<script type="module" src="./app.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#view">跳到主要内容</a>
+<header class="shell">
+  <a class="wordmark" href="#catalog">AutoBookForge <span>阅读室</span></a>
+  <details class="preferences">
+    <summary>阅读设置</summary>
+    <label>主题
+      <select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option><option value="paper">纸感</option></select>
+    </label>
+    <label>字号 <input id="font" type="range" min="16" max="28" value="19"></label>
+    <label>行距 <input id="line" type="range" min="1.5" max="2.4" step="0.1" value="1.8"></label>
+  </details>
+</header>
+<main id="view" tabindex="-1"><p role="status">正在打开书库…</p></main>
+<footer>
+<details id="reading-stats" class="contents">
+  <summary>本地阅读统计</summary>
+  <p>默认关闭。开启后只在当前标签页统计各章的打开、翻页和打开作者注释的次数；不保存、上传或识别个人。</p>
+  <p id="stats-state" role="status">已关闭，不记录操作。</p>
+  <div class="link-row">
+    <button type="button" class="button" id="stats-toggle">开启本次统计</button>
+    <button type="button" class="button" id="stats-export" disabled>导出计数 JSON</button>
+    <button type="button" class="button" id="stats-clear" disabled>清空并关闭</button>
+  </div>
+  <div id="stats-preview" aria-label="导出预览"></div>
+</details>
+  <label for="import">打开书库或书稿 JSON</label> <input id="import" type="file" accept=".json,application/json">
+  <p id="status" role="status"></p>
+  <p>书稿仅在此页面读取。阅读设置保存在当前浏览器；无阅读追踪。</p>
+  <noscript>阅读室需要启用 JavaScript。</noscript>
+</footer>
+</body>
+</html>

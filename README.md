@@ -6,6 +6,13 @@
 
 ---
 
+## 先从这里开始
+
+- **只想排一本书**：用 Windows 的 Studio 工作台打开 TXT、Markdown 或 EPUB，先核对章节、再预览版式，最后到「印前预检」检查并导出。试用包需要让 EXE 与 `WebView2Loader.dll` 同目录；构建方式见下方 [Studio](#桌面工作台studio-桌面端)。
+- **想把 EPUB 交给别人审阅**：用 [离线审阅指南](OFFLINE-REVIEW.md) 核对意见对应的版本。不需要连账号，也不会改动原稿或发布。
+- **想试离线合成样例**：打开 [独立漫画编辑器](web/comics/index.html) 可试分镜、可编辑 JSON 和离线阅读 HTML。命令行用户可按 [互动书与杂志校样示例](RUST.md#互动书与杂志校样) 生成真实输出，不用准备自己的书稿。
+- **维护项目**：Rust 桌面及 CLI 见 [RUST.md](RUST.md) 和 [STUDIO.md](STUDIO.md)；实际验收、试用版本与未满足项见 [PRD v2.0 交付清单](PRD-v2-DELIVERY.md)。本地导出不是平台发布或正式认证。下方 Python 安装和 Web UI 是另外一条使用路径。
+
 ## 目录
 
 - [特性](#特性)

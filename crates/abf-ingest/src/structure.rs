@@ -133,11 +133,11 @@ fn dialogue_speaker(line: &str) -> Option<usize> {
 }
 
 /// 连续 ≥3 行 `角色：台词` 判为剧本对白组，返回行数（0 = 不是对白）。
-fn dialogue_run(lines: &[Line], idx: usize) -> usize {
+fn dialogue_run(lines: &[Line], idx: usize, heading: impl Fn(&str) -> Option<(u8, String)>) -> usize {
     let mut n = 0usize;
     for line in &lines[idx..] {
         let t = line.content.trim();
-        if t.is_empty() || heading_of(line.content).is_some() {
+        if t.is_empty() || heading(line.content).is_some() {
             break;
         }
         if dialogue_speaker(t).is_some() {
@@ -218,6 +218,96 @@ pub fn reconstruct(text: &str, title: &str) -> (Book, StructureStats) {
 
 /// 以完整元信息重建 Book。
 pub fn reconstruct_with_meta(text: &str, meta: BookMeta) -> (Book, StructureStats) {
+    reconstruct_inner(text, meta, HeadingPolicy::Legacy)
+}
+
+/// Opt-in source hierarchy. Legacy and ordinary imports retain their current behavior.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HeadingPolicy {
+    #[default]
+    Legacy,
+    MarkdownAtxHierarchy,
+}
+
+impl HeadingPolicy {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::MarkdownAtxHierarchy => "markdown_atx_hierarchy",
+        }
+    }
+
+    fn heading(self, line: &str) -> Option<(u8, String)> {
+        match self {
+            Self::Legacy => heading_of(line),
+            Self::MarkdownAtxHierarchy => atx_heading(line),
+        }
+    }
+}
+
+// Only conventional standalone ATX syntax is structural here. Incidental
+// hashes, quoted headings, and unmarked CJK labels remain authored content.
+fn atx_heading(line: &str) -> Option<(u8, String)> {
+    let line = line.trim_start_matches(' ');
+    let level = line.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&level) || !matches!(line.as_bytes().get(level), Some(b' ' | b'\t')) {
+        return None;
+    }
+    let rest = line[level..].trim();
+    let unclosed = rest.trim_end_matches('#');
+    let title = if unclosed.ends_with([' ', '\t']) {
+        unclosed.trim_end()
+    } else {
+        rest
+    };
+    (!title.is_empty()).then(|| (level as u8, title.to_owned()))
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HeadingHierarchyError {
+    #[error("Markdown ATX hierarchy does not support fenced source blocks (line {0})")]
+    FencedBlock(usize),
+    #[error("Markdown ATX hierarchy cannot interpret an indented heading safely (line {0})")]
+    IndentedHeading(usize),
+    #[error("Markdown ATX hierarchy found a subsection before the first # chapter (line {0})")]
+    SubsectionBeforeChapter(usize),
+    #[error("Markdown ATX hierarchy requires at least one '# Chapter' heading")]
+    MissingChapter,
+}
+
+pub fn reconstruct_with_heading_policy(
+    text: &str,
+    meta: BookMeta,
+    policy: HeadingPolicy,
+) -> Result<(Book, StructureStats), HeadingHierarchyError> {
+    if policy == HeadingPolicy::MarkdownAtxHierarchy {
+        let mut has_chapter = false;
+        for (index, line) in text.lines().enumerate() {
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                return Err(HeadingHierarchyError::FencedBlock(index + 1));
+            }
+            if let Some((level, _)) = atx_heading(trimmed) {
+                let indent = &line[..line.len() - trimmed.len()];
+                if indent.len() > 3 || indent.contains('\t') {
+                    return Err(HeadingHierarchyError::IndentedHeading(index + 1));
+                }
+                if level == 1 {
+                    has_chapter = true;
+                } else if !has_chapter {
+                    return Err(HeadingHierarchyError::SubsectionBeforeChapter(index + 1));
+                }
+            }
+        }
+        if !has_chapter {
+            return Err(HeadingHierarchyError::MissingChapter);
+        }
+    }
+    Ok(reconstruct_inner(text, meta, policy))
+}
+
+fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book, StructureStats) {
+    let heading = |line: &str| policy.heading(line);
     let mut book = Book::new(meta);
     let mut stats = StructureStats::default();
 
@@ -280,13 +370,20 @@ pub fn reconstruct_with_meta(text: &str, meta: BookMeta) -> (Book, StructureStat
             continue;
         }
 
-        if let Some((level, heading_title)) = heading_of(content) {
+        if let Some((level, heading_title)) = heading(content) {
             flush_para!();
+            stats.headings += 1;
+            if policy == HeadingPolicy::MarkdownAtxHierarchy && level > 1 {
+                // The opt-in validation above requires a preceding # chapter.
+                if let Some(chapter) = cur.as_mut() {
+                    chapter.blocks.push(Block::heading(level, heading_title).with_span(Span::new(start, end)));
+                }
+                continue;
+            }
             if let Some(c) = cur.take() {
                 book.push(build_chapter(counter, c.title, c.start, start, c.blocks));
                 counter += 1;
             }
-            stats.headings += 1;
             let blocks = vec![Block::heading(level, heading_title.clone()).with_span(Span::new(start, end))];
             cur = Some(Cur {
                 title: heading_title,
@@ -296,7 +393,7 @@ pub fn reconstruct_with_meta(text: &str, meta: BookMeta) -> (Book, StructureStat
             continue;
         }
 
-        let verse_len = verse_run(&lines, i - 1);
+        let verse_len = verse_run(&lines, i - 1, heading);
 
         // 语义标签块：教材组件（习题 / 知识点 / 旁注）与剧本舞台指示。
         if let Some(kind) = tagged_kind(trimmed) {
@@ -315,7 +412,7 @@ pub fn reconstruct_with_meta(text: &str, meta: BookMeta) -> (Book, StructureStat
         }
 
         // 剧本对白组：连续 ≥3 行 `角色：台词`。
-        let dialogue_len = dialogue_run(&lines, i - 1);
+        let dialogue_len = dialogue_run(&lines, i - 1, heading);
         if dialogue_len > 0 {
             flush_para!();
             if cur.is_none() {
@@ -436,7 +533,7 @@ fn starts_with_continuation(s: &str) -> bool {
 /// 全角缩进行视为小说段首（对话常见），以承接标点起头的行视为折行正文，含冒号的
 /// 行（剧本对白 / 标签）不计入诗行；无法与折行正文区分的无标点不等长短行，仍按
 /// 原有段落策略合并。
-fn verse_run(lines: &[Line], idx: usize) -> usize {
+fn verse_run(lines: &[Line], idx: usize, heading: impl Fn(&str) -> Option<(u8, String)>) -> usize {
     let mut shapes: Vec<(usize, bool)> = Vec::new();
     for line in &lines[idx..] {
         let content = line.content;
@@ -446,7 +543,7 @@ fn verse_run(lines: &[Line], idx: usize) -> usize {
             || starts_with_continuation(t)
             || t.contains(['：', ':'])
             || !(2..=VERSE_MAX_CHARS).contains(&char_count(t))
-            || heading_of(content).is_some()
+            || heading(content).is_some()
         {
             break;
         }
@@ -622,5 +719,34 @@ mod tests {
         let (book, stats) = reconstruct("他说：今天天气不错。\n她说：确实不错。\n然后两人出门了。\n", "小说");
         assert_eq!(stats.semantic, 0);
         assert!(book.chapters[0].blocks.iter().all(|b| b.kind == BlockKind::Paragraph));
+    }
+}
+
+#[cfg(test)]
+mod atx_hierarchy_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_hierarchy_preserves_subsection_levels_spans_and_chapter_ids() {
+        let source = "# Title ###\r\n\r\nFirst body.\r\n\r\n## Nested ##\r\n\r\n### Details\r\n\r\n# Second\r\n";
+        let policy = HeadingPolicy::MarkdownAtxHierarchy;
+        let (book, stats) = reconstruct_with_heading_policy(source, BookMeta::default(), policy).unwrap();
+        assert_eq!(stats.headings, 4);
+        assert_eq!(book.chapters.len(), 2);
+        assert_eq!(book.chapters[0].title, "Title");
+        assert_eq!(book.chapters[1].id, "ch001");
+        let nested = book.chapters[0].blocks.iter().find(|block| block.text == "Nested").unwrap();
+        assert_eq!(nested.kind, BlockKind::Heading { level: 2 });
+        let span = nested.span.unwrap();
+        assert_eq!(&source[span.start..span.end], "## Nested ##");
+    }
+
+    #[test]
+    fn explicit_hierarchy_rejects_fence_orphan_and_indented_headings() {
+        let parse = |text| reconstruct_with_heading_policy(text, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy);
+        assert!(matches!(parse("## Unknown\n# Chapter\n"), Err(HeadingHierarchyError::SubsectionBeforeChapter(1))));
+        assert!(matches!(parse("# Chapter\n    ## Code\n"), Err(HeadingHierarchyError::IndentedHeading(2))));
+        assert!(matches!(parse("# Chapter\n~~~md\n## Example\n~~~\n"), Err(HeadingHierarchyError::FencedBlock(2))));
+        assert!(matches!(parse("Not a chapter\n"), Err(HeadingHierarchyError::MissingChapter)));
     }
 }

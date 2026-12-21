@@ -17,6 +17,7 @@ abf-pipeline.workspace = true
 abf-proofread.workspace = true
 abf-preflight.workspace = true
 abf-bi.workspace = true
+abf-skills.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

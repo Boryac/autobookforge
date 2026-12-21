@@ -7,9 +7,17 @@
 //! - [`history`]：导出历史与不可变快照（记录 / 回滚）。
 
 pub mod bookfile;
+pub mod bookfile_diff;
 pub mod cache;
+pub mod distribution;
 pub mod editing;
+pub mod editions;
 pub mod history;
+pub mod scaffold;
+pub mod services;
+pub mod publisher;
+pub mod translation;
+pub mod workspace;
 
 pub use abf_layout::Category;
 pub use bookfile::{
@@ -17,8 +25,13 @@ pub use bookfile::{
     ProofreadSection, StylePreset, StyleSection, ValidationError, VisualSection,
 };
 pub use cache::{CacheEntry, IncrementalCache, CACHE_FILE};
+pub use distribution::{CatalogError, ChannelOffer, DistributionCatalog, EditionProduct, ListingStatus, Price, Promotion, PublicationFormat, SalesChannel, DISTRIBUTION_CATALOG_FILE, normalize_isbn13};
 pub use editing::EditSession;
+pub use editions::{Edition, EditionError, EditionKind, EditionLineage, EDITIONS_FILE};
 pub use history::{ExportHistory, HistoryEntry};
+pub use publisher::{EditionHandoff, PublisherWorkflow, PublishingAction, PublishingError, PublishingEvent, PublishingRole, PublishingStage, PUBLISHER_WORKFLOW_FILE};
+pub use translation::{TranslationError, TranslationMemory, TranslationStatus, TranslationView, TRANSLATION_MEMORY_FILE};
+pub use workspace::{ResolvedBook, Series, Workspace, WorkspaceBook, WorkspaceError, DEFAULT_WORKSPACE};
 
 use thiserror::Error;
 

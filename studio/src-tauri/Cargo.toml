@@ -19,6 +19,19 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 abf-studio-core = { path = "../../crates/abf-studio-core" }
 
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+abf-ir = { path = "../../crates/abf-ir" }
+abf-ingest = { path = "../../crates/abf-ingest" }
+abf-layout = { path = "../../crates/abf-layout" }
+abf-visual = { path = "../../crates/abf-visual" }
+abf-export = { path = "../../crates/abf-export" }
+windows = { version = "=0.62.2", features = [
+  "Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO",
+  "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging"
+] }
+
 # Tauri v2 以 `custom-protocol` 区分发布/开发：启用后 `generate_context!` 在编译期嵌入
 # `studio/dist`，运行时不再依赖 devUrl（无 Vite 开发服务器也能启动）。默认启用，
 # 保证 plain `cargo build --release` 产出的即是独立可交付的 exe。

@@ -49,7 +49,16 @@ fn svg_doc(w: u32, h: u32, body: &str) -> String {
 }
 
 /// 背景母题装饰（确定性：同心圆 + 细线，颜色取 accent / foreground）。
-fn motif(w: u32, h: u32, sheet: &VisualStyleSheet, variant: usize) -> String {
+fn motif(w: u32, h: u32, sheet: &VisualStyleSheet, variant: usize, use_shared_motif: bool) -> String {
+    if use_shared_motif {
+        if sheet.density == 0.0 { return String::new(); }
+        let (width, height) = (f64::from(w), f64::from(h));
+        let mut rng = crate::Rng::new(&format!("promo|{}|{w}|{h}|{variant}", sheet.name));
+        let ornament = crate::chrome::motif_ornament(
+            sheet, width * 0.78, height * 0.30, width.min(height) * 0.18, &mut rng,
+        );
+        return format!("<g opacity=\"{:.2}\">{ornament}</g>", 0.24 + 0.30 * sheet.density);
+    }
     let ac = &sheet.palette.accent;
     let fg = &sheet.palette.foreground;
     let lw = (sheet.line_weight.max(0.5) * 2.0).round();
@@ -137,6 +146,12 @@ fn centered_text_lines(
 
 /// 生成宣发物料五件套（复用封面视觉变量：配色 / 字体气质 / 线宽）。
 pub fn render_promo_kit(meta: &BookMeta, sheet: &VisualStyleSheet) -> PromoKit {
+    render_promo_kit_with_shared_motif(meta, sheet, false)
+}
+
+pub(crate) fn render_promo_kit_with_shared_motif(
+    meta: &BookMeta, sheet: &VisualStyleSheet, use_shared_motif: bool,
+) -> PromoKit {
     let bg = &sheet.palette.background;
     let fg = &sheet.palette.foreground;
     let ac = &sheet.palette.accent;
@@ -157,7 +172,7 @@ pub fn render_promo_kit(meta: &BookMeta, sheet: &VisualStyleSheet) -> PromoKit {
         let block = gap * lines.len() as f64;
         let top = (h as f64 * 0.5 - block / 2.0).max(120.0);
         let mut b = format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n");
-        b.push_str(&motif(w, h, sheet, 0));
+        b.push_str(&motif(w, h, sheet, 0, use_shared_motif));
         b.push_str(&format!(
             "<rect x=\"56\" y=\"56\" width=\"176\" height=\"44\" rx=\"22\" fill=\"{ac}\"/>\n\
              <text x=\"144\" y=\"85\" font-family=\"{body}\" font-size=\"22\" font-weight=\"bold\" fill=\"{bg}\" text-anchor=\"middle\">新书上市 · NEW</text>\n"
@@ -191,7 +206,7 @@ pub fn render_promo_kit(meta: &BookMeta, sheet: &VisualStyleSheet) -> PromoKit {
         let font = 92.0;
         let gap = font * 1.25;
         let mut b = format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n");
-        b.push_str(&motif(w, h, sheet, 1));
+        b.push_str(&motif(w, h, sheet, 1, use_shared_motif));
         b.push_str(&format!(
             "<rect x=\"0\" y=\"0\" width=\"{w}\" height=\"760\" fill=\"{ac}\" opacity=\"0.10\"/>\n"
         ));
@@ -247,7 +262,7 @@ pub fn render_promo_kit(meta: &BookMeta, sheet: &VisualStyleSheet) -> PromoKit {
         let block = gap * lines.len() as f64;
         let top = (h as f64 * 0.45 - block / 2.0).max(80.0);
         let mut b = format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n");
-        b.push_str(&motif(w, h, sheet, 2));
+        b.push_str(&motif(w, h, sheet, 2, use_shared_motif));
         b.push_str(&centered_text_lines(&lines, w / 2, top, font, gap, display, fg, "bold"));
         b.push_str(&format!(
             "<line x1=\"420\" y1=\"{ly}\" x2=\"780\" y2=\"{ly}\" stroke=\"{ac}\" stroke-width=\"4\"/>\n",
@@ -277,7 +292,7 @@ pub fn render_promo_kit(meta: &BookMeta, sheet: &VisualStyleSheet) -> PromoKit {
         let block = gap * lines.len() as f64;
         let top = (h as f64 * 0.46 - block / 2.0).max(180.0);
         let mut b = format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n");
-        b.push_str(&motif(w, h, sheet, 0));
+        b.push_str(&motif(w, h, sheet, 0, use_shared_motif));
         b.push_str(&format!(
             "<rect x=\"80\" y=\"80\" width=\"250\" height=\"56\" rx=\"28\" fill=\"{ac}\"/>\n\
              <text x=\"205\" y=\"118\" font-family=\"{body}\" font-size=\"28\" font-weight=\"bold\" fill=\"{bg}\" text-anchor=\"middle\">有声书 · AUDIO</text>\n"
@@ -318,7 +333,7 @@ pub fn render_promo_kit(meta: &BookMeta, sheet: &VisualStyleSheet) -> PromoKit {
         let block = gap * lines.len() as f64;
         let top = (h as f64 * 0.5 - block / 2.0).max(40.0);
         let mut b = format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n");
-        b.push_str(&motif(w, h, sheet, 1));
+        b.push_str(&motif(w, h, sheet, 1, use_shared_motif));
         b.push_str(&centered_text_lines(&lines, w / 2, top, font, gap, display, fg, "bold"));
         let sub = if author.is_empty() { "新书推荐".to_string() } else { format!("{author} 著 · 新书推荐") };
         b.push_str(&format!(

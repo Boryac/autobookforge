@@ -7,9 +7,18 @@
 //! 令牌覆盖与专属块样式叠加在预设之上。
 
 pub mod cite;
+pub mod classical_plan;
 pub mod classify;
 pub mod css;
+pub mod magazine;
+pub mod magazine_proof;
+pub mod picture_book;
+pub mod premium_profiles;
+pub mod print_proof;
+pub mod foldout;
+pub mod scholarly;
 pub mod templates;
+pub mod textbook;
 pub mod tokens;
 
 pub use cite::{apply_citations, format_reference, parse_bibtex, BibEntry, CitationReport};

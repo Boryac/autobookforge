@@ -184,10 +184,15 @@ pub struct ApplyPatchesResult {
     pub details: Vec<String>,
 }
 
-/// 把采纳的补丁写回 AST。按块内字节起点从后向前应用，避免偏移失效；
-/// 起点失配时回退到字符串查找，仍找不到则计入 skipped。
+/// Validate exact, disjoint UTF-8 spans in one immutable source snapshot
+/// before producing a candidate AST. A held batch never yields partial edits.
 pub fn apply_proof_patches(ast: &BookAst, patches: &[PatchApplyInput]) -> ApplyPatchesResult {
-    let mut ast = ast.clone();
+    let hold = |detail| ApplyPatchesResult {
+        ast: ast.clone(),
+        applied: 0,
+        skipped: patches.len(),
+        details: vec![detail],
+    };
     let mut sorted: Vec<&PatchApplyInput> = patches.iter().collect();
     sorted.sort_by(|a, b| {
         (b.chapter_index, b.block_index, b.block_start).cmp(&(
@@ -197,44 +202,40 @@ pub fn apply_proof_patches(ast: &BookAst, patches: &[PatchApplyInput]) -> ApplyP
         ))
     });
 
-    let mut applied = 0usize;
-    let mut skipped = 0usize;
-    let mut details = Vec::new();
+    let mut plan = Vec::with_capacity(sorted.len());
+    let mut previous: Option<(usize, usize, usize)> = None;
     for p in sorted {
         let Some(block) = ast
             .chapters
-            .get_mut(p.chapter_index)
-            .and_then(|c| c.blocks.get_mut(p.block_index))
+            .get(p.chapter_index)
+            .and_then(|c| c.blocks.get(p.block_index))
         else {
-            skipped += 1;
-            details.push(format!("跳过：块坐标越界 {}:{}（可能已被删除）", p.chapter_index, p.block_index));
-            continue;
+            return hold(format!("跳过：块坐标越界 {}:{}（可能已被删除）", p.chapter_index, p.block_index));
         };
-        let replacement = p.replacement.clone().unwrap_or_default();
-        let spliced = p.block_start + p.original.len() <= block.text.len()
-            && block.text.is_char_boundary(p.block_start)
-            && block.text.is_char_boundary(p.block_start + p.original.len())
-            && block.text[p.block_start..p.block_start + p.original.len()] == *p.original;
-        if spliced {
-            block
-                .text
-                .replace_range(p.block_start..p.block_start + p.original.len(), &replacement);
-            applied += 1;
-            continue;
+        let Some(end) = p.block_start.checked_add(p.original.len()).filter(|&end| {
+            !p.original.is_empty() && block.text.get(p.block_start..end) == Some(p.original.as_str())
+        }) else {
+            return hold(format!("Stale patch at {}:{}", p.chapter_index, p.block_index));
+        };
+        if previous.is_some_and(|(chapter, block, start)| {
+            chapter == p.chapter_index && block == p.block_index && end > start
+        }) {
+            return hold(format!("Overlapping patches at {}:{}", p.chapter_index, p.block_index));
         }
-        if let Some(pos) = block.text.find(p.original.as_str()) {
-            block.text.replace_range(pos..pos + p.original.len(), &replacement);
-            applied += 1;
-        } else {
-            skipped += 1;
-            details.push(format!("跳过：原文已变化，未找到「{}」", p.original));
-        }
+        previous = Some((p.chapter_index, p.block_index, p.block_start));
+        plan.push((p, end));
+    }
+
+    let mut ast = ast.clone();
+    for (p, end) in plan {
+        let text = &mut ast.chapters[p.chapter_index].blocks[p.block_index].text;
+        text.replace_range(p.block_start..end, p.replacement.as_deref().unwrap_or_default());
     }
     ApplyPatchesResult {
         ast,
-        applied,
-        skipped,
-        details,
+        applied: patches.len(),
+        skipped: 0,
+        details: Vec::new(),
     }
 }
 
@@ -264,7 +265,12 @@ pub fn preflight_auto_fix(ast: &BookAst, opts: &BuildOptions) -> AutoFixResult {
         },
     );
     let outcome = abf_preflight::FixBusExec::auto_fix(&mut book, &gate);
-    let ast = book_to_ast(&book, "edited", None, None);
+    let mut fixed = book_to_ast(&book, "edited", None, None);
+    fixed.studio_volumes = ast.studio_volumes.clone();
+    for volume in &mut fixed.studio_volumes {
+        volume.chapter_ids.retain(|id| fixed.chapters.iter().any(|chapter| &chapter.id == id));
+    }
+    let ast = fixed;
     let report = crate::preflight(&ast, opts);
     AutoFixResult {
         ast,
@@ -283,7 +289,7 @@ pub fn preflight_auto_fix(ast: &BookAst, opts: &BuildOptions) -> AutoFixResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchRequest {
     pub query: String,
-    /// 按正则表达式解析（失败时回退字面量）。
+    /// 按正则表达式解析；不支持的模式明确返回错误，不回退成字面量。
     #[serde(default)]
     pub regex: bool,
     #[serde(default)]
@@ -291,6 +297,9 @@ pub struct SearchRequest {
     /// 限定章节（`None` 为全书）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_chapter: Option<usize>,
+    /// Optional explicit chapter set, in exact manuscript order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_chapter_ids: Option<Vec<String>>,
     /// 替换文本（正则模式下支持 `$1` 等捕获组引用）。
     #[serde(default)]
     pub replacement: String,
@@ -315,7 +324,13 @@ pub struct SearchMatch {
 /// 检索 / 替换报告。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchReport {
+    /// Machine-readable reason a replacement preview produced no draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_hold: Option<ReplacementPreviewHold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     pub matches: Vec<SearchMatch>,
+    /// Exact for search; on a replacement match-limit hold this is a lower bound.
     pub total: usize,
     /// 超过上限被截断。
     pub truncated: bool,
@@ -327,7 +342,34 @@ pub struct SearchReport {
     pub replaced_blocks: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplacementPreviewHold {
+    MatchLimit,
+    ZeroWidthMatch,
+}
+
 const MAX_MATCHES: usize = 500;
+
+fn replacement_hold(
+    reason: ReplacementPreviewHold,
+    matches: Vec<SearchMatch>,
+    total: usize,
+) -> SearchReport {
+    let error = match reason {
+        ReplacementPreviewHold::MatchLimit => "替换预览超过 500 条匹配，未生成草稿。请缩小章节或检索范围。",
+        ReplacementPreviewHold::ZeroWidthMatch => "替换会命中空位置，未生成草稿。请改用匹配实际文字的表达式。",
+    };
+    SearchReport {
+        replacement_hold: Some(reason),
+        error: Some(error.into()),
+        matches,
+        total,
+        truncated: reason == ReplacementPreviewHold::MatchLimit,
+        ast: None,
+        replaced_blocks: 0,
+    }
+}
 const CONTEXT_CHARS: usize = 20;
 
 fn block_kind_name(b: &crate::BlockDto) -> &'static str {
@@ -341,15 +383,30 @@ fn block_kind_name(b: &crate::BlockDto) -> &'static str {
 
 /// 全文检索替换（字符索引坐标，命中上下文预览，批量替换返回新 AST）。
 pub fn search_replace(ast: &BookAst, req: &SearchRequest) -> SearchReport {
+    let chapter_set = match checked_search_chapter_set(ast, req) {
+        Ok(set) => set,
+        Err(error) => return SearchReport {
+            error: Some(error.into()), matches: Vec::new(), total: 0,
+            truncated: false, ast: None, replaced_blocks: 0, replacement_hold: None,
+        },
+    };
     let mut matches: Vec<SearchMatch> = Vec::new();
     let mut truncated = false;
     let mut replaced_blocks = 0usize;
+    let mut total = 0usize;
+    let matcher = match build_matcher(req) {
+        Ok(matcher) if !req.query.is_empty() => matcher,
+        result => return SearchReport {
+            error: result.err().map(|error| error.to_string()),
+            matches: Vec::new(), total: 0, truncated: false, ast: None, replaced_blocks: 0, replacement_hold: None,
+        },
+    };
     let mut ast_out = ast.clone();
 
-    let matcher = build_matcher(req);
-    let replacement = req.replacement.clone();
-
     for (ci, ch) in ast_out.chapters.iter_mut().enumerate() {
+        if chapter_set.as_ref().is_some_and(|positions| positions.binary_search(&ci).is_err()) {
+            continue;
+        }
         if let Some(sc) = req.scope_chapter {
             if ci != sc {
                 continue;
@@ -359,10 +416,17 @@ pub fn search_replace(ast: &BookAst, req: &SearchRequest) -> SearchReport {
             if block.text.is_empty() || !is_searchable(&block.kind) {
                 continue;
             }
-            let ranges = matcher.ranges(&block.text);
+            // Mutation candidates are bounded to one more range than can be
+            // reviewed. Search-only still computes the exact match count.
+            let cap = if req.replace { MAX_MATCHES + 1 - total } else { usize::MAX };
+            let ranges = matcher.ranges(&block.text, cap);
             if ranges.is_empty() {
                 continue;
             }
+            if req.replace && ranges.iter().any(|(start, end)| start == end) {
+                return replacement_hold(ReplacementPreviewHold::ZeroWidthMatch, Vec::new(), 0);
+            }
+            total += ranges.len();
             let chars: Vec<char> = block.text.chars().collect();
             // 字节偏移 → 字符索引映射。
             let byte_to_char: Vec<usize> = {
@@ -403,14 +467,10 @@ pub fn search_replace(ast: &BookAst, req: &SearchRequest) -> SearchReport {
             }
 
             if req.replace {
-                let mut new_text = String::with_capacity(block.text.len());
-                let mut last = 0usize;
-                for (rb, re) in &ranges {
-                    new_text.push_str(&block.text[last..*rb]);
-                    new_text.push_str(&matcher.expand(&block.text[*rb..*re], &replacement));
-                    last = *re;
+                if total > MAX_MATCHES {
+                    return replacement_hold(ReplacementPreviewHold::MatchLimit, matches, total);
                 }
-                new_text.push_str(&block.text[last..]);
+                let new_text = matcher.replace(&block.text, &ranges, &req.replacement);
                 if new_text != block.text {
                     block.text = new_text;
                     replaced_blocks += 1;
@@ -419,14 +479,40 @@ pub fn search_replace(ast: &BookAst, req: &SearchRequest) -> SearchReport {
         }
     }
 
-    let total = matches.len();
     SearchReport {
+        replacement_hold: None,
+        error: None,
         matches,
         total,
         truncated,
         ast: req.replace.then(|| ast_out.clone()),
         replaced_blocks,
     }
+}
+
+fn checked_search_chapter_set(ast: &BookAst, req: &SearchRequest) -> Result<Option<Vec<usize>>, &'static str> {
+    use std::collections::BTreeMap;
+    let Some(ids) = &req.scope_chapter_ids else { return Ok(None) };
+    const INVALID: &str = "select 1–100 unique chapters in current manuscript order";
+    if req.scope_chapter.is_some() || ids.is_empty() || ids.len() > 100 {
+        return Err(INVALID);
+    }
+    let mut locations = BTreeMap::new();
+    for (position, chapter) in ast.chapters.iter().enumerate() {
+        locations.entry(chapter.id.as_str()).and_modify(|old| *old = None).or_insert(Some(position));
+    }
+    let mut positions = Vec::with_capacity(ids.len());
+    for id in ids {
+        if id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+            return Err(INVALID);
+        }
+        let position = locations.get(id.as_str()).copied().flatten().ok_or(INVALID)?;
+        if positions.last().is_some_and(|previous| position <= *previous) {
+            return Err(INVALID);
+        }
+        positions.push(position);
+    }
+    Ok(Some(positions))
 }
 
 fn is_searchable(kind: &str) -> bool {
@@ -449,7 +535,7 @@ enum MatcherKind {
 }
 
 impl Matcher {
-    fn ranges(&self, text: &str) -> Vec<(usize, usize)> {
+    fn ranges(&self, text: &str, cap: usize) -> Vec<(usize, usize)> {
         match &self.inner {
             MatcherKind::Literal { query, folded } => {
                 let hay = if *folded { text.to_lowercase() } else { text.to_string() };
@@ -460,6 +546,7 @@ impl Matcher {
                     let e = s + query.len();
                     if text.is_char_boundary(s) && text.is_char_boundary(e) {
                         out.push((s, e));
+                        if out.len() == cap { break; }
                     }
                     from = e.max(s + 1);
                     if from >= hay.len() {
@@ -470,35 +557,41 @@ impl Matcher {
             }
             MatcherKind::Regex { re } => re
                 .find_iter(text)
+                .take(cap)
                 .map(|m| (m.start(), m.end()))
                 .collect(),
         }
     }
 
-    fn expand(&self, matched: &str, replacement: &str) -> String {
+    fn replace(&self, text: &str, ranges: &[(usize, usize)], replacement: &str) -> String {
         match &self.inner {
-            MatcherKind::Regex { re } => re
-                .replace(matched, replacement)
-                .to_string(),
-            MatcherKind::Literal { .. } => replacement.to_string(),
+            MatcherKind::Regex { re } => re.replace_all(text, replacement).into_owned(),
+            MatcherKind::Literal { .. } => {
+                let mut changed = String::with_capacity(text.len());
+                let mut last = 0usize;
+                for (start, end) in ranges {
+                    changed.push_str(&text[last..*start]);
+                    changed.push_str(replacement);
+                    last = *end;
+                }
+                changed.push_str(&text[last..]);
+                changed
+            }
         }
     }
 }
 
-fn build_matcher(req: &SearchRequest) -> Matcher {
+fn build_matcher(req: &SearchRequest) -> Result<Matcher, regex::Error> {
     if req.regex {
         let pattern = if req.case_insensitive {
             format!("(?i){}", req.query)
         } else {
             req.query.clone()
         };
-        if let Ok(re) = regex::Regex::new(&pattern) {
-            return Matcher {
-                inner: MatcherKind::Regex { re },
-            };
-        }
+        let re = regex::Regex::new(&pattern)?;
+        return Ok(Matcher { inner: MatcherKind::Regex { re } });
     }
-    Matcher {
+    Ok(Matcher {
         inner: MatcherKind::Literal {
             query: if req.case_insensitive {
                 req.query.to_lowercase()
@@ -507,7 +600,7 @@ fn build_matcher(req: &SearchRequest) -> Matcher {
             },
             folded: req.case_insensitive,
         },
-    }
+    })
 }
 
 #[cfg(test)]
@@ -614,6 +707,68 @@ mod tests {
         assert!(!res.ast.chapters[0].blocks[1].text.contains("迫不急待"));
     }
 
+
+    #[test]
+    fn proof_patches_avoid_relocation_and_bad_utf8_anchors() {
+        let mut ast = sample_ast();
+        ast.chapters[0].blocks[0].text = "雪😀 word word".into();
+        let try_offset = |offset, original: &str| {
+            apply_proof_patches(&ast, &[PatchApplyInput {
+                chapter_index: 0, block_index: 0, block_start: offset,
+                original: original.into(), replacement: Some("fixed".into()),
+            }])
+        };
+        for (offset, original) in [(0, "word"), (4, "😀"), (usize::MAX, "word"), (0, "")] {
+            let result = try_offset(offset, original);
+            assert_eq!((result.applied, result.skipped), (0, 1));
+            assert_eq!(result.ast.chapters[0].blocks[0].text, "雪😀 word word");
+            assert!(original.is_empty() || !result.details.join("").contains(original));
+        }
+        assert_eq!(try_offset(13, "word").ast.chapters[0].blocks[0].text, "雪😀 word fixed");
+        assert_eq!(ast.chapters[0].blocks[0].text, "雪😀 word word");
+    }
+
+
+    #[test]
+    fn proof_transaction_rejects_overlap_and_stale_against_original_utf8_spans() {
+        let mut ast = sample_ast();
+        let source = "雪😀word word";
+        ast.chapters[0].blocks[0].text = source.into();
+        ast.chapters[0].blocks[1].text = "word".into();
+        let original = serde_json::to_vec(&ast).unwrap();
+        let patch = |block_index, block_start, original: &str, replacement: &str| PatchApplyInput {
+            chapter_index: 0,
+            block_index,
+            block_start,
+            original: original.into(),
+            replacement: Some(replacement.into()),
+        };
+        let left = patch(0, 7, "word ", "left ");
+        let right = patch(0, 12, "word", "right");
+        let other = patch(1, 0, "word", "other");
+        for batch in [
+            vec![patch(0, 7, "word", "word-prefix"), other.clone(), patch(0, 7, "word", "word-tail")],
+            vec![patch(0, 7, "word word", "new"), right.clone()],
+            vec![right.clone(), patch(0, 4, "😀", "invalid")],
+            vec![right.clone(), patch(0, 7, "", "invalid")],
+        ] {
+            let report = apply_proof_patches(&ast, &batch);
+            assert_eq!((report.applied, report.skipped), (0, batch.len()));
+            assert_eq!(serde_json::to_vec(&report.ast).unwrap(), original);
+            assert!(!report.details.join(" ").contains("word"));
+        }
+        for batch in [
+            vec![left.clone(), right.clone(), other.clone()],
+            vec![other, right, left],
+        ] {
+            let report = apply_proof_patches(&ast, &batch);
+            assert_eq!((report.applied, report.skipped), (3, 0));
+            assert_eq!(report.ast.chapters[0].blocks[0].text, "雪😀left right");
+            assert_eq!(report.ast.chapters[0].blocks[1].text, "other");
+        }
+        assert_eq!(serde_json::to_vec(&ast).unwrap(), original);
+    }
+
     #[test]
     fn auto_fix_normalizes_punct_and_rechecks() {
         let ast = sample_ast();
@@ -625,6 +780,58 @@ mod tests {
     }
 
     #[test]
+    fn explicit_chapter_set_is_noncontiguous_atomic_and_order_bound() {
+        let mut ast = sample_ast();
+        let template = ast.chapters[0].clone();
+        ast.chapters = ["a", "middle", "z"].into_iter().map(|id| {
+            let mut chapter = template.clone();
+            chapter.id = id.to_owned();
+            chapter.blocks.truncate(1);
+            chapter.blocks[0].kind = "paragraph".into();
+            chapter.blocks[0].text = "文🙂原文".into();
+            chapter
+        }).collect();
+        let mut request = SearchRequest {
+            query: "原文".into(), regex: false, case_insensitive: false,
+            scope_chapter: None, scope_chapter_ids: Some(vec!["a".into(), "z".into()]),
+            replacement: "改文".into(), replace: false,
+        };
+        let found = search_replace(&ast, &request);
+        assert_eq!(found.total, 2);
+        assert!(found.ast.is_none());
+        assert_eq!(found.matches.iter().map(|item| item.chapter_index).collect::<Vec<_>>(), [0, 2]);
+        assert!(found.matches.iter().all(|item| item.start == 2));
+        request.replace = true;
+        let output = search_replace(&ast, &request).ast.unwrap();
+        assert_eq!(output.chapters[0].blocks[0].text, "文🙂改文");
+        assert_eq!(output.chapters[1], ast.chapters[1]);
+        assert_eq!(output.chapters[2].blocks[0].text, "文🙂改文");
+        let mut reordered = ast.clone();
+        reordered.chapters.swap(0, 2);
+        assert!(search_replace(&reordered, &request).error.is_some());
+        let mut ambiguous = ast.clone();
+        ambiguous.chapters[1].id = "a".into();
+        assert!(search_replace(&ambiguous, &request).error.is_some());
+        for invalid_ids in [vec![], vec!["z", "a"], vec!["a", "a"], vec!["a", "missing"], vec!["a"; 101]] {
+            let mut invalid = request.clone();
+            invalid.scope_chapter_ids = Some(invalid_ids.into_iter().map(str::to_owned).collect());
+            let hold = search_replace(&ast, &invalid);
+            assert!(hold.error.is_some());
+            assert!(hold.ast.is_none());
+            assert_eq!(hold.total, 0);
+        }
+        let mut conflict = request.clone();
+        conflict.scope_chapter = Some(1);
+        assert!(search_replace(&ast, &conflict).ast.is_none());
+        ast.chapters[0].blocks[0].text = "原文 ".repeat(251);
+        ast.chapters[2].blocks[0].text = "原文 ".repeat(250);
+        let hold = search_replace(&ast, &request);
+        assert_eq!(hold.replacement_hold, Some(ReplacementPreviewHold::MatchLimit));
+        assert_eq!(hold.total, 501);
+        assert!(hold.ast.is_none());
+    }
+
+    #[test]
     fn search_preview_and_replace() {
         let ast = sample_ast();
         let req = SearchRequest {
@@ -632,6 +839,7 @@ mod tests {
             regex: false,
             case_insensitive: false,
             scope_chapter: Some(1),
+            scope_chapter_ids: None,
             replacement: "全角".into(),
             replace: false,
         };
@@ -657,6 +865,7 @@ mod tests {
             regex: true,
             case_insensitive: false,
             scope_chapter: None,
+            scope_chapter_ids: None,
             replacement: "迫不$1待!".into(),
             replace: true,
         };
@@ -668,6 +877,82 @@ mod tests {
     }
 
     #[test]
+    fn replacement_reports_invalid_pattern_and_counts_uncapped_matches() {
+        let mut ast = sample_ast();
+        ast.chapters[0].blocks[0].text = "a ".repeat(700);
+        let mut req = SearchRequest {
+            query: "a".into(), regex: true, case_insensitive: false,
+            scope_chapter: Some(0),
+            scope_chapter_ids: None, replacement: "X".into(), replace: true,
+        };
+        let report = search_replace(&ast, &req);
+        assert_eq!(report.total, 501, "bounded replacement count is a lower bound");
+        assert_eq!(report.matches.len(), 500);
+        assert!(report.truncated);
+        assert_eq!(report.replacement_hold, Some(ReplacementPreviewHold::MatchLimit));
+        assert!(report.ast.is_none());
+        req.replace = false;
+        let search = search_replace(&ast, &req);
+        assert!(search.total >= 700, "search only still gives the full count");
+        assert!(search.truncated && search.error.is_none());
+        req.replace = true;
+        req.query = "(?=a)".into();
+        let invalid = search_replace(&ast, &req);
+        assert!(invalid.error.is_some());
+        assert!(invalid.ast.is_none());
+    }
+
+    #[test]
+    fn replacement_preview_boundary_and_scope_never_change_the_input() {
+        for count in [499, 500, 501] {
+            let mut ast = sample_ast();
+            ast.chapters[0].blocks[0].text = "x".repeat(count - 1);
+            ast.chapters[0].blocks[1].text = "x".to_owned();
+            ast.chapters[1].blocks[0].text = "x".repeat(700);
+            let source = serde_json::to_vec(&ast).unwrap();
+            let req = SearchRequest {
+                query: "x".into(), regex: false, case_insensitive: false,
+                scope_chapter: Some(0),
+                scope_chapter_ids: None, replacement: "$1".into(), replace: true,
+            };
+            let report = search_replace(&ast, &req);
+            assert_eq!(report.total, count);
+            if count == 501 {
+                assert_eq!(report.replacement_hold, Some(ReplacementPreviewHold::MatchLimit));
+                assert_eq!(report.replaced_blocks, 0);
+                assert!(report.ast.is_none());
+            } else {
+                let proposed = report.ast.unwrap();
+                assert_eq!(proposed.chapters[0].blocks[1].text, "$1");
+                assert_eq!(proposed.chapters[1].blocks[0].text, "x".repeat(700));
+                assert_eq!(report.replaced_blocks, 2);
+            }
+            assert_eq!(serde_json::to_vec(&ast).unwrap(), source);
+        }
+    }
+
+    #[test]
+    fn invisible_insertion_is_held_but_search_only_can_show_zero_width_match() {
+        let mut ast = sample_ast();
+        ast.chapters[0].blocks[0].text = "start".into();
+        let before = serde_json::to_vec(&ast).unwrap();
+        let mut req = SearchRequest {
+            query: "^".into(), regex: true, case_insensitive: false,
+            scope_chapter: Some(0),
+            scope_chapter_ids: None, replacement: "prefix".into(), replace: true,
+        };
+        let report = search_replace(&ast, &req);
+        assert_eq!(report.replacement_hold, Some(ReplacementPreviewHold::ZeroWidthMatch));
+        assert_eq!(report.replaced_blocks, 0);
+        assert!(report.ast.is_none());
+        assert_eq!(serde_json::to_vec(&ast).unwrap(), before);
+        req.replace = false;
+        let search = search_replace(&ast, &req);
+        assert!(search.total > 0 && search.error.is_none());
+        assert!(search.matches.iter().all(|m| m.start == m.end));
+    }
+
+    #[test]
     fn search_scope_and_truncation() {
         let ast = sample_ast();
         let req = SearchRequest {
@@ -675,6 +960,7 @@ mod tests {
             regex: false,
             case_insensitive: false,
             scope_chapter: Some(0),
+            scope_chapter_ids: None,
             replacement: String::new(),
             replace: false,
         };

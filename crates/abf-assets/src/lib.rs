@@ -10,6 +10,7 @@
 //! 所有路径都以 [`AssetRegistry::root`] 为基准，便于工程随 Bookfile 整体迁移。
 
 pub mod museum;
+pub mod packages;
 pub mod routing;
 pub mod sources;
 

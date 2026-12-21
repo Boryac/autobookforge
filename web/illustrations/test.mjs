@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import "./core.js";
+const { checkSettings, plan, tone, imageKind } = globalThis.IllustrationCore;
+const opts = { x: 25, y: 0, width: 50, height: 100, maxEdge: 400, mode: "gray16" };
+assert.deepEqual(plan(1600, 1000, opts), { sx: 400, sy: 0, sw: 800, sh: 1000, width: 320, height: 400 });
+assert.deepEqual(plan(1, 1, opts), { sx: 0, sy: 0, sw: 1, sh: 1, width: 1, height: 1 });
+assert.throws(() => checkSettings({ ...opts, x: 90 }));
+assert.throws(() => plan(5000, 5000, opts));
+const pixels = new Uint8ClampedArray([100, 100, 100, 24, 255, 0, 0, 255]);
+tone(pixels, "gray16");
+assert.deepEqual([...pixels], [102, 102, 102, 24, 51, 51, 51, 255]);
+tone(pixels, "dark");
+assert.deepEqual([...pixels], [153, 153, 153, 24, 204, 204, 204, 255]);
+assert.equal(await imageKind(new Blob([Uint8Array.of(137,80,78,71,13,10,26,10)])), "image/png");
+await assert.rejects(() => imageKind(new Blob(["<svg onload='alert(1)'/>"])));
+console.log("PASS: geometry, tone/alpha preservation and input signatures");

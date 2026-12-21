@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "profile_id": "folio-quiet",
+  "source": {
+    "schema_version": 1,
+    "title": "Harbor Notes",
+    "language": "en",
+    "manuscript_blake3": "691739c6a709d0776af79f628e8eb01c8d133df800ccab6a711a25d69b408545"
+  },
+  "heading_policy": "markdown_atx_hierarchy",
+  "options": {
+    "cover_page": false,
+    "half_title": true,
+    "notes": "book_endnotes"
+  }
+}
