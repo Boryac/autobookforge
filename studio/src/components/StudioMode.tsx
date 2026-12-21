@@ -1,42 +1,225 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
+import { preflightBlockMessage, studioEpubOptions } from '../core/preflight';
 import { useStudio } from '../state/store';
 import { SAMPLE_FILES } from '../samples';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { DiffViewer } from './DiffViewer';
 import { PreflightPanel } from './Preflight';
+import { DraftSearch } from './DraftSearch';
+import { buildStudioReaderSample } from '../core/studioReaderSample';
+import type { DraftSearchTarget } from '../core/studioDraftSearch';
+import type { BookAst } from '../types';
+
+type ReaderSampleRequest = {
+  title: string;
+  json: string;
+  current: () => boolean;
+};
 
 export function StudioMode() {
-  const { ast, original, options, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal } = useStudio();
+  const { mode, ast, original, options, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal, captureStudioBuild, beginStudioImport, commitOutlineEdit } = useStudio();
   const [tab, setTab] = useState<'diff' | 'preflight'>('diff');
   const [selectedChapter, setSelectedChapter] = useState<string | null>(null);
+  const [explicitSampleSelection, setExplicitSampleSelection] = useState<{ source: BookAst; id: string; revision: number } | null>(null);
+  const sampleSelectionRevision = useRef(0);
+  const [readerSample, setReaderSample] = useState<ReaderSampleRequest | null>(null);
+  const currentReaderSample = useRef<ReaderSampleRequest | null>(null);
+  const sampleTrigger = useRef<HTMLButtonElement>(null);
+  const sampleFocusReturn = useRef<{ button: HTMLButtonElement; current: () => boolean } | null>(null);
+  const [readerSampleError, setReaderSampleError] = useState<string | null>(null);
+  const [draftTarget, setDraftTarget] = useState<DraftSearchTarget | null>(null);
   const [path, setPath] = useState(SAMPLE_FILES[0].path);
+  const [exportPath, setExportPath] = useState<string | null>(null);
+  const [restoreRequest, setRestoreRequest] = useState<{
+    ast: BookAst;
+    original: BookAst;
+    current: () => boolean;
+  } | null>(null);
+  const mounted = useRef(false);
+  const building = useRef(false);
+  const pendingImport = useRef<ReturnType<typeof beginStudioImport>>(null);
+  const sampleRevision = useRef(0);
+  const latestAst = useRef(ast);
+  const latestOptions = useRef(options);
+  const latestMode = useRef(mode);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      currentReaderSample.current = null;
+      sampleFocusReturn.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    latestAst.current = ast;
+    latestOptions.current = options;
+    latestMode.current = mode;
+  });
+
+  useLayoutEffect(() => { setExportPath(null); }, [ast, options, mode]);
+  useLayoutEffect(() => { setDraftTarget(null); }, [ast]);
+
+  useLayoutEffect(() => { setRestoreRequest(null); }, [ast, original, options, mode]);
+
+  useLayoutEffect(() => {
+    closeReaderSample();
+  }, [ast, mode, options]);
+
+  useLayoutEffect(() => {
+    setExplicitSampleSelection(selection => selection?.source === ast ? selection : null);
+  }, [ast]);
+
+  useLayoutEffect(() => {
+    const pending = sampleFocusReturn.current;
+    sampleFocusReturn.current = null;
+    if (pending && pending.current() && pending.button === sampleTrigger.current &&
+      pending.button.isConnected && !pending.button.disabled && document.activeElement === document.body) {
+      pending.button.focus();
+    }
+  }, [readerSample]);
+
+  function closeReaderSample() {
+    sampleFocusReturn.current = null;
+    currentReaderSample.current = null;
+    setReaderSample(null);
+    setReaderSampleError(null);
+  }
+
+  function cancelReaderSample(request: ReaderSampleRequest, returnFocus: boolean): boolean {
+    if (currentReaderSample.current !== request) return false;
+    closeReaderSample();
+    const button = sampleTrigger.current;
+    if (returnFocus && button && request.current()) sampleFocusReturn.current = { button, current: request.current };
+    return true;
+  }
+
+  function selectChapterForSample(source: BookAst, id: string) {
+    closeReaderSample();
+    setExplicitSampleSelection({ source, id, revision: ++sampleSelectionRevision.current });
+    setSelectedChapter(id);
+  }
+
+  function prepareReaderSample() {
+    if (busy || !ast || !explicitReaderChapter || currentReaderSample.current ||
+      !mounted.current || mode !== 'studio' || explicitSampleSelection?.revision !== sampleSelectionRevision.current) return;
+    const current = captureStudioBuild();
+    if (!current()) return;
+    try {
+      const request = { title: explicitReaderChapter.title,
+        json: buildStudioReaderSample(ast, explicitReaderChapter.id), current };
+      currentReaderSample.current = request;
+      setReaderSampleError(null);
+      setReaderSample(request);
+    } catch (error) {
+      setReaderSampleError(error instanceof Error ? error.message : '无法准备单章试读。');
+    }
+  }
+
+  function downloadReaderSample(request: ReaderSampleRequest) {
+    if (!mounted.current || currentReaderSample.current !== request || !request.current()) return;
+    closeReaderSample();
+    let url: string | undefined;
+    const link = document.createElement('a');
+    try {
+      url = URL.createObjectURL(new Blob([request.json], { type: 'application/json;charset=utf-8' }));
+      link.href = url;
+      link.download = 'studio-reader-sample.json';
+      document.body.append(link);
+      link.click();
+    } catch {
+      setReaderSampleError('无法下载试读 JSON，请检查当前环境是否允许本地下载。');
+    } finally {
+      link.remove();
+      if (url) {
+        const localUrl = url;
+        setTimeout(() => URL.revokeObjectURL(localUrl), 1000);
+      }
+    }
+  }
+
+  function requestRestore() {
+    if (dirty && ast && original) {
+      setRestoreRequest({ ast, original, current: captureStudioBuild() });
+    }
+  }
+
+  function confirmRestore() {
+    setRestoreRequest(null);
+    if (mounted.current && dirty && restoreRequest?.ast === ast &&
+      restoreRequest?.original === original && restoreRequest?.current()) {
+      resetToOriginal();
+    }
+  }
 
   async function handleIngest() {
-    setBusy(true);
+    if (!mounted.current || busy || pendingImport.current) return;
+    const request = beginStudioImport();
+    if (!request) return;
+    pendingImport.current = request;
+    const revision = sampleRevision.current;
+    const current = () => mounted.current && pendingImport.current === request &&
+      sampleRevision.current === revision && request.current();
     setError(null);
     try {
       const book = await api.ingestBook(path);
+      if (!current()) return;
       loadAst(book);
       setSelectedChapter(book.chapters[0]?.id ?? null);
     } catch (e) {
-      setError(`导入失败：${(e as Error).message}`);
+      if (current()) {
+        const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
+        setError(`导入失败：${reason.trim() || '请检查文件路径和格式后重试。'}`);
+      }
     } finally {
-      setBusy(false);
+      if (pendingImport.current === request) {
+        pendingImport.current = null;
+        request.release();
+      }
     }
   }
 
   async function handleBuild() {
-    if (!ast) return;
+    if (!ast || busy || building.current) return;
+    const requestAst = ast;
+    const requestOptions = options;
+    const epubOptions = studioEpubOptions(requestOptions);
+    const requestMode = mode;
+    const studioBuildIsCurrent = captureStudioBuild();
+    const isCurrent = () =>
+      mounted.current &&
+      latestAst.current === requestAst &&
+      latestOptions.current === requestOptions &&
+      latestMode.current === requestMode &&
+      studioBuildIsCurrent();
+    if (!isCurrent()) return;
+    building.current = true;
+    setExportPath(null);
     setBusy(true);
     setError(null);
     try {
-      const r = await api.buildFromAst(ast, options);
+      // preflight 仅是生成前的阻断门，不代表发布批准；实际 build 发起后不提供取消保证。
+      const checked = await api.preflight(requestAst, epubOptions);
+      if (!isCurrent()) return;
+      if (!checked.ready || checked.summary.errors !== 0) {
+        const blocker = checked.checks.find((check) => check.severity === 'error');
+        setError(preflightBlockMessage(blocker));
+        return;
+      }
+      const r = await api.buildFromAst(requestAst, epubOptions);
+      if (!isCurrent()) return;
       setReport(r);
+      if (typeof r.epub === 'string' && r.epub.trim()) setExportPath(r.epub);
     } catch (e) {
-      setError(`生成失败：${(e as Error).message}`);
+      if (isCurrent()) {
+        const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
+        setError(`生成失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`);
+      }
     } finally {
+      building.current = false;
       setBusy(false);
     }
   }
@@ -47,7 +230,10 @@ export function StudioMode() {
         <h2>Studio 工作台</h2>
         <p className="abf-hint">先导入一本书稿，进入 AST 大纲树、校对 Diff 与出版前体检。</p>
         <div className="abf-inline-form">
-          <select value={path} onChange={(e) => setPath(e.target.value)}>
+          <select value={path} onChange={(e) => {
+            sampleRevision.current++;
+            setPath(e.target.value);
+          }}>
             {SAMPLE_FILES.map((f) => (
               <option key={f.path} value={f.path}>{f.label}</option>
             ))}
@@ -61,6 +247,17 @@ export function StudioMode() {
   }
 
   const chapter = ast.chapters.find((c) => c.id === selectedChapter) ?? ast.chapters[0];
+  let explicitReaderChapter: BookAst['chapters'][number] | undefined;
+  if (explicitSampleSelection?.source === ast && explicitSampleSelection.id.trim()) {
+    for (const candidate of ast.chapters) {
+      if (candidate.id !== explicitSampleSelection.id) continue;
+      if (explicitReaderChapter) {
+        explicitReaderChapter = undefined;
+        break;
+      }
+      explicitReaderChapter = candidate;
+    }
+  }
 
   return (
     <div className="abf-studio">
@@ -71,21 +268,70 @@ export function StudioMode() {
         </span>
         {dirty && <span className="abf-badge warn">未保存编辑</span>}
         <span className="abf-spacer" />
-        {dirty && <button className="abf-btn" onClick={resetToOriginal}>还原原文</button>}
+        {dirty && !restoreRequest && <button className="abf-btn" onClick={requestRestore}>还原原文</button>}
         <button className="abf-btn primary" onClick={handleBuild} disabled={busy}>
           {busy ? '生成中…' : '生成 EPUB'}
         </button>
       </div>
 
+      {dirty && restoreRequest?.ast === ast && restoreRequest.original === original && (
+        <div className="abf-inline-form" role="group" aria-label="还原原文确认">
+          <span>还原后将放弃此书稿的全部未保存修改。</span>
+          <button type="button" className="abf-btn" autoFocus onClick={() => setRestoreRequest(null)}>取消</button>
+          <button type="button" className="abf-btn" onClick={confirmRestore}>确认还原</button>
+        </div>
+      )}
+
+      <div className="abf-inline-form">
+        <button type="button" className="abf-btn"
+          ref={sampleTrigger}
+          onClick={prepareReaderSample} disabled={busy || !explicitReaderChapter || !!readerSample}>
+          准备单章试读
+        </button>
+        {!explicitReaderChapter && <span className="abf-hint">请先在大纲或搜索结果中明确选择一章。</span>}
+      </div>
+      {readerSample && (
+        <div className="abf-inline-form" role="group" aria-label="单章试读确认" style={{ flexWrap: 'wrap', overflowWrap: 'anywhere' }}
+          onKeyDown={event => {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+              !event.currentTarget.contains(document.activeElement) || !cancelReaderSample(readerSample, true)) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}>
+          <span>章节：{readerSample.title}。文件包含书名、署名、章名和所选章节的完整正文。</span>
+          <span>不带其他章节、单独的批注或源文件路径字段。正文中原有的个人信息不会被清除。</span>
+          <span>只下载本地网页试读 JSON，不生成 EPUB、不上传，也不提供访问控制。</span>
+          <button type="button" className="abf-btn" autoFocus
+            onClick={event => cancelReaderSample(readerSample, event.currentTarget === document.activeElement)}>取消试读</button>
+          <button type="button" className="abf-btn" onClick={() => downloadReaderSample(readerSample)}>下载试读 JSON</button>
+        </div>
+      )}
+      {readerSampleError && <p className="abf-hint" role="alert">{readerSampleError}</p>}
+
+      {exportPath && (
+        <output className="abf-hint abf-studio-export-receipt" style={{ display: 'block', overflowWrap: 'anywhere' }}>
+          本次 EPUB 导出路径：<code>{exportPath}</code>
+          <small style={{ display: 'block' }}>导出不代表获准出版。本次未执行 EPUBCheck、阅读器实机或印刷验证。</small>
+        </output>
+      )}
+
       <div className="abf-studio-body">
         <aside className="abf-col outline">
           <div className="abf-col-head">AST 大纲树</div>
-          <OutlineTree selectedId={chapter?.id ?? null} onSelect={setSelectedChapter} />
+          <DraftSearch source={ast} captureRevision={captureStudioBuild} onSelect={target => {
+            if (!mounted.current || latestAst.current !== target.source || !target.current()) return;
+            selectChapterForSample(ast, target.chapterId);
+            setDraftTarget(target);
+          }} />
+          <OutlineTree selectedId={chapter?.id ?? null} onSelect={id => {
+            setDraftTarget(null);
+            selectChapterForSample(ast, id);
+          }} />
         </aside>
 
         <section className="abf-col preview">
           <div className="abf-col-head">多端仿真预览</div>
-          <PreviewPane />
+          <PreviewPane selectedChapter={chapter} draftTarget={draftTarget} />
         </section>
 
         <aside className="abf-col inspector">
@@ -99,7 +345,11 @@ export function StudioMode() {
           </div>
           <div className="abf-col-body">
             {tab === 'diff' ? (
-              <DiffViewer chapter={chapter} originalChapter={original.chapters.find((c) => c.id === chapter?.id) ?? null} />
+              <DiffViewer
+                  chapter={chapter}
+                  originalChapter={original.chapters.find((c) => c.id === chapter?.id) ?? null}
+                  punctuationEditor={{ ast, captureRevision: captureStudioBuild, commit: commitOutlineEdit }}
+                />
             ) : (
               <PreflightPanel />
             )}

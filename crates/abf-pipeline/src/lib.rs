@@ -155,10 +155,10 @@ fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {    let mut s = String::
 
 /// 执行一次构建。
 pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
-    build_book_with_heading_policy(req, HeadingPolicy::Legacy)
+    build_book_with_heading_policy(req, HeadingPolicy::Legacy, false)
 }
 
-fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy) -> Result<BuildReport, PipelineError> {
+fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy, section_navigation: bool) -> Result<BuildReport, PipelineError> {
     let start = Instant::now();
     if req.book.chapters.is_empty() {
         return Err(PipelineError::Empty("书籍没有可导出的章节".into()));
@@ -191,7 +191,8 @@ fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy) -> 
         HeadingPolicy::Legacy => abf_ir::content_fingerprint(fps.join("|").as_bytes()),
         HeadingPolicy::MarkdownAtxHierarchy => {
             // Keep legacy output and cache independent. A heading-level-only edit must miss.
-            let mut typed = format!("markdown-atx-hierarchy-v1|{:?}|{:?}|{}", req.preset, req.formats, fps.join("|"));
+            let mode = if section_navigation { "markdown-atx-section-navigation-v1" } else { "markdown-atx-hierarchy-v1" };
+            let mut typed = format!("{mode}|{:?}|{:?}|{}", req.preset, req.formats, fps.join("|"));
             for chapter in &req.book.chapters {
                 // Length-prefixed chapter and block slots preserve exact kind alignment.
                 use std::fmt::Write;
@@ -292,7 +293,11 @@ fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy) -> 
         .with_accessibility(abf_export::AccessibilityMetadata::for_book(
             &req.book.meta.title,
         ));
-        exp.export(&req.book, Some(&cover_svg), &epub_path)?;
+        if section_navigation {
+            exp.export_with_section_navigation(&req.book, Some(&cover_svg), &epub_path)?;
+        } else {
+            exp.export(&req.book, Some(&cover_svg), &epub_path)?;
+        }
     }
     if need_pdf {
         let exp = PdfExporter::new(
@@ -424,11 +429,23 @@ pub fn build_from_input(
 pub fn build_from_input_with_heading_policy(
     input: &Path, out_dir: &Path, formats: Vec<ExportFormat>, preset: &str, policy: HeadingPolicy,
 ) -> Result<BuildReport, PipelineError> {
+    build_from_input_with_heading_options(input, out_dir, formats, preset, policy, false)
+}
+
+pub fn build_from_input_with_heading_options(
+    input: &Path, out_dir: &Path, formats: Vec<ExportFormat>, preset: &str,
+    policy: HeadingPolicy, section_navigation: bool,
+) -> Result<BuildReport, PipelineError> {
+    if section_navigation && (policy != HeadingPolicy::MarkdownAtxHierarchy || formats.as_slice() != [ExportFormat::Epub]) {
+        return Err(PipelineError::Layout("Section navigation requires --heading-policy markdown-atx-hierarchy and EPUB-only output".into()));
+    }
     let out = ingest_with_heading_policy(input, policy)?;
+    if section_navigation { EpubExporter::validate_section_navigation(&out.book)?; }
     let out_dir = match policy {
         HeadingPolicy::Legacy => out_dir.to_path_buf(),
         HeadingPolicy::MarkdownAtxHierarchy => out_dir.join("markdown-atx-hierarchy"),
     };
+    let out_dir = if section_navigation { out_dir.join("section-navigation") } else { out_dir };
     let encoding = out.encoding.as_ref().map(|g| g.label.to_string());
     let req = BuildRequest {
         book: out.book,
@@ -440,7 +457,7 @@ pub fn build_from_input_with_heading_policy(
         chapters_ingested: 1,
         ..BuildRequest::default()
     };
-    build_book_with_heading_policy(&req, policy)
+    build_book_with_heading_policy(&req, policy, section_navigation)
 }
 
 #[cfg(test)]

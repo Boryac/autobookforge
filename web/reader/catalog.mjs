@@ -51,6 +51,37 @@ export const safeHttps = input => {
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 };
+const CHAPTER_LANGUAGE = /^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?$/;
+const chapterLanguage = value => {
+  if (typeof value !== 'string' || !CHAPTER_LANGUAGE.test(value)) throw new Error('章节语言格式不正确。');
+  return value;
+};
+const chapterDirection = value => {
+  if (value !== 'ltr' && value !== 'rtl') throw new Error('章节阅读方向格式不正确。');
+  return value;
+};
+const chapterLocale = chapter => ({
+  ...(chapter.language === undefined ? {} : {language: chapterLanguage(chapter.language)}),
+  ...(chapter.direction === undefined ? {} : {direction: chapterDirection(chapter.direction)}),
+});
+// One-based visible paragraph positions, shared with search, notes and paging.
+function chapterHeadingLevels(chapter) {
+  if (!Object.hasOwn(chapter,'heading_levels')) return {};
+  const raw=chapter.heading_levels;
+  if (raw===null || typeof raw!=='object' || Object.getPrototypeOf(raw)!==Object.prototype) {
+    throw new Error('章节小标题无效。');
+  }
+  const levels={};
+  for (const index in raw) {
+    if (!Object.hasOwn(raw,index)) continue;
+    const number=Number(index);
+    if (!Number.isInteger(number) || number<1 || number>chapter.paragraphs.length || String(number)!==index
+      || (raw[index]!==2 && raw[index]!==3)) throw new Error('章节小标题无效。');
+    levels[index]=raw[index];
+  }
+  return {heading_levels:levels};
+}
+
 export function validateCatalog(input) {
   if (input?.version !== 1) throw new Error('不支持的书库清单版本。');
   let chars = 0;
@@ -73,6 +104,7 @@ export function validateCatalog(input) {
       const chapters = list(edition.chapters, '章节', 1000).map(chapter => ({
         id: slug(chapter?.id, '章节'),
         title: str(chapter.title, '章节标题', 200),
+        ...chapterLocale(chapter),
         picture_pages: list(chapter.picture_pages ?? [], '绘本页面', 40).map(value=>{
           const page=validatePicturePage(value);
           chars+=page.panels.reduce((total,panel)=>total+panel.text.length,0);
@@ -85,6 +117,7 @@ export function validateCatalog(input) {
           if (chars > MAX_CHARS) throw new Error('书库正文过大。');
           return paragraph;
         }),
+        ...chapterHeadingLevels(chapter),
         ...chapterQuizzes(chapter.quizzes,edition.sample,added=>{
           chars+=added;
           if(chars>MAX_CHARS)throw Error('正文内容过长。');
@@ -158,16 +191,20 @@ export function parseReaderInput(input) {
   const seriesName = str(meta.series_name,'书系名称',150,true);
   const chapters = list(input.chapters,'书稿章节',1000).map((chapter,i) => {
     const title = str(chapter?.title,'章节标题',200);
-    const paragraphs = list(chapter.blocks,'正文块',2000).flatMap(block => {
+    const paragraphs=[];
+    const heading_levels={};
+    for (const block of list(chapter.blocks,'正文块',2000)) {
       const kind = block?.kind;
       const heading = kind?.Heading;
       const irHeading = typeof kind === 'object' && kind !== null && !Array.isArray(kind)
         && Object.keys(kind).length === 1 && Number.isInteger(heading?.level) && heading.level > 0 && heading.level <= 255;
       if (!IR_KINDS.has(kind) && !irHeading) throw new Error('不支持的正文块类型。');
-      if (kind === 'Separator' || kind === 'separator') return [];
-      return [str(block.text,'正文',20000)];
-    });
-    return {id:'chapter-'+(i+1),title,paragraphs};
+      if (kind === 'Separator' || kind === 'separator') continue;
+      paragraphs.push(str(block.text,'正文',20000));
+      if (irHeading && (heading.level===2 || heading.level===3)) heading_levels[paragraphs.length]=heading.level;
+    }
+    return {id:'chapter-'+(i+1),title,paragraphs,
+      ...(Object.keys(heading_levels).length ? {heading_levels} : {})};
   });
   return validateCatalog({
     version:1,authors:[{id:'local-author',name:author}],
@@ -192,7 +229,7 @@ export function findEditionText(edition, input) {
   if (!needle) return {matches,truncated:false};
   // Intentionally accept one already loaded edition, not a whole work or
   // catalogue. The stored trial manifest defines all text available here.
-  for (const chapter of edition.chapters) {
+  for (const [chapterIndex,chapter] of edition.chapters.entries()) {
     for (const [index,text] of chapter.paragraphs.entries()) {
       const haystack=foldSearch(text);
       for (let offset=haystack.indexOf(needle);offset!==-1;
@@ -202,7 +239,7 @@ export function findEditionText(edition, input) {
         let from=Math.max(0,offset-30), to=Math.min(text.length,end+36);
         if (lowSurrogateAt(text,from)) from--;
         if (lowSurrogateAt(text,to)) to++;
-        matches.push({chapterId:chapter.id,chapterTitle:chapter.title,paragraph:index+1,offset,end,
+        matches.push({chapterId:chapter.id,chapterTitle:chapter.title,chapterNumber:chapterIndex+1,paragraph:index+1,offset,end,
           before:(from?'\u2026':'')+text.slice(from,offset),match:text.slice(offset,end),
           after:text.slice(end,to)+(to<text.length?'\u2026':'')});
       }
@@ -215,6 +252,10 @@ const printEscape = value => value.replace(/[&<>]/g, char => ({'&':'&amp;','<':'
 
 // Use the already-authorized loaded chapter, never the catalog or private session.
 export function printableChapter({work,edition,chapter}){
+  // Reuse the closed schema: attribute values cannot contain HTML syntax.
+  const {language,direction}=chapterLocale(chapter);
+  const locale=(language?' lang="'+language+'"':'')+(direction?' dir="'+direction+'"':'');
+  const headerLocale=(language?' lang="und"':'')+(direction?' dir="auto"':'');
   const esc=printEscape;
   const annotations=new Map();
   for(const note of chapter.annotations){
@@ -222,16 +263,20 @@ export function printableChapter({work,edition,chapter}){
     rows.push('<aside><h2>'+esc(note.label)+'</h2><p>'+esc(note.text)+'</p></aside>');
     annotations.set(note.paragraph,rows);
   }
-  const body=chapter.paragraphs.map((p,i)=>'<p>'+esc(p)+'</p>'+(annotations.get(i+1)??[]).join('')).join('\n');
+  const body=chapter.paragraphs.map((p,i)=>{
+    const level=chapter.heading_levels?.[i+1];
+    const tag=level===2?'h2':level===3?'h3':'p';
+    return '<'+tag+'>'+esc(p)+'</'+tag+'>'+(annotations.get(i+1)??[]).join('');
+  }).join('\n');
   const sample=edition.sample?'<p class="sample" lang="zh-CN">\u8bd5\u8bfb\u00b7\u5f53\u524d\u7ae0\u8282</p>':'';
   return '<!doctype html>\n<html lang="und"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">' +
     '<title>'+esc(chapter.title)+'</title><style>' +
     'body{font-family:serif;max-width:42em;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#181818;background:white}' +
-    'p{white-space:pre-wrap;overflow-wrap:anywhere;orphans:2;widows:2}h1,h2{overflow-wrap:anywhere;break-after:avoid-page}' +
+    'p,main>h2,main>h3{white-space:pre-wrap}p{overflow-wrap:anywhere;orphans:2;widows:2}h1,h2,h3{overflow-wrap:anywhere;break-after:avoid-page}' +
     'aside{border-inline-start:2px solid;padding-inline-start:.8em}aside h2{font-size:1em}' +
     '@media print{body{max-width:none;margin:0;padding:0}}</style>' +
-    '<main><header><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+'</header>' +
+    '<main'+locale+'><header'+headerLocale+'><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+'</header>' +
     body+'</main></html>';
 }
 
@@ -246,4 +291,33 @@ export function findCatalogWorks(catalog,query,scope={type:'catalog'}){
     return !needle||[work.title,authors.get(work.author),series.get(work.series)]
       .some(label=>label?.toLowerCase().includes(needle));
   });
+}
+
+export const MAX_CATALOG_INPUT_BYTES=8*1024*1024;
+
+// A same-origin response can be streamed without a length header, or can be
+// decompressed by the browser. Enforce the limit on bytes actually delivered.
+export async function readBundledCatalogText(response){
+  if(!response.body)throw new Error('无法以限量方式读取书库，请手动选择书库 JSON。');
+  const reader=response.body.getReader();
+  let bytes=new Uint8Array(0), length=0, complete=false;
+  try {
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done){complete=true;break;}
+      const next=length+value.byteLength;
+      if(next>MAX_CATALOG_INPUT_BYTES)throw new Error('书库文件超过 8 MiB。');
+      if(next>bytes.byteLength){
+        const grown=new Uint8Array(Math.min(MAX_CATALOG_INPUT_BYTES,Math.max(next,4096,bytes.byteLength*2)));
+        grown.set(bytes);
+        bytes=grown;
+      }
+      bytes.set(value,length);
+      length=next;
+    }
+    return new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,length));
+  } finally {
+    if(!complete)void reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
 }

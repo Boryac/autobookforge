@@ -102,7 +102,7 @@ autobookforge watch ./novels -o ./output
 | `input_file` | 必填 | 输入 TXT 文件路径 |
 | `--output, -o` | `./output` | 输出目录 |
 | `--format, -f` | `epub` | 输出格式，逗号分隔 |
-| `--style, -s` | `literary` | 排版风格：minimal/literary/business/classic（亦可用中文名） |
+| `--style, -s` | `literary` | Python 排版预设：minimal/literary/business/classic/guoxue（别名：简约/文艺/商务/古籍/国学） |
 | `--correct-level, -c` | `2` | 纠错强度：1=仅规则，2=规则+统计 |
 | `--cover / --no-cover` | 生成 | 是否生成封面 |
 | `--cover-style` | `auto` | 封面配色：auto/minimal/literary/business/classic/tech/design |
@@ -113,6 +113,16 @@ autobookforge watch ./novels -o ./output
 | `--llm-thinking` | `auto` | 推理型模型思考开关：auto / off_all / off_vllm / off_openai / off_reasoning |
 | `--llm-max-chunks` | `400` | 单次校对最多送检的文本块数 |
 | `--llm-task` | 无 | 临时开关任务，逗号分隔，`!` 前缀表示关闭 |
+
+### EPUB 小节目录（Rust CLI）
+
+长文或学术稿件可以在 EPUB 目录里直接跳到小节。把每章写成 `# 章名`，章内用 `## 小节名`，小节内用 `### 子节名`。同名小节可以保留，目录会分别跳到各自的标题。
+
+```bash
+abf convert manuscript.md --heading-policy markdown-atx-hierarchy --section-navigation --formats epub --out output
+```
+
+生成 `output/markdown-atx-hierarchy/section-navigation/manuscript.epub`。原稿和普通导出不变。此选项仅支持 `.md` 或 `.markdown`、至少一个二级标题，并要求每个三级标题在同一章内有二级标题作父级。不支持代码围栏、制表符或四个以上空格缩进的标题，以及更深的标题。本目录用于 EPUB 阅读跳转，不提供 PDF 页码或印刷定位。
 
 ---
 
@@ -317,14 +327,17 @@ autobookforge convert 小说.txt -o output --llm --llm-budget standard
 
 ## 排版风格与封面
 
-四套排版风格（`src/autobookforge/styles/`）：
+五套 Python 排版预设（`src/autobookforge/styles/`），共享章节结构，不代表五套独立出版版式已通过验收：
 
 | 风格 | 特点 |
 | --- | --- |
 | 简约 minimal | 无衬线、1.6 倍行距、段间距大、克制留白 |
 | 文艺 literary | 衬线字体、章首装饰、花式分隔符、暖色纸张 |
 | 商务 business | 紧凑排版、小字号、高信息密度、左对齐标题 |
-| 古籍 classic | 楷体、仿古纸色、宽字距、繁体适配、可选竖排 |
+| 古籍 classic | 仿宋字体栈、宽行距、暖墨色、〇形章题饰；正文不设底色 |
+| 国学 guoxue | 居中章题、上饰与下线 |
+
+竖排是五套 Python 预设共用的可选项，默认横排。运行 `autobookforge convert … --vertical` 可开启，实际支持取决于阅读器。
 
 封面：6 套配色（minimal/literary/business/classic/tech/design），1600x2560 竖版，与 Web UI 同源的视觉系统。另提供 HTML 模板（`cover/templates/`）供需要 Playwright 高保真截图时使用。
 
@@ -343,7 +356,7 @@ AutoBookForge/
 │   ├── core/                   编码检测、清洗、分章、EPUB 生成、格式转换
 │   ├── corrector/              双层纠错引擎、报告、数据（规则库/混淆集/词表）
 │   ├── cover/                  封面生成器与 HTML 模板
-│   ├── styles/                 四套排版 CSS + 基础样式
+│   ├── styles/                 五套 Python 排版预设 CSS + 基础样式
 │   ├── llm/                    可选 LLM 增强层（客户端 / 七项任务 / 降本核算 / 设置）
 │   ├── pipeline/               编排器、配置加载、缓存、目录监听
 │   ├── api/                    FastAPI 服务与后台任务

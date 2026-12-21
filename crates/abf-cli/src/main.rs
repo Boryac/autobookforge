@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use abf_export::ExportFormat;
-use abf_pipeline::{build_from_bookfile, build_from_input_with_heading_policy, BuildReport};
+use abf_pipeline::{build_from_bookfile, build_from_input_with_heading_options, BuildReport};
 use abf_ingest::HeadingPolicy;
 
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
@@ -52,6 +52,9 @@ enum Cmd {
         /// Preserve Markdown ##/### inside # chapters; writes under out/markdown-atx-hierarchy.
         #[arg(long, value_enum, default_value = "legacy")]
         heading_policy: ConvertHeadingPolicy,
+        /// Add linked ##/### entries to the EPUB contents; requires explicit Markdown ATX hierarchy.
+        #[arg(long)]
+        section_navigation: bool,
     },
     /// 查看摄取信息
     Info { input: PathBuf },
@@ -256,12 +259,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             preset,
             formats,
             heading_policy,
+            section_navigation,
         } => {
             let policy = match heading_policy {
                 ConvertHeadingPolicy::Legacy => HeadingPolicy::Legacy,
                 ConvertHeadingPolicy::MarkdownAtxHierarchy => HeadingPolicy::MarkdownAtxHierarchy,
             };
-            let r = build_from_input_with_heading_policy(&input, &out, parse_formats(&formats), &preset, policy)?;
+            if section_navigation && !formats.trim().eq_ignore_ascii_case("epub") {
+                return Err("Section navigation requires --formats epub".into());
+            }
+            let r = build_from_input_with_heading_options(&input, &out, parse_formats(&formats), &preset, policy, section_navigation)?;
             print_report(&r);
         }
         Cmd::Info { input } => {

@@ -43,15 +43,24 @@ function targetChapter(edition, currentId) {
   return {chapterId:chapterRetained?currentId:edition.chapters[0].id,chapterRetained};
 }
 
-function loadedAncestors(editions,current) {
+function declaredAncestors(editions,current) {
   const prior=new Set();
-  let cursor=current;
-  while (cursor) {
-    if (prior.has(cursor.id)) return null;
-    prior.add(cursor.id);
-    cursor=editions.get(cursor.supersedes);
+  let id=current.id;
+  while (id != null) {
+    if (prior.has(id)) return null;
+    prior.add(id);
+    // Keep the first unloaded predecessor ID: importing that ID as a
+    // successor would close a cycle even though it is not loaded yet.
+    id=editions.get(id)?.supersedes;
   }
   return prior;
+}
+
+function revisionGate(view) {
+  const editions=new Map(view.work.editions.map(edition=>[edition.id,edition]));
+  const prior=declaredAncestors(editions,view.edition);
+  return edition=>!!prior && !!edition && edition.supersedes===view.edition.id &&
+    edition.sample===view.edition.sample && !editions.has(edition.id) && !prior.has(edition.id);
 }
 
 export function knownLocalPredecessor(catalog,route) {
@@ -59,7 +68,7 @@ export function knownLocalPredecessor(catalog,route) {
   if (!view?.edition.supersedes) return null;
   const editions=new Map(view.work.editions.map(edition=>[edition.id,edition]));
   const edition=editions.get(view.edition.supersedes);
-  if (!edition || edition.sample!==view.edition.sample || !loadedAncestors(editions,view.edition)) return null;
+  if (!edition || edition.sample!==view.edition.sample || !declaredAncestors(editions,view.edition)) return null;
   return {edition,...targetChapter(edition,view.chapter.id)};
 }
 
@@ -69,7 +78,7 @@ export function knownLocalRevisions(catalog, route) {
   const view=readView(catalog,route);
   if (!view) return [];
   const editions=new Map(view.work.editions.map(edition=>[edition.id,edition]));
-  const prior=loadedAncestors(editions,view.edition);
+  const prior=declaredAncestors(editions,view.edition);
   if (!prior) return [];
   return view.work.editions.filter(edition=>!prior.has(edition.id) &&
     edition.supersedes===view.edition.id && edition.sample===view.edition.sample).map(edition=>({
@@ -89,9 +98,7 @@ export function stageRevisions(current, incoming, route) {
   if (!view) return [];
   const proposed = incoming.works.find(work=>work.id===view.work.id);
   if (!proposed || proposed.author!==view.work.author) return [];
-  return proposed.editions.filter(edition=>edition.supersedes===view.edition.id
-    && !view.work.editions.some(existing=>existing.id===edition.id)
-    && edition.sample===view.edition.sample).map(edition=>{
+  return proposed.editions.filter(revisionGate(view)).map(edition=>{
       return {workId:view.work.id, fromEditionId:view.edition.id, fromChapterId:view.chapter.id,
         ...targetChapter(edition,view.chapter.id),
         edition, note:edition.revision_note || null, summary:compareRevisionManifests(view.edition,edition), paragraphs:compareRetainedParagraphs(view.edition,edition)};
@@ -106,8 +113,7 @@ export function resumeRevisionParagraph(current,offer,route,paragraph) {
   if(!view||!offer?.chapterRetained||!Number.isSafeInteger(paragraph)||paragraph<1
      ||view.work.id!==offer.workId||view.edition.id!==offer.fromEditionId
      ||view.chapter.id!==offer.fromChapterId||view.chapter.id!==offer.chapterId
-     ||offer.edition.supersedes!==view.edition.id||offer.edition.sample!==view.edition.sample
-     ||view.work.editions.some(edition=>edition.id===offer.edition.id))return null;
+     ||!revisionGate(view)(offer.edition))return null;
   const source=view.chapter.paragraphs[paragraph-1];
   const destination=offer.edition.chapters.find(chapter=>chapter.id===view.chapter.id)?.paragraphs;
   if(!source||!destination||view.chapter.paragraphs.indexOf(source)!==view.chapter.paragraphs.lastIndexOf(source))return null;
@@ -117,8 +123,8 @@ export function resumeRevisionParagraph(current,offer,route,paragraph) {
 
 export function applyRevision(current, offer, route) {
   const view = readView(current,route);
-  if (!view || view.work.id!==offer.workId || view.edition.id!==offer.fromEditionId ||
-    view.chapter.id!==offer.fromChapterId || view.work.editions.some(edition=>edition.id===offer.edition.id)) return null;
+  if (!view || !offer || view.work.id!==offer.workId || view.edition.id!==offer.fromEditionId ||
+    view.chapter.id!==offer.fromChapterId || !revisionGate(view)(offer.edition)) return null;
   return {
     catalog:{...current, works:current.works.map(work=>work.id===view.work.id
       ? {...work, editions:[...work.editions,offer.edition]} : work)},

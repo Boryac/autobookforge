@@ -6,6 +6,36 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const state = { file: null, jobId: null, result: null, timer: null, llm: null, llmEnabled: false };
 
+let submittedJob = null;
+let jobOperation = 0;
+
+function invalidateJob() {
+  clearTimeout(state.timer);
+  state.timer = null;
+  state.jobId = null;
+  submittedJob = null;
+  $('#btnStart').disabled = false;
+  return ++jobOperation;
+}
+
+function failJobStatus() {
+  invalidateJob();
+  setStatus('无法获取此任务状态', false);
+}
+
+function rememberTerminalJob(job, polledId) {
+  if (!submittedJob || submittedJob.id !== polledId || job.id !== polledId || state.jobId !== polledId) return;
+  if (job.status !== 'done' && job.status !== 'error') return;
+  const history = $('#recentJobStatus');
+  const list = $('ol', history);
+  const item = document.createElement('li');
+  item.textContent = submittedJob.filename + '：' + (job.status === 'done' ? '处理完成' : '处理失败');
+  list.prepend(item);
+  while (list.children.length > 5) list.lastElementChild.remove();
+  history.hidden = false;
+  submittedJob = null;
+}
+
 const STAGE_STEP = {
   encoding: 0, ad_filter_llm: 0, cleaning: 0, splitting: 1, title_llm: 1,
   correcting: 2, proof_llm: 2, toc_llm: 2, cover: 4, fonts: 4, epub: 5, convert: 5,
@@ -92,9 +122,11 @@ function acceptFile(file) {
 /* ---------------- 开始处理 ---------------- */
 async function startConvert() {
   if (!state.file) { toast('请先选择 TXT 文件'); return; }
+  const operation = invalidateJob();
   const s = getSettings();
   const fd = new FormData();
-  fd.append('file', state.file);
+  const file = state.file;
+  fd.append('file', file);
   fd.append('style', s.style);
   fd.append('correct_level', String(s.correct_level));
   fd.append('cover', String(s.cover));
@@ -123,9 +155,13 @@ async function startConvert() {
       throw new Error(err.detail || ('HTTP ' + res.status));
     }
     const data = await res.json();
+    if (operation !== jobOperation) return;
+    if (typeof data.job_id !== 'string' || !data.job_id) throw new Error('未返回任务标识');
     state.jobId = data.job_id;
-    poll();
+    submittedJob = { id: data.job_id, filename: file.name.slice(0, 160) };
+    poll(operation, data.job_id);
   } catch (e) {
+    if (operation !== jobOperation) return;
     $('#btnStart').disabled = false;
     setStatus('提交失败', false);
     toast('提交失败：' + e.message);
@@ -133,11 +169,29 @@ async function startConvert() {
 }
 
 /* ---------------- 轮询进度 ---------------- */
-async function poll() {
-  if (!state.jobId) return;
+async function poll(operation, polledId) {
+  const current = () => operation === jobOperation && polledId === state.jobId;
+  if (!current()) return;
+  state.timer = null;
+  const again = (delay) => {
+    if (current()) state.timer = setTimeout(() => poll(operation, polledId), delay);
+  };
   try {
-    const res = await fetch('/api/jobs/' + state.jobId);
-    const job = await res.json();
+    const res = await fetch('/api/jobs/' + encodeURIComponent(polledId));
+    if (!current()) return;
+    if (!res.ok) {
+      if (res.status >= 500) again(1200);
+      else failJobStatus();
+      return;
+    }
+    const job = await res.json().catch(() => null);
+    if (!current()) return;
+    if (!job || job.id !== polledId || !['pending', 'running', 'done', 'error'].includes(job.status)
+        || (job.status === 'done' && (!job.result || typeof job.result !== 'object'))) {
+      failJobStatus();
+      return;
+    }
+    rememberTerminalJob(job, polledId);
     const stepIdx = STAGE_STEP[job.stage] != null ? STAGE_STEP[job.stage] : 0;
     setSteps(stepIdx, stepIdx - 1);
     setProgress(job.progress, job.stage_label || '处理中');
@@ -159,9 +213,9 @@ async function poll() {
       toast('处理失败：' + (job.error || '未知错误'), 4200);
       return;
     }
-    state.timer = setTimeout(poll, 500);
+    again(500);
   } catch (e) {
-    state.timer = setTimeout(poll, 1200);
+    again(1200);
   }
 }
 
@@ -347,7 +401,7 @@ async function previewCorrect(text) {
     $('#stNgram').textContent = bs.ngram || 0;
     $('#stTime').textContent = '0.00';
     renderChapters([]);
-    state.jobId = null;
+    invalidateJob();
     $('#diffOriginal').innerHTML = segsToOriginal(report.segments || []);
     $('#diffCorrected').innerHTML = segsToCorrected(report.segments || []);
     $('#diffSummary').textContent = `共 ${s.total_corrections || 0} 处修正`;
@@ -403,7 +457,8 @@ function bind() {
 
   $('#btnStart').addEventListener('click', startConvert);
   $('#btnReset').addEventListener('click', () => {
-    state.file = null; state.jobId = null; state.result = null;
+    invalidateJob();
+    state.file = null; state.result = null;
     $('#uploadHint').textContent = '尚未选择文件';
     $('#viewUpload').classList.remove('hidden');
     $('#viewResult').classList.add('hidden');

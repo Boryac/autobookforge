@@ -11,6 +11,7 @@
 
 pub mod a11y_meta;
 pub mod epub;
+mod epub_sections;
 pub mod html;
 pub mod pdf;
 

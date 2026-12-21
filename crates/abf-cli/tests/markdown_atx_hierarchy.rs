@@ -94,3 +94,55 @@ fn explicit_atx_chapters_and_cache_leave_legacy_exports_unchanged() {
     }
     assert!(disabled.exists());
 }
+
+
+#[test]
+fn section_navigation_links_real_repeated_h2_h3_without_changing_flat_epub() {
+    let f = Fixture::new();
+    let source = "# Chapter One\n\n## Group & notes\n\n### Repeat\n\nFirst source paragraph.\n\n## Group & notes\n\n### Repeat\n\nSecond source paragraph.\n\n# Chapter Two\n\n## \u{96e8}\u{91cf}\n\n### Repeat\n\nLast source paragraph.\n";
+    fs::write(f.0.join("contents.md"), source).unwrap();
+    let call = |input, out, atx, formats| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_abf"));
+        cmd.current_dir(&f.0).args(["convert", input, "--out", out, "--formats", formats, "--section-navigation"]);
+        if atx { cmd.args(["--heading-policy", "markdown-atx-hierarchy"]); }
+        cmd.output().unwrap()
+    };
+    passed(f.convert("contents.md", "deliver", true));
+    let flat = f.0.join("deliver/markdown-atx-hierarchy/contents.epub");
+    let unchanged = fs::read(&flat).unwrap();
+    assert!(!entry(&flat, "OEBPS/nav.xhtml").contains("#abf-section"));
+    passed(call("contents.md", "deliver", true, "epub"));
+    let selected = f.0.join("deliver/markdown-atx-hierarchy/section-navigation/contents.epub");
+    assert_eq!(fs::read(&flat).unwrap(), unchanged);
+    for name in ["OEBPS/content.opf", "OEBPS/style.css", "OEBPS/images/cover.svg"] {
+        assert_eq!(entry(&flat, name), entry(&selected, name));
+    }
+    let nav = entry(&selected, "OEBPS/nav.xhtml");
+    for (chapter, parent, first, second) in [(0, "Group &amp; notes", 1, 2), (0, "Group &amp; notes", 4, 5), (1, "\u{96e8}\u{91cf}", 1, 2)] {
+        let doc = format!("text/chapter-{chapter:03}.xhtml");
+        let parent_id = format!("abf-section-{chapter:03}-{first}");
+        let child_id = format!("abf-section-{chapter:03}-{second}");
+        assert_eq!(nav.matches(&format!("href=\"{doc}#{child_id}\"")).count(),1);
+        assert!(nav.contains(&format!("<a href=\"{doc}#{parent_id}\">{parent}</a><ol><li><a href=\"{doc}#{child_id}\">Repeat</a>")));
+        let chapter = entry(&selected, &format!("OEBPS/{doc}"));
+        assert!(chapter.contains(&format!("<h2 id=\"{parent_id}\" class=")));
+        assert!(chapter.contains(&format!("<h3 id=\"{child_id}\" class=")));
+    }
+    assert_eq!(nav.matches("href=\"text/chapter-000.xhtml\"").count(),1);
+    assert_eq!(nav.matches("href=\"text/chapter-001.xhtml\"").count(),1);
+    let prior = fs::read(&selected).unwrap();
+    passed(call("contents.md", "deliver", true, "epub"));
+    assert_eq!(fs::read(selected).unwrap(), prior);
+
+    for (out, atx, formats) in [("legacy-with-nav", false, "epub"), ("pdf-with-nav", true, "pdf"), ("unknown-format", true, "epbu")] {
+        assert!(!call("contents.md", out, atx, formats).status.success());
+        assert!(!f.0.join(out).exists());
+    }
+    fs::write(f.0.join("orphan.md"), "# One\n## Section\n### Valid\n# Two\n### No parent\n").unwrap();
+    assert!(!call("orphan.md", "orphan-out", true, "epub").status.success());
+    assert!(!f.0.join("orphan-out").exists());
+    fs::write(f.0.join("no-sections.md"), "# Chapter\n\nOnly paragraph.\n").unwrap();
+    let rejected = call("no-sections.md", "missing-out", true, "epub");
+    assert!(!rejected.status.success() && String::from_utf8_lossy(&rejected.stderr).contains("at least one authored level-two"));
+    assert!(!f.0.join("missing-out").exists());
+}

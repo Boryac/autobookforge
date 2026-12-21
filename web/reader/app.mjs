@@ -5,7 +5,7 @@ import { readingProfile, paginateChapter, pageAnchor, pageAtAnchor, readingDirec
 import { createPicturePlayback, visiblePanels } from './pictures.mjs';
 import {stageRevisions, applyRevision, resumeRevisionParagraph, knownLocalRevisions, knownLocalPredecessor} from './revisions.mjs';
 import { createNoteSession, MAX_NOTE_BACKUP_BYTES, makeVerifiedNoteBackup, verifyNoteBackup } from './notes.mjs';
-import { validateCatalog, parseReaderInput, routeFor, readView, settingsFor, findEditionText, printableChapter, findCatalogWorks } from './catalog.mjs';
+import { validateCatalog, parseReaderInput, routeFor, readView, settingsFor, findEditionText, printableChapter, findCatalogWorks, MAX_CATALOG_INPUT_BYTES, readBundledCatalogText } from './catalog.mjs';
 
 const stage = document.querySelector('#view');
 const status = document.querySelector('#status');
@@ -13,8 +13,13 @@ const theme = document.querySelector('#theme');
 const font = document.querySelector('#font');
 const line = document.querySelector('#line');
 const key = 'abf-reader-preferences-v1';
-const maxInputBytes = 8 * 1024 * 1024;
+const maxInputBytes = MAX_CATALOG_INPUT_BYTES;
+const catalogPageSize = 24;
 let catalog;
+let renderedUrl=null;
+let latestCatalogImport=0;
+let localCatalogReader=null;
+let catalogQuery='';
 let pendingSearchMatch=null;
 let pendingRevisionResume=null;
 const notes = createNoteSession();
@@ -39,6 +44,34 @@ function nav(title, links) {
   el.append(...links);
   return el;
 }
+function catalogDirectory(title,entries,makeLink) {
+  const heading=node('h2',title);
+  if(entries.length<=catalogPageSize)return [heading,nav(title,entries.map(makeLink))];
+  const links=nav(title,[]);
+  const previous=node('button','上一页',{type:'button',class:'button'});
+  const next=node('button','下一页',{type:'button',class:'button'});
+  const position=node('span',null,{role:'status','aria-atomic':'true'});
+  const controls=nav(title+'分页',[previous,position,next]);
+  let page=0;
+  function refresh(){
+    const start=page*catalogPageSize;
+    const end=Math.min(start+catalogPageSize,entries.length);
+    previous.disabled=page===0;
+    next.disabled=end===entries.length;
+    position.textContent=title+'：'+(start+1)+'–'+end+' / '+entries.length;
+    links.replaceChildren(...entries.slice(start,end).map(makeLink));
+  }
+  function turn(delta,button,alternate){
+    if(button.disabled)return;
+    const focused=document.activeElement===button;
+    page+=delta;refresh();
+    if(focused&&button.disabled)alternate.focus({preventScroll:true});
+  }
+  previous.addEventListener('click',()=>turn(-1,previous,next));
+  next.addEventListener('click',()=>turn(1,next,previous));
+  refresh();
+  return [heading,controls,links];
+}
 function heading(title, supporting) {
   const el = node('header', null, {class:'section-head'});
   el.append(node('h1', title, {tabindex:'-1'}));
@@ -62,21 +95,47 @@ function searchableWorkCards(scope) {
   const section=node('section');
   const label=node('label','按书名、作者或书系查找',{for:'catalog-search'});
   const input=node('input',null,{id:'catalog-search',type:'search',maxlength:'120',autocomplete:'off'});
+  if(scope.type==='catalog')input.value=catalogQuery;
   const clear=node('button','清空',{type:'button',class:'button'});
   const status=node('p',null,{role:'status'});
   const results=node('div');
-  function update(){
-    const works=findCatalogWorks(catalog,input.value,scope);
-    status.textContent=works.length?'找到 '+works.length+' 部作品。':'没有匹配的作品。';
-    results.replaceChildren(...(works.length?[workCards(works)]:[]));
-    clear.disabled=!input.value;
+  const pageSize=catalogPageSize;
+  const previous=node('button','上一页',{type:'button',class:'button'});
+  const next=node('button','下一页',{type:'button',class:'button'});
+  const paging=nav('作品分页',[previous,next]);
+  let works=[], page=0;
+  function showPage(){
+    const start=page*pageSize;
+    const end=Math.min(start+pageSize,works.length);
+    paging.hidden=works.length<=pageSize;
+    previous.disabled=page===0;
+    next.disabled=end===works.length;
+    const range=paging.hidden?'':'显示 '+(start+1)+'–'+end+' / '+works.length+'。';
+    status.textContent=works.length?'找到 '+works.length+' 部作品。'+range:'没有匹配的作品。';
+    results.replaceChildren(...(works.length?[workCards(works.slice(start,end))]:[]));
   }
+  function update(){
+    if(scope.type==='catalog')catalogQuery=input.value.slice(0,input.maxLength);
+    works=findCatalogWorks(catalog,input.value,scope);
+    page=0;
+    clear.disabled=!input.value;
+    showPage();
+  }
+  function turn(delta,button,alternate){
+    if(button.disabled)return;
+    const focused=document.activeElement===button;
+    page+=delta;
+    showPage();
+    if(focused&&button.disabled)alternate.focus({preventScroll:true});
+  }
+  previous.addEventListener('click',()=>turn(-1,previous,next));
+  next.addEventListener('click',()=>turn(1,next,previous));
   input.addEventListener('input',update);
   input.addEventListener('keydown',event=>{
     if(event.key==='Enter'&&!event.isComposing)results.querySelector('a')?.focus();
   });
   clear.addEventListener('click',()=>{input.value='';update();input.focus();});
-  section.append(label,input,clear,status,results);
+  section.append(label,input,clear,status,paging,results);
   update();
   return section;
 }
@@ -390,7 +449,7 @@ function editionChangeSummary(summary,paragraphs) {
   return body;
 }
 
-function revisionPanel(view,currentParagraph) {
+function revisionPanel(view,currentAnchor) {
   const panel=node('details',null,{class:'contents'});
   const revisionRoute=routeFor(window.location.hash);
   const loaded=knownLocalRevisions(catalog,revisionRoute);
@@ -456,14 +515,15 @@ function revisionPanel(view,currentParagraph) {
         function switchRevision(resume) {
           if(!isCurrent())return;
           const activeRoute=routeFor(window.location.hash);
-          const paragraph=resume&&digestBound?resumeRevisionParagraph(catalog,offer,activeRoute,currentParagraph()):null;
+          const anchor=resume&&digestBound?currentAnchor():null;
+          const paragraph=anchor?resumeRevisionParagraph(catalog,offer,activeRoute,anchor.paragraph):null;
           if(resume&&paragraph===null){
             status.textContent='当前没有可唯一对应的分页段落。仍可使用普通切换打开新版本。';
             return;
           }
           const result=applyRevision(catalog,offer,activeRoute);
           if(!result){status.textContent='当前阅读位置已变化，请重新选择修订版。';return;}
-          pendingRevisionResume=paragraph===null?null:{hash:result.hash,paragraph};
+          pendingRevisionResume=paragraph===null?null:{hash:result.hash,paragraph,offset:anchor.offset};
           catalog=result.catalog;
           window.location.hash=result.hash;
         }
@@ -618,7 +678,7 @@ function editionSearchPanel(view,openResult) {
         (truncated?'\u663e\u793a\u524d 40 \u5904\u5339\u914d\u3002':'\u627e\u5230 '+matches.length+' \u5904\u5339\u914d\u3002'):
         '\u672c\u7248\u6b63\u6587\u6ca1\u6709\u5339\u914d\u3002';
       for (const match of matches) {
-        const title=node('button',match.chapterTitle+' \u00b7 \u7b2c '+match.paragraph+' \u6bb5',{type:'button',class:'button'});
+        const title=node('button','\u7b2c '+match.chapterNumber+' \u7ae0 \u00b7 '+match.chapterTitle+' \u00b7 \u7b2c '+match.paragraph+' \u6bb5',{type:'button',class:'button'});
         title.addEventListener('click',()=>openResult(match));
         const snippet=node('p');
         snippet.append(match.before,node('mark',match.match),match.after);
@@ -663,11 +723,16 @@ function prosePager(view,text,tocPosition,onEnd){
     currentDisclosures.clear();
     const content=[];
     for(const part of pages[index]){
-      const paragraph=node('p',null,{'data-paragraph':String(part.paragraph)});
+      const partText=view.chapter.paragraphs[part.paragraph-1].slice(part.start,part.end);
+      // A paginated fragment is prose, not another copy of its heading.
+      const level=view.chapter.heading_levels?.[part.paragraph];
+      const complete=part.start===0&&part.final&&part.end===view.chapter.paragraphs[part.paragraph-1].length;
+      const tag=complete&&level===2?'h2':complete&&level===3?'h3':'p';
+      const paragraph=node(tag,null,{'data-paragraph':String(part.paragraph)});
       if(highlighted?.paragraph===part.paragraph&&part.start<highlighted.end&&part.end>highlighted.offset){
-        const from=Math.max(0,highlighted.offset-part.start), to=Math.min(part.text.length,highlighted.end-part.start);
-        paragraph.append(part.text.slice(0,from),node('mark',part.text.slice(from,to)),part.text.slice(to));
-      }else paragraph.textContent=part.text;
+        const from=Math.max(0,highlighted.offset-part.start), to=Math.min(partText.length,highlighted.end-part.start);
+        paragraph.append(partText.slice(0,from),node('mark',partText.slice(from,to)),partText.slice(to));
+      }else paragraph.textContent=partText;
       content.push(paragraph);
       if(!part.final)continue;
       for(const note of authored.get(part.paragraph)??[]){
@@ -694,7 +759,7 @@ function prosePager(view,text,tocPosition,onEnd){
     onEnd(index===pages.length-1);
   }
   function recompute(){
-    pages=paginateChapter(view.chapter.paragraphs,select.value,currentReaderSettings);
+    pages=paginateChapter(view.chapter.paragraphs,select.value,currentReaderSettings,{materializeText:false});
     index=pageAtAnchor(pages,pagePositions.get(key));
     renderPage();
   }
@@ -705,7 +770,7 @@ function prosePager(view,text,tocPosition,onEnd){
     recordReading('page_turns',view);
     pagePositions.set(key,pageAnchor(pages,index));
     const focusedParagraph=document.activeElement;
-    const restoreFocus=focusedParagraph?.parentElement===text&&focusedParagraph.matches('p[data-paragraph]');
+    const restoreFocus=focusedParagraph?.parentElement===text&&focusedParagraph.matches('[data-paragraph]');
     renderPage();
     if(restoreFocus)text.focus({preventScroll:true});
   }
@@ -715,7 +780,7 @@ function prosePager(view,text,tocPosition,onEnd){
     pageProfile=readingProfile(select.value);recompute();
   });
   text.addEventListener('keydown',event=>{
-    const fromParagraph=event.target===document.activeElement&&event.target.parentElement===text&&event.target.matches('p[data-paragraph]');
+    const fromParagraph=event.target===document.activeElement&&event.target.parentElement===text&&event.target.matches('[data-paragraph]');
     if((event.target!==text&&!fromParagraph)||select.value==='continuous'||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
     const direction=readingDirection(event.key,getComputedStyle(text).direction);
     if(direction!==null){event.preventDefault();move(index+direction);}
@@ -734,9 +799,10 @@ function prosePager(view,text,tocPosition,onEnd){
     renderPage();
     if(focus) focusResult();
   }
-  function locateParagraph(paragraph){
+  function locateParagraph(paragraph,offset=0){
     if(!Number.isInteger(paragraph)||paragraph<1||paragraph>view.chapter.paragraphs.length)return;
-    const anchor={paragraph,offset:0};
+    if(!Number.isSafeInteger(offset)||offset<0||(offset>0&&offset>=view.chapter.paragraphs[paragraph-1].length))return;
+    const anchor={paragraph,offset};
     highlighted=null;
     pagePositions.set(key,anchor);
     index=pageAtAnchor(pages,anchor);
@@ -745,14 +811,21 @@ function prosePager(view,text,tocPosition,onEnd){
     if(target){target.tabIndex=-1;target.focus();target.scrollIntoView({block:'nearest'});}
   }
   recompute();
-  function currentParagraph(){
-    return select.value==='continuous'?null:pageAnchor(pages,index)?.paragraph??null;
+  function currentAnchor(){
+    return select.value==='continuous'?null:pageAnchor(pages,index);
   }
-  return {section,recompute,reveal,focusResult,locateParagraph,currentParagraph};
+  function readingTarget() {
+    const anchor=pagePositions.get(key);
+    return text.querySelector('mark')?.parentElement
+      ?? (anchor ? text.querySelector('[data-paragraph="'+anchor.paragraph+'"]') : null)
+      ?? text.querySelector('[data-paragraph]');
+  }
+  return {section,recompute,reveal,focusResult,locateParagraph,currentAnchor,readingTarget};
 }
 
 function render(focus=false) {
   if (!catalog) return;
+  renderedUrl=window.location.href;
   refreshPagination=null;
   const searchJump=pendingSearchMatch;
   pendingSearchMatch=null;
@@ -762,10 +835,10 @@ function render(focus=false) {
   if (route.type === 'catalog') {
     const collections = [];
     if (catalog.authors.length) {
-      collections.push(node('h2','作者'),nav('作者',catalog.authors.map(author=>link(author.name,'#author/'+author.id))));
+      collections.push(...catalogDirectory('作者',catalog.authors,author=>link(author.name,'#author/'+author.id)));
     }
     if (catalog.series.length) {
-      collections.push(node('h2','书系'),nav('书系',catalog.series.map(series=>link(series.title,'#series/'+series.id))));
+      collections.push(...catalogDirectory('书系',catalog.series,series=>link(series.title,'#series/'+series.id)));
     }
     setNavigation([heading('书库','选一本书，打开适合你的版本。'),searchableWorkCards(route), ...collections],focus);
     return;
@@ -798,10 +871,13 @@ function render(focus=false) {
   if (!view) { setNavigation(notFound(),focus); return; }
   if(focus)recordReading('chapter_opens',view);
   const {work,edition,chapter,index,previous,next} = view;
+  const hasProse=chapter.paragraphs.length>0;
   const article = node('article',null,{class:'reader','aria-labelledby':'chapter-heading'});
   const title = heading(chapter.title, edition.label+' · '+(index+1)+' / '+edition.chapters.length+(edition.sample?' · 试读':''));
   title.querySelector('h1').id='chapter-heading';
   const text = node('div',null,{class:'prose'});
+  if (chapter.language !== undefined) text.setAttribute('lang',chapter.language);
+  if (chapter.direction !== undefined) text.setAttribute('dir',chapter.direction);
   article.append(title,text,...picturePages(chapter.picture_pages));
   const contents = node('details',null,{class:'contents'});
   contents.append(node('summary','目录'));
@@ -819,14 +895,15 @@ function render(focus=false) {
   const tocPosition=node('p',null,{class:'toc-position'});
   const returnToText=node('button','返回阅读位置',{type:'button',id:'reader-return-text',class:'button'});
   returnToText.addEventListener('click',()=>{
-    const target=text.querySelector('mark')?.parentElement??text.querySelector('[data-paragraph]')??title.querySelector('h1');
+    const target=pager.readingTarget()??title.querySelector('h1');
     if(target){target.tabIndex=-1;target.focus();target.scrollIntoView({block:'nearest'});}
   });
-  contents.append(tocPosition,returnToText,chapterItems);
+  if(hasProse)contents.append(tocPosition);
+  contents.append(returnToText,chapterItems);
   let sampleEnd=null;
   let atEnd=true;
   const pager=prosePager(view,text,tocPosition,last=>{atEnd=last;if(sampleEnd) sampleEnd.hidden=!last;});
-  refreshPagination=pager.recompute;
+  if(hasProse)refreshPagination=pager.recompute;
   const moveToMatch=match=>{
     if(match.chapterId===chapter.id){pager.reveal(match);return;}
     pendingSearchMatch={workId:work.id,editionId:edition.id,match};
@@ -834,7 +911,9 @@ function render(focus=false) {
   };
   const hasSearchJump=searchJump?.workId===work.id&&searchJump.editionId===edition.id&&searchJump.match.chapterId===chapter.id;
   if(hasSearchJump)pager.reveal(searchJump.match,false);
-  const panels = [link('返回'+work.title,'#work/'+work.id,'back'),contents,editionSearchPanel(view,moveToMatch),revisionPanel(view,pager.currentParagraph),pager.section,article];
+  const panels = [link('返回'+work.title,'#work/'+work.id,'back'),contents,editionSearchPanel(view,moveToMatch),revisionPanel(view,pager.currentAnchor)];
+  if(hasProse)panels.push(pager.section);
+  panels.push(article);
   const locateContents=node('button','在目录中定位本章',{type:'button',id:'reader-locate-contents',class:'button'});
   locateContents.addEventListener('click',()=>{
     contents.open=true;
@@ -842,8 +921,14 @@ function render(focus=false) {
     currentChapterLink.scrollIntoView({block:'nearest'});
   });
   const turns = [];
-  if (previous) turns.push(link('上一章',readLink(work,edition,previous),'button'));
-  if (next) turns.push(link('下一章',readLink(work,edition,next),'button'));
+  function chapterTurn(label,destinationIndex){
+    const destination=edition.chapters[destinationIndex];
+    const control=link(label,readLink(work,edition,destination.id),'button');
+    control.setAttribute('aria-label',label+'：第 '+(destinationIndex+1)+' 章 '+destination.title);
+    return control;
+  }
+  if (previous) turns.push(chapterTurn('上一章',index-1));
+  if (next) turns.push(chapterTurn('下一章',index+1));
   turns.push(locateContents);
   if(chapter.paragraphs.length){
     const chapterPrint=node('button','\u5bfc\u51fa\u672c\u7ae0\u53ef\u6253\u5370\u6587\u5b57\u7248',{type:'button',id:'reader-print-text',class:'button'});
@@ -878,7 +963,7 @@ function render(focus=false) {
     chapterHeading.scrollIntoView({block:'nearest'});
   }));
   setNavigation(panels,focus);
-  if(revisionResume?.hash===window.location.hash)pager.locateParagraph(revisionResume.paragraph);
+  if(revisionResume?.hash===window.location.hash)pager.locateParagraph(revisionResume.paragraph,revisionResume.offset);
   else if(hasSearchJump)pager.focusResult();
 }
 function applySettings(settings) {
@@ -910,39 +995,62 @@ document.querySelector('.skip').addEventListener('click',event=>{
   target.focus({preventScroll:true});
   target.scrollIntoView({block:'start'});
 });
-window.addEventListener('hashchange',()=>render(true));
+window.addEventListener('hashchange',event=>{
+  // A later navigation can replace the URL before this event is delivered.
+  if (event.newURL) {
+    if (event.newURL!==window.location.href) return;
+    if (event.newURL===renderedUrl && !pendingSearchMatch && !pendingRevisionResume) return;
+  }
+  render(true);
+});
 async function bundledCatalog() {
   try {
     const response = await fetch('./catalog.json',{credentials:'omit',mode:'same-origin'});
     if (!response.ok) throw new Error('书库文件未找到。');
-    const raw=await response.text();
-    if (raw.length > maxInputBytes) throw new Error('书库文件过大。');
+    const raw=await readBundledCatalogText(response);
     if (!catalog) { catalog = validateCatalog(JSON.parse(raw)); render(); }
   } catch (error) {
     if (!catalog) {
       stage.replaceChildren(heading('无法打开书库','请在本地服务器打开阅读室，或下方选择书库 JSON。'));
-      status.textContent=error.message;
+      if (latestCatalogImport===0) status.textContent=error.message;
     }
   }
 }
 document.querySelector('#import').addEventListener('change',async event=>{
   const file=event.target.files[0];
   if (!file) return;
+  const generation=++latestCatalogImport;
   try {
+    if (localCatalogReader?.readyState===FileReader.LOADING) localCatalogReader.abort();
+    localCatalogReader=null;
     if (file.size > maxInputBytes) throw new Error('书库文件大于 8 MB。');
-    const raw = await file.text();
+    const reader=new FileReader();
+    localCatalogReader=reader;
+    const raw=await new Promise((resolve,reject)=>{
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(reader.error??new Error('\u65e0\u6cd5\u8bfb\u53d6\u4e66\u5e93\u6587\u4ef6\u3002'));
+      reader.onabort=()=>reject(new DOMException('Catalog read aborted.','AbortError'));
+      reader.readAsText(file,'UTF-8');
+    });
+    if (generation!==latestCatalogImport) return;
     const incoming=parseReaderInput(JSON.parse(raw));
     if (notes.size) throw new Error('请先导出并清空当前书库的批注。');
     if (readerStats.size) throw new Error('请先导出或清空当前阅读统计。');
     readerStats.clear();updateStatsPanel();
     notes.clear();pagePositions.clear();
+    catalogQuery='';
     catalog=incoming;
     status.textContent='已打开本地书库。';
     history.replaceState(null,'','#catalog');
     render(true);
   } catch (error) {
-    status.textContent='无法打开书库：'+error.message;
-  } finally { event.target.value=''; }
+    if (generation===latestCatalogImport) status.textContent='无法打开书库：'+error.message;
+  } finally {
+    if (generation===latestCatalogImport) {
+      localCatalogReader=null;
+      event.target.value='';
+    }
+  }
 });
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden)for(const player of activePicturePlayers)player.pause();

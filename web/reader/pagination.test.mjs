@@ -43,3 +43,23 @@ test('accepts only explicit authored annotation text and valid paragraph links',
  chapter.annotations=[{id:'word',paragraph:1,text:'甲'},{id:'word',paragraph:1,text:'乙'}];
  assert.throws(loaded,/重复/);
 });
+test('offset-only pagination retains exact Unicode boundaries without part text',()=>{
+ const source=['\u5f15\u5b50',('\u89c2\u6d4b\u{1f469}\u200d\u{1f52c}\n').repeat(170),'\u5c3e\u9875'];
+ const settings={font:28,line:2.4};
+ for(const profile of ['continuous','compact','paged']){
+   const full=paginateChapter(source,profile,settings);
+   const offsets=paginateChapter(source,profile,settings,{materializeText:false});
+   if(profile!=='continuous') assert.ok(full.length>2);
+   assert.deepEqual(offsets,full.map(page=>page.map(({text,...range})=>range)));
+   assert.deepEqual(offsets.map((_,index)=>pageAnchor(offsets,index)),full.map((_,index)=>pageAnchor(full,index)));
+   const recovered=source.map((_,index)=>offsets.flat().filter(part=>part.paragraph===index+1)
+     .map(part=>source[index].slice(part.start,part.end)).join(''));
+   assert.deepEqual(recovered,source);
+   for(const part of offsets.flat()){
+     assert.equal(Object.hasOwn(part,'text'),false);
+     const rendered=source[part.paragraph-1].slice(part.start,part.end);
+     assert.doesNotMatch(rendered,/[\uD800-\uDBFF\u200D]$/);
+     assert.doesNotMatch(rendered,/^[\uDC00-\uDFFF]/);
+   }
+ }
+});

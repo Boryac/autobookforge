@@ -42,7 +42,15 @@ function validateLocation(catalog, entry) {
 
 function noteChapterKey(work,edition,chapter) { return JSON.stringify([work,edition,chapter]); }
 
-async function verifiedChapters(entries,catalog) {
+function authoredPictureSnapshot(pages) {
+  if (pages.length>40) throw badBackup();
+  const rect=({x,y,width,height})=>[x,y,width,height];
+  return pages.map(page=>[page.title,page.language,page.width_px,page.height_px,
+    [page.illustration.asset_path,page.illustration.alt,rect(page.illustration.rect)],
+    page.panels.map(panel=>[panel.role,panel.text,panel.at_ms,panel.font_px,rect(panel.rect)])]);
+}
+
+async function verifiedChapters(entries,catalog,expectedVersion) {
   if (!Array.isArray(entries) || entries.length>MAX_NOTES) throw badBackup();
   const targets=new Map();
   const ids=new Set();
@@ -54,51 +62,60 @@ async function verifiedChapters(entries,catalog) {
     annotations.push({id:entry.id,...checked});
     const {work,edition,chapter}=checked;
     const key=noteChapterKey(work.id,edition.id,chapter.id);
+    const source=chapterFor(catalog,work.id,edition.id,chapter.id).chapter;
     if (!targets.has(key)) {
-      const source=chapterFor(catalog,work.id,edition.id,chapter.id).chapter;
-      targets.set(key,{work_id:work.id,edition_id:edition.id,chapter_id:chapter.id,paragraphs:source.paragraphs});
+      targets.set(key,{work_id:work.id,edition_id:edition.id,chapter_id:chapter.id,paragraphs:source.paragraphs,picturePages:null});
     }
+    if (checked.paragraph===0 && source.picture_pages?.length) targets.get(key).picturePages=source.picture_pages;
   });
+  const version=[...targets.values()].some(target=>target.picturePages) ? 3 : 2;
+  if (expectedVersion===2 && version===3) throw new Error('旧批注备份不包含绘本内容，无法核验；未导入任何批注。');
+  if (expectedVersion!==undefined && version!==expectedVersion) throw sameEdition();
   if (targets.size && !globalThis.crypto?.subtle) {
     throw new Error('\u6821\u9a8c\u6279\u6ce8\u5907\u4efd\u9700\u8981\u672c\u5730\u6216 HTTPS \u5b89\u5168\u73af\u5883\u3002');
   }
   const chapters=[];
   for (const key of [...targets.keys()].sort()) {
-    const {paragraphs,...ids}=targets.get(key);
+    const {paragraphs,picturePages,...ids}=targets.get(key);
     if (paragraphs.length>2000 || paragraphs.reduce((sum,text)=>sum+text.length,0)>2_000_000) throw badBackup();
-    const bytes=new TextEncoder().encode(JSON.stringify(['abf-annotation-chapter-v2',
-      ids.work_id,ids.edition_id,ids.chapter_id,paragraphs]));
+    // v2 remains the former prose-only snapshot. v3 binds authored picture metadata,
+    // never the local image bytes, and does not include chapter content in the backup.
+    const fields=['abf-annotation-chapter-v'+version,ids.work_id,ids.edition_id,ids.chapter_id,paragraphs];
+    if (version===3) fields.push(picturePages ? authoredPictureSnapshot(picturePages) : null);
+    const bytes=new TextEncoder().encode(JSON.stringify(fields));
     if (bytes.length>8*1024*1024) throw badBackup();
     const digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);
-    const paragraphs_sha256=Array.from(new Uint8Array(digest),octet=>octet.toString(16).padStart(2,'0')).join('');
-    chapters.push({...ids,paragraphs_sha256});
+    const snapshotId=Array.from(new Uint8Array(digest),octet=>octet.toString(16).padStart(2,'0')).join('');
+    chapters.push(version===3 ? {...ids,scope_sha256:snapshotId} : {...ids,paragraphs_sha256:snapshotId});
   }
-  return {annotations,chapters};
+  return {version,annotations,chapters};
 }
 
 export async function makeVerifiedNoteBackup(legacy, catalog) {
   if (!exactKeys(legacy,['version','annotations']) || legacy.version!==1) throw badBackup();
-  return {version:2, ...await verifiedChapters(legacy.annotations,catalog)};
+  return verifiedChapters(legacy.annotations,catalog);
 }
 
 // Return the existing merge payload only after every referenced chapter matches.
 // Legacy files preserve their explicit coordinate-only restore contract.
 export async function verifyNoteBackup(payload,catalog) {
   if (payload?.version===1) return payload;
-  if (!exactKeys(payload,['version','annotations','chapters']) || payload.version!==2 ||
+  if (!exactKeys(payload,['version','annotations','chapters']) || ![2,3].includes(payload.version) ||
       !Array.isArray(payload.chapters) || payload.chapters.length>MAX_NOTES) throw badBackup();
+  const keyField=payload.version===3 ? 'scope_sha256' : 'paragraphs_sha256';
   const declared=new Map();
   for (const row of payload.chapters) {
-    if (!exactKeys(row,['work_id','edition_id','chapter_id','paragraphs_sha256']) ||
+    if (!exactKeys(row,['work_id','edition_id','chapter_id',keyField]) ||
         ![row.work_id,row.edition_id,row.chapter_id].every(value=>typeof value==='string'&&ID.test(value)) ||
-        typeof row.paragraphs_sha256!=='string' || !/^[a-f0-9]{64}$/.test(row.paragraphs_sha256)) throw badBackup();
+        typeof row[keyField]!=='string' || !/^[a-f0-9]{64}$/.test(row[keyField])) throw badBackup();
     const key=noteChapterKey(row.work_id,row.edition_id,row.chapter_id);
     if (declared.has(key)) throw badBackup();
-    declared.set(key,row.paragraphs_sha256);
+    declared.set(key,row[keyField]);
   }
-  const checked=await verifiedChapters(payload.annotations,catalog);
+  const checked=await verifiedChapters(payload.annotations,catalog,payload.version);
   if (checked.chapters.length!==declared.size || checked.chapters.some(row=>
-    declared.get(noteChapterKey(row.work_id,row.edition_id,row.chapter_id))!==row.paragraphs_sha256)) {
+    declared.get(noteChapterKey(row.work_id,row.edition_id,row.chapter_id))!==row[keyField])) {
+    if (payload.version===3) throw new Error('正文或绘本内容与批注备份不一致；未导入任何批注。');
     throw new Error('\u6b63\u6587\u4e0e\u6279\u6ce8\u5907\u4efd\u5f53\u65f6\u4e0d\u4e00\u81f4\uff1b\u672a\u5bfc\u5165\u4efb\u4f55\u6279\u6ce8\u3002');
   }
   return {version:1,annotations:checked.annotations};

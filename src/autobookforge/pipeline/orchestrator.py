@@ -17,7 +17,7 @@ from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
 from ..core.encoding import detect_and_convert
 from ..core.epub_builder import build_epub, check_epub_structure, normalize_style
 from ..core.fonts import FontRegistry
-from ..core.mobi_converter import convert_formats, is_available as calibre_available
+from ..core.mobi_converter import CALIBRE_OUTPUT_FORMATS, convert_formats, is_available as calibre_available
 from ..core.splitter import BookSplit, infer_title, split_chapters
 from ..corrector.engine import create_engine_from_config
 from ..corrector.report import build_segments
@@ -279,6 +279,11 @@ class AutoBookPipeline:
         if not os.path.exists(input_path):
             return PipelineResult(False, input_path, "", "", message=f"输入文件不存在: {input_path}")
 
+        unsupported = {fmt.strip().lower() for fmt in opts.formats} - (CALIBRE_OUTPUT_FORMATS | {"epub"})
+        if unsupported:
+            names = ", ".join(repr(fmt) for fmt in sorted(unsupported))
+            return PipelineResult(False, input_path, "", "", message=f"不支持的格式: {names}")
+
         # 1) 编码检测
         cb("encoding", 0, 1, "检测文件编码")
         t = time.perf_counter()
@@ -493,6 +498,7 @@ class AutoBookPipeline:
         timings["epub"] = time.perf_counter() - t
 
         # 7) 格式转换
+        failed_conversions = []
         t = time.perf_counter()
         if not opts.dry_run:
             cb("convert", 0, 1, "格式转换")
@@ -502,6 +508,9 @@ class AutoBookPipeline:
                 for fmt, r in results.items():
                     if r.success and r.output:
                         output_files[fmt] = r.output
+                    else:
+                        reason = r.message if not r.success and r.message else "未返回输出文件"
+                        failed_conversions.append(f"{fmt.upper()}：{reason}")
         timings["convert"] = time.perf_counter() - t
 
         llm_report: dict = {}
@@ -555,8 +564,12 @@ class AutoBookPipeline:
         message = "处理完成"
         if any(f in opts.formats for f in ("mobi", "azw3")) and not calibre_available():
             message = "处理完成（未检测到 Calibre，MOBI/AZW3 已跳过）"
+        elif failed_conversions:
+            message = "已生成 EPUB；部分格式未生成：" + "；".join(failed_conversions)
         if opts.llm and not llm_report.get("active"):
             message += "（LLM 增强未启用）"
+        if epub_check.get("ok") is False:
+            message += "（EPUB 结构自检未通过；请查看检查详情）"
 
         return PipelineResult(
             success=True,

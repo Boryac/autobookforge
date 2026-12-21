@@ -14,6 +14,30 @@ function check(
   return { id, label, severity, detail, fix };
 }
 
+/** Studio exports EPUB only; keep shared format preferences untouched. */
+export function studioEpubOptions(options: BuildOptions): BuildOptions {
+  return options.formats.length === 1 && options.formats[0] === 'epub'
+    ? options
+    : { ...options, formats: ['epub'] };
+}
+
+function encodingRecovery(check: CheckDto): string | undefined {
+  if (check.id === 'encoding.replacement' && check.severity === 'error') {
+    return '请在外部用正确的原编码打开书稿，将 TXT 或 Markdown 另存为 UTF-8 后重新导入；若是 EPUB，请修正源稿后重新生成 EPUB 再导入。Studio 不会自动修改源稿。';
+  }
+}
+
+/** Display a recovery path that works with the current importer. */
+export function preflightFix(check: CheckDto): string | undefined {
+  return encodingRecovery(check) ?? check.fix;
+}
+
+export function preflightBlockMessage(check?: CheckDto): string {
+  if (!check) return '未通过预检，未生成。请检查当前书稿和导出选项后重试。';
+  const recovery = encodingRecovery(check);
+  return `未通过预检，未生成：${check.label} — ${check.detail}${recovery ? ' ' + recovery : ''}`;
+}
+
 export function computePreflight(ast: BookAst, opts: BuildOptions): PreflightReport {
   const checks: CheckDto[] = [];
 

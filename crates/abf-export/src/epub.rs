@@ -9,7 +9,8 @@ use abf_layout::LayoutSettings;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::html::{escape_html, render_chapters, RenderedDoc};
+use crate::html::{escape_html, render_chapters_internal, RenderedDoc};
+use crate::epub_sections::SectionNavigation;
 use crate::ExportError;
 
 const CONTAINER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -120,14 +121,16 @@ fn build_opf(
     )
 }
 
-fn build_nav(book: &Book, docs: &[RenderedDoc], lang: &str) -> String {
+fn build_nav(book: &Book, docs: &[RenderedDoc], lang: &str, sections: Option<&SectionNavigation>) -> String {
     let mut items = String::new();
-    for d in docs {
+    for (index, d) in docs.iter().enumerate() {
         items.push_str(&format!(
-            "      <li><a href=\"{}\">{}</a></li>\n",
+            "      <li><a href=\"{}\">{}</a>",
             escape_html(&d.path),
             escape_html(&d.title)
         ));
+        if let Some(sections) = sections { sections.write_children(&mut items, index, &d.path); }
+        items.push_str("</li>\n");
     }
     format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
@@ -171,6 +174,24 @@ impl EpubExporter {
         cover_svg: Option<&str>,
         out_path: &Path,
     ) -> Result<EpubReport, ExportError> {
+        self.export_internal(book, cover_svg, out_path, None)
+    }
+
+    /// Fail before writing if the typed body cannot produce unambiguous EPUB section links.
+    pub fn validate_section_navigation(book: &Book) -> Result<(), ExportError> {
+        SectionNavigation::prepare(book).map(|_| ())
+    }
+
+    pub fn export_with_section_navigation(
+        &self, book: &Book, cover_svg: Option<&str>, out_path: &Path,
+    ) -> Result<EpubReport, ExportError> {
+        let sections = SectionNavigation::prepare(book)?;
+        self.export_internal(book, cover_svg, out_path, Some(&sections))
+    }
+
+    fn export_internal(
+        &self, book: &Book, cover_svg: Option<&str>, out_path: &Path, sections: Option<&SectionNavigation>,
+    ) -> Result<EpubReport, ExportError> {
         if let Some(parent) = out_path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
@@ -188,7 +209,7 @@ impl EpubExporter {
         zw.start_file("META-INF/container.xml", deflate)?;
         zw.write_all(CONTAINER_XML.as_bytes())?;
 
-        let docs = render_chapters(book, &self.settings, &self.body_class, &self.language);
+        let docs = render_chapters_internal(book, &self.settings, &self.body_class, &self.language, sections.is_some());
 
         zw.start_file("OEBPS/content.opf", deflate)?;
         zw.write_all(
@@ -197,7 +218,7 @@ impl EpubExporter {
         )?;
 
         zw.start_file("OEBPS/nav.xhtml", deflate)?;
-        zw.write_all(build_nav(book, &docs, &self.language).as_bytes())?;
+        zw.write_all(build_nav(book, &docs, &self.language, sections).as_bytes())?;
 
         zw.start_file("OEBPS/style.css", deflate)?;
         zw.write_all(self.css.as_bytes())?;

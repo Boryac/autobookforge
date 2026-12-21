@@ -55,3 +55,25 @@ test('holds stale, other-chapter, forged/private, wrong-scope and unsupported fe
   assert.deepEqual(await verifyReaderIssueCard(trial, loaded, trialRoute), {paragraph:1,issue:'unclear_reference'});
   await assert.rejects(verifyReaderIssueCard(trial, loaded, route));
 });
+
+test('issue cards hold when only authored chapter presentation changes', async () => {
+  const { validateCatalog } = await import('./catalog.mjs');
+  const { makeReaderIssueCard, verifyReaderIssueCard } = await import('./feedback.mjs');
+  const withLayout = (style = {}) => {
+    const source = structuredClone(loaded);
+    Object.assign(source.works[0].editions[0].chapters[0],style);
+    return validateCatalog(source);
+  };
+  const original = { heading_levels:{1:2}, language:'en', direction:'ltr' };
+  const served = withLayout(original);
+  const card=await makeReaderIssueCard(served,route,1,'layout_issue');
+  assert.deepEqual(await verifyReaderIssueCard(card,withLayout(original),route),{paragraph:1,issue:'layout_issue'});
+  for (const visualChange of [{heading_levels:{1:3}}, {language:'fr'}, {direction:'rtl'}]) {
+    await assert.rejects(verifyReaderIssueCard(card,withLayout({...original,...visualChange}),route));
+  }
+  const plain=withLayout();
+  const old=await makeReaderIssueCard(plain,route,2,'possible_typo');
+  assert.equal(JSON.parse(old).edition_sha256,'3bd651765b2613998a599db8f205ef875a9db21bede1d9f18a4500380a55e6e8');
+  assert.deepEqual(await verifyReaderIssueCard(old,withLayout({heading_levels:{}}),route),{paragraph:2,issue:'possible_typo'});
+  await assert.rejects(verifyReaderIssueCard(old,served,route), {message:'问题卡与当前版本的正文、排版或范围不符。请打开原版本和章节；若是旧卡，请在对应版本重新下载。'});
+});

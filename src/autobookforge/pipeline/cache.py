@@ -14,6 +14,7 @@ from typing import Optional
 from ..corrector.rule_engine import Correction, CorrectionResult
 
 CACHE_VERSION = "v1"
+MAX_DISK_ENTRY_BYTES = 8 * 1024 * 1024
 
 
 class CorrectionCache:
@@ -47,7 +48,11 @@ class CorrectionCache:
         if not path.exists():
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            with path.open("rb") as handle:
+                raw = handle.read(MAX_DISK_ENTRY_BYTES + 1)
+            if len(raw) > MAX_DISK_ENTRY_BYTES:
+                return None
+            data = json.loads(raw.decode("utf-8"))
             result = CorrectionResult(
                 data.get("text", ""),
                 [Correction(**c) for c in data.get("corrections", [])],
@@ -60,15 +65,37 @@ class CorrectionCache:
     def set(self, key: str, result: CorrectionResult) -> None:
         if not self.enabled:
             return
+        # Every UTF-8 string takes at least one byte per code point. Skip
+        # obviously oversized text before the encoder allocates a JSON string.
+        if len(result.text) > MAX_DISK_ENTRY_BYTES or len(result.corrections) > MAX_DISK_ENTRY_BYTES // 2:
+            return
+        encoder = json.JSONEncoder(ensure_ascii=False)
+
+        def chunks():
+            yield '{"text": '
+            yield from encoder.iterencode(result.text)
+            yield ', "corrections": ['
+            for index, correction in enumerate(result.corrections):
+                if index:
+                    yield ", "
+                yield from encoder.iterencode(correction.as_dict())
+            yield "]}"
+
+        try:
+            encoded = bytearray()
+            for chunk in chunks():
+                remaining = MAX_DISK_ENTRY_BYTES - len(encoded)
+                if len(chunk) > remaining:
+                    return
+                piece = chunk.encode("utf-8")
+                if len(piece) > remaining:
+                    return
+                encoded.extend(piece)
+        except Exception:
+            return
         self._remember(key, result)
         try:
-            payload = {
-                "text": result.text,
-                "corrections": [c.as_dict() for c in result.corrections],
-            }
-            self._path(key).write_text(
-                json.dumps(payload, ensure_ascii=False), encoding="utf-8"
-            )
+            self._path(key).write_bytes(encoded)
         except Exception:
             pass
 

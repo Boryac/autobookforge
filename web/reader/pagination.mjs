@@ -15,9 +15,14 @@ function weight(cluster){
   if(cluster.includes('\n'))return 15;
   return cluster.codePointAt(0)<256?1:2;
 }
-export function paginateChapter(paragraphs,requested,settings={}){
+export function paginateChapter(paragraphs,requested,settings={}, {materializeText=true}={}){
   const profile=readingProfile(requested);
-  if(profile==='continuous') return [paragraphs.map((text,i)=>({paragraph:i+1,start:0,end:text.length,text,final:true}))];
+  function part(text,paragraph,start,end,final){
+    const range={paragraph,start,end,final};
+    if(materializeText) range.text=text.slice(start,end);
+    return range;
+  }
+  if(profile==='continuous') return [paragraphs.map((text,i)=>part(text,i+1,0,text.length,true))];
   const font=Number.isFinite(settings.font)?Math.min(28,Math.max(16,settings.font)):19;
   const line=Number.isFinite(settings.line)?Math.min(2.4,Math.max(1.5,settings.line)):1.8;
   const capacity=Math.max(90,Math.floor(profiles[profile]*(19/font)*(1.8/line)));
@@ -29,7 +34,7 @@ export function paginateChapter(paragraphs,requested,settings={}){
     if (page.length && remaining<35)turn();
     let partEnd=0;
     function add(end,final){
-      if(end>start)page.push({paragraph:index+1,start,end,text:text.slice(start,end),final});
+      if(end>start)page.push(part(text,index+1,start,end,final));
     }
     for(const [cluster,offset] of segments(text)){
       const cost=weight(cluster);

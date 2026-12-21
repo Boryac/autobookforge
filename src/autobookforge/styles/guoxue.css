@@ -61,13 +61,12 @@ h1.chapter-title {
 /* 章题上方的朱红纹样 */
 h1.chapter-title::before {
   display: block;
-  content: "\2756";
-  margin: 0 0 0.55em;
-  color: var(--abf-vermilion, #A8332B);
-  font-size: 0.62em;
-  letter-spacing: 0.55em;
-  text-indent: 0.55em; /* 抵消字距造成的视觉偏移 */
-  line-height: 1;
+  content: "";
+  width: 0.38em;
+  height: 0.38em;
+  margin: 0.16em auto 0.65em;
+  background-color: var(--abf-vermilion, #A8332B);
+  transform: rotate(45deg);
 }
 
 /* 章题下方的细线 */

@@ -136,3 +136,37 @@ test('reports exact retained paragraph changes separately; pictures unknown and 
     compared:2,changed:[{id:'changed',title:'changed'}],unsupported:1,
   });
 });
+
+
+test('rejects an imported revision that closes a missing ancestor edge but allows a different successor',()=>{
+  const current=catalog([
+    edition('active',['one'],{supersedes:'bridge'}),
+    edition('bridge',['one'],{supersedes:'missing'}),
+    edition('unrelated',['one']),
+  ]);
+  const route=routeFor('#read/atlas/active/one');
+  const incoming=catalog([
+    edition('missing',['one'],{supersedes:'active'}),
+    edition('valid',['one'],{supersedes:'active'}),
+  ]);
+  const initial=structuredClone(current);
+  const offers=stageRevisions(current,incoming,route);
+  assert.deepEqual(offers.map(offer=>offer.edition.id),['valid']);
+  assert.equal(applyRevision(current,offers[0],route).hash,'#read/atlas/valid/one');
+  assert.deepEqual(current,initial);
+});
+
+test('apply rechecks ancestry when a previously safe offer would now introduce a cycle',()=>{
+  const incoming=catalog([edition('missing',['one'],{supersedes:'active'})]);
+  const route=routeFor('#read/atlas/active/one');
+  const previous=catalog([edition('active',['one'],{supersedes:'different'})]);
+  const [offer]=stageRevisions(previous,incoming,route);
+  assert.ok(offer);
+  const current=catalog([
+    edition('active',['one'],{supersedes:'bridge'}),
+    edition('bridge',['one'],{supersedes:'missing'}),
+  ]);
+  const initial=structuredClone(current);
+  assert.equal(applyRevision(current,offer,route),null);
+  assert.deepEqual(current,initial);
+});

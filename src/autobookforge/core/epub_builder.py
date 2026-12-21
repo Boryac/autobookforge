@@ -227,7 +227,6 @@ def build_epub(
     eb.add_author(author)
     eb.add_metadata("DC", "publisher", publisher)
     eb.add_metadata("DC", "description", description or f"由 AutoBookForge 生成，共 {len(book.chapters)} 章")
-    eb.add_metadata("DC", "rights", "公共领域或已授权内容")
     if not _has_modified(eb):
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         eb.add_metadata("meta", now, {"property": "dcterms:modified"})
@@ -286,7 +285,15 @@ def build_epub(
     spine: list = ["nav"]
     if cover_path and os.path.exists(cover_path):
         with open(cover_path, "rb") as fh:
-            eb.set_cover("cover.jpg", fh.read())
+            cover_bytes = fh.read()
+        # EbookLib derives the OPF media type from the packaged filename.
+        if cover_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            cover_name = "cover.png"
+        elif cover_bytes.startswith(b"\xff\xd8\xff"):
+            cover_name = "cover.jpg"
+        else:
+            raise ValueError("EPUB cover must be a PNG or JPEG image.")
+        eb.set_cover(cover_name, cover_bytes)
         spine = ["cover", "nav"]
 
     # ---- 扉页 ----
@@ -327,7 +334,10 @@ def build_epub(
 # ---------------------------------------------------------------------------
 def check_epub_structure(epub_path: str) -> dict:
     """轻量结构自检（不依赖 epubcheck）：校验 zip 内的关键条目。"""
+    import posixpath
     import zipfile
+    from urllib.parse import unquote, urlsplit
+    from xml.etree import ElementTree
 
     result = {
         "ok": True,
@@ -372,10 +382,14 @@ def check_epub_structure(epub_path: str) -> dict:
                 pass
             opf = next((n for n in names if n.endswith(".opf")), None)
             if opf:
-                try:
-                    text = zf.read(opf).decode("utf-8", "replace")
-                except Exception:
-                    text = ""
+                max_package_bytes = 4 * 1024 * 1024
+                if zf.getinfo(opf).file_size > max_package_bytes:
+                    raise ValueError(f"EPUB package document too large: {opf}")
+                with zf.open(opf) as package_file:
+                    package_bytes = package_file.read(max_package_bytes + 1)
+                if len(package_bytes) > max_package_bytes:
+                    raise ValueError(f"EPUB package document too large: {opf}")
+                text = package_bytes.decode("utf-8", "replace")
                 result["modified_ok"] = "dcterms:modified" in text
                 if "version=\"3.0\"" in text or "version='3.0'" in text:
                     result["epub_version"] = "3.0"
@@ -383,6 +397,19 @@ def check_epub_structure(epub_path: str) -> dict:
                     result["epub_version"] = "2.0"
                 if not result["modified_ok"]:
                     result["missing"].append("dcterms:modified")
+                package = ElementTree.fromstring(package_bytes)
+                members = set(names)
+                missing_members = set(result["missing"])
+                opf_dir = posixpath.dirname(opf)
+                ns = "{http://www.idpf.org/2007/opf}"
+                for item in package.findall(f"{ns}manifest/{ns}item"):
+                    href = urlsplit(item.get("href", ""))
+                    if href.scheme or href.netloc or not href.path:
+                        continue
+                    member = posixpath.normpath(posixpath.join(opf_dir, unquote(href.path)))
+                    if member not in members and member not in missing_members:
+                        missing_members.add(member)
+                        result["missing"].append(member)
     except Exception as exc:  # pragma: no cover
         result["ok"] = False
         result["error"] = str(exc)

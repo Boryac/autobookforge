@@ -140,12 +140,24 @@ pub fn render_chapters(
     body_class: &str,
     lang: &str,
 ) -> Vec<RenderedDoc> {
+    render_chapters_internal(book, settings, body_class, lang, false)
+}
+
+pub(crate) fn render_chapters_internal(
+    book: &Book, settings: &LayoutSettings, body_class: &str, lang: &str, sections: bool,
+) -> Vec<RenderedDoc> {
     let mut docs = Vec::with_capacity(book.chapters.len());
     for (i, ch) in book.chapters.iter().enumerate() {
         let title = chapter_title(book, i);
         let mut body = String::new();
-        for block in &ch.blocks {
-            body.push_str(&block_to_html(block, settings));
+        for (block_index, block) in ch.blocks.iter().enumerate() {
+            let mut html = block_to_html(block, settings);
+            if sections && matches!(block.kind, BlockKind::Heading { level: 2 | 3 }) {
+                // Preflight admits only real H2/H3 blocks, which render as h2/h3.
+                let id = crate::epub_sections::fragment(i, block_index);
+                html.insert_str(3, &format!(" id=\"{id}\""));
+            }
+            body.push_str(&html);
             body.push('\n');
         }
         let content = format!(

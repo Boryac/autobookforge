@@ -46,7 +46,7 @@ test('only external HTTPS links without credentials and bounded reading settings
   assert.deepEqual(settingsFor({theme:'dark', font:19, line:2.1}), {theme:'dark',font:19,line:2.1});
 });
 
-import { parseReaderInput } from './catalog.mjs';
+import { parseReaderInput, printableChapter } from './catalog.mjs';
 test('imports concrete Rust Book IR and Studio BookAst without interpreting markup or URLs', () => {
   const ir = {meta:{title:'琥珀',author:'林舟',series_name:'晨光'},chapters:[{id:'raw-id_001',title:'第一章',
     blocks:[{kind:{Heading:{level:2}},text:'标题'},{kind:'Paragraph',text:'<img src=x onerror=alert(1)>'},
@@ -169,4 +169,59 @@ test('finds literal catalog public metadata only and honors author/series scope'
   assert.deepEqual(ids('',{type:'series',id:'water'}),['lamp']);
   assert.deepEqual(ids('',{type:'author',id:'unknown'}),[]);
   for(const query of ['private-marker','still plain text','测试作者','第一版','fixture.invalid','another-lamp'])assert.deepEqual(ids(query),[]);
+});
+
+test('bundled UTF-8 catalog never buffers more than 8 MiB of accepted source bytes',async()=>{
+  const {readBundledCatalogText, MAX_CATALOG_INPUT_BYTES}=await import('./catalog.mjs');
+  const valid=new TextEncoder().encode('{"title":"\u6d77"}');
+  const from=(chunks,cancel=()=>{})=>({body:new ReadableStream({
+    pull(controller){ if(chunks.length)controller.enqueue(chunks.shift());else controller.close(); },
+    cancel,
+  },{highWaterMark:0}),text(){assert.fail('must not call unbounded text()');}});
+  assert.equal(await readBundledCatalogText(from([valid.slice(0,11),valid.slice(11)])),'{"title":"\u6d77"}');
+  const disk=new Uint8Array(MAX_CATALOG_INPUT_BYTES).fill(32);
+  assert.equal((await readBundledCatalogText(from([disk]))).length,disk.length);
+  let cancelled=false;
+  await assert.rejects(readBundledCatalogText(from([disk,new Uint8Array([32]),valid],()=>{cancelled=true;})),/8 MiB/);
+  assert.equal(cancelled,true);
+  await assert.rejects(readBundledCatalogText(from([new Uint8Array([0xc3]),new Uint8Array([0x28])])));
+  await assert.rejects(readBundledCatalogText({body:null,arrayBuffer(){assert.fail('must not read without a bounded stream');}}));
+});
+
+test('edition search identifies duplicate chapter headings by edition position', async()=>{
+  const {findEditionText}=await import('./catalog.mjs');
+  const same=id=>({id,title:'Editorial note',paragraphs:['The same approved passage.'],
+    annotations:[{id:'proof',paragraph:1,label:'Source',text:'Private match '+id}]});
+  const raw=fixture();
+  raw.works[0].editions[0].chapters=[same('part-a'),{id:'middle',title:'Middle',paragraphs:['No target']},same('part-b')];
+  const edition=validateCatalog(raw).works[0].editions[0];
+  const {matches}=findEditionText(edition,'approved');
+  assert.deepEqual(matches.map(x=>[x.chapterId,x.chapterTitle,x.chapterNumber,x.paragraph,x.offset,x.end]),[
+    ['part-a','Editorial note',1,1,9,17],['part-b','Editorial note',3,1,9,17],
+  ]);
+  assert.equal(findEditionText(edition,'Private match').matches.length,0);
+});
+
+test('Rust Book IR preserves visible H2/H3 ordinals through Reader import and print',()=>{
+  const raw={meta:{title:'Book'},chapters:[{id:'source',title:'Chapter',blocks:[
+    {kind:{Heading:{level:2}},text:'Section <literal>'},
+    {kind:'Separator',text:''},
+    {kind:{Heading:{level:3}},text:'Subsection & more'},
+    {kind:'Paragraph',text:'Body'},
+    {kind:{Heading:{level:4}},text:'Deeper, not promoted'},
+  ]}]};
+  const catalog=parseReaderInput(raw);
+  const view=readView(catalog,routeFor('#read/local-book/local/chapter-1'));
+  assert.deepEqual(view.chapter.paragraphs,['Section <literal>','Subsection & more','Body','Deeper, not promoted']);
+  assert.deepEqual(view.chapter.heading_levels,{'1':2,'2':3});
+  assert.match(printableChapter(view),/<h2>Section &lt;literal&gt;<\/h2>\n<h3>Subsection &amp; more<\/h3>\n<p>Body<\/p>\n<p>Deeper, not promoted<\/p>/);
+  assert.equal(Object.hasOwn(validateCatalog(fixture()).works[0].editions[0].chapters[0],'heading_levels'),false);
+});
+
+test('explicit Reader heading ordinals reject malformed, out-of-range or unsupported roles',()=>{
+  for(const invalid of [null,[],{'0':2},{'01':2},{'2':2},{'1':1},{'1':'2'},{'1':4},JSON.parse('{"__proto__":2}')]){
+    const raw=fixture();
+    raw.works[0].editions[0].chapters[0].heading_levels=invalid;
+    assert.throws(()=>validateCatalog(raw));
+  }
 });

@@ -11,6 +11,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+CALIBRE_OUTPUT_FORMATS = frozenset({"mobi", "azw3"})
+
 CALIBRE_CANDIDATES = (
     "ebook-convert",
     "ebook-convert.exe",
@@ -88,7 +90,7 @@ def convert_formats(epub_path: str, out_dir: str, base_name: str, formats: list[
         if fmt == "epub":
             results["epub"] = ConvertResult(True, epub_path, "已生成")
             continue
-        if fmt not in ("mobi", "azw3"):
+        if fmt not in CALIBRE_OUTPUT_FORMATS:
             results[fmt] = ConvertResult(False, "", f"不支持的格式: {fmt}")
             continue
         out = os.path.join(out_dir, f"{base_name}.{fmt}")

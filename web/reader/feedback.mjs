@@ -11,7 +11,7 @@ const keys=['type','version','scope','work_id','edition_id','chapter_id','paragr
 const type='abf-reader-issue';
 const encoder=new TextEncoder();
 const invalid=()=>Error('问题卡格式无效或包含未授权字段。');
-const mismatch=()=>Error('请打开问题卡对应的原版本和章节；当前文本或范围不匹配。');
+const mismatch=()=>Error('问题卡与当前版本的正文、排版或范围不符。请打开原版本和章节；若是旧卡，请在对应版本重新下载。');
 
 export function readerIssueAvailable(edition){
   return Array.isArray(edition?.chapters)&&edition.chapters.length>0&&edition.chapters.length<=1000
@@ -36,7 +36,11 @@ function target(catalog,route,paragraph,issue){
       characters+=text.length;
       if(characters>2_000_000)throw mismatch();
     }
-    return [ch.id,ch.title,ch.paragraphs];
+    const plain=[ch.id,ch.title,ch.paragraphs];
+    const headings=Object.entries(ch.heading_levels??{});
+    // Preserve plain v1 cards, but scope structured cards to the authored presentation.
+    return headings.length||ch.language!==undefined||ch.direction!==undefined
+      ? [...plain,[ch.language??null,ch.direction??null,headings]] : plain;
   });
   return {scope, chapters, workTitle:work.title, editionLabel:edition.label};
 }

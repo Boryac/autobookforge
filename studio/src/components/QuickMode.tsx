@@ -1,14 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
+import { preflightBlockMessage } from '../core/preflight';
 import { useStudio } from '../state/store';
 import { SAMPLE_FILES } from '../samples';
-import type { AssetsReportDto, BuildReportDto } from '../types';
+import type { AssetsReportDto, BookAst, BuildReportDto } from '../types';
 
 const PRESETS = [
   { id: 'simple', label: '简洁', desc: '无衬线 · 现代阅读' },
   { id: 'literary', label: '文学', desc: '衬线 · 雅致留白' },
   { id: 'business', label: '商务', desc: '紧凑 · 信息密集' },
-  { id: 'classic', label: '古典', desc: '竖排 · 传统版式' },
+  { id: 'classic', label: '古典', desc: '衬线 · 暖纸色' },
 ];
 
 const PALETTES = ['墨黑金', '靛蓝', '赭石', '松绿', '玄夜', '青紫'];
@@ -19,22 +20,94 @@ const TIERS = [
   { id: 'L2', label: 'L2 AI 生成', note: '成本最高 / 需端侧模型(M3)' },
 ];
 
+type MarkdownPreview = { book: BookAst; current: () => boolean };
+const PREVIEW_TITLE_LIMIT = 80;
+const PREVIEW_CHAPTER_LIMIT = 8;
+
+function clipPreviewTitle(title: string) {
+  let clipped = '';
+  let count = 0;
+  for (const char of title) {
+    if (count === PREVIEW_TITLE_LIMIT) return clipped + '…';
+    clipped += char;
+    count++;
+  }
+  return clipped;
+}
+
 export function QuickMode() {
-  const { ast, options, setOptions, loadAst, captureQuickImport, setReport, report, busy, setBusy, setError } = useStudio();
+  const { ast, dirty, mode, options, setOptions, loadAst, captureQuickImport, captureQuickBuild, setReport, report, busy, setBusy, setError } = useStudio();
   const [step, setStep] = useState(0);
+  const formatReason = useId();
+  const hasOutputFormat = options.formats.includes('epub') || options.formats.includes('pdf');
+  const renderedBuildIsCurrent = captureQuickBuild();
   const [path, setPath] = useState(SAMPLE_FILES[0].path);
-  const [assets, setAssets] = useState<AssetsReportDto | null>(null);
+  const [assets, setAssets] = useState<AssetsReportDto | null | undefined>(null);
+  const estimateRevision = useRef(0);
   const mounted = useRef(false);
+  const [confirmImport, setConfirmImport] = useState<{ revision: number; current: () => boolean } | null>(null);
+  const [markdownPreview, setMarkdownPreview] = useState<MarkdownPreview | null>(null);
+  const pendingMarkdown = useRef<MarkdownPreview | null>(null);
   const importing = useRef(false);
+  const generating = useRef(false);
   const pathRevision = useRef(0);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      pendingMarkdown.current = null;
+    };
   }, []);
+
+  useLayoutEffect(() => {
+    setConfirmImport(null);
+    pendingMarkdown.current = null;
+    setMarkdownPreview(null);
+  }, [ast, mode]);
+
+  useLayoutEffect(() => { setAssets(null); }, [ast, options, mode]);
+
+  function clearBuildReceipt() {
+    estimateRevision.current++;
+    setAssets(null);
+    setReport(null);
+  }
+
+  function clearMarkdownPreview() {
+    pendingMarkdown.current = null;
+    setMarkdownPreview(null);
+  }
+
+  function applyMarkdownPreview() {
+    const staged = pendingMarkdown.current;
+    clearMarkdownPreview();
+    if (!staged?.current()) return;
+    loadAst(staged.book);
+    setStep(1);
+  }
+
+  function requestImport() {
+    if (importing.current || busy || !path.trim()) return;
+    clearMarkdownPreview();
+    if (!dirty) {
+      void handleImport();
+      return;
+    }
+    setConfirmImport({ revision: pathRevision.current, current: captureQuickImport() });
+  }
+
+  function acceptImport() {
+    setConfirmImport(null);
+    if (confirmImport?.revision === pathRevision.current && confirmImport.current()) {
+      void handleImport();
+    }
+  }
 
   function updatePath(next: string) {
     pathRevision.current++;
     setPath(next);
+    setConfirmImport(null);
+    clearMarkdownPreview();
   }
 
   async function handleImport() {
@@ -49,10 +122,19 @@ export function QuickMode() {
     try {
       const book = await api.ingestBook(path);
       if (!current()) return;
+      if (book.source_kind === 'markdown') {
+        const staged = { book, current };
+        pendingMarkdown.current = staged;
+        setMarkdownPreview(staged);
+        return;
+      }
       loadAst(book);
       setStep(1);
     } catch (e) {
-      if (current()) setError(`导入失败：${(e as Error).message}`);
+      if (current()) {
+        const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
+        setError(`导入失败：${reason.trim() || '请检查文件路径和格式后重试。'}`);
+      }
     } finally {
       importing.current = false;
       setBusy(false);
@@ -60,20 +142,43 @@ export function QuickMode() {
   }
 
   async function handleGenerate() {
-    if (!ast) return;
+    if (!ast || busy || generating.current || !hasOutputFormat) return;
+    const current = () => mounted.current && renderedBuildIsCurrent();
+    if (!current()) return;
+    generating.current = true;
+    const revision = ++estimateRevision.current;
     setBusy(true);
     setError(null);
+    let stage: '预检' | '生成' = '预检';
     try {
-      const [r, a] = await Promise.all([
-        api.buildFromAst(ast, options),
-        api.planAssets(options.cost_tier, ast.chapters.length, options.commercial),
-      ]);
+      const checked = await api.preflight(ast, options);
+      if (!current()) return;
+      if (!checked.ready || checked.summary.errors !== 0) {
+        const reason = checked.checks.find(check => check.severity === 'error');
+        setError(preflightBlockMessage(reason));
+        return;
+      }
+      stage = '生成';
+      const build = api.buildFromAst(ast, options);
+      const { cost_tier, commercial } = options;
+      const chapters = ast.chapters.length;
+      // Settle the advisory's rejection even if the build is no longer current.
+      const estimate = Promise.resolve().then(() => api.planAssets(cost_tier, chapters, commercial)).catch(() => null);
+      const r = await build;
+      if (!current()) return;
       setReport(r);
-      setAssets(a);
+      setAssets(undefined);
       setStep(2);
+      void estimate.then(result => {
+        if (current() && estimateRevision.current === revision) setAssets(result);
+      });
     } catch (e) {
-      setError(`生成失败：${(e as Error).message}`);
+      if (current()) {
+        const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
+        setError(`${stage}失败：${reason.trim() || '请检查当前书稿和导出选项后重试。'}`);
+      }
     } finally {
+      generating.current = false;
       setBusy(false);
     }
   }
@@ -110,11 +215,38 @@ export function QuickMode() {
             onChange={(e) => updatePath(e.target.value)}
             placeholder="或输入绝对路径，如 C:/books/某书.txt"
           />
-          <div className="abf-actions">
-            <button className="abf-btn primary" onClick={handleImport} disabled={busy || !path.trim()}>
-              {busy ? '导入中…' : '导入并解析'}
-            </button>
-          </div>
+          {confirmImport ? (
+            <div className="abf-inline-form" role="group" aria-label="替换当前书稿确认">
+              <span>导入成功后会替换当前书稿，未保存的修改将丢弃。不会改写源文件。</span>
+              <button type="button" className="abf-btn" autoFocus onClick={() => setConfirmImport(null)}>取消</button>
+              <button type="button" className="abf-btn" disabled={busy} onClick={acceptImport}>确认导入</button>
+            </div>
+          ) : markdownPreview ? (
+            <section aria-label="Markdown 目录预览">
+              <h3>Markdown 目录预览 · 旧规则解析</h3>
+              <p className="abf-hint">
+                《{clipPreviewTitle(markdownPreview.book.title)}》· {markdownPreview.book.chapters.length} 章。仅供检查目录，不会纠正标题层级；应用后才会替换当前书稿。
+              </p>
+              <ol>
+                {markdownPreview.book.chapters.slice(0, PREVIEW_CHAPTER_LIMIT).map((chapter, index) => (
+                  <li key={index}>{clipPreviewTitle(chapter.title)}</li>
+                ))}
+              </ol>
+              {markdownPreview.book.chapters.length > PREVIEW_CHAPTER_LIMIT && (
+                <p className="abf-hint">仅显示前 {PREVIEW_CHAPTER_LIMIT} 章。</p>
+              )}
+              <div className="abf-actions">
+                <button type="button" className="abf-btn" onClick={clearMarkdownPreview}>取消预览</button>
+                <button type="button" className="abf-btn primary" disabled={busy} onClick={applyMarkdownPreview}>应用已预览书稿</button>
+              </div>
+            </section>
+          ) : (
+            <div className="abf-actions">
+              <button className="abf-btn primary" onClick={requestImport} disabled={busy || !path.trim()}>
+                {busy ? '导入中…' : '导入并解析'}
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -243,13 +375,17 @@ export function QuickMode() {
               </label>
               <div className="abf-actions">
                 <button className="abf-btn" onClick={() => setStep(1)}>上一步</button>
-                <button className="abf-btn primary" onClick={handleGenerate} disabled={busy}>
+                <button className="abf-btn primary" onClick={handleGenerate} disabled={busy || !hasOutputFormat}
+                  aria-describedby={hasOutputFormat ? undefined : formatReason}>
                   {busy ? '生成中…' : '开始生成'}
                 </button>
               </div>
+              {!hasOutputFormat && (
+                <p className="abf-hint" id={formatReason} role="status">请选择至少一种输出格式（EPUB 或 PDF）。</p>
+              )}
             </>
           ) : (
-            <ReportView report={report} assets={assets} onAgain={() => setReport(null)} />
+            <ReportView report={report} assets={assets} onAgain={clearBuildReceipt} />
           )}
         </section>
       )}
@@ -257,7 +393,7 @@ export function QuickMode() {
   );
 }
 
-export function ReportView({ report, assets, onAgain }: { report: BuildReportDto; assets: AssetsReportDto | null; onAgain: () => void }) {
+export function ReportView({ report, assets, onAgain }: { report: BuildReportDto; assets: AssetsReportDto | null | undefined; onAgain: () => void }) {
   return (
     <div className="abf-report">
       <div className="abf-report-head">
@@ -273,9 +409,13 @@ export function ReportView({ report, assets, onAgain }: { report: BuildReportDto
         <div><dt>PDF</dt><dd className="mono">{report.pdf ?? '—'}</dd></div>
         <div><dt>视觉资产</dt><dd>{report.artworks.length} 项</dd></div>
       </dl>
-      {assets && (
+      {assets ? (
         <p className="abf-hint">
           资产路由 {assets.tier}：{assets.notes}；可用 {assets.allowed} 项，隔离 {assets.isolated} 项（CC BY-NC 红线）。
+        </p>
+      ) : (
+        <p className="abf-hint" role="status">
+          {assets === undefined ? '资产估算中，不影响导出结果。' : '资产估算暂不可用，不影响导出结果。'}
         </p>
       )}
       <div className="abf-actions">

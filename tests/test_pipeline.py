@@ -86,3 +86,57 @@ def test_report_json_serializable(tmp_path):
     )
     text = json.dumps(res.as_dict(), ensure_ascii=False)
     assert "book_title" in text
+
+def test_pipeline_rejects_unknown_format_before_export(tmp_path):
+    source = tmp_path / "fixture.txt"
+    source.write_text("Export Fixture\n\nChapter One\n\nA short offline paragraph.\n", encoding="utf-8")
+    rejected_output = tmp_path / "rejected"
+    pipeline = AutoBookPipeline(cache_dir=str(tmp_path / "cache"))
+    options = dict(cover=False, font_embed="none", llm=False, use_cache=False, correct_level=1)
+    bad = pipeline.run(str(source), PipelineOptions(
+        output_dir=str(rejected_output), formats=["epub", " PDF "], **options,
+    ))
+    assert not bad.success
+    assert "pdf" in bad.message
+    assert not bad.output_files and not rejected_output.exists()
+
+    good = pipeline.run(str(source), PipelineOptions(output_dir=str(tmp_path / "valid"), **options))
+    assert good.success and set(good.output_files) == {"epub"}
+    assert os.path.isfile(good.output_files["epub"])
+
+def test_pipeline_reports_partial_converter_failure_and_retains_epub(tmp_path):
+    from unittest.mock import patch
+    from autobookforge.core.mobi_converter import ConvertResult
+
+    source = tmp_path / "fixture.txt"
+    source.write_text("Export Fixture\n\nChapter One\n\nA short offline paragraph.\n", encoding="utf-8")
+    pipeline = AutoBookPipeline(cache_dir=str(tmp_path / "cache"))
+    options = PipelineOptions(output_dir=str(tmp_path / "out"), formats=["epub", "mobi"],
+                              cover=False, font_embed="none", llm=False, use_cache=False,
+                              correct_level=1)
+    with patch("autobookforge.pipeline.orchestrator.calibre_available", return_value=True), patch(
+        "autobookforge.pipeline.orchestrator.convert_formats",
+        return_value={"mobi": ConvertResult(False, str(tmp_path / "not-produced.mobi"), "Fixture converter failed")},
+    ) as converter:
+        result = pipeline.run(str(source), options)
+    converter.assert_called_once()
+    assert result.success and set(result.output_files) == {"epub"}
+    assert os.path.isfile(result.output_files["epub"])
+    assert "MOBI" in result.message and "Fixture converter failed" in result.message
+
+def test_pipeline_surfaces_failed_epub_self_check_without_losing_artifact(tmp_path):
+    from unittest.mock import patch
+
+    source = tmp_path / "fixture.txt"
+    source.write_text("Export Fixture\n\nChapter One\n\nA short offline paragraph.\n", encoding="utf-8")
+    pipeline = AutoBookPipeline(cache_dir=str(tmp_path / "cache"))
+    options = PipelineOptions(output_dir=str(tmp_path / "out"), cover=False, font_embed="none",
+                              llm=False, use_cache=False, correct_level=1)
+    finding = {"ok": False, "missing": ["EPUB/cover.png"]}
+    with patch("autobookforge.pipeline.orchestrator.check_epub_structure", return_value=finding) as checker:
+        result = pipeline.run(str(source), options)
+    checker.assert_called_once_with(result.output_files["epub"])
+    assert result.success and os.path.isfile(result.output_files["epub"])
+    payload = result.as_dict()
+    assert payload["epub_check"] == finding
+    assert "EPUB \u7ed3\u6784\u81ea\u68c0\u672a\u901a\u8fc7" in payload["message"]
