@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use abf_export::{EpubExporter, ExportError, ExportFormat, PdfExporter};
-use abf_ingest::{ingest, IngestError};
+use abf_ingest::{ingest, ingest_with_heading_policy, HeadingPolicy, IngestError};
 use abf_ir::{Book, BookMeta};
 use abf_layout::{DesignTokens, LayoutSettings, StyleCompiler};
 use abf_project::{Bookfile, IncrementalCache, ProjectError, StylePreset};
@@ -155,6 +155,10 @@ fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {    let mut s = String::
 
 /// 执行一次构建。
 pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
+    build_book_with_heading_policy(req, HeadingPolicy::Legacy)
+}
+
+fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy) -> Result<BuildReport, PipelineError> {
     let start = Instant::now();
     if req.book.chapters.is_empty() {
         return Err(PipelineError::Empty("书籍没有可导出的章节".into()));
@@ -183,7 +187,23 @@ pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
 
     // 章节级指纹与聚合指纹。
     let fps: Vec<String> = req.book.chapters.iter().map(chapter_fingerprint).collect();
-    let combined = abf_ir::content_fingerprint(fps.join("|").as_bytes());
+    let combined = match policy {
+        HeadingPolicy::Legacy => abf_ir::content_fingerprint(fps.join("|").as_bytes()),
+        HeadingPolicy::MarkdownAtxHierarchy => {
+            // Keep legacy output and cache independent. A heading-level-only edit must miss.
+            let mut typed = format!("markdown-atx-hierarchy-v1|{:?}|{:?}|{}", req.preset, req.formats, fps.join("|"));
+            for chapter in &req.book.chapters {
+                // Length-prefixed chapter and block slots preserve exact kind alignment.
+                use std::fmt::Write;
+                let _ = write!(typed, "|{}:", chapter.blocks.len());
+                for block in &chapter.blocks {
+                    let level = if let abf_ir::BlockKind::Heading { level } = block.kind { level } else { 0 };
+                    typed.push(char::from(b'0' + level));
+                }
+            }
+            abf_ir::content_fingerprint(typed.as_bytes())
+        }
+    };
 
     let cache_dir = req
         .cache_dir
@@ -398,19 +418,29 @@ pub fn build_from_input(
     formats: Vec<ExportFormat>,
     preset: &str,
 ) -> Result<BuildReport, PipelineError> {
-    let out = ingest(input)?;
+    build_from_input_with_heading_policy(input, out_dir, formats, preset, HeadingPolicy::Legacy)
+}
+
+pub fn build_from_input_with_heading_policy(
+    input: &Path, out_dir: &Path, formats: Vec<ExportFormat>, preset: &str, policy: HeadingPolicy,
+) -> Result<BuildReport, PipelineError> {
+    let out = ingest_with_heading_policy(input, policy)?;
+    let out_dir = match policy {
+        HeadingPolicy::Legacy => out_dir.to_path_buf(),
+        HeadingPolicy::MarkdownAtxHierarchy => out_dir.join("markdown-atx-hierarchy"),
+    };
     let encoding = out.encoding.as_ref().map(|g| g.label.to_string());
     let req = BuildRequest {
         book: out.book,
         preset: preset.to_string(),
         language: "zh-CN".into(),
         formats,
-        out_dir: out_dir.to_path_buf(),
+        out_dir,
         source_encoding: encoding,
         chapters_ingested: 1,
         ..BuildRequest::default()
     };
-    build_book(&req)
+    build_book_with_heading_policy(&req, policy)
 }
 
 #[cfg(test)]

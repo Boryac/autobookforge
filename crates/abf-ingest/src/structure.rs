@@ -129,6 +129,88 @@ pub fn reconstruct(text: &str, title: &str) -> (Book, StructureStats) {
 
 /// 以完整元信息重建 Book。
 pub fn reconstruct_with_meta(text: &str, meta: BookMeta) -> (Book, StructureStats) {
+    reconstruct_inner(text, meta, HeadingPolicy::Legacy)
+}
+
+/// Explicit Markdown hierarchy, separate from the legacy heuristic.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HeadingPolicy {
+    #[default]
+    Legacy,
+    MarkdownAtxHierarchy,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MarkdownHierarchyError {
+    #[error("Markdown ATX hierarchy requires a # chapter before content (line {0})")]
+    ContentBeforeChapter(usize),
+    #[error("Markdown ATX hierarchy requires at least one # chapter")]
+    MissingChapter,
+    #[error("Markdown ATX hierarchy does not support fenced blocks (line {0})")]
+    Fence(usize),
+    #[error("Markdown ATX hierarchy cannot interpret a heading indented with a tab or more than three spaces (line {0})")]
+    IndentedHeading(usize),
+    #[error("Markdown ATX hierarchy accepts only nonempty #, ##, and ### headings (line {0})")]
+    UnsupportedHeading(usize),
+    #[error("Markdown ATX hierarchy requires a ## section before a ### subsection in each chapter (line {0})")]
+    OrphanSubsection(usize),
+}
+
+fn atx_heading(line: &str) -> Option<(usize, &str)> {
+    let line = line.trim_start_matches([' ', '\t']);
+    let level = line.bytes().take_while(|b| *b == b'#').count();
+    if level == 0 { return None; }
+    match line.as_bytes().get(level) {
+        Some(b' ' | b'\t') | None => {},
+        _ => return None,
+    }
+    let title = line[level..].trim();
+    let without_marks = title.trim_end_matches('#');
+    let title = if without_marks.is_empty() || without_marks.ends_with([' ', '\t']) {
+        without_marks.trim_end()
+    } else { title };
+    Some((level, title))
+}
+
+fn validate_atx_hierarchy(text: &str) -> Result<(), MarkdownHierarchyError> {
+    let mut chapter = false;
+    let mut section = false;
+    for (i, line) in text.lines().enumerate() {
+        let n = i + 1;
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            return Err(MarkdownHierarchyError::Fence(n));
+        }
+        if let Some((level, title)) = atx_heading(line) {
+            let indent = &line[..line.len() - trimmed.len()];
+            if indent.len() > 3 || indent.contains('\t') {
+                return Err(MarkdownHierarchyError::IndentedHeading(n));
+            }
+            if title.is_empty() || level > 3 {
+                return Err(MarkdownHierarchyError::UnsupportedHeading(n));
+            }
+            match level {
+                1 => { chapter = true; section = false; },
+                _ if !chapter => return Err(MarkdownHierarchyError::ContentBeforeChapter(n)),
+                2 => section = true,
+                3 if !section => return Err(MarkdownHierarchyError::OrphanSubsection(n)),
+                _ => {},
+            }
+        } else if !chapter && !trimmed.is_empty() {
+            return Err(MarkdownHierarchyError::ContentBeforeChapter(n));
+        }
+    }
+    if chapter { Ok(()) } else { Err(MarkdownHierarchyError::MissingChapter) }
+}
+
+pub fn reconstruct_with_heading_policy(
+    text: &str, meta: BookMeta, policy: HeadingPolicy,
+) -> Result<(Book, StructureStats), MarkdownHierarchyError> {
+    if policy == HeadingPolicy::MarkdownAtxHierarchy { validate_atx_hierarchy(text)?; }
+    Ok(reconstruct_inner(text, meta, policy))
+}
+
+fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book, StructureStats) {
     let mut book = Book::new(meta);
     let mut stats = StructureStats::default();
 
@@ -177,8 +259,19 @@ pub fn reconstruct_with_meta(text: &str, meta: BookMeta) -> (Book, StructureStat
             continue;
         }
 
-        if let Some((level, heading_title)) = heading_of(content) {
+        let heading = match policy {
+            HeadingPolicy::Legacy => heading_of(content),
+            HeadingPolicy::MarkdownAtxHierarchy => atx_heading(content).map(|(level, title)| (level as u8, title.to_owned())),
+        };
+        if let Some((level, heading_title)) = heading {
             flush_para!();
+            if policy == HeadingPolicy::MarkdownAtxHierarchy && level != 1 {
+                if let Some(c) = cur.as_mut() {
+                    c.blocks.push(Block::heading(level, heading_title).with_span(Span::new(start, end)));
+                    stats.headings += 1;
+                }
+                continue;
+            }
             if let Some(c) = cur.take() {
                 book.push(build_chapter(counter, c.title, c.start, start, c.blocks));
                 counter += 1;

@@ -12,7 +12,7 @@ pub mod epub;
 pub mod structure;
 
 pub use encoding::{decode, detect_encoding, EncodingGuess};
-pub use structure::{StructureStats};
+pub use structure::{HeadingPolicy, MarkdownHierarchyError, StructureStats};
 
 use std::path::Path;
 
@@ -34,6 +34,10 @@ pub enum IngestError {
     /// 解码失败。
     #[error("解码失败: {0}")]
     Decode(String),
+    #[error(transparent)]
+    MarkdownHierarchy(#[from] MarkdownHierarchyError),
+    #[error("Markdown ATX hierarchy is available only for .md or .markdown input")]
+    MarkdownHierarchyRequiresMarkdown,
 }
 
 /// 源文件类型。
@@ -59,6 +63,10 @@ pub struct IngestedBook {
 
 /// 摄取入口：按扩展名分派。
 pub fn ingest(path: impl AsRef<Path>) -> Result<IngestedBook, IngestError> {
+    ingest_with_heading_policy(path, HeadingPolicy::Legacy)
+}
+
+pub fn ingest_with_heading_policy(path: impl AsRef<Path>, policy: HeadingPolicy) -> Result<IngestedBook, IngestError> {
     let p = path.as_ref();
     let ext = p
         .extension()
@@ -71,6 +79,9 @@ pub fn ingest(path: impl AsRef<Path>) -> Result<IngestedBook, IngestError> {
         .unwrap_or("未命名")
         .to_string();
 
+    if policy == HeadingPolicy::MarkdownAtxHierarchy && !matches!(ext.as_str(), "md" | "markdown") {
+        return Err(IngestError::MarkdownHierarchyRequiresMarkdown);
+    }
     match ext.as_str() {
         "txt" | "text" => {
             let bytes = std::fs::read(p)?;
@@ -86,7 +97,8 @@ pub fn ingest(path: impl AsRef<Path>) -> Result<IngestedBook, IngestError> {
         "md" | "markdown" => {
             let bytes = std::fs::read(p)?;
             let (text, guess) = encoding::decode(&bytes);
-            let (book, stats) = structure::reconstruct(&text, &stem);
+            let (book, stats) = structure::reconstruct_with_heading_policy(&text,
+                abf_ir::BookMeta { title: stem, ..Default::default() }, policy)?;
             Ok(IngestedBook {
                 book,
                 encoding: Some(guess),

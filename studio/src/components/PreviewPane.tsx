@@ -1,11 +1,22 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { useStudio } from '../state/store';
+import { ChapterNotesPreview } from './ChapterNotesPreview';
+import type { BookAst } from '../types';
 import { bodyFontSize, DEVICES, DEFAULT_TOGGLES, frameClasses, frameStyle, type ViewToggles } from '../devices';
 
 export function PreviewPane() {
   const { ast } = useStudio();
   const [deviceId, setDeviceId] = useState('kindle');
   const [toggles, setToggles] = useState<ViewToggles>(DEFAULT_TOGGLES);
+  const [noteChoice, setNoteChoice] = useState<{ source: BookAst; chapterId: string } | null>(null);
+  const noteChapters = useMemo(() => {
+    if (!ast) return [];
+    const counts = new Map<string, number>();
+    for (const chapter of ast.chapters) counts.set(chapter.id, (counts.get(chapter.id) ?? 0) + 1);
+    return ast.chapters.filter(chapter => chapter.id && counts.get(chapter.id) === 1);
+  }, [ast]);
+  const noteChapter = noteChoice && noteChoice.source === ast
+    ? noteChapters.find(chapter => chapter.id === noteChoice.chapterId) : undefined;
 
   const device = useMemo(() => DEVICES.find((d) => d.id === deviceId) ?? DEVICES[0], [deviceId]);
   const base = 16;
@@ -50,6 +61,17 @@ export function PreviewPane() {
           </label>
         </div>
       </div>
+
+      {noteChapters.length > 0 && <div style={{ margin: '8px 12px' }}>
+        <label>{'选择注释章节'}{' '}
+          <select aria-label={'选择注释章节'} value={noteChapter?.id ?? ''}
+            onChange={event => setNoteChoice(event.target.value ? { source: ast, chapterId: event.target.value } : null)}>
+            <option value="">{'不显示注释'}</option>
+            {noteChapters.map(chapter => <option value={chapter.id} key={chapter.id}>{chapter.title}</option>)}
+          </select>
+        </label>
+        {noteChapter && <ChapterNotesPreview chapter={noteChapter} lang="zh" />}
+      </div>}
 
       <div className="abf-frame-scroll">
         <div className={className} style={style as CSSProperties} data-device={device.id}>
