@@ -1,0 +1,249 @@
+import { validatePicturePage } from './pictures.mjs';
+const SLUG = /^[a-z][a-z0-9-]{0,62}$/;
+const MAX_CHARS = 2_000_000;
+const list = (value, label, max) => {
+  if (!Array.isArray(value) || value.length > max) throw new Error(label + '列表格式不正确或过长。');
+  return value;
+};
+const str = (value, label, max, optional = false) => {
+  if (optional && (value === undefined || value === null || value === '')) return '';
+  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(label + '格式不正确或过长。');
+  return value.trim();
+};
+const slug = (value, label) => {
+  if (typeof value !== 'string' || !SLUG.test(value)) throw new Error(label + '标识不正确。');
+  return value;
+};
+const distinct = (rows, label) => {
+  const ids = new Set(rows.map(row => row.id));
+  if (ids.size !== rows.length) throw new Error(label + '标识重复。');
+  return ids;
+};
+function chapterQuizzes(input,scope,charge){
+  if(input===undefined)return {};
+  const items=list(input,'章末自测',8);
+  if(!items.length)return {};
+  if(scope!==false)throw Error('章末自测只能用于明确声明的完整版本。');
+  const expected=['id','prompt','choices','answer','explanation'];
+  const text=(value,label,max)=>{
+    const plain=str(value,label,max);
+    if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(plain))throw Error('自测文字含有不允许的控制字符。');
+    charge(plain.length);
+    return plain;
+  };
+  const quizzes=items.map(item=>{
+    if(!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).length!==expected.length||
+       !expected.every(key=>Object.hasOwn(item,key)))throw Error('自测字段无效。');
+    const choices=list(item.choices,'自测选项',6).map(choice=>text(choice,'自测选项',240));
+    if(choices.length<2||new Set(choices).size!==choices.length||!Number.isSafeInteger(item.answer)||
+       item.answer<0||item.answer>=choices.length)throw Error('自测选项或答案位置无效。');
+    return {id:slug(item.id,'自测'), prompt:text(item.prompt,'自测题目',500),
+      choices,answer:item.answer,explanation:text(item.explanation,'自测解析',1000)};
+  });
+  distinct(quizzes,'自测');
+  return {quizzes};
+}
+
+export const safeHttps = input => {
+  if (typeof input !== 'string' || input.length > 2000) return null;
+  try {
+    const url = new URL(input);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+};
+export function validateCatalog(input) {
+  if (input?.version !== 1) throw new Error('不支持的书库清单版本。');
+  let chars = 0;
+  const authors = list(input.authors, '作者', 1000).map(value => ({
+    id: slug(value?.id, '作者'), name: str(value.name, '作者姓名', 150), bio: str(value.bio, '作者简介', 2000, true),
+  }));
+  const authorIds = distinct(authors, '作者');
+  const series = list(input.series ?? [], '书系', 1000).map(value => ({
+    id: slug(value?.id, '书系'), title: str(value.title, '书系标题', 150), description: str(value.description, '书系简介', 2000, true),
+  }));
+  const seriesIds = distinct(series, '书系');
+  const works = list(input.works, '作品', 1000).map(value => {
+    const id = slug(value?.id, '作品');
+    if (!authorIds.has(value.author)) throw new Error('作品的作者不存在。');
+    if (value.series != null && !seriesIds.has(value.series)) throw new Error('作品的书系不存在。');
+    const editions = list(value.editions, '版本', 25).map(edition => {
+      const editionId = slug(edition?.id, '版本');
+      if (edition.format !== 'web') throw new Error('只支持 web 格式正文。');
+      if (edition.sample !== undefined && typeof edition.sample !== 'boolean') throw new Error('试读设置应为布尔值。');
+      const chapters = list(edition.chapters, '章节', 1000).map(chapter => ({
+        id: slug(chapter?.id, '章节'),
+        title: str(chapter.title, '章节标题', 200),
+        picture_pages: list(chapter.picture_pages ?? [], '绘本页面', 40).map(value=>{
+          const page=validatePicturePage(value);
+          chars+=page.panels.reduce((total,panel)=>total+panel.text.length,0);
+          if (chars > MAX_CHARS) throw new Error('书库正文过大。');
+          return page;
+        }),
+        paragraphs: list(chapter.paragraphs, '正文段落', 2000).map(value => {
+          const paragraph = str(value, '正文', 20000);
+          chars += paragraph.length;
+          if (chars > MAX_CHARS) throw new Error('书库正文过大。');
+          return paragraph;
+        }),
+        ...chapterQuizzes(chapter.quizzes,edition.sample,added=>{
+          chars+=added;
+          if(chars>MAX_CHARS)throw Error('正文内容过长。');
+        }),
+        annotations: (()=>{
+          const entries=list(chapter.annotations ?? [], '作者注释', 100).map(note=>{
+          if(!Number.isInteger(note?.paragraph)||note.paragraph<1||note.paragraph>chapter.paragraphs.length) throw Error('注释段落位置无效。');
+          const text=str(note.text,'作者注释',1200);
+          chars+=text.length;
+          if(chars>MAX_CHARS)throw Error('书库正文过大。');
+          return {id:slug(note.id,'注释'),paragraph:note.paragraph,text,label:str(note.label,'注释标题',80,true)||'注释'};
+          });
+          distinct(entries,'注释');
+          return entries;
+        })(),
+      }));
+      if (!chapters.length) throw new Error('版本至少需要一个章节。');
+      distinct(chapters, '章节');
+      const supersedes = edition.supersedes == null ? null : slug(edition.supersedes,'旧版本');
+      if (supersedes === editionId) throw new Error('修订版不能指向自身。');
+      const revision_note = str(edition.revision_note,'修订说明',1400,true);
+      return { id: editionId, supersedes, revision_note, label: str(edition.label, '版本名称', 120), format: 'web',
+        sample: edition.sample === true, purchase: safeHttps(edition.purchase), chapters };
+    });
+    if (!editions.length) throw new Error('作品至少需要一个版本。');
+    distinct(editions, '版本');
+    return {id, title: str(value.title, '作品标题', 180), author: value.author, series: value.series ?? null,
+      description: str(value.description, '作品简介', 2000, true), editions};
+  });
+  distinct(works, '作品');
+  return {version: 1, authors, series, works};
+}
+export function routeFor(hash) {
+  if (!hash || hash === '#catalog') return {type:'catalog'};
+  const [type, ...ids] = hash.slice(1).split('/');
+  if (ids.length === 1 && ['author','series','work'].includes(type) && SLUG.test(ids[0])) return {type,id:ids[0]};
+  if (ids.length === 3 && type === 'read' && ids.every(id => SLUG.test(id))) {
+    return {type,workId:ids[0],editionId:ids[1],chapterId:ids[2]};
+  }
+  return {type:'missing'};
+}
+export function readView(catalog, route) {
+  if (route.type !== 'read') return null;
+  const work = catalog.works.find(item => item.id === route.workId);
+  const edition = work?.editions.find(item => item.id === route.editionId);
+  const index = edition?.chapters.findIndex(item => item.id === route.chapterId) ?? -1;
+  if (index < 0) return null;
+  return {work, edition, chapter:edition.chapters[index], index,
+    previous:edition.chapters[index-1]?.id ?? null, next:edition.chapters[index+1]?.id ?? null};
+}
+export function settingsFor(input) {
+  const font = typeof input?.font === 'number' && Number.isFinite(input.font) ? Math.min(28, Math.max(16, Math.round(input.font))) : 19;
+  const line = typeof input?.line === 'number' && Number.isFinite(input.line) ? Math.min(2.4, Math.max(1.5,input.line)) : 1.8;
+  const theme = ['system','light','dark','paper'].includes(input?.theme) ? input.theme : 'system';
+  return {theme,font,line};
+}
+
+// Rust Book ({ meta, chapters }) and Studio BookAst ({title, chapters}) both
+// reduce to one local edition. Keep advanced markup, paths, links and metadata
+// out of the adapter; unknown or malformed block types are not accepted.
+const IR_KINDS = new Set(['Paragraph','Quote','Separator','Verse','Dialogue',
+  'StageDirection','Exercise','KnowledgeBox','Sidebar','paragraph','heading',
+  'quote','separator','verse','dialogue','stage_direction','exercise','knowledge_box','sidebar']);
+export function parseReaderInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无法识别书库或书稿格式。');
+  if (Object.hasOwn(input, 'version')) return validateCatalog(input);
+  const meta = input.meta ?? input;
+  const title = str(meta?.title,'书稿标题',180);
+  const author = str(meta.author,'作者姓名',150,true) || '未署名';
+  const description = str(meta.description,'书稿简介',2000,true);
+  const seriesName = str(meta.series_name,'书系名称',150,true);
+  const chapters = list(input.chapters,'书稿章节',1000).map((chapter,i) => {
+    const title = str(chapter?.title,'章节标题',200);
+    const paragraphs = list(chapter.blocks,'正文块',2000).flatMap(block => {
+      const kind = block?.kind;
+      const heading = kind?.Heading;
+      const irHeading = typeof kind === 'object' && kind !== null && !Array.isArray(kind)
+        && Object.keys(kind).length === 1 && Number.isInteger(heading?.level) && heading.level > 0 && heading.level <= 255;
+      if (!IR_KINDS.has(kind) && !irHeading) throw new Error('不支持的正文块类型。');
+      if (kind === 'Separator' || kind === 'separator') return [];
+      return [str(block.text,'正文',20000)];
+    });
+    return {id:'chapter-'+(i+1),title,paragraphs};
+  });
+  return validateCatalog({
+    version:1,authors:[{id:'local-author',name:author}],
+    series:seriesName?[{id:'local-series',title:seriesName}]:[],
+    works:[{id:'local-book',title,author:'local-author',series:seriesName?'local-series':null,description,
+      editions:[{id:'local',label:'本地书稿',format:'web',chapters}]}]
+  });
+}
+
+const SEARCH_MATCHES=40;
+// ASCII folding is deliberately length-preserving so source paragraph offsets
+// remain valid; other characters, including CJK, match literally.
+const foldSearch=value=>value.replace(/[A-Z]/g,char=>char.toLowerCase());
+const lowSurrogateAt=(value,index)=>{
+  const code=value.charCodeAt(index);
+  return code>=0xdc00 && code<=0xdfff;
+};
+export function findEditionText(edition, input) {
+  if (typeof input!=='string' || input.length>80) throw Error('\u8bf7\u8f93\u5165 80 \u5b57\u7b26\u4ee5\u5185\u7684\u67e5\u627e\u6587\u5b57\u3002');
+  const needle=foldSearch(input.trim());
+  const matches=[];
+  if (!needle) return {matches,truncated:false};
+  // Intentionally accept one already loaded edition, not a whole work or
+  // catalogue. The stored trial manifest defines all text available here.
+  for (const chapter of edition.chapters) {
+    for (const [index,text] of chapter.paragraphs.entries()) {
+      const haystack=foldSearch(text);
+      for (let offset=haystack.indexOf(needle);offset!==-1;
+        offset=haystack.indexOf(needle,offset+needle.length)) {
+        if (matches.length===SEARCH_MATCHES) return {matches,truncated:true};
+        const end=offset+needle.length;
+        let from=Math.max(0,offset-30), to=Math.min(text.length,end+36);
+        if (lowSurrogateAt(text,from)) from--;
+        if (lowSurrogateAt(text,to)) to++;
+        matches.push({chapterId:chapter.id,chapterTitle:chapter.title,paragraph:index+1,offset,end,
+          before:(from?'\u2026':'')+text.slice(from,offset),match:text.slice(offset,end),
+          after:text.slice(end,to)+(to<text.length?'\u2026':'')});
+      }
+    }
+  }
+  return {matches,truncated:false};
+}
+
+const printEscape = value => value.replace(/[&<>]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[char]);
+
+// Use the already-authorized loaded chapter, never the catalog or private session.
+export function printableChapter({work,edition,chapter}){
+  const esc=printEscape;
+  const annotations=new Map();
+  for(const note of chapter.annotations){
+    const rows=annotations.get(note.paragraph)??[];
+    rows.push('<aside><h2>'+esc(note.label)+'</h2><p>'+esc(note.text)+'</p></aside>');
+    annotations.set(note.paragraph,rows);
+  }
+  const body=chapter.paragraphs.map((p,i)=>'<p>'+esc(p)+'</p>'+(annotations.get(i+1)??[]).join('')).join('\n');
+  const sample=edition.sample?'<p class="sample" lang="zh-CN">\u8bd5\u8bfb\u00b7\u5f53\u524d\u7ae0\u8282</p>':'';
+  return '<!doctype html>\n<html lang="und"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">' +
+    '<title>'+esc(chapter.title)+'</title><style>' +
+    'body{font-family:serif;max-width:42em;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#181818;background:white}' +
+    'p{white-space:pre-wrap;overflow-wrap:anywhere;orphans:2;widows:2}h1,h2{overflow-wrap:anywhere;break-after:avoid-page}' +
+    'aside{border-inline-start:2px solid;padding-inline-start:.8em}aside h2{font-size:1em}' +
+    '@media print{body{max-width:none;margin:0;padding:0}}</style>' +
+    '<main><header><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+'</header>' +
+    body+'</main></html>';
+}
+
+/** Filter only displayed bibliographic identity, never manuscript or personal text. */
+export function findCatalogWorks(catalog,query,scope={type:'catalog'}){
+  if(typeof query!=='string'||query.length>120)return [];
+  const needle=query.trim().toLowerCase();
+  const authors=new Map(catalog.authors.map(({id,name})=>[id,name]));
+  const series=new Map(catalog.series.map(({id,title})=>[id,title]));
+  return catalog.works.filter(work=>{
+    if(scope.type!=='catalog'&&(!['author','series'].includes(scope.type)||work[scope.type]!==scope.id))return false;
+    return !needle||[work.title,authors.get(work.author),series.get(work.series)]
+      .some(label=>label?.toLowerCase().includes(needle));
+  });
+}
