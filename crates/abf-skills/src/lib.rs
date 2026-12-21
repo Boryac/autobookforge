@@ -9,12 +9,18 @@
 //! - 上层 Editorial Skills：仅在接入 LLM 时激活，输入=规范+原文，输出=结构化 JSON。
 
 pub mod builtin;
+mod editorial;
 pub mod execute;
+pub mod layout_advice;
+pub mod playground;
 pub mod schema;
 pub mod skill;
 
 pub use builtin::{builtin_skills, ART_DIRECTION_MD, FORMAT_NORMALIZER_MD, SEMANTIC_CHAPTER_MD};
 pub use execute::{style_sheet_from_output, SkillEngine, SkillOutput};
+pub use playground::{
+    PlaygroundDiagnostic, PlaygroundReport, PlaygroundRequest, PlaygroundStage, PlaygroundTrial,
+};
 pub use schema::{
     art_direction, firewall_check, format_normalizer, schema_for, semantic_chapter, Schema,
 };

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "kind": "explicit_quality_check_only",
+  "roles": [
+    {
+      "id": "scholarly-body-and-notes-sc",
+      "catalogId": "noto-serif-cjk-sc",
+      "typstFamily": "Noto Serif CJK SC",
+      "embeddedPostscriptName": "NotoSerifCJKsc-Regular",
+      "sample": [
+        "雨量札记：第三章　观测与误差",
+        "[1] 见《附录甲》，第 23 页。λ＝0.05；区间 〔2–5〕。",
+        "简繁样字：气压、氣壓、測量、參照。"
+      ]
+    },
+    {
+      "id": "instructional-example-sc",
+      "catalogId": "lxgw-wenkai",
+      "typstFamily": "LXGW WenKai",
+      "embeddedPostscriptName": "LXGWWenKai-Regular",
+      "sample": [
+        "观察练习：先记录，再解释",
+        "例一：画出叶片弯曲的方向。用「实线」和「虚线」区分。",
+        "第 2 步：比较 15 mm 与 20 mm，填写表格（含单位）。"
+      ]
+    },
+    {
+      "id": "taiwan-traditional-reading",
+      "catalogId": "noto-serif-cjk-tc",
+      "typstFamily": "Noto Serif TC",
+      "embeddedPostscriptName": "NotoSerifTC-Regular",
+      "sample": [
+        "臺灣觀察札記：從全株到葉脈",
+        "讀者先記錄整體輪廓，再用圖說標示彎曲的方向。",
+        "研究者抄錄原文「鬱鬱蔥蔥」，並區分異體字與異文。",
+        "頁碼註：第 12 頁；請參閱《附錄甲》與圖版 2。"
+      ]
+    }
+  ]
+}

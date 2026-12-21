@@ -1,0 +1,10 @@
+[package]
+name = "abf-bi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AutoBookForge 书稿体检 BI 看板：确定性章节统计、可读性、重复段检测与结构优化建议"
+
+[dependencies]
+abf-ir.workspace = true
+serde.workspace = true

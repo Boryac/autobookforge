@@ -21,6 +21,7 @@ members = [
     "crates/abf-skills",
     "crates/abf-preflight",
     "crates/abf-mcp",
+    "crates/abf-bi",
 ]
 # studio/src-tauri 为独立 workspace（Tauri 重依赖隔离），从根 workspace 排除。
 exclude = ["studio/src-tauri"]
@@ -46,6 +47,7 @@ abf-studio-core = { path = "crates/abf-studio-core" }
 abf-proofread = { path = "crates/abf-proofread" }
 abf-skills = { path = "crates/abf-skills" }
 abf-preflight = { path = "crates/abf-preflight" }
+abf-bi = { path = "crates/abf-bi" }
 
 # 序列化 / 错误
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>插图批处理 · AutoBookForge</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:clamp(16px,4vw,52px);background:#f5f6f8;color:#172132;font:16px/1.5 "Microsoft YaHei UI",system-ui,sans-serif}main{max-width:960px;margin:auto}h1{font-size:1.8rem;margin:0}p{color:#435268}form,li{background:white;border:1px solid #d6deea;border-radius:14px;padding:16px}fieldset{border:0;padding:0;margin:18px 0}legend{font-weight:700;margin-bottom:8px}label{display:grid;gap:4px}input:not([type=file]),select,button{min-height:40px;padding:7px 10px;border:1px solid #687891;border-radius:7px;font:inherit;background:#fff;color:inherit}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}input{max-width:100%}button{cursor:pointer}.primary{background:#143969;color:white;border-color:#143969}button:disabled{opacity:.55;cursor:wait}:focus-visible{outline:3px solid #1558a0;outline-offset:2px}ul{list-style:none;padding:0;display:grid;gap:10px}li{display:grid;gap:8px;grid-template-columns:minmax(120px,1fr) auto;overflow-wrap:anywhere}li img{grid-column:1/-1;max-width:100%;width:180px;height:auto}li p{margin:0}.error{color:#a22231}small{display:block;color:#435268}@media(max-width:490px){li{grid-template-columns:1fr}}
+</style>
+<script src="core.js" defer></script><script src="app.js" defer></script>
+</head>
+<body><main>
+<h1>插图批处理</h1>
+<p>裁剪、缩放和统一色调。文件只在本机浏览器处理，原图不修改。</p>
+<form>
+<label>选择图片（最多 12 张，单张 ≤ 20 MiB）<input id="files" type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
+<fieldset><legend>裁剪区域（原图百分比）</legend><div class="grid">
+<label>左侧<input name="x" type="number" min="0" max="99" value="0" required></label>
+<label>顶部<input name="y" type="number" min="0" max="99" value="0" required></label>
+<label>宽度<input name="width" type="number" min="1" max="100" value="100" required></label>
+<label>高度<input name="height" type="number" min="1" max="100" value="100" required></label>
+</div></fieldset>
+<div class="grid"><label>最长边（像素，不放大）<input name="maxEdge" type="number" min="32" max="4096" value="2048" required></label>
+<label>色调<select name="mode"><option value="original">原色</option><option value="warm">暖调</option><option value="cool">冷调</option><option value="gray16">16 级灰度</option><option value="dark">暗色反相</option></select></label></div>
+<p><button class="primary" id="run" type="submit">处理所选图片</button></p>
+<small>支持 PNG、JPEG、WebP。只导出 PNG；输出保留透明度，不携带原图的 EXIF 元数据。</small>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+<ul id="results" aria-label="处理结果"></ul>
+</main></body></html>

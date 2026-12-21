@@ -12,3 +12,5 @@ regex.workspace = true
 zip.workspace = true
 quick-xml.workspace = true
 thiserror.workspace = true
+
+serde.workspace = true

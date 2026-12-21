@@ -1,4 +1,4 @@
-//! 块级语义分类：标题 / 正文 / 引文 / 分隔符 / 注音（ruby）/ 特殊块，
+//! 块级语义分类：标题 / 正文 / 引文 / 分隔符 / 诗行组 / 注音（ruby）/ 特殊块，
 //! 以及文档级竖排 / 双语开关。
 
 use abf_ir::{Block, BlockKind};
@@ -31,6 +31,17 @@ pub enum BlockClass {
     Paragraph,
     Quote,
     Separator,
+    Verse,
+    /// 剧本角色台词。
+    Dialogue,
+    /// 舞台指示。
+    StageDirection,
+    /// 教材习题 / 例题块。
+    Exercise,
+    /// 知识点提要框。
+    KnowledgeBox,
+    /// 侧边栏 / 边注。
+    Sidebar,
     Ruby,
     Special,
 }
@@ -43,6 +54,12 @@ impl BlockClass {
             BlockClass::Paragraph => "abf-paragraph".to_string(),
             BlockClass::Quote => "abf-quote".to_string(),
             BlockClass::Separator => "abf-separator".to_string(),
+            BlockClass::Verse => "abf-verse".to_string(),
+            BlockClass::Dialogue => "abf-dialogue".to_string(),
+            BlockClass::StageDirection => "abf-stage-direction".to_string(),
+            BlockClass::Exercise => "abf-exercise".to_string(),
+            BlockClass::KnowledgeBox => "abf-knowledge".to_string(),
+            BlockClass::Sidebar => "abf-sidebar".to_string(),
             BlockClass::Ruby => "abf-ruby".to_string(),
             BlockClass::Special => "abf-special".to_string(),
         }
@@ -100,15 +117,48 @@ fn looks_ruby(text: &str) -> bool {
     false
 }
 
+/// 段落文本上的语义标签前缀（EPUB 摄取 / Studio 编辑后的回退识别）。
+fn tagged_paragraph_class(text: &str) -> Option<BlockClass> {
+    let t = text.trim_start();
+    const TABLE: &[(&str, BlockClass)] = &[
+        ("【舞台】", BlockClass::StageDirection),
+        ("【舞台指示】", BlockClass::StageDirection),
+        ("【习题】", BlockClass::Exercise),
+        ("【练习】", BlockClass::Exercise),
+        ("【例题】", BlockClass::Exercise),
+        ("【答案】", BlockClass::Exercise),
+        ("【思考题】", BlockClass::Exercise),
+        ("【知识点】", BlockClass::KnowledgeBox),
+        ("【要点】", BlockClass::KnowledgeBox),
+        ("【提要】", BlockClass::KnowledgeBox),
+        ("【小结】", BlockClass::KnowledgeBox),
+        ("【旁注】", BlockClass::Sidebar),
+        ("【边注】", BlockClass::Sidebar),
+        ("【侧栏】", BlockClass::Sidebar),
+    ];
+    TABLE
+        .iter()
+        .find(|(tag, _)| t.starts_with(tag))
+        .map(|(_, class)| *class)
+}
+
 /// 对单个块分类。
 pub fn classify(block: &Block, settings: &LayoutSettings) -> BlockClass {
     match block.kind {
         BlockKind::Heading { level } => BlockClass::Heading { level },
         BlockKind::Quote => BlockClass::Quote,
         BlockKind::Separator => BlockClass::Separator,
+        BlockKind::Verse => BlockClass::Verse,
+        BlockKind::Dialogue => BlockClass::Dialogue,
+        BlockKind::StageDirection => BlockClass::StageDirection,
+        BlockKind::Exercise => BlockClass::Exercise,
+        BlockKind::KnowledgeBox => BlockClass::KnowledgeBox,
+        BlockKind::Sidebar => BlockClass::Sidebar,
         BlockKind::Paragraph => {
             if is_separator_text(&block.text) {
                 BlockClass::Separator
+            } else if let Some(tagged) = tagged_paragraph_class(&block.text) {
+                tagged
             } else if settings.enable_ruby && looks_ruby(&block.text) {
                 BlockClass::Ruby
             } else if block.text.starts_with("注：") || block.text.starts_with("注:") {
@@ -175,5 +225,21 @@ mod tests {
             "abf-heading abf-h1"
         );
         assert_eq!(BlockClass::Paragraph.css_class(), "abf-paragraph");
+    }
+
+    #[test]
+    fn semantic_blocks_classify() {
+        let s = LayoutSettings::default();
+        assert_eq!(classify(&Block::dialogue("先生：你好。"), &s), BlockClass::Dialogue);
+        assert_eq!(classify(&Block::stage_direction("【舞台】灯亮"), &s), BlockClass::StageDirection);
+        assert_eq!(classify(&Block::exercise("【习题】仿写"), &s), BlockClass::Exercise);
+        assert_eq!(classify(&Block::knowledge("【知识点】比喻"), &s), BlockClass::KnowledgeBox);
+        assert_eq!(classify(&Block::sidebar("【旁注】参见"), &s), BlockClass::Sidebar);
+        // 段落文本上的标签前缀回退识别（EPUB 摄取 / 编辑后 AST）。
+        assert_eq!(classify(&p("【例题】求值"), &s), BlockClass::Exercise);
+        assert_eq!(classify(&p("【要点】先审题"), &s), BlockClass::KnowledgeBox);
+        assert_eq!(classify(&p("【边注】补充"), &s), BlockClass::Sidebar);
+        assert_eq!(BlockClass::Exercise.css_class(), "abf-exercise");
+        assert_eq!(BlockClass::StageDirection.css_class(), "abf-stage-direction");
     }
 }

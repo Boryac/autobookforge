@@ -1,7 +1,7 @@
 //! Safe CSS Subset 白名单与确定性样式编译器。
 
 use crate::tokens::DesignTokens;
-use crate::{CssError, LayoutSettings};
+use crate::{Category, CssError, LayoutSettings, TemplateBundle};
 
 /// 允许的 CSS 属性白名单（刻意收敛，避免任意样式注入）。
 pub const SAFE_PROPERTIES: &[&str] = &[
@@ -19,6 +19,7 @@ pub const SAFE_PROPERTIES: &[&str] = &[
     "text-justify",
     "text-autospace",
     "text-orientation",
+    "text-decoration",
     "letter-spacing",
     "word-spacing",
     "word-break",
@@ -36,6 +37,7 @@ pub const SAFE_PROPERTIES: &[&str] = &[
     "padding-bottom",
     "padding-left",
     "border-left",
+    "border-top",
     "border-color",
     "orphans",
     "widows",
@@ -120,11 +122,22 @@ pub struct CompiledStyles {
 pub struct StyleCompiler;
 
 impl StyleCompiler {
-    /// 依据令牌与布局设置编译 CSS。
+    /// 依据令牌与布局设置编译 CSS（默认品类）。
     pub fn compile(
         &self,
         tokens: &DesignTokens,
         settings: &LayoutSettings,
+    ) -> Result<CompiledStyles, Vec<CssError>> {
+        self.compile_with(tokens, settings, &Category::Novel.bundle())
+    }
+
+    /// 依据令牌、布局设置与品类模板包编译 CSS：品类专属样式追加在基础样式之后，
+    /// 默认品类（Novel）不改变任何产物。
+    pub fn compile_with(
+        &self,
+        tokens: &DesignTokens,
+        settings: &LayoutSettings,
+        bundle: &TemplateBundle,
     ) -> Result<CompiledStyles, Vec<CssError>> {
         let vars = tokens.css_variables();
 
@@ -143,12 +156,43 @@ h2 {\n  font-size: var(--abf-size-h2);\n  font-weight: bold;\n  line-height: 1.3
 h3, h4, h5, h6 {\n  font-size: var(--abf-size-large);\n  font-weight: bold;\n  margin: 0.8em 0 0.4em 0;\n  break-after: avoid;\n}\n\
 blockquote, .abf-quote {\n  margin: 0.8em 2em 0.8em 2em;\n  color: var(--abf-color-muted);\n  font-style: italic;\n}\n\
 .abf-separator {\n  margin: 1em 0 1em 0;\n  text-align: center;\n  color: var(--abf-color-muted);\n  letter-spacing: 0.5em;\n}\n\
+.abf-verse {\n  margin: 0.4em 0 0.8em 0;\n  text-indent: 0;\n  line-height: 1.7;\n  break-inside: avoid;\n}\n\
 img {\n  max-width: 100%;\n  height: auto;\n}\n\
 .abf-ruby rt {\n  font-size: 0.5em;\n  line-height: 1;\n  ruby-position: over;\n}\n\
 .abf-bilingual .abf-translation {\n  display: block;\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-small);\n  margin-top: 0.2em;\n}\n\
 .abf-special {\n  margin: 0.6em 0 0.6em 0;\n  padding-left: 0.8em;\n  border-left: 3px solid var(--abf-color-accent);\n  color: var(--abf-color-muted);\n}\n\
-.abf-vertical {\n  writing-mode: vertical-rl;\n  text-orientation: upright;\n}\n",
+.abf-vertical {\n  writing-mode: vertical-rl;\n  text-orientation: upright;\n}\
+\na.abf-noteref {\n  text-decoration: none;\n  vertical-align: super;\n  font-size: 0.75em;\n  color: var(--abf-color-accent);\n  margin: 0 0.1em 0 0.1em;\n}\
+\naside.abf-footnote {\n  margin-top: 0.6em;\n  margin-bottom: 0.6em;\n  padding-left: 0.8em;\n  border-left: 2px solid var(--abf-color-accent);\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-small);\n}\
+\naside.abf-footnote .abf-footnote-back {\n  text-decoration: none;\n  color: var(--abf-color-accent);\n}\
+\n.abf-footnotes-title {\n  margin-top: 1.6em;\n  font-size: var(--abf-size-large);\n  font-weight: bold;\n  break-before: page;\n}\
+\nsection.abf-colophon {\n  margin-top: 6em;\n  text-align: center;\n}\
+\n.abf-colophon-title {\n  font-size: var(--abf-size-h2);\n  font-weight: bold;\n}\
+\n.abf-colophon-subtitle {\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-large);\n  text-indent: 0;\n}\
+\n.abf-colophon-author {\n  text-indent: 0;\n}\
+\n.abf-colophon-row {\n  text-indent: 0;\n  font-size: var(--abf-size-small);\n  margin-top: 0.4em;\n  margin-bottom: 0.4em;\n}\
+\n.abf-colophon-label {\n  color: var(--abf-color-muted);\n  margin-right: 0.6em;\n}\
+\n.abf-colophon-rights {\n  text-indent: 0;\n  font-size: var(--abf-size-small);\n  color: var(--abf-color-muted);\n  margin-top: 1.6em;\n}\
+\n.abf-colophon-brand {\n  text-indent: 0;\n  font-size: var(--abf-size-small);\n  color: var(--abf-color-accent);\n  margin-top: 3em;\n}\n\
+\n.abf-title-page {\n  margin-top: 30%;\n  text-align: center;\n  break-after: page;\n}\n\
+\n.abf-title-page-author {\n  text-indent: 0;\n  color: var(--abf-color-muted);\n  margin-top: 1.2em;\n}\n\
+\n.abf-title-page-subtitle {\n  text-indent: 0;\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-large);\n  margin-top: 0.4em;\n}\n",
         );
+
+        // 语义块：剧本对白 / 舞台指示 / 教材组件 / 侧边注。
+        css.push_str(
+            ".abf-dialogue {\n  margin: 0.35em 0 0.35em 0;\n  text-indent: 0;\n}\n\
+             .abf-stage-direction {\n  margin: 0.4em 0 0.4em 0;\n  text-indent: 0;\n  text-align: center;\n  color: var(--abf-color-muted);\n  font-style: italic;\n}\n\
+             .abf-exercise {\n  margin: 0.8em 0 0.8em 0;\n  padding: 0.5em 0.8em 0.5em 0.8em;\n  border-left: 3px solid var(--abf-color-accent);\n  text-indent: 0;\n  break-inside: avoid;\n}\n\
+             .abf-knowledge {\n  margin: 0.8em 0 0.8em 0;\n  padding: 0.5em 0.8em 0.5em 0.8em;\n  border-left: 3px solid var(--abf-color-accent);\n  text-indent: 0;\n  break-inside: avoid;\n}\n\
+             .abf-sidebar {\n  margin: 0.6em 0 0.6em 1.2em;\n  padding-left: 0.6em;\n  border-left: 2px solid var(--abf-color-muted);\n  color: var(--abf-color-muted);\n  font-size: var(--abf-size-small);\n  text-indent: 0;\n}\n",
+        );
+
+        // 品类专属块样式（作用域为 body.abf-cat-<id>）。
+        if !bundle.css.is_empty() {
+            css.push('\n');
+            css.push_str(bundle.css);
+        }
 
         // CJK 版面增强。
         css.push_str(
@@ -165,14 +209,33 @@ img {\n  max-width: 100%;\n  height: auto;\n}\n\
         let mut classes = vec![
             "abf-quote".to_string(),
             "abf-separator".to_string(),
+            "abf-verse".to_string(),
+            "abf-dialogue".to_string(),
+            "abf-stage-direction".to_string(),
+            "abf-exercise".to_string(),
+            "abf-knowledge".to_string(),
+            "abf-sidebar".to_string(),
             "abf-ruby".to_string(),
             "abf-bilingual".to_string(),
             "abf-translation".to_string(),
             "abf-special".to_string(),
             "abf-vertical".to_string(),
+            "abf-noteref".to_string(),
+            "abf-footnote".to_string(),
+            "abf-footnotes-title".to_string(),
+            "abf-colophon".to_string(),
+            "abf-title-page".to_string(),
         ];
 
         let mut body_classes = vec!["abf-cjk".to_string()];
+        if bundle.category != Category::Novel {
+            body_classes.push(bundle.category.body_class());
+        }
+        if bundle.id != bundle.category.id() {
+            let tpl_class = format!("abf-tpl-{}", bundle.id);
+            body_classes.push(tpl_class.clone());
+            classes.push(tpl_class);
+        }
         if settings.vertical {
             body_classes.push("abf-vertical".to_string());
             classes.push("abf-vertical".to_string());

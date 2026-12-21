@@ -3,7 +3,27 @@
 **/*.rs.bk
 *.pdb
 
+# 桌面端交付包（tools/package-studio.ps1 产出）
+/dist/
+
 # 编辑器
 .idea/
 .vscode/
 *.swp
+
+# 受版权保护的参考排版样本，仅本地留存，不入库
+参考排版作品示例/
+# 会话级计划文件
+.zcode/
+
+# 本地暂存字体二进制（清单 staged-manifest.json 与许可证文件保留入库）
+assets/fonts/**/*.ttf
+assets/fonts/**/*.otf
+assets/fonts/**/*.ttc
+assets/fonts/**/*.otc
+assets/fonts/**/*.woff
+assets/fonts/**/*.woff2
+
+# 公版博物馆高分辨率原图（溯源 provenance.json 与 README 保留入库）
+assets/premium-open-art/*-original.jpg
+assets/premium-open-art/*-original.png

@@ -89,7 +89,7 @@ impl DesignTokens {
                 size_h1: 24,
                 size_h2: 20,
                 color_text: "#222222".into(),
-                color_muted: "#777777".into(),
+                color_muted: "#767676".into(),
                 color_bg: "#ffffff".into(),
                 color_accent: "#555555".into(),
                 paragraph_indent_em: 2.0,
@@ -128,6 +128,21 @@ impl DesignTokens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_muted_foreground_meets_minimum_text_contrast() {
+        fn luminance(hex: &str) -> f64 {
+            let channels: Vec<_> = (1..hex.len()).step_by(2).map(|i| {
+                let c = f64::from(u8::from_str_radix(&hex[i..i+2], 16).unwrap()) / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            }).collect();
+            channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+        }
+        let spec = DesignTokens::default_simple();
+        let (a, b) = (luminance(&spec.color_bg), luminance(&spec.color_muted));
+        let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(ratio >= 4.5, "default muted text contrast {ratio:.2}:1");
+    }
 
     #[test]
     fn presets_differ() {

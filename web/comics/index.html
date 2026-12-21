@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>分镜编辑器 · AutoBookForge</title>
+<link rel="stylesheet" href="comics.css">
+<script type="module" src="app.mjs"></script>
+</head><body>
+<header class="banner">
+<div><p class="eyebrow">AUTOBOOKFORGE · 分镜工作台</p><h1>手绘分镜，先让一页讲清楚。</h1></div>
+<div class="tools"><button id="preview">预览阅读顺序</button><button id="export">导出可编辑 JSON</button><button id="export-reader">导出离线阅读 HTML</button><button id="export-transcript">导出可打印文字版</button></div>
+</header>
+<main>
+<p class="subtle">纯本地漫画分镜原型。网格坐标为 0–100；修改只在当前标签页，记得导出。</p>
+<nav id="page-nav" class="card" aria-label="漫画页序">
+<p id="page-position" aria-live="polite"></p>
+<div class="tools"><button id="before-page">上一页</button><button id="after-page">下一页</button><button id="add-page">添加页</button><button id="delete-page">删除当前页</button></div>
+<ol id="page-list"></ol>
+</nav>
+<section id="changes" class="controls">
+<label for="book-title">书名</label><input id="book-title" maxlength="100">
+<label for="title">页标题</label><input id="title" maxlength="100">
+<label for="direction">阅读方向</label><select id="direction"><option value="rtl">右到左</option><option value="ltr">左到右</option></select>
+<button id="sort">按方向排列</button>
+</section>
+<output id="status" role="status"></output>
+<div class="workspace">
+<section class="paper" aria-label="分镜网格">
+<div class="paper-head"><h2 id="screen-title"></h2><p id="direction-label"></p></div>
+<div id="canvas">
+<svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="分镜轮廓及顺序" role="img"></svg>
+<div id="overlays"></div>
+</div>
+</section>
+<aside id="editors">
+<section class="card">
+<h2>分镜顺序</h2><ol id="panels" class="list"></ol><button id="add">新建分镜</button>
+</section>
+<section class="card">
+<form id="panel-form">
+<h2>分镜形状</h2><label for="panel-name">名称</label><input required id="panel-name" maxlength="80">
+<div class="tools"><button type="button" id="rectangle">矩形起稿</button><button type="button" id="draw">在网格点选顶点</button></div>
+<label for="points">顶点：每行 x,y</label><textarea required id="points" maxlength="450" rows="4"></textarea>
+<div class="tools"><button id="panel-save" type="submit">添加分镜</button><button id="delete" type="button" hidden>删除分镜与台词</button></div>
+</form>
+</section>
+<section id="bubble-form" class="card" hidden>
+<form><h2>对话框</h2><ol id="bubbles" class="list"></ol>
+<label for="bubble-text">台词文字</label><textarea required id="bubble-text" maxlength="280" rows="2"></textarea>
+<label for="box">位置：x,y,宽,高</label><input required id="box">
+<div class="tools"><button id="bubble-save" type="submit">添加对话框</button><button type="button" id="bubble-new">清空表单</button></div>
+</form>
+</section>
+</aside>
+<section id="transcript" class="card" hidden><h2>阅读顺序与台词</h2><ol id="reading-list"></ol></section>
+</div></main>
+<footer class="tools"><label for="import">打开漫画项目或旧版分镜 JSON</label><input id="import" type="file" accept=".json,application/json"><button id="reset">载入虚构示例</button></footer>
+</body></html>

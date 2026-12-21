@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validateCatalog, routeFor, readView, safeHttps, settingsFor } from './catalog.mjs';
+const fixture = () => ({
+  version: 1,
+  authors: [{id:'lin',name:'林舟',bio:'测试作者。'}],
+  series: [{id:'water',title:'潮汐小书'}],
+  works: [{id:'lamp',title:'旧灯塔',author:'lin',series:'water',
+    editions: [{id:'rev1',label:'第一版',format:'web',chapters:[
+      {id:'a',title:'序',paragraphs:['<script>still plain text</script>']},
+      {id:'b',title:'二',paragraphs:['只公开这一章。']}], sample:true, purchase:'https://example.org/book'}]}]
+});
+test('reader links resolve catalog, author, series, works and chapter navigation', () => {
+  const c = validateCatalog(fixture());
+  assert.deepEqual(routeFor('#author/lin'), {type:'author',id:'lin'});
+  assert.deepEqual(routeFor('#series/water'), {type:'series',id:'water'});
+  assert.equal(routeFor('#work/lamp').type, 'work');
+  const r = readView(c, routeFor('#read/lamp/rev1/b'));
+  assert.equal(r.chapter.title, '二');
+  assert.equal(r.previous, 'a');
+  assert.equal(r.next, null);
+  assert.equal(r.edition.sample, true);
+  assert.equal(readView(c, routeFor('#read/lamp/rev1/locked')), null);
+  assert.equal(readView(c, routeFor('#read/lamp/rev1/a')).chapter.paragraphs[0], '<script>still plain text</script>');
+});
+test('schema rejects invalid identifiers, duplicate keys, dangling ownership and bogus paragraphs', () => {
+  const x = fixture(); x.works[0].author = 'absent';
+  assert.throws(() => validateCatalog(x), /作者/);
+  const y = fixture(); y.authors.push(y.authors[0]);
+  assert.throws(() => validateCatalog(y), /重复/);
+  const z = fixture(); z.works[0].editions[0].chapters[0].paragraphs = [42];
+  assert.throws(() => validateCatalog(z), /正文/);
+  const unsafe = fixture(); unsafe.works[0].id = '../leak';
+  assert.throws(() => validateCatalog(unsafe), /标识/);
+  assert.throws(() => validateCatalog({...fixture(), version: 99}), /版本/);
+  assert.equal(routeFor('#read/lamp/%2e%2e/b').type,'missing');
+});
+test('only external HTTPS links without credentials and bounded reading settings accepted', () => {
+  assert.equal(safeHttps('javascript:alert(1)'), null);
+  assert.equal(safeHttps('//example.org'), null);
+  assert.equal(safeHttps('https://user:secret@example.org/'), null);
+  assert.equal(safeHttps('https://example.org/book'), 'https://example.org/book');
+  const x = fixture(); x.works[0].editions[0].purchase = 'javascript:alert(1)';
+  assert.equal(validateCatalog(x).works[0].editions[0].purchase, null);
+  assert.deepEqual(settingsFor({theme:'malicious', font:99, line:'abc'}), {theme:'system', font:28, line:1.8});
+  assert.deepEqual(settingsFor({theme:'dark', font:19, line:2.1}), {theme:'dark',font:19,line:2.1});
+});
+
+import { parseReaderInput } from './catalog.mjs';
+test('imports concrete Rust Book IR and Studio BookAst without interpreting markup or URLs', () => {
+  const ir = {meta:{title:'琥珀',author:'林舟',series_name:'晨光'},chapters:[{id:'raw-id_001',title:'第一章',
+    blocks:[{kind:{Heading:{level:2}},text:'标题'},{kind:'Paragraph',text:'<img src=x onerror=alert(1)>'},
+      {kind:'Separator',text:''},{kind:'Dialogue',text:'A：你好'}]}]};
+  const result = parseReaderInput(ir);
+  const book = result.works[0];
+  assert.equal(book.title, '琥珀');
+  assert.equal(result.series[0].title,'晨光');
+  assert.deepEqual(book.editions[0].chapters[0].paragraphs,['标题','<img src=x onerror=alert(1)>','A：你好']);
+  const ast = {title:'稿件',chapters:[{id:'c-1',title:'开头',blocks:[{kind:'paragraph',text:'一段正文。'}]}],source_kind:'txt'};
+  assert.equal(parseReaderInput(ast).authors[0].name,'未署名');
+  assert.throws(()=>parseReaderInput({...ast,version:999}),/版本/);
+  assert.throws(()=>parseReaderInput({...ast,chapters:[{...ast.chapters[0],blocks:[{kind:'video',text:'unsupported'}]}]}),/类型/);
+});
+
+test('edition text search matches literal text in source order and keeps paragraph offsets', async()=>{
+  const {findEditionText}=await import('./catalog.mjs');
+  const edition={chapters:[
+    {id:'one',title:'Opening',paragraphs:['Before <Needle> and needle.','Second note fragment'],annotations:[{text:'excluded note'}]},
+    {id:'two',title:'Needle in title',paragraphs:['Start Needle end']},
+  ]};
+  const result=findEditionText(edition,'nEEdLE');
+  assert.deepEqual(result.matches.map(x=>[x.chapterId,x.paragraph,x.offset]),[['one',1,8],['one',1,20],['two',1,6]]);
+  assert.equal(result.matches[0].match,'Needle');
+  assert.equal(result.matches[0].before,'Before <');
+  assert.equal(findEditionText(edition,'<needle>').matches.length,1);
+  assert.equal(findEditionText(edition,'excluded note').matches.length,0);
+  assert.equal(findEditionText(edition,'.*').matches.length,0);
+  assert.equal(findEditionText(edition,' ').matches.length,0);
+});
+test('edition search stays within an explicit trial edition, bounded and Unicode-safe', async()=>{
+  const {findEditionText}=await import('./catalog.mjs');
+  const trial={sample:true,chapters:[{id:'one',title:'One',paragraphs:['\ud83d\udcd6'.repeat(20)+'Visible '+('hit '.repeat(60))]}]};
+  const full={...trial,sample:false,chapters:[...trial.chapters,{id:'later',title:'Later',paragraphs:['unreleased secret marker']}]};
+  assert.equal(findEditionText(trial,'unreleased secret marker').matches.length,0);
+  assert.equal(findEditionText(full,'unreleased secret marker').matches[0].chapterId,'later');
+  const result=findEditionText(trial,'hit');
+  assert.equal(result.matches.length,40);
+  assert.equal(result.truncated,true);
+  assert.equal(/^[\udc00-\udfff]/.test(result.matches[0].before),false);
+  assert.throws(()=>findEditionText(trial,'x'.repeat(81)));
+});
+
+test('printable snapshot preserves only current chapter and authored anchored text',async()=>{
+  const {printableChapter}=await import('./catalog.mjs');
+  const raw=fixture(), edition=raw.works[0].editions[0];
+  edition.chapters[0].paragraphs.push('AUTHORED LAST PARA & text');
+  edition.chapters[0].annotations=[{id:'one',paragraph:1,label:'Authored <note>',text:'Live text & caption'}];
+  edition.chapters[1].paragraphs=['OTHER CHAPTER MUST NOT LEAK'];
+  const view=readView(validateCatalog(raw),routeFor('#read/lamp/rev1/a'));
+  const html=printableChapter({...view,privateNotes:['PRIVATE NOTE'],statistics:['TELEMETRY']});
+  assert.ok(html.includes('&lt;script&gt;still plain text&lt;/script&gt;'));
+  assert.ok(html.includes('Authored &lt;note&gt;'));
+  assert.ok(html.indexOf('Live text &amp; caption')<html.indexOf('AUTHORED LAST PARA &amp; text'));
+  assert.ok(html.includes('class="sample"'));
+  assert.doesNotMatch(html,/<script|<img|https?:|OTHER CHAPTER|PRIVATE NOTE|TELEMETRY/);
+});
+
+const authoredQuiz = () => ({
+  id:'first-check',prompt:'哪一句是正文中的说明？ <b>literal only</b>',
+  choices:['选项甲','原句 <img src=x>'],answer:1,explanation:'解析：第二项。 <i>literal only</i>',
+});
+
+test('authored full Reader catalog preserves a bounded literal chapter self-check, without changing legacy shape',()=>{
+  const raw=fixture(), edit=raw.works[0].editions[0];
+  edit.sample=false;
+  const original=authoredQuiz();
+  edit.chapters[0].quizzes=[original];
+  const data=validateCatalog(raw);
+  const view=readView(data,routeFor('#read/lamp/rev1/a'));
+  assert.deepEqual(view.chapter.quizzes,[original]);
+  assert.notStrictEqual(view.chapter.quizzes[0],original);
+  assert.deepEqual(validateCatalog(data),data);
+  assert.equal(Object.hasOwn(readView(data,routeFor('#read/lamp/rev1/b')).chapter,'quizzes'),false);
+  assert.equal(Object.hasOwn(validateCatalog(fixture()).works[0].editions[0].chapters[0],'quizzes'),false);
+});
+
+test('later unsupported local protocols and unapproved trial scopes cannot silently strip authored quizzes',async()=>{
+  const {readerIssueAvailable}=await import('./feedback.mjs');
+  const {generateRevisionDelta}=await import('./revisionDelta.mjs');
+  function data(sample){
+    const raw=fixture(), edit=raw.works[0].editions[0];
+    if(sample===undefined)delete edit.sample; else edit.sample=sample;
+    edit.chapters[0].quizzes=[authoredQuiz()];
+    return raw;
+  }
+  assert.throws(()=>validateCatalog(data(true)));
+  assert.throws(()=>validateCatalog(data(undefined)));
+  for(const change of [
+    q=>{q.answer=2;},q=>{q.answer=0.5;},q=>{q.choices=['only one'];},
+    q=>{q.choices=['same','same '];},q=>{q.choices=Array.from({length:7},(_,i)=>String(i));},
+    q=>{q.extra='https://test.invalid/no-fetch';},q=>{q.prompt=' '.repeat(1600);},
+  ]){
+    const raw=data(false);
+    change(raw.works[0].editions[0].chapters[0].quizzes[0]);
+    assert.throws(()=>validateCatalog(raw));
+  }
+  const duplicate=data(false);
+  duplicate.works[0].editions[0].chapters[0].quizzes.push(authoredQuiz());
+  assert.throws(()=>validateCatalog(duplicate));
+  const before=data(false), after=data(false);
+  after.works[0].editions[0].id='rev2';
+  after.works[0].editions[0].supersedes='rev1';
+  assert.equal(readerIssueAvailable(validateCatalog(before).works[0].editions[0]),false);
+  await assert.rejects(generateRevisionDelta(before,after,'full'),/测验/);
+});
+
+test('finds literal catalog public metadata only and honors author/series scope',async()=>{
+  const {findCatalogWorks}=await import('./catalog.mjs');
+  const raw=fixture(), edition=raw.works[0].editions[0];
+  raw.authors.push({id:'another',name:'Second Author'});
+  raw.works.push({id:'another-lamp',title:'Lights [CJK]',author:'another',description:'private-marker',editions:[edition]});
+  const c=validateCatalog(raw), ids=(q,r)=>findCatalogWorks(c,q,r).map(x=>x.id);
+  assert.deepEqual(ids('   '),['lamp','another-lamp']);
+  assert.deepEqual(ids(' 灯塔 '),['lamp']);
+  assert.deepEqual(ids('[cjK]'),['another-lamp']);
+  assert.deepEqual(ids('second author'),['another-lamp']);
+  assert.deepEqual(ids('潮汐',{type:'author',id:'lin'}),['lamp']);
+  assert.deepEqual(ids('lights',{type:'author',id:'lin'}),[]);
+  assert.deepEqual(ids('',{type:'series',id:'water'}),['lamp']);
+  assert.deepEqual(ids('',{type:'author',id:'unknown'}),[]);
+  for(const query of ['private-marker','still plain text','测试作者','第一版','example.org','another-lamp'])assert.deepEqual(ids(query),[]);
+});

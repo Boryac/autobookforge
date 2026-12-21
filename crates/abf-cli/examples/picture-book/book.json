@@ -1,0 +1,45 @@
+{
+  "book": {
+    "title": "小圆点",
+    "author": "AutoBookForge 示例"
+  },
+  "pages": [
+    {
+      "width_px": 400,
+      "height_px": 600,
+      "language": "zh-CN",
+      "title": "小圆点出发了",
+      "illustration": {
+        "rect": {
+          "x": 30,
+          "y": 30,
+          "width": 340,
+          "height": 260
+        },
+        "asset_path": "dot.gif",
+        "alt": "一颗圆点",
+        "decorative": false
+      },
+      "child": {
+        "rect": {
+          "x": 30,
+          "y": 310,
+          "width": 340,
+          "height": 145
+        },
+        "text": "小圆点滚过纸面。\n它要去哪里？",
+        "font_px": 24
+      },
+      "parent": {
+        "rect": {
+          "x": 30,
+          "y": 470,
+          "width": 340,
+          "height": 100
+        },
+        "text": "和孩子一起找找画面中的圆形。",
+        "font_px": 16
+      }
+    }
+  ]
+}

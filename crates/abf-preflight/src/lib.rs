@@ -6,8 +6,29 @@
 
 pub mod center;
 pub mod checks;
+pub mod compat;
+pub mod compat_evidence;
 pub mod diagnostic;
+pub mod fix;
+pub mod quality;
 
 pub use center::{FixBus, GateReport, GateSummary, PreflightCenter};
 pub use checks::{run as run_checks, PreflightOptions};
+pub use compat::{
+    analyze as analyze_compat, analyze_with_evidence as analyze_compat_with_evidence, CompatCell,
+    CompatLocation, CompatMatrix, CompatRow, CompatScope, CompatStatus, FeatureFlags,
+    ReaderProfile,
+};
+pub use compat_evidence::{
+    default_reader_targets, CompatEvidence, CompatEvidenceError, FixtureMethod,
+    ReaderFixtureObservation, ReaderTarget, ReaderWorkflow, READERS as READER_CATALOG,
+};
 pub use diagnostic::{Diagnostic, Location, Severity, SuggestedFix};
+pub use fix::{FixBusExec, FixOutcome};
+
+pub use quality::{
+    evaluate_quality_review, AccessibilityCheck, AccessibilityEvidence, BoundEvidence,
+    CandidateKind, CheckOutcome, InternalReviewReadiness, ManualCriterion, ManualFixtureReview,
+    QualityCriterionResult, QualityCriterionStatus, QualityDossier, QualityEvidenceError,
+    QualityReviewInput, ReviewSubject,
+};
