@@ -7,7 +7,9 @@ import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from autobookforge.core.authored_glossary import load_authored_glossary
+from autobookforge.core.authored_glossary import (
+    AuthoredGlossary, GlossaryEntry, GlossaryReference, load_authored_glossary,
+)
 from autobookforge.core.epub_builder import build_epub
 from autobookforge.core.splitter import BookSplit, Chapter
 from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
@@ -75,3 +77,42 @@ class AuthoredGlossaryEpubTest(unittest.TestCase):
                 build_epub(book,str(withheld),authored_glossary=glossary,
                            font_plan=SimpleNamespace(files=[('abf-glossary.xhtml',b'not a font')],licenses=[]))
             self.assertFalse(withheld.parent.exists())
+
+
+    def test_glossary_matches_complete_ascii_terms_but_keeps_cjk_and_punctuation(self):
+        def inputs(term, paragraph):
+            book = BookSplit("Fixture", [Chapter(0, "Chapter", paragraph)])
+            glossary = AuthoredGlossary((
+                GlossaryEntry(term, "Author's definition.", (GlossaryReference(0, paragraph),)),
+            ))
+            return book, glossary
+
+        with TemporaryDirectory() as scratch:
+            tmp = Path(scratch)
+            for i, paragraph in enumerate(("A Windmill turns.", "Keep _Wind.", "Use Wind_force.")):
+                with self.subTest(paragraph=paragraph):
+                    book, glossary = inputs("Wind", paragraph)
+                    out = tmp / f"held-{i}.epub"
+                    with self.assertRaisesRegex(ValueError, "complete ASCII term"):
+                        build_epub(book, str(out), authored_glossary=glossary)
+                    self.assertFalse(out.exists())
+
+            for i, (term, paragraph) in enumerate((
+                ("Wind", "Wind, not a guess."),
+                ("Wind force", "The Wind force is measured."),
+                ("纸桥", "跨过纸桥去看灯。"),
+            )):
+                with self.subTest(paragraph=paragraph):
+                    book, glossary = inputs(term, paragraph)
+                    out = tmp / f"accepted-{i}.epub"
+                    build_epub(book, str(out), authored_glossary=glossary)
+                    with ZipFile(out) as archive:
+                        chapter = ET.fromstring(archive.read("EPUB/chap_0000.xhtml"))
+                        index = ET.fromstring(archive.read("EPUB/abf-glossary.xhtml"))
+                    link = chapter.find(".//{*}a[@class='abf-glossary-ref']")
+                    self.assertEqual(link.text, term)
+                    self.assertEqual(link.get("href"), "abf-glossary.xhtml#abf-glossary-term-1")
+                    self.assertEqual(index.find(".//{*}dd//{*}a").get("href"),
+                                     "chap_0000.xhtml#" + link.get("id"))
+                    self.assertTrue(any("".join(p.itertext()) == paragraph
+                                        for p in chapter.findall(".//{*}p")))

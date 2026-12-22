@@ -41,6 +41,10 @@ function Harness() {
   return <>
     <button onClick={() => setAst(draft('我的新稿'))}>Test edit</button>
     <button onClick={() => loadAst(draft('导入原稿', 'Different book'))}>Test import</button>
+    <button onClick={() => setOptions({ formats: ['web'], channel: 'kdp' })}>Test unsupported output</button>
+    <button onClick={() => setOptions({ formats: ['epub'], channel: 'kdp' })}>Test EPUB-only output</button>
+    <button onClick={() => setOptions({ formats: ['epub', 'pdf'], channel: 'kdp' })}>Test EPUB/PDF output</button>
+    <button onClick={() => setOptions({ pdf_book_endnotes: true })}>Test PDF endnotes selected</button>
     <button onClick={() => setOptions({ out_dir: 'new-output' })}>Test output change</button>
     <button onClick={() => setOptions({ studio_sample: { mode: 'percent', amount: '' } })}>Test invalid sample</button>
     <button onClick={() => setOptions({ studio_sample: { mode: 'percent', amount: '50' } })}>Test ready sample</button>
@@ -93,6 +97,43 @@ describe('Preflight workbench snapshot guard', () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
   });
 
+  it('does not let Overview send an unsupported Web format to the local desktop builder', async () => {
+    await click('Test unsupported output');
+    await click('Test leave');
+    const callsBefore = count('preflight');
+    await click('Forge Book (EPUB & PDF)');
+    expect(count('build_from_ast')).toBe(0);
+    expect(count('preflight')).toBe(callsBefore);
+    expect(element.textContent).toContain('Choose EPUB, PDF, or both for local desktop export.');
+  });
+
+  it('states the real local channel scope and shows only the current native artifact receipt', async () => {
+    await click('Test EPUB-only output');
+    const scope = element.querySelector('[aria-label="Local export scope"]')!;
+    expect(scope.textContent).toContain('Requested formats: EPUB');
+    expect(scope.textContent).not.toContain('Requested formats: EPUB, PDF');
+    expect(scope.textContent).toContain('kdp');
+    expect(scope.textContent).toContain('does not sign or upload');
+    expect(text('[aria-label="Current local export receipt"]')).toBeUndefined();
+    await click('Check and export locally');
+    const receipt = '[aria-label="Current local export receipt"]';
+    expect(text(receipt)).toContain('fixture.epub');
+    expect(text(receipt)).not.toContain('No output reported: PDF');
+
+    await click('Test EPUB/PDF output');
+    expect(text(receipt)).toBeUndefined();
+    await click('Check and export locally');
+    expect(text(receipt)).toContain('fixture.epub');
+    expect(text(receipt)).toContain('No output reported: PDF');
+    await click('Test edit');
+    expect(text(receipt)).toBeUndefined();
+    await click('Test PDF endnotes selected');
+    expect(button('Check and export locally').disabled).toBe(true);
+    expect(element.textContent).toContain('Preflight has not passed');
+    expect(element.textContent).toContain('Book endnotes require local Typst on PATH.');
+    expect(count('build_from_ast')).toBe(2);
+  });
+
   it('uses a fresh checked snapshot from the actual Overview export button', async () => {
     await click('Test leave');
     const cta = 'Forge Book (EPUB & PDF)';
@@ -125,7 +166,7 @@ describe('Preflight workbench snapshot guard', () => {
     expect(button('Copy trial EPUB only')).toBeUndefined();
     await click('Test ready sample');
     expect(button('Copy trial EPUB only')).toBeUndefined();
-    await click('Sign & Export Production Package');
+    await click('Check and export locally');
     expect(button('Copy trial EPUB only')).toBeDefined();
     await click('Copy trial EPUB only');
     expect(count('copy_recent_trial_epub')).toBe(0);
@@ -153,7 +194,7 @@ describe('Preflight workbench snapshot guard', () => {
     await click('Test invalid sample');
     const result = gate<PreflightReport>();
     checks.push(result.pending);
-    await click('Sign & Export Production Package');
+    await click('Check and export locally');
     const calls = native.invoke.mock.calls.filter(([name]) => name === 'preflight');
     const request = calls[calls.length - 1][1].options;
     expect(request.studio_sample).toMatchObject({ mode: 'percent', amount: '' });
@@ -229,7 +270,7 @@ describe('Preflight workbench snapshot guard', () => {
 
     const checking = gate<PreflightReport>();
     checks.push(checking.pending);
-    await click('Sign & Export Production Package');
+    await click('Check and export locally');
     expect(count('build_from_ast')).toBe(0);
     await click('Test output change');
     await act(async () => checking.resolve(warning));
@@ -237,20 +278,20 @@ describe('Preflight workbench snapshot guard', () => {
 
     const blocked = gate<PreflightReport>();
     checks.push(blocked.pending);
-    await click('Sign & Export Production Package');
+    await click('Check and export locally');
     await act(async () => blocked.resolve(denied));
     expect(count('build_from_ast')).toBe(0);
 
     await click('Test output change');
     const cancelled = gate<PreflightReport>();
     checks.push(cancelled.pending);
-    await click('Sign & Export Production Package');
+    await click('Check and export locally');
     await act(async () => cancelled.reject(new Error('Native check cancelled')));
     expect(count('build_from_ast')).toBe(0);
 
     const left = gate<PreflightReport>();
     checks.push(left.pending);
-    await click('Sign & Export Production Package');
+    await click('Check and export locally');
     await click('Test leave');
     await act(async () => left.resolve(warning));
     expect(count('build_from_ast')).toBe(0);
@@ -259,7 +300,7 @@ describe('Preflight workbench snapshot guard', () => {
     const exact = gate<PreflightReport>();
     checks.push(exact.pending);
     await act(async () => {
-      const clickTarget = button('Sign & Export Production Package');
+      const clickTarget = button('Check and export locally');
       clickTarget.click();
       clickTarget.click();
     });

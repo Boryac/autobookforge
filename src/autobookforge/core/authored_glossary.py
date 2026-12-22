@@ -80,6 +80,10 @@ def _text(value: str, limit: int) -> bool:
             and all(" " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c >= "\U00010000" for c in value))
 
 
+def _ascii_word_continues(char: str) -> bool:
+    return char == "_" or (char.isascii() and char.isalnum())
+
+
 def prepare_glossary(book: BookSplit, glossary: AuthoredGlossary) -> tuple[dict[int, dict[int, str]], str]:
     if not isinstance(glossary.entries, tuple) or not 1 <= len(glossary.entries) <= 6:
         raise ValueError("Glossary requires one to six authored entries.")
@@ -105,12 +109,17 @@ def prepare_glossary(book: BookSplit, glossary: AuthoredGlossary) -> tuple[dict[
             pos = ref.paragraph.find(entry.term)
             if len(rows) != 1 or pos < 0 or ref.paragraph.find(entry.term, pos + 1) != -1:
                 raise ValueError("Glossary term and paragraph must match exactly once.")
+            end = pos + len(entry.term)
+            if ((pos > 0 and _ascii_word_continues(entry.term[0]) and _ascii_word_continues(ref.paragraph[pos - 1]))
+                    or (end < len(ref.paragraph) and _ascii_word_continues(entry.term[-1])
+                        and _ascii_word_continues(ref.paragraph[end]))):
+                raise ValueError("Glossary selection must be a complete ASCII term.")
             blocks = affected.setdefault(ref.chapter_index, {})
             if rows[0] in blocks:
                 raise ValueError("Glossary does not allow two selections on the same paragraph.")
             ref_id = f"abf-glossary-ref-{n}-{m}"
             before = escape(ref.paragraph[:pos])
-            after = escape(ref.paragraph[pos + len(entry.term):])
+            after = escape(ref.paragraph[end:])
             blocks[rows[0]] = (f'<p>{before}<a id="{ref_id}" class="abf-glossary-ref" href="{GLOSSARY_PATH}#{term_id}">'
                               f'{escape(entry.term)}</a>{after}</p>')
             target = f"chap_{ref.chapter_index:04d}.xhtml#{ref_id}"

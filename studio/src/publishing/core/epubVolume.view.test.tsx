@@ -35,7 +35,7 @@ it('exports EPUB volume headings from real Preflight only after a per-manuscript
   const root = createRoot(element);
   const opt = () => [...element.querySelectorAll('label')]
     .find(label => label.textContent?.includes('在 EPUB 目录中显示卷标题'))?.querySelector<HTMLInputElement>('input');
-  const exportButton = () => [...element.querySelectorAll('button')].find(b => b.textContent?.includes('签发并导出生产包'))!;
+  const exportButton = () => [...element.querySelectorAll('button')].find(b => b.textContent?.includes('检查并导出到本地'))!;
   try {
     await act(async () => root.render(<StudioProvider><Harness /></StudioProvider>));
     expect(opt()?.checked).toBe(false);

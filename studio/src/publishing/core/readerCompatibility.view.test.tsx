@@ -37,7 +37,7 @@ const report: CompatibilityMatrix = {
   rows: [
     {
       feature: 'footnotes', label_zh: '脚注', label_en: 'Footnotes', scope: 'manuscript', occurrences: 1,
-      locations: [{chapter_index: 0, chapter_id: 'anchored', chapter_title: 'With notes', section_title: 'With notes', block_index: 0}],
+      locations: [{chapter_index: 1, chapter_id: 'anchored', chapter_title: 'With notes', section_title: 'With notes', block_index: 0}],
       cells: [
         { status: 'pass', note: 'User fixture observation only', evidence: { kind: 'reported_fixture', fixture_id: 'fixture-1', observation_id: 'log-1', method: 'reported_emulator' } },
         { status: 'warn', note: 'Review conversion', evidence: { kind: 'static_estimate' } },
@@ -128,6 +128,75 @@ it('routes the explicitly loaded internal evidence from Preflight without issuin
     await act(() => root.unmount());
     assess.mockRestore();
     element.remove();
+    testWindow.IS_REACT_ACT_ENVIRONMENT = false;
+  }
+});
+
+
+it('releases only the fresh local fixture and shows exact verified source anchors without changing the manuscript', async () => {
+  testWindow.IS_REACT_ACT_ENVIRONMENT = true;
+  const routed = { ...report, rows: [{ ...report.rows[0], locations: [
+    ...report.rows[0].locations!,
+    { ...report.rows[0].locations![0], chapter_index: 0 },
+  ] }, ...report.rows.slice(1)] };
+  const assess = vi.spyOn(api, 'readerCompatibility').mockResolvedValue(routed);
+  function EnglishHarness() {
+    const { setLang } = useStudio();
+    useEffect(() => { setLang('en'); }, [setLang]);
+    return <Harness />;
+  }
+  const element = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(element);
+  const panel = () => element.querySelector<HTMLElement>('[aria-label="Reader compatibility matrix"]')!;
+  const button = (label: string) => [...panel().querySelectorAll('button')].find(item => item.textContent?.trim() === label)!;
+  const click = (label: string) => act(async () => { expect(button(label)).toBeDefined(); button(label).click(); });
+  const paste = (value: string) => act(async () => {
+    const field = panel().querySelector('textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  let settle!: (data: ArrayBuffer) => void;
+  const select = async () => {
+    const file = new File(['fixture'], 'replacement.json', { type: 'application/json' });
+    Object.defineProperty(file, 'arrayBuffer', { value: () => new Promise<ArrayBuffer>(resolve => { settle = resolve; }) });
+    await act(async () => {
+      const chooser = panel().querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(chooser, 'files', { configurable: true, value: [file] });
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  };
+  try {
+    await act(async () => root.render(<StudioProvider><EnglishHarness /></StudioProvider>));
+    await act(() => panel().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await paste(fixtureText);
+    await click('Analyze compatibility');
+    expect(assess).toHaveBeenCalledTimes(1);
+    await click('Review source block');
+    expect(panel().querySelector('[aria-label="Verified source excerpt"]')?.textContent).toContain(draft.chapters[1].blocks[0].text);
+    expect(panel().textContent).toContain('Location could not be verified');
+
+    await select();
+    expect(panel().querySelector('textarea')?.value).toBe('');
+    expect(panel().querySelector('[aria-label="Compatibility matrix data"]')).toBeNull();
+    expect(button('Analyze compatibility')?.disabled).toBe(true);
+    await act(async () => settle(Uint8Array.of(0xff).buffer));
+    expect(panel().textContent).toContain('valid UTF-8');
+    expect(button('Analyze compatibility')?.disabled).toBe(true);
+    expect(assess).toHaveBeenCalledTimes(1);
+
+    await select();
+    const fresh = '  ' + fixtureText + '\n';
+    await paste(fresh);
+    await act(async () => settle(new TextEncoder().encode('outdated').buffer));
+    expect(panel().querySelector('textarea')?.value).toBe(fresh);
+    await click('Analyze compatibility');
+    expect(assess).toHaveBeenCalledTimes(2);
+    expect(assess.mock.calls[1][2]).toBe(fresh);
+    expect(assess.mock.calls[1][0].chapters).toEqual(draft.chapters);
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+    assess.mockRestore();
     testWindow.IS_REACT_ACT_ENVIRONMENT = false;
   }
 });

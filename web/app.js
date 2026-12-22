@@ -2377,12 +2377,42 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     pairView.style.display = 'grid';
     pairView.style.gridTemplateColumns = 'repeat(auto-fit,minmax(min(100%, 300px),1fr))';
     pairView.style.gap = '12px';
+    const anchorForm = document.createElement('section');
+    anchorForm.dataset.pairAnchor = '';
+    const anchorLabel = document.createElement('label');
+    anchorLabel.textContent = '对齐同一段：粘贴两版都独有且原文相同的一段普通正文。只提交段落摘要。';
+    const anchorInput = document.createElement('textarea');
+    anchorInput.rows = 3;
+    anchorInput.maxLength = 4096;
+    anchorLabel.append(anchorInput);
+    const anchorButton = document.createElement('button');
+    anchorButton.type = 'button';
+    anchorButton.className = 'chip';
+    anchorButton.textContent = '对齐同一段';
+    const anchorStatus = document.createElement('p');
+    anchorStatus.setAttribute('role','status');
+    const anchorView = document.createElement('div');
+    anchorView.dataset.pairAnchorView = '';
+    anchorView.style.display = 'grid';
+    anchorView.style.gridTemplateColumns = pairView.style.gridTemplateColumns;
+    anchorView.style.gap = '12px';
+    anchorForm.append(anchorLabel,anchorButton,anchorStatus,anchorView);
+    pairControls.append(anchorForm);
     pair.append(loadPair, pairStatus, pairControls, pairView);
     comparison.append(pair);
     let comparisonGeneration = 0;
     let comparisonEvidence = null;
     let pairGeneration = 0;
+    let anchorGeneration = 0;
+    const clearAnchor = () => {
+      anchorGeneration++;
+      anchorView.replaceChildren();
+      anchorStatus.textContent = '';
+      anchorButton.disabled = false;
+    };
+    anchorInput.addEventListener('input',clearAnchor);
     const clearPairView = () => {
+      clearAnchor();
       pairGeneration++;
       pairView.replaceChildren();
       pairStatus.textContent = '';
@@ -2463,6 +2493,67 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     };
     loadPair.addEventListener('click', () => pairRequest(false));
     showPair.addEventListener('click', () => pairRequest(true));
+    anchorButton.addEventListener('click',async () => {
+      const evidence = comparisonEvidence, baseline = baselineFile.files[0], receipt = activeReceipt;
+      if (!current() || !evidence || !baseline || !receipt || pairControls.hidden) return;
+      clearAnchor();
+      const chosen = [Number(priorOrdinal.value),Number(currentOrdinal.value)];
+      const literal = anchorInput.value, encoded = new TextEncoder().encode(literal), issued = anchorGeneration;
+      const fresh = () => current() && activeReceipt===receipt && comparisonEvidence===evidence
+        && baselineFile.files[0]===baseline && anchorGeneration===issued && anchorInput.value===literal;
+      if (chosen.some(n=>!Number.isInteger(n)||n<1||n>256) || !literal.trim()
+          || encoded.length>4096 || !globalThis.crypto?.subtle?.digest) {
+        anchorStatus.textContent = '请分别选条目，再粘贴 4 KiB 以内的确切普通正文段。';
+        return;
+      }
+      anchorButton.disabled = true;
+      anchorStatus.textContent = '正在两份已核对的 EPUB 中定位同一段…';
+      try {
+        const hashed = new Uint8Array(await crypto.subtle.digest('SHA-256',encoded));
+        if (!fresh()) return;
+        const digest = Array.from(hashed,n=>n.toString(16).padStart(2,'0')).join('');
+        const body = new FormData();
+        for (const [key,value] of Object.entries({
+          baseline,sha256:receipt.sha256,prior_sha256:evidence.baseline_sha256,
+          prior_ordinal:String(chosen[0]),current_ordinal:String(chosen[1]),paragraph_sha256:digest,
+        })) body.set(key,value);
+        const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-compare-anchor',
+          {method:'POST',body,cache:'no-store'});
+        const report = await response.json();
+        if (!fresh()) return;
+        const validContext = row => row===null || (row && typeof row.text==='string'
+          && row.text.length>0 && row.text.length<=480 && [...row.text].length<=240 && typeof row.truncated==='boolean');
+        const sides = [
+          [report?.prior,evidence.baseline_sha256,evidence.baseline_bytes],
+          [report?.current,receipt.sha256,receipt.bytes],
+        ];
+        if (!response.ok || report?.schema!=='autobookforge.epub-pair-anchor.v1' || report.job_id!==artifactJob
+            || report.paragraph_sha256!==digest || report.visual_equivalence_verified!==false
+            || !sides.every(([row,pin,bytes],i)=>row && row.sha256===pin && row.bytes===bytes
+              && row.ordinal===chosen[i] && Number.isInteger(row.paragraph_ordinal)
+              && row.paragraph_ordinal>=1 && row.paragraph_ordinal<=256 && validContext(row.before)&&validContext(row.after))) {
+          anchorStatus.textContent='两版没有各自唯一的相同普通段落，或文件指纹已变化。未对齐。';
+          return;
+        }
+        const columns = [];
+        for (const [i,[row]] of sides.entries()) {
+          const column = document.createElement('section');
+          const heading = document.createElement('h4');
+          heading.textContent=(i===0?'旧版':'当前版')+' · 条目 '+row.ordinal+'，段落节点 '+row.paragraph_ordinal;
+          const before = document.createElement('p'), marked = document.createElement('p'), after = document.createElement('p');
+          before.textContent = row.before ? (row.before.truncated?'…':'')+row.before.text : '无可显示的相邻前段';
+          after.textContent = row.after ? row.after.text+(row.after.truncated?'…':'') : '无可显示的相邻后段';
+          const mark = document.createElement('mark');
+          mark.textContent=literal;
+          marked.append(mark);
+          column.append(heading,before,marked,after);
+          columns.push(column);
+        }
+        anchorView.replaceChildren(...columns);
+        anchorStatus.textContent='已按两版各自唯一的同文段落对齐。只展示相邻普通段落，不判断视觉效果。';
+      } catch { if(fresh()) anchorStatus.textContent='无法核对两份 EPUB 的共同段落。'; }
+      finally {if(fresh()) anchorButton.disabled=false;}
+    });
     const clearComparison = () => {
       comparisonGeneration++;
       compareStatus.textContent = '';
@@ -2472,6 +2563,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       pair.hidden = true;
       pairControls.hidden = true;
       loadPair.disabled = false;
+      anchorInput.value = '';
       clearPairView();
     };
     baselineFile.addEventListener('change', clearComparison);

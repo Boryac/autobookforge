@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { validateCatalog,MAX_CATALOG_INPUT_BYTES } from '../../web/reader/catalog.mjs';
+import { validateCatalog,MAX_CATALOG_INPUT_BYTES,supportsBoundTextStats } from '../../web/reader/catalog.mjs';
 import { parseUniqueJson } from './public-annotations.mjs';
 import { readLocal } from './public-inline-figure.mjs';
 
@@ -38,8 +38,7 @@ function tableData(catalog,report,digest){
      catalog.works.length!==1||catalog.works[0].editions.length!==1)throw invalid();
   const [work]=catalog.works,[edition]=work.editions;
   if(report.chapters.length>edition.chapters.length)throw invalid();
-  if(edition.chapters.some(ch=>ch.picture_pages.length||ch.annotations.length||ch.quizzes?.length||
-      ch.inline_figure||ch.public_translation||ch.public_translations?.length))throw invalid();
+  if(!supportsBoundTextStats(edition))throw invalid();
   const chapters=new Set(edition.chapters.map(chapter=>chapter.id)), matched=new Map();
   for(const row of report.chapters){
     if(!row||typeof row!=='object'||Array.isArray(row))throw invalid();

@@ -563,6 +563,12 @@ function freezeCatalog(value){
   return value;
 }
 
+// Shared eligibility for a validated edition: v2 author aggregates accept only plain text.
+export function supportsBoundTextStats(edition){
+  return !edition.chapters.some(ch=>ch.picture_pages.length||ch.public_translation||
+    ch.public_translations?.length||ch.inline_figure||ch.public_audio||ch.annotations.length||ch.quizzes?.length);
+}
+
 // This is a publication-byte match, not a reader identifier or publisher attestation.
 export async function readVerifiedBundledCatalog(response,expectedSha256){
   const bytes=await readCatalogBytes(response);
@@ -576,9 +582,7 @@ export async function readVerifiedBundledCatalog(response,expectedSha256){
   try{digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);}catch{return result;}
   const sha256=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
   if(sha256===expectedSha256){
-    const textOnly=!edition.chapters.some(ch=>ch.public_translation||ch.public_translations?.length||
-      ch.inline_figure||ch.public_audio||ch.annotations.length||ch.quizzes?.length);
-    if(textOnly)result.binding={edition,sha256};
+    if(supportsBoundTextStats(edition))result.binding={edition,sha256};
     if(edition.chapters.some(ch=>ch.paragraphs.length)){
       freezeCatalog(catalog);
       result.issueBinding=Object.freeze({catalog,edition,sha256});

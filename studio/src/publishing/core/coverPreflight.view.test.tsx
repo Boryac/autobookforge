@@ -67,12 +67,12 @@ it('routes the cover mockup to native preflight without changing EPUB-only setti
     expect(text('cover-test-dirty')).toBe('true');
     expect(preflight).toHaveBeenCalledTimes(1);
     expect(preflight.mock.calls[0][1]).toMatchObject({ formats: ['epub'], out_dir: 'chosen-local-folder' });
-    expect(button('Sign & Export Production Package')?.disabled).toBe(true);
+    expect(button('Check and export locally')?.disabled).toBe(true);
     expect(build).not.toHaveBeenCalled();
     await act(async () => finish(pass));
-    expect(button('Sign & Export Production Package')?.disabled).toBe(false);
+    expect(button('Check and export locally')?.disabled).toBe(false);
     expect(build).not.toHaveBeenCalled();
-    await act(async () => button('Sign & Export Production Package')!.click());
+    await act(async () => button('Check and export locally')!.click());
     expect(preflight).toHaveBeenCalledTimes(2);
     expect(build).toHaveBeenCalledTimes(1);
     expect(build.mock.calls[0][0].title).toBe(draft.title);

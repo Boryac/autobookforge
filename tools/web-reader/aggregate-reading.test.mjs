@@ -136,3 +136,61 @@ test('artifact-bound aggregation accepts matching publication bytes only, with n
   await fs.rm(own,{recursive:true,force:true});
  }
 });
+
+test('aggregate CLI accepts ordinary local paths but refuses indirect or oversized locations',async()=>{
+ const base=await fs.realpath(process.env.ABF_TEST_TMP??tmpdir()),dir=await fs.mkdtemp(path.join(base,'abf-local-aggregate-'));
+ try{
+  const local=path.join(dir,'records'),alias=path.join(dir,'alias');
+  await fs.mkdir(local);
+  await fs.symlink(local,alias,process.platform==='win32'?'junction':'dir');
+  await fs.writeFile(path.join(local,'scope.json'),JSON.stringify(scope));
+  await fs.writeFile(path.join(local,'report.json'),JSON.stringify(report(row('common',1))));
+  const catalog={version:1,authors:[{id:'writer',name:'Fixture'}],works:[{
+   id:'atlas',title:'Publication',author:'writer',editions:[{id:'first',label:'Edition',format:'web',
+    chapters:[{id:'common',title:'Chapter',paragraphs:['PRIVATE_BODY']},{id:'suppressed-chapter',title:'Other',paragraphs:['Other']}] }],
+  }]};
+  const exact=JSON.stringify(catalog),digest=createHash('sha256').update(exact).digest('hex');
+  await fs.writeFile(path.join(local,'catalog.json'),exact);
+  await fs.writeFile(path.join(local,'bound.json'),JSON.stringify({...report(row('common',1)),version:2,edition_catalog_sha256:digest}));
+  await fs.writeFile(path.join(local,'too-big.json'),JSON.stringify(report())+' '.repeat(256*1024));
+  const cli=fileURLToPath(new URL('./aggregate-reading.mjs',import.meta.url));
+  const run=(...args)=>spawnSync(process.execPath,[cli,...args],{
+   cwd:dir,encoding:'utf8',timeout:7000,maxBuffer:64*1024,
+  });
+  const ordinary=run('--scope','records/scope.json','--report','records/report.json','--out','relative.json');
+  assert.equal(ordinary.status,0,ordinary.stderr);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,'relative.json'),'utf8')).chapters,[]);
+  const bound=run('--catalog',path.join(local,'catalog.json'),'--report',path.join(local,'bound.json'),
+   '--with-catalog-binding','--out',path.join(dir,'canonical.json'));
+  assert.equal(bound.status,0,bound.stderr);
+  assert.equal(JSON.parse(await fs.readFile(path.join(dir,'canonical.json'),'utf8')).edition_catalog_sha256,digest);
+
+  for(const [label,flags,out] of [
+   ['report alias',['--scope','records/scope.json','--report','alias/report.json'],'refused-report.json'],
+   ['scope alias',['--scope','alias/scope.json','--report','records/report.json'],'refused-scope.json'],
+   ['catalog alias',['--catalog','alias/catalog.json','--report','records/bound.json'],'refused-catalog.json'],
+   ['output alias',['--scope','records/scope.json','--report','records/report.json'],'alias/refused-output.json'],
+   ['oversized report',['--scope','records/scope.json','--report','records/too-big.json'],'refused-size.json'],
+   ['directory as report',['--scope','records/scope.json','--report','records'],'refused-directory.json'],
+  ]){
+   const refused=run(...flags,'--out',out);
+   assert.equal(refused.status,1,label+': '+refused.stderr);
+   assert.equal(refused.stdout,'');
+   await assert.rejects(fs.stat(path.join(dir,out)),{code:'ENOENT'});
+  }
+
+  // Lexical guard is tested without opening a UNC pathname or contacting any host.
+  const {isLocalPathArgument}=await import('./aggregate-reading.mjs');
+  for(const indirect of [String.raw`\\synthetic.invalid\share\reports.json`,'//synthetic.invalid/share/file.json',
+   String.raw`\\?\UNC\synthetic.invalid\share\reports.json`,'https://synthetic.invalid/report.json','file:///C:/report.json']){
+   assert.equal(isLocalPathArgument(indirect),false);
+  }
+  assert.equal(isLocalPathArgument('records/report.json'),true);
+ }finally{
+  const own=await fs.realpath(dir);
+  assert.equal(path.dirname(own),base);assert.match(path.basename(own),/^abf-local-aggregate-/);
+  // Unlink the test-owned directory link explicitly before walking the fixture tree.
+  try{await fs.unlink(path.join(own,'alias'));}catch(error){if(error.code!=='ENOENT')throw error;}
+  await fs.rm(own,{recursive:true,force:true});
+ }
+});

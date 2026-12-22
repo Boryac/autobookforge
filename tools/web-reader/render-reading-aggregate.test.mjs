@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readVerifiedBundledCatalog } from '../../web/reader/catalog.mjs';
 
 const aggregate=fileURLToPath(new URL('./aggregate-reading.mjs',import.meta.url));
 const render=fileURLToPath(new URL('./render-reading-aggregate.mjs',import.meta.url));
@@ -106,6 +107,63 @@ test('a genuine bound aggregate can cover every chapter of a 1000-chapter editio
   }finally{
     const owned=await fs.realpath(dir);
     assert.equal(path.dirname(owned),parent);assert.match(path.basename(owned),/^abf-aggregate-html-wide-/);
+    await fs.rm(owned,{recursive:true,force:true});
+  }
+});
+
+test('HTML renderer refuses audio editions outside the real Reader and aggregate binding policy',async()=>{
+  const bounded=(tool,flags)=>spawnSync(process.execPath,[tool,...flags],{encoding:'utf8',timeout:7000,maxBuffer:64*1024});
+  const parent=await fs.realpath(process.env.ABF_TEST_TMP??tmpdir());
+  const dir=await fs.mkdtemp(path.join(parent,'abf-aggregate-html-audio-'));
+  try{
+    const raw={version:1,authors:[{id:'author',name:'Author'}],works:[{
+      id:'book',title:'Not eligible for text stats',author:'author',
+      editions:[{id:'full',label:'Full',format:'web',sample:false,chapters:[{
+        id:'one',title:'Heading',paragraphs:['PRIVATE_BODY'],
+        public_audio:{sha256:'a'.repeat(64),bytes:1644},
+      }]}],
+    }]};
+    const exact=JSON.stringify(raw), digest=hash(exact);
+    const catalog=path.join(dir,'catalog.json');
+    await fs.writeFile(catalog,exact);
+    const reader=await readVerifiedBundledCatalog(new Response(exact),digest);
+    assert.equal(reader.binding,null);
+    assert.ok(reader.issueBinding,'an exact audio catalog itself remains valid for its other workflows');
+
+    const row={work_id:'book',edition_id:'full',chapter_id:'one',chapter_opens:5};
+    const input=path.join(dir,'input.json'), generated=path.join(dir,'must-not-aggregate.json');
+    await fs.writeFile(input,JSON.stringify({version:2,edition_catalog_sha256:digest,chapters:[
+      {...row,page_turns:0,authored_note_opens:0},
+    ]}));
+    assert.equal(bounded(aggregate,['--catalog',catalog,'--report',input,'--with-catalog-binding','--out',generated]).status,1);
+    await assert.rejects(fs.stat(generated),{code:'ENOENT'});
+
+    const claimed=path.join(dir,'claimed-output.json'), output=path.join(dir,'must-not-render.html');
+    await fs.writeFile(claimed,JSON.stringify({
+      type:'abf-local-reading-aggregate',version:1,minimum_reports:5,per_report_count_cap:100,
+      edition_catalog_sha256:digest,chapters:[row],
+    }));
+    const result=bounded(render,['--catalog',catalog,'--aggregate',claimed,'--out',output]);
+    assert.equal(result.status,1,'an exact digest is not enough for an unsupported v2 edition');
+    await assert.rejects(fs.stat(output),{code:'ENOENT'});
+    const plain=structuredClone(raw);
+    delete plain.works[0].editions[0].chapters[0].public_audio;
+    const plainSource=JSON.stringify(plain), plainDigest=hash(plainSource);
+    await fs.writeFile(catalog,plainSource);
+    const textReceipt=path.join(dir,'one-supported-cell.json');
+    await fs.writeFile(textReceipt,JSON.stringify({
+      type:'abf-local-reading-aggregate',version:1,minimum_reports:5,per_report_count_cap:100,
+      edition_catalog_sha256:plainDigest,chapters:[row],
+    }));
+    const textOutput=path.join(dir,'eligible.html');
+    const textResult=bounded(render,['--catalog',catalog,'--aggregate',textReceipt,'--out',textOutput]);
+    assert.equal(textResult.status,0,textResult.stderr);
+    const html=await fs.readFile(textOutput,'utf8');
+    assert.match(html,/<td>5<\/td><td>未公开<\/td><td>未公开<\/td>/u);
+    assert.doesNotMatch(html,/PRIVATE_BODY|https?:/);
+  }finally{
+    const owned=await fs.realpath(dir);
+    assert.equal(path.dirname(owned),parent);assert.match(path.basename(owned),/^abf-aggregate-html-audio-/);
     await fs.rm(owned,{recursive:true,force:true});
   }
 });

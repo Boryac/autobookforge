@@ -61,7 +61,7 @@ it('defaults Desktop overview export to offline editorial, leaves the active man
     await act(async () => { element.querySelector<HTMLButtonElement>('#go-preflight')!.click(); });
     expect(mode()?.value).toBe('local');
     await act(async () => selectStandard());
-    const sign = [...element.querySelectorAll('button')].find(b => b.textContent?.includes('签发并导出生产包'))!;
+    const sign = [...element.querySelectorAll('button')].find(b => b.textContent?.includes('检查并导出到本地'))!;
     await act(async () => sign.click());
     expect(build.mock.calls[1][1].local_quality).toBe(false);
     expect(element.querySelector('output')?.textContent).toBe(active);

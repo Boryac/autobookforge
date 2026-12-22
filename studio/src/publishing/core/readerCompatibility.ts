@@ -1,3 +1,5 @@
+import type { BookAst } from '../types';
+
 export const MAX_READER_FIXTURE_BYTES = 512 * 1024;
 export type Workflow = 'unspecified' | 'native_epub' | 'converted_epub';
 export type ObservationMethod = 'reported_hardware' | 'reported_emulator' | 'reported_reader_app';
@@ -30,4 +32,22 @@ export function visibleStatus(cell: CompatibilityCell | undefined): Compatibilit
   if (!cell || cell.evidence.kind === 'unverified') return 'unknown';
   if (cell.evidence.kind === 'static_estimate') return cell.status === 'warn' ? 'warn' : 'unknown';
   return cell.status;
+}
+
+/** Native ordinals refer to the same normalized draft sent to this analysis. */
+export function exactCompatibilityLocation(ast: BookAst | null, location: CompatibilityLocation) {
+  const { chapter_index, chapter_id, chapter_title, section_title, block_index } = location;
+  if (!ast || !chapter_id || !Number.isSafeInteger(chapter_index) || chapter_index < 0
+    || !Number.isSafeInteger(block_index) || block_index < 0) return null;
+  const chapter = ast.chapters[chapter_index];
+  if (!chapter || chapter.id !== chapter_id || chapter.title !== chapter_title
+    || ast.chapters.some((item, index) => index !== chapter_index && item.id === chapter_id)) return null;
+  const block = chapter.blocks[block_index];
+  if (!block) return null;
+  let section = chapter.title;
+  for (let i = block_index; i >= 0; i--) {
+    const current = chapter.blocks[i];
+    if (current.kind === 'heading' && current.text.trim()) { section = current.text; break; }
+  }
+  return section === section_title ? { chapterIndex: chapter_index, block } : null;
 }

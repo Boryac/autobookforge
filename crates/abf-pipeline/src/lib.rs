@@ -650,12 +650,12 @@ fn build_book_internal(
             else { req.cache_dir.clone().unwrap_or_else(|| out_dir.join(".abf-cache")) };
         let mut cache = IncrementalCache::open(&cache_dir)?;
         let prefix = format!("{combined}:");
-        let fresh = if rights_path.as_ref().is_none_or(|p| p.is_file()) && cache.entry("book").is_some_and(|entry| entry.fingerprint.starts_with(&prefix)) {
-            export_cache_key::receipt(&prefix, epub, pdf)?
-                .is_some_and(|fingerprint| cache.is_fresh("book", &fingerprint))
-        } else {
-            false
+        let observed = match cache.entry("book") {
+            Some(entry) if rights_path.as_ref().is_none_or(|p| p.is_file()) =>
+                export_cache_key::receipt(&prefix, epub, pdf, Some(&entry.fingerprint))?,
+            _ => None,
         };
+        let fresh = observed.is_some_and(|fingerprint| cache.is_fresh("book", &fingerprint));
         let primary = destination.join(primary.file_name().expect("generated artifact has a name"));
         (Some((cache, prefix, primary)), fresh)
     } else {
@@ -797,7 +797,7 @@ fn build_book_internal(
     }
 
     if let Some((mut cache, prefix, primary)) = cache {
-        if let Some(fingerprint) = export_cache_key::receipt(&prefix, epub, pdf)? {
+        if let Some(fingerprint) = export_cache_key::receipt(&prefix, epub, pdf, None)? {
             for (i, fp) in fps.iter().enumerate() {
                 cache.mark(format!("chapter-{i}"), fp, "");
             }

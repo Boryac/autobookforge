@@ -50,6 +50,7 @@ from .artifact_download import send_receipt_bound_epub
 from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub_snapshot
 from .artifact_spine import ArtifactSpineError, inspect_epub_spine
 from .artifact_comparison import compare_uploaded_epub, view_epub_pair
+from .artifact_pair_anchor import compare_pair_anchor, valid_pair_anchor
 from .artifact_channel import LOCAL_REVIEW_PRESET, check_local_editorial_channel
 from .artifact_public_sample import PUBLIC_SAMPLE_REQUEST_LIMIT, decode_public_sample_request, process_public_sample
 from .cleaner_export_upload import export_uploaded_reviewed_cleaner
@@ -835,6 +836,23 @@ def compare_epub_chapters(
     return _read_current_epub_view(
         job_id, sha256, lambda data, digest: view_epub_pair(
             baseline.file, data, prior_sha256, digest, ordinals=(prior_ordinal, current_ordinal),
+        ),
+    )
+
+
+@router.post("/jobs/{job_id}/artifact-compare-anchor")
+def get_epub_pair_anchor(
+    job_id: str, baseline: UploadFile = File(...), sha256: str = Form(...), prior_sha256: str = Form(...),
+    prior_ordinal: int = Form(...), current_ordinal: int = Form(...), paragraph_sha256: str = Form(...),
+):
+    _validate_baseline_file(baseline)
+    if not (1 <= prior_ordinal <= 256 and 1 <= current_ordinal <= 256
+            and valid_pair_anchor(prior_sha256) and valid_pair_anchor(paragraph_sha256)):
+        raise HTTPException(status_code=400, detail="请选择两份 EPUB 的条目和共同正文段落。")
+    return _read_current_epub_view(
+        job_id, sha256, lambda data, digest: compare_pair_anchor(
+            baseline.file, data, prior_sha256, digest, prior_ordinal=prior_ordinal,
+            current_ordinal=current_ordinal, paragraph_sha256=paragraph_sha256,
         ),
     )
 

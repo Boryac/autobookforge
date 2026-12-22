@@ -1,6 +1,6 @@
 // 模块 5：印前预检中心。上下文 = 得分卡 + 分类审计；画布 = 真实体检诊断 + 一键修复 + 签发。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useStudio } from '../../state/store';
+import { supportsLocalExportFormats, useStudio } from '../../state/store';
 import { api, isTauri } from '../../ipc';
 import { ExportHistory } from './ExportHistory';
 import { TrialEpubHandoff } from './TrialEpubHandoff';
@@ -162,6 +162,15 @@ export function PreflightCanvas() {
   }
 
   const rep = pfReport;
+  const supportedFormats = supportsLocalExportFormats(options.formats);
+  const exportReady = !!rep?.ready && rep.summary.errors === 0 && supportedFormats
+    && !(options.formats.includes('pdf') && options.pdf_book_endnotes && !rep.pdf_typst_on_path);
+  const requestedFormats = options.formats.length
+    ? options.formats.map(format => format === 'web' ? 'Web' : format.toUpperCase()).join(', ') : '—';
+  const received = currentExportReport && supportedFormats ? options.formats.map(format => ({
+    label: format === 'epub' ? 'EPUB' : 'PDF',
+    path: format === 'epub' ? currentExportReport.epub : currentExportReport.pdf,
+  })) : null;
   const historyDir = currentExportReport?.local_quality && options.local_quality ? currentExportReport.output_dir ?? options.out_dir : options.out_dir;
   const issueCount = rep ? rep.summary.errors + rep.summary.warns : 0;
   const checks = (rep?.checks ?? []).filter((c) => filter === 'all' || isIssue(c.severity));
@@ -309,10 +318,17 @@ export function PreflightCanvas() {
           </div>
 
           <div className="glass-card stagger-item" style={stagger(10, { marginTop: 16, padding: '14px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 })}>
-            <div className="mono" style={{ fontSize: 12, color: rep?.ready ? '#067647' : '#B54708' }}>
-              {t(rep?.ready ? 'pre_gate_green' : 'pre_gate_red')} • {t('pre_target')}
-              {currentExportReport ? ` • ${currentExportReport.elapsed_ms}ms • cache=${currentExportReport.cache_hit ? 'hit' : 'miss'}` : ''}
+            <div className="mono" style={{ fontSize: 12, color: exportReady ? '#067647' : '#B54708' }}>
+              {t(exportReady ? 'pre_gate_green' : 'pre_gate_red')}
+              {currentExportReport ? ` · ${currentExportReport.elapsed_ms}ms · cache=${currentExportReport.cache_hit ? 'hit' : 'miss'}` : ''}
             </div>
+            <section aria-label={copy('本地导出范围', 'Local export scope')}>
+              <p>{t('pre_target', { formats: requestedFormats })}</p>
+              <p>{copy('请求的渠道预设：', 'Requested channel preset: ')} <code>{options.channel || copy('默认', 'Default')}</code></p>
+              <p>{copy('渠道预设仅用于本地导出设置。此流程不签名、不上传，也不代表渠道审核通过。',
+                'The channel preset configures local export only. It does not sign or upload the files, or establish channel approval.')}</p>
+              {!supportedFormats && <p role="status">{t('pre_local_formats_hold')}</p>}
+            </section>
             <LocalPublicationWorkflow />
             {isTauri() && options.formats.includes('epub') && ast?.studio_volumes?.some(volume => volume.chapter_ids.length > 0) && <div style={{ margin: '8px 0 12px' }}>
               <label>
@@ -335,10 +351,18 @@ export function PreflightCanvas() {
                 ? (lang === 'en' ? 'Typst was found on PATH. Export will not fall back to a different renderer.' : '已在 PATH 找到 Typst。此选项不会回退到其他渲染方式。')
                 : (lang === 'en' ? 'Book endnotes require local Typst on PATH. Ordinary PDF export is unchanged.' : '全书尾注需要 PATH 上的本地 Typst。普通 PDF 导出不受影响。')}</p>
             </div>}
-            <button className="btn-vermilion" disabled={busy || !isTauri() || fixing || !rep?.ready || (options.formats.includes('pdf') && !!options.pdf_book_endnotes && !rep?.pdf_typst_on_path)} onClick={() => void buildCheckedDraft(t('pre_sign_title'))}>
+            <button className="btn-vermilion" disabled={busy || !isTauri() || fixing || !exportReady} onClick={() => void buildCheckedDraft(t('pre_sign_title'))}>
               <ShieldCheck /> {t('pre_sign')}
             </button>
           </div>
+          {isTauri() && received && <section className="glass-card" style={{ marginTop: 12, padding: 12, overflowWrap: 'anywhere' }}
+            aria-label={copy('当前本地导出回执', 'Current local export receipt')}>
+            <p>{copy('仅显示本次导出器返回的文件路径，未独立核验文件。',
+              'File paths reported by the exporter for this exact draft and settings. Files were not independently verified.')}</p>
+            <ul>{received.map(item => <li key={item.label}>{item.path
+              ? <>{item.label}: <code>{item.path}</code></>
+              : copy(`未报告输出：${item.label}`, `No output reported: ${item.label}`)}</li>)}</ul>
+          </section>}
           {isTauri() && options.studio_sample && currentExportReport?.trial_copy_id != null &&
             <TrialEpubHandoff key={currentExportReport.trial_copy_id}
               copyId={currentExportReport.trial_copy_id} busy={busy} lang={lang} />}

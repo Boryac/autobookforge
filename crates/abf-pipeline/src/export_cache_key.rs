@@ -13,7 +13,7 @@ use blake3::Hasher;
 use crate::BuildRequest;
 
 // Bump when output semantics change in a way not already represented below.
-const VERSION: &str = "abf-export-v2";
+const VERSION: &str = "abf-export-v3";
 
 fn field(hash: &mut Hasher, bytes: &[u8]) {
     hash.update(&(bytes.len() as u64).to_le_bytes());
@@ -60,16 +60,40 @@ pub(crate) fn request_prefix(
     format!("{VERSION}:{}:", hash.finalize().to_hex())
 }
 
+fn retained_lengths(prefix: &str, retained: &str) -> Option<[Option<u64>; 2]> {
+    let (lengths, digest) = retained.strip_prefix(prefix)?.split_once(':')?;
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
+        return None;
+    }
+    let (epub, pdf) = lengths.split_once(',')?;
+    let parse = |value: &str| match value {
+        "-" => Some(None),
+        _ if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => value.parse().ok().map(Some),
+        _ => None,
+    };
+    Some([parse(epub)?, parse(pdf)?])
+}
+
 /// Bind every requested artifact to this request, even when callers use different cache directories.
-/// Warm hits therefore read the requested artifacts once, using a fixed-size buffer.
+/// On a warm check, reject a size mismatch before reading the held output descriptor.
 pub(crate) fn receipt(
     prefix: &str,
     epub: Option<&Path>,
     pdf: Option<&Path>,
+    retained: Option<&str>,
 ) -> io::Result<Option<String>> {
+    let paths = [epub, pdf];
+    let expected = match retained {
+        Some(value) => match retained_lengths(prefix, value) {
+            Some(lengths) if paths.iter().zip(lengths).all(|(path, length)| path.is_some() == length.is_some()) => Some(lengths),
+            _ => return Ok(None),
+        },
+        None => None,
+    };
+    let mut lengths = [None; 2];
     let mut outputs = Hasher::new();
     let mut buffer = [0; 32 * 1024];
-    for (kind, path) in [(b'e', epub), (b'p', pdf)] {
+    for (index, (kind, path)) in [b'e', b'p'].into_iter().zip(paths).enumerate() {
         if let Some(path) = path {
             if !path.is_file() {
                 return Ok(None);
@@ -79,17 +103,65 @@ pub(crate) fn receipt(
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(error) => return Err(error),
             };
+            let metadata = file.metadata()?;
+            let length = metadata.len();
+            if !metadata.is_file() || expected.is_some_and(|sizes| sizes[index] != Some(length)) {
+                return Ok(None);
+            }
+            lengths[index] = Some(length);
             let mut content = Hasher::new();
-            loop {
-                let read = file.read(&mut buffer)?;
+            let mut remaining = length;
+            while remaining != 0 {
+                let read_limit = remaining.min(buffer.len() as u64) as usize;
+                let read = file.read(&mut buffer[..read_limit])?;
                 if read == 0 {
-                    break;
+                    return Ok(None);
                 }
+                remaining -= read as u64;
                 content.update(&buffer[..read]);
+            }
+            if file.read(&mut buffer[..1])? != 0 {
+                return Ok(None);
             }
             outputs.update(&[kind]);
             outputs.update(content.finalize().as_bytes());
         }
     }
-    Ok(Some(format!("{prefix}{}", outputs.finalize().to_hex())))
+    let [epub, pdf] = lengths.map(|length| length.map_or_else(|| "-".into(), |length| length.to_string()));
+    Ok(Some(format!("{prefix}{epub},{pdf}:{}", outputs.finalize().to_hex())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warm_receipt_records_exact_lengths() {
+        let root = std::env::temp_dir().join(format!("abf-cache-receipt-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let epub = root.join("sample.epub");
+        struct Cleanup(std::path::PathBuf, std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = std::fs::remove_dir(&self.1);
+            }
+        }
+        let _cleanup = Cleanup(epub.clone(), root);
+        let prefix = "test-prefix:";
+        std::fs::write(&epub, b"exact").unwrap();
+        let retained = receipt(prefix, Some(&epub), None, None).unwrap().unwrap();
+        assert!(retained.starts_with("test-prefix:5,-:"));
+        assert_eq!(receipt(prefix, Some(&epub), None, Some(&retained)).unwrap(), Some(retained.clone()));
+        let file = std::fs::OpenOptions::new().write(true).open(&epub).unwrap();
+        file.set_len(32 * 1024 * 1024).unwrap();
+        drop(file);
+        assert_eq!(receipt(prefix, Some(&epub), None, Some(&retained)).unwrap(), None);
+        std::fs::write(&epub, b"other").unwrap();
+        let changed = receipt(prefix, Some(&epub), None, Some(&retained)).unwrap().unwrap();
+        assert!(changed.starts_with("test-prefix:5,-:"));
+        assert_ne!(changed, retained);
+        assert_eq!(std::fs::read(&epub).unwrap(), b"other");
+        assert_eq!(receipt(prefix, Some(&epub), None, Some("test-prefix:old-digest")).unwrap(), None);
+    }
 }

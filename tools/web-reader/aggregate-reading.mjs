@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
-import {createReadStream} from 'node:fs';
-import {Readable} from 'node:stream';
+import path from 'node:path';
+import {readLocal} from './public-inline-figure.mjs';
 import {MAX_CATALOG_INPUT_BYTES,readVerifiedBundledCatalog} from '../../web/reader/catalog.mjs';
 
 const REPORT_MAX=300;
@@ -106,12 +106,27 @@ function rawKeyCount(text){
   }
   return keys;
 }
-async function readSanitized(path){
+/** Reject explicit network/device and URI spellings before any file operation. */
+export function isLocalPathArgument(file){
+  if(typeof file!=='string'||!file||file.includes('\0')||/^[\\/]{2}/.test(file))return false;
+  const drive=process.platform==='win32'&&/^[a-z]:[\\/]/i.test(file);
+  return !/^file:/i.test(file)&&(drive||!/^[a-z][a-z0-9+.-]*:\/\//i.test(file));
+}
+
+async function localOutput(file){
   try{
-    const item=await fs.lstat(path);
-    if(!item.isFile()||item.size>BYTE_MAX)throw Error('bound');
-    const bytes=await fs.readFile(path);
-    if(bytes.length>BYTE_MAX)throw Error('bound');
+    const target=path.resolve(file),win=process.platform==='win32';
+    if(win&&(!/^[a-z]:\\/i.test(target)||target.slice(2).includes(':')))throw Error();
+    const parent=path.dirname(target),canonical=await fs.realpath(parent);
+    if((win?parent.toLowerCase()!==canonical.toLowerCase():parent!==canonical)||
+       !(await fs.lstat(parent)).isDirectory())throw Error();
+    return target;
+  }catch{throw Error('输出必须位于已存在的普通本地目录，不接受间接路径。');}
+}
+
+async function readSanitized(file){
+  try{
+    const bytes=await readLocal(file,BYTE_MAX);
     const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
     const parsed=JSON.parse(raw);
     if(rawKeyCount(raw)!==rawKeyCount(JSON.stringify(parsed)))throw Error('duplicates');
@@ -123,10 +138,9 @@ async function readSanitized(path){
 async function readBoundScope(file,expectedSha256){
   try{
     if(typeof expectedSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha256))throw Error();
-    const item=await fs.lstat(file);
-    if(!item.isFile()||item.size>MAX_CATALOG_INPUT_BYTES)throw Error();
-    const stream=createReadStream(file,{end:MAX_CATALOG_INPUT_BYTES});
-    const {catalog,binding}=await readVerifiedBundledCatalog({body:Readable.toWeb(stream)},expectedSha256);
+    const bytes=await readLocal(file,MAX_CATALOG_INPUT_BYTES);
+    const body=new ReadableStream({start(controller){controller.enqueue(bytes);controller.close();}});
+    const {catalog,binding}=await readVerifiedBundledCatalog({body},expectedSha256);
     if(!binding)throw Error();
     const {edition,sha256}=binding;
     return {sha256,scope:{work_id:catalog.works[0].id,edition_id:edition.id,
@@ -158,13 +172,16 @@ async function main(argv){
   if(argv.includes('--help')){console.log(HELP);return;}
   try{
     const options=args(argv),reports=[];
+    if(![options.scope??options.catalog,options.out,...options.reports].every(isLocalPathArgument))
+      throw Error('仅接受普通本地文件路径，不接受网络、设备或 URI 路径。');
+    const output=await localOutput(options.out);
     for(const file of options.reports)reports.push(await readSanitized(file));
     const {scope,sha256}=options.catalog
       ?await readBoundScope(options.catalog,reports[0]?.edition_catalog_sha256)
       :{scope:await readSanitized(options.scope),sha256:null};
     const generated=aggregateReports(reports,scope,options.minimum,sha256);
     const out=options.withCatalogBinding?{...generated,edition_catalog_sha256:sha256}:generated;
-    try{await fs.writeFile(options.out,JSON.stringify(out,null,2)+'\n',{flag:'wx'});}
+    try{await fs.writeFile(output,JSON.stringify(out,null,2)+'\n',{flag:'wx'});}
     catch(error){throw Error(error.code==='EEXIST'?'输出已存在，不会覆盖。':'无法创建新输出文件。');}
     console.log('离线汇总文件已创建。没有上传任何数据。');
   }catch(error){

@@ -27,6 +27,11 @@ import { applyMetadata, metadataRevision, METADATA_HISTORY_LIMIT, type MetadataD
 
 import { validProofTerms } from '../core/proofTerms';
 
+export function supportsLocalExportFormats(formats: readonly string[]): boolean {
+  return formats.length >= 1 && formats.length <= 2 && new Set(formats).size === formats.length
+    && formats.every(format => format === 'epub' || format === 'pdf');
+}
+
 export type ViewName = 'overview' | 'layout' | 'cover' | 'proofread' | 'preflight' | 'assets' | 'settings';
 
 export type Vars = Record<string, string | number>;
@@ -556,6 +561,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const opts = currentOptions.current;
     const epoch = preflightEpoch.current;
     if (!draft || !isTauri() || busyNow.current || preflightAction.current) return;
+    if (!supportsLocalExportFormats(opts.formats)) {
+      toast(t('pre_local_formats_hold'), '#F79009');
+      return;
+    }
     preflightAction.current = true;
     setBusy(true);
     try {

@@ -41,7 +41,7 @@ it('reports an unavailable Typst capability without blocking ordinary export, th
   const option = (label: string) => [...element.querySelectorAll('label')]
     .find(node => node.textContent?.includes(label))?.querySelector<HTMLInputElement>('input');
   const endnotes = () => option('在 PDF 末尾集中显示全书尾注');
-  const exportButton = () => [...element.querySelectorAll('button')].find(b => b.textContent?.includes('签发并导出生产包'))!;
+  const exportButton = () => [...element.querySelectorAll('button')].find(b => b.textContent?.includes('检查并导出到本地'))!;
   const next = () => element.querySelector<HTMLButtonElement>('#new')!.click();
   try {
     await act(async () => root.render(<StudioProvider><Harness /></StudioProvider>));
