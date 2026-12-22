@@ -11,13 +11,20 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from ..core.authored_verse import AuthoredVerse
 from ..core.scholarly_note import ScholarlyNote
 from ..core.dramatic_script import DramaticScript
 from ..pipeline.config import load_config
 from ..pipeline.orchestrator import AutoBookPipeline, PipelineOptions, PipelineResult
+
+_Prepared = TypeVar("_Prepared")
+
+
+class ConversionBusyError(RuntimeError):
+    """No process-local Web conversion slot is currently available."""
+
 
 # 各阶段在总进度中的权重
 STAGE_WEIGHTS: dict[str, tuple[float, float]] = {
@@ -70,6 +77,7 @@ class Job:
     result: Optional[dict] = None
     error: str = ""
     options: dict = field(default_factory=dict)
+    _scheduled: bool = field(default=False, init=False, repr=False)
     _scholarly_note: ScholarlyNote | None = field(default=None, repr=False)
     _authored_verse: AuthoredVerse | None = field(default=None, repr=False)
     _dramatic_script: DramaticScript | None = field(default=None, repr=False)
@@ -96,10 +104,13 @@ class Job:
 class JobManager:
     """进程内任务管理器（线程安全）。"""
 
-    def __init__(self, *, max_jobs: int = 200) -> None:
+    def __init__(self, *, max_jobs: int = 200, max_active: int = 1) -> None:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
         self.max_jobs = max_jobs
+        if type(max_active) is not int or not 1 <= max_active <= 2:
+            raise ValueError("Web conversion slots must be 1 or 2.")
+        self._slots = threading.BoundedSemaphore(max_active)
 
     def create(
         self, filename: str, input_path: str, options: dict, *, dramatic_script: DramaticScript | None = None,
@@ -154,19 +165,46 @@ class JobManager:
 
         return cb
 
-    def run_async(self, job: Job) -> None:
-        thread = threading.Thread(target=self._run, args=(job,), daemon=True)
+    def submit(self, prepare: Callable[[], tuple[Job, _Prepared]]) -> tuple[Job, _Prepared]:
+        """Try one slot before preparing a job, then hand it to its worker."""
+        if not self._slots.acquire(blocking=False):
+            raise ConversionBusyError("Web conversion capacity is currently full.")
+        worker_owns_slot = False
         try:
-            thread.start()
-        except RuntimeError:
+            job, prepared = prepare()
             with self._lock:
-                if job.status != "pending":
-                    return
-                job.error = "暂时无法启动转换任务，请稍后重试。"
-                job.message = job.error
-                job.finished_at = time.time()
-                job.status = "error"
-                self._evict_locked(keep_id=job.id)
+                if self._jobs.get(job.id) is not job or job.status != "pending" or job._scheduled:
+                    raise ValueError("Only a new pending job can be started.")
+                job._scheduled = True
+            worker = None
+            try:
+                worker = threading.Thread(target=self._run_admitted, args=(job,), daemon=True)
+                worker.start()
+            except (OSError, RuntimeError):
+                # A normal start failure occurs before a worker exists.
+                worker_owns_slot = worker is not None and worker.ident is not None
+                if not worker_owns_slot:
+                    with self._lock:
+                        job.error = "暂时无法启动转换任务，请稍后重试。"
+                        job.message = job.error
+                        job.finished_at = time.time()
+                        job.status = "error"
+                        self._evict_locked(keep_id=job.id)
+            else:
+                worker_owns_slot = True
+            return job, prepared
+        finally:
+            if not worker_owns_slot:
+                self._slots.release()
+
+    def run_async(self, job: Job) -> None:
+        self.submit(lambda: (job, None))
+
+    def _run_admitted(self, job: Job) -> None:
+        try:
+            self._run(job)
+        finally:
+            self._slots.release()
 
     def _run(self, job: Job) -> None:
         job.status = "running"

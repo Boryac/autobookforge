@@ -22,11 +22,16 @@ def evaluate(brief, decision=None):
     raw = read_regular(brief, 16 * 1024)
     brief_pin = sha256(raw).hexdigest()
     spec = json.loads(raw.decode("utf8"), object_pairs_hook=unique_fields)
-    if (not isinstance(spec, dict) or set(spec) != {
-        "schema", "intended_use", "width_mm", "height_mm", "target_ppi", "candidates"
-    } or spec["schema"] != "autobookforge.cover-candidates.v1" or not line(spec["intended_use"], 512)
-        or not isinstance(spec["candidates"], list) or not 2 <= len(spec["candidates"]) <= 4):
+    required = {"schema", "intended_use", "width_mm", "height_mm", "target_ppi", "candidates"}
+    if (not isinstance(spec, dict) or set(spec) not in (required, required | {"book"})
+            or spec["schema"] != "autobookforge.cover-candidates.v1" or not line(spec["intended_use"], 512)
+            or not isinstance(spec["candidates"], list) or not 2 <= len(spec["candidates"]) <= 4):
         raise ValueError("provide an intended use and 2–4 explicit PNG candidates")
+    if "book" in spec:
+        book = spec["book"]
+        if (not isinstance(book, dict) or book.keys() != {"title", "author"}
+                or not line(book["title"], 96) or not line(book["author"], 64)):
+            raise ValueError("book metadata requires an exact authored title and author")
     recorded = None
     if decision is not None:
         if not leaf(decision) or not decision.lower().endswith(".json"):
@@ -73,6 +78,8 @@ def evaluate(brief, decision=None):
         "target_ppi": spec["target_ppi"], "candidates": list(evidence.values()),
         "human_record": recorded, "publication_approved": False,
     }
+    if "book" in spec:
+        report["book"] = spec["book"]
     return report
 
 

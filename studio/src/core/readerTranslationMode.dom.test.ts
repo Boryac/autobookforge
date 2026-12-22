@@ -18,6 +18,9 @@ it('hides only exact companion translations without changing the source fragment
   ]}]};
   history.replaceState(null,'','#read/work/full/one');
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify(raw))));
+  const priorScroll=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'scrollIntoView');
+  const intoView=vi.fn();
+  Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:intoView});
   try{
     // @ts-ignore Reader uses native ESM.
     await import('../../../web/reader/app.mjs');
@@ -52,6 +55,26 @@ it('hides only exact companion translations without changing the source fragment
     expect(document.querySelector<HTMLOutputElement>('.pager output')?.value).toBe(position);
     expect(document.activeElement).toBe(toggle());
     expect(localStorage.getItem(preferences)).toBe(settings);
+    const previous=document.querySelector<HTMLButtonElement>('.pager .link-row button')!;
+    for(let i=0;i<6&&previous.getAttribute('aria-disabled')!=='true';i++)previous.click();
+    expect(source().tagName).toBe('H2');
+    expect(translation()).toBeNull();
+    toggle().click();
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    const directory=document.querySelector<HTMLDetailsElement>('[data-reader-translation-directory]')!;
+    const entries=[...directory.querySelectorAll<HTMLButtonElement>('ol button')];
+    expect(entries.map(entry=>entry.getAttribute('data-reader-translation-jump'))).toEqual(['1']);
+    directory.open=true;
+    entries[0].click();
+    expect(source().tagName).toBe('P');
+    expect(translation().getAttribute('data-reader-translation')).toBe('1');
+    expect(translation().previousElementSibling).toBe(source());
+    expect(translation().hidden).toBe(false);
+    expect(document.activeElement).toBe(translation());
+    expect(intoView.mock.contexts[intoView.mock.contexts.length - 1]).toBe(translation());
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    expect(location.hash).toBe('#read/work/full/one');
+    expect(localStorage.getItem(preferences)).toBe(settings);
     const stale=toggle();
     location.hash='#read/work/full/two';
     window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -61,6 +84,8 @@ it('hides only exact companion translations without changing the source fragment
     expect(translation()).toBeNull();
   }finally{
     if(prior===null)localStorage.removeItem(preferences);else localStorage.setItem(preferences,prior);
+    if(priorScroll)Object.defineProperty(HTMLElement.prototype,'scrollIntoView',priorScroll);
+    else Reflect.deleteProperty(HTMLElement.prototype,'scrollIntoView');
     vi.unstubAllGlobals();document.body.replaceChildren();
   }
 });

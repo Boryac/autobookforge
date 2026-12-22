@@ -9,6 +9,8 @@ import re
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, BadZipFile
 
+from chapter_art_markup import stacked_chapter_art
+
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
 BASE_FIELDS = {"chapter", "asset", "derivative_sha256", "evidence_sha256", "alt", "credit"}
@@ -70,7 +72,16 @@ def check(epub, evidence, manifest):
                     node = parents.get(node)
                 return True
 
+            containers = body.findall(XHTML + "div") if opener else []
+            stack = stacked_chapter_art(containers[0]) if len(containers) == 1 else None
+            if stack is not None and (stack.heading.text or "").strip() == manifest["chapter_title"]:
+                placements.append(stack.figure if all(visible(node) for node in (
+                    stack.heading, stack.figure, stack.image, stack.caption, stack.body,
+                )) else None)
+
             for parent in body.iter():
+                if stack is not None and parent is stack.header:
+                    continue
                 children = list(parent)
                 for idx, node in enumerate(children):
                     if opener:

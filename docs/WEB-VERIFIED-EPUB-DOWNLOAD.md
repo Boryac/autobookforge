@@ -1,0 +1,5 @@
+# Download an EPUB tied to its exact receipt
+
+After finishing a Web export, choose the EPUB fingerprint action, then **Download verified EPUB**. This separate download action requests the same SHA-256 for the current completed job. The server checks the file again before sending any EPUB bytes and sends that exact bounded snapshot rather than reopening the file for transmission. Changes or missing files are rejected without falling back to the normal download. The attachment filename contains the beginning of the receipt SHA-256; the complete value is in X-AutoBookForge-SHA256. The normal format download remains available separately.
+
+The exact route accepts up to 32 MiB and shares one process-local slot with other exact artifact operations. A busy or stale response opens separately so it does not replace the current result view. No browser-side full-file preview copy is created. This checks exact bytes and the recorded job only, not EPUB conformance, rights, publication, or successful saving on a device.

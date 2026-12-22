@@ -8,6 +8,7 @@ from pathlib import Path
 from .chapter_figure import _read_local_file
 from .splitter import BookSplit
 
+REFERENCE_TABLE_MANIFEST_BYTES = 16 * 1024
 TABLE_CSS = """
 .abf-reference-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-block: 1.25em; }
 .abf-reference-table caption { margin-block-end: .45em; text-align: start; font-weight: bold; }
@@ -32,6 +33,10 @@ def load_reference_table(path: str | Path) -> ReferenceTable:
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Reference table requires local JSON.")
 
+    return parse_reference_table(_read_local_file(path, REFERENCE_TABLE_MANIFEST_BYTES))
+
+
+def parse_reference_table(raw: bytes) -> ReferenceTable:
     def unique(pairs):
         fields = {}
         for key, value in pairs:
@@ -41,7 +46,7 @@ def load_reference_table(path: str | Path) -> ReferenceTable:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 16 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 table manifest.") from exc
     if (not isinstance(data, dict) or data.keys() != {"chapter_index", "caption", "header", "rows"}
@@ -75,21 +80,26 @@ def _render_cell(value: str) -> str:
     return "".join(chunks)
 
 
-def prepare_reference_table(book: BookSplit, spec: ReferenceTable) -> dict[int, str]:
+def expected_reference_table_rows(spec: ReferenceTable) -> tuple[str, ...]:
     if type(spec.chapter_index) is not int or spec.chapter_index < 0:
         raise ValueError("Reference table requires a non-negative exact chapter index.")
-    chapters = [chapter for chapter in book.chapters if chapter.index == spec.chapter_index]
-    if len(chapters) != 1:
-        raise ValueError("Reference table requires one exact chapter.")
     if (not isinstance(spec.header, tuple) or len(spec.header) != 2 or not isinstance(spec.rows, tuple)
             or not 1 <= len(spec.rows) <= 8 or any(not isinstance(row, tuple) or len(row) != 2 for row in spec.rows)
             or not _cell(spec.caption, 120) or any(not _cell(i, 64) for i in spec.header)
             or any(not _cell(cell, 160) for row in spec.rows for cell in row)):
         raise ValueError("Reference table text and dimensions exceed the supported bounds.")
     expected = [spec.caption, *(" | ".join(row) for row in (spec.header, *spec.rows))]
+    return tuple(expected)
+
+
+def prepare_reference_table(book: BookSplit, spec: ReferenceTable) -> dict[int, str]:
+    expected = expected_reference_table_rows(spec)
+    chapters = [chapter for chapter in book.chapters if chapter.index == spec.chapter_index]
+    if len(chapters) != 1:
+        raise ValueError("Reference table requires one exact chapter.")
     rendered = [(i, line.strip()) for i, line in enumerate(chapters[0].content.split("\n")) if line.strip()]
     candidates = [i for i in range(len(rendered) - len(expected) + 1)
-                  if [s for _, s in rendered[i:i+len(expected)]] == expected]
+                  if tuple(s for _, s in rendered[i:i+len(expected)]) == expected]
     if len(candidates) != 1:
         raise ValueError("Reference table must match one exact contiguous authored block.")
     rows = rendered[candidates[0]:candidates[0]+len(expected)]

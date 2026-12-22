@@ -26,11 +26,18 @@ class AuthoredSelfCheck:
     explanation: str
 
 
+SELF_CHECK_MANIFEST_BYTES = 16 * 1024
+
+
 def load_authored_self_check(path: str | Path) -> AuthoredSelfCheck:
     path=Path(path)
     if path.suffix.lower()!=".json" or path.as_posix().startswith("//"):
         raise ValueError("Self-check requires local JSON.")
 
+    return parse_authored_self_check(_read_local_file(path, SELF_CHECK_MANIFEST_BYTES))
+
+
+def parse_authored_self_check(raw: bytes) -> AuthoredSelfCheck:
     def unique(pairs):
         fields={}
         for key,value in pairs:
@@ -40,7 +47,7 @@ def load_authored_self_check(path: str | Path) -> AuthoredSelfCheck:
         return fields
 
     try:
-        data=json.loads(_read_local_file(path,16*1024).decode("utf-8"),object_pairs_hook=unique)
+        data=json.loads(raw.decode("utf-8"),object_pairs_hook=unique)
     except (UnicodeDecodeError,json.JSONDecodeError,RecursionError) as exc:
         raise ValueError("Invalid UTF-8 self-check manifest.") from exc
     if (not isinstance(data,dict) or data.keys()!={"chapter_index","question","options","answer","explanation"}
@@ -55,20 +62,25 @@ def _line(value: object, limit: int) -> bool:
             and all(" " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c >= "\U00010000" for c in value))
 
 
-def prepare_authored_self_check(book: BookSplit, spec: AuthoredSelfCheck) -> dict[int,str]:
+def authored_self_check_rows(spec: AuthoredSelfCheck) -> tuple[str, ...]:
     if type(spec.chapter_index) is not int or spec.chapter_index<0:
         raise ValueError("Self-check needs an exact non-negative chapter index.")
-    chapters=[chapter for chapter in book.chapters if chapter.index==spec.chapter_index]
-    if len(chapters)!=1:
-        raise ValueError("Self-check needs one exact chapter.")
     if (not _line(spec.question,320) or not _line(spec.explanation,500) or not isinstance(spec.options,tuple)
             or not 2<=len(spec.options)<=6 or any(not _line(option,240) for option in spec.options)
             or len(set(spec.options))!=len(spec.options) or not _line(spec.answer,240) or spec.answer not in spec.options):
         raise ValueError("Self-check needs bounded distinct choices and a matching authored answer.")
     expected=[spec.question,*spec.options,spec.answer,spec.explanation]
+    return tuple(expected)
+
+
+def prepare_authored_self_check(book: BookSplit, spec: AuthoredSelfCheck) -> dict[int,str]:
+    expected = authored_self_check_rows(spec)
+    chapters=[chapter for chapter in book.chapters if chapter.index==spec.chapter_index]
+    if len(chapters)!=1:
+        raise ValueError("Self-check needs one exact chapter.")
     rendered=[(i,line.strip()) for i,line in enumerate(chapters[0].content.split("\n")) if line.strip()]
     matches=[i for i in range(len(rendered)-len(expected)+1)
-             if [line for _,line in rendered[i:i+len(expected)]]==expected]
+             if tuple(line for _,line in rendered[i:i+len(expected)])==expected]
     if len(matches)!=1:
         raise ValueError("Self-check needs one exact contiguous authored question and answer sequence.")
     selected=rendered[matches[0]:matches[0]+len(expected)]

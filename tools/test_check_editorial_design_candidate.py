@@ -1,6 +1,7 @@
 import hashlib
 from io import BytesIO
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -9,7 +10,8 @@ import tomllib
 import unittest
 from zipfile import ZipFile
 
-from PIL import Image
+from PIL import Image, ImageFont
+from types import SimpleNamespace
 
 from autobookforge.core.chapter_figure import InlineFigureSpec
 from autobookforge.core.epub_builder import build_epub
@@ -84,6 +86,11 @@ class EditorialDesignGateTests(unittest.TestCase):
         changed = mutate(candidate, "chap_0000.xhtml", lambda data: data.replace(b"Unchanged body.", b"Rewritten."))
         hold = evaluate(baseline, changed, encoded(self.dossier(baseline, changed)), load)
         self.assertIn("baseline comparison", hold["reasons"][0])
+        changed_metadata = mutate(candidate, "content.opf", lambda data: data.replace(b"Chosen layout", b"Rewritten title"))
+        self.assertNotEqual(changed_metadata,candidate)
+        metadata_hold = evaluate(baseline,changed_metadata,encoded(self.dossier(baseline,changed_metadata)),load)
+        self.assertEqual(metadata_hold["state"],"hold")
+        self.assertIn("package metadata changed",metadata_hold["reasons"][0])
         background = mutate(candidate, "main.css", lambda css: css + b'\np{background-image:url("../images/new.png")}')
         self.assertEqual(evaluate(baseline, background, encoded(self.dossier(baseline, background)), load)["state"], "hold")
 
@@ -102,7 +109,7 @@ class EditorialDesignGateTests(unittest.TestCase):
                 rows.append({"id": key, "png": file.name, "sha256": digest(file.read_bytes()), "source_label": "Synthetic"})
             brief = root / "brief.json"
             brief.write_bytes(encoded({"schema":"autobookforge.cover-candidates.v1","intended_use":"Proof",
-                                       "width_mm":"50.8","height_mm":"76.2","target_ppi":300,"candidates":rows}))
+                                       "width_mm":"50.8","height_mm":"76.2","target_ppi":300,"candidates":rows,"book":{"title":"Cover proof","author":"佚名"}}))
             decision = root / "decision.json"
             decision.write_bytes(encoded({"schema":"autobookforge.cover-decision.v1","brief_sha256":digest(brief.read_bytes()),
                                           "candidate_id":"ink","candidate_sha256":rows[0]["sha256"],"decision":"accept",
@@ -121,8 +128,8 @@ class EditorialDesignGateTests(unittest.TestCase):
             self.assertEqual(held["state"],"hold")
             self.assertIn("cover review",held["reasons"][0])
             d["cover_review"] = {"brief":"brief.json","decision":"decision.json","receipt":"receipt.json","intended_use":"Proof"}
-            def loader(decl):
-                return load_accepted_cover(root/decl["brief"],decl["decision"],decl["receipt"],decl["intended_use"])
+            def loader(decl, expected_book):
+                return load_accepted_cover(root/decl["brief"],decl["decision"],decl["receipt"],decl["intended_use"],expected_book=expected_book)
             result = evaluate(baseline,candidate,encoded(d),no_read,loader)
             self.assertEqual(result["state"],"eligible_for_editor_review",result)
             self.assertEqual(result["cover_evidence"]["cover_sha256"],rows[0]["sha256"])
@@ -133,6 +140,219 @@ class EditorialDesignGateTests(unittest.TestCase):
             other = mutate(candidate,"cover.png",lambda _: (root/"paper.png").read_bytes())
             d["candidate_sha256"]=digest(other)
             self.assertEqual(evaluate(baseline,other,encoded(d),no_read,loader)["state"],"hold")
+
+    def test_exact_embedded_font_allows_css_only_and_rejects_unbound_or_changed_fonts(self):
+        from autobookforge.core.fonts import FontPlan, _font_face_block
+
+        real = ImageFont.load_default(size=14).path.getvalue()
+        face = SimpleNamespace(family="Local Fixture", style="normal", weight=400)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            epub = root / "font.epub"
+            build_epub(BookSplit("Font proof", [Chapter(0, "Opening", "Unchanged authored body."),
+                                               Chapter(1, "Next", "A second spine document.")]), str(epub),
+                       title_page=False, page_ornament="none", font_plan=FontPlan(
+                           css=_font_face_block(face, [("truetype", "fixture.ttf")]),
+                           files=[("fonts/fixture.ttf", real)], family_by_role={"body": face.family},
+                       ))
+            baseline = epub.read_bytes()
+        candidate = mutate(baseline, "main.css", lambda css: css + b"\np{color:#344550}")
+        evidence = b"Human note for the exact bundled synthetic font; not a licensing decision."
+        font_record = {"font_sha256": digest(real), "evidence": "font-note.txt", "evidence_sha256": digest(evidence)}
+
+        def check(current, entries=(font_record,), loader=lambda *_: evidence, prior=baseline):
+            dossier = {"baseline_sha256": digest(prior), "candidate_sha256": digest(current),
+                       "inline_assets": [], "visual_verdict": "operator_reviewed_no_veto"}
+            if entries is not None:
+                dossier["font_assets"] = list(entries)
+            return evaluate(prior, current, encoded(dossier), loader)
+
+        accepted = check(candidate)
+        self.assertEqual(accepted["state"], "eligible_for_editor_review", accepted)
+        self.assertEqual(accepted["font_evidence"]["evidence"], [font_record])
+        self.assertFalse(accepted["font_evidence"]["license_verified"])
+        self.assertFalse(accepted["font_evidence"]["glyph_coverage_verified"])
+        self.assertFalse(accepted["publication_approved"])
+        for pending in (
+            check(candidate, entries=None),
+            check(candidate, loader=lambda *_: b"stale"),
+            check(candidate, entries=(dict(font_record, font_sha256="0" * 64),)),
+            check(mutate(candidate, "fixture.ttf", lambda data: data + b"\x00")),
+            check(mutate(candidate, "fixture.ttf", lambda _: b"invalid-font-bytes")),
+            check(mutate(candidate, "typography.css", lambda css: css.replace(b'format("truetype")', b'format("opentype")'))),
+            check(mutate(candidate, "typography.css", lambda css: css.replace(b"font-weight: 400;", b"font-weight: 500;"))),
+            check(mutate(candidate, "typography.css", lambda css: css.split(b"}\n", 1)[1])),
+            check(mutate(candidate, "typography.css", lambda css: css.replace(b'"Local Fixture";\n}', b'"Unrelated";\n}'))),
+            check(mutate(candidate, "typography.css", lambda css: css.replace(b"../fonts/fixture.ttf", b"https://example.invalid/font.ttf"))),
+            check(mutate(candidate, "main.css", lambda css: css + b'\np{background-image:url("https://example.invalid/x.png")}')),
+            check(mutate(candidate, "main.css", lambda css: b'@import "https://example.invalid/theme.css";\n' + css)),
+            check(mutate(candidate, "chap_0001.xhtml", lambda text: re.sub(rb'<link[^>]*typography\.css[^>]*/>', b'', text))),
+        ):
+            self.assertEqual(pending["state"], "hold", pending)
+            self.assertFalse(pending["publication_approved"])
+
+        orphan_bytes = BytesIO()
+        with ZipFile(BytesIO(candidate)) as book, ZipFile(orphan_bytes, "w") as out:
+            for entry in book.infolist():
+                out.writestr(entry, book.read(entry))
+            out.writestr("EPUB/fonts/unregistered.ttf", real)
+        self.assertEqual(check(orphan_bytes.getvalue())["state"], "hold")
+        # Prefix a still-canonical duplicate rule; the file path and its digest
+        # are unchanged, but overlapping face ownership is not reviewable.
+        double = mutate(candidate, "typography.css",
+                        lambda css: _font_face_block(face, [("truetype", "fixture.ttf")]).encode() + b"\n" + css)
+        self.assertEqual(check(double)["state"], "hold")
+
+
+    def test_real_composition_with_exact_generated_chapter_watermarks(self):
+        from autobookforge.core.authored_composition import load_authored_composition
+        from autobookforge.core.chapter_watermark import ChapterWatermarkCollection, ChapterWatermarkSpec
+        from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
+        from check_editorial_watermarks import canonical_watermark_css
+        from test_vet_whole_book_design_selection import fixture, png
+
+        evidence = b"Human note for the exact local synthetic watermark artwork; not copyright approval."
+        pins, specs = [], []
+        for i, (color, title) in enumerate((("red", "第一章 夜谈"), ("blue", "第二章 观测"))):
+            payload = png(color)
+            specs.append(ChapterWatermarkSpec(i, title, payload, digest(payload), "Author-pinned local example"))
+            pins.append({"member": f"EPUB/images/chapter-watermark-{i+1:03d}.png", "chapter_index": i,
+                         "sha256": digest(payload), "evidence": f"art-{i}.txt", "evidence_sha256": digest(evidence)})
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            fixture(root)
+            pipe = AutoBookPipeline(cache_dir=str(root / "cache"))
+            composition = load_authored_composition(root / "design.json")
+
+            def real(selected, destination):
+                result = pipe.run(str(root / "book.txt"), PipelineOptions(
+                    output_dir=str(root / destination), style="minimal", cover=False, llm=False, correct_level=0,
+                    font_embed="none", page_ornament="none", use_cache=False, authored_composition=composition,
+                    chapter_watermark=selected,
+                ))
+                self.assertTrue(result.success, result.message)
+                return Path(result.output_files["epub"]).read_bytes()
+
+            baseline = real(ChapterWatermarkCollection(tuple(specs)), "two")
+            single = real(specs[0], "one")
+        candidate = mutate(baseline, "main.css", lambda css: css + b"\nbody{color:teal}")
+        template = canonical_watermark_css(2).encode()
+
+        def gate(current, entries=pins, *, base=baseline, load=lambda *_: evidence):
+            dossier = {"baseline_sha256": digest(base), "candidate_sha256": digest(current),
+                       "inline_assets": [], "visual_verdict": "operator_reviewed_no_veto"}
+            if entries is not None:
+                dossier["watermark_assets"] = entries
+            return evaluate(base, current, encoded(dossier), load)
+
+        result = gate(candidate)
+        self.assertEqual(result["state"], "eligible_for_editor_review", result)
+        self.assertEqual(result["watermark_evidence"], pins)
+        self.assertFalse(result["publication_approved"])
+        checked_single = gate(mutate(single, "main.css", lambda css: css + b"\np{color:#566}"), pins[:1], base=single)
+        self.assertEqual(checked_single["state"], "eligible_for_editor_review", checked_single)
+        with ZipFile(BytesIO(candidate)) as archive:
+            self.assertIn(template, archive.read("EPUB/style/main.css"))
+            self.assertEqual(archive.read(pins[0]["member"]), specs[0].png)
+
+        for label, invalid in (
+            ("missing evidence", gate(candidate, None)),
+            ("stale evidence", gate(candidate, load=lambda *_: b"replaced")),
+            ("wrong chapter", gate(candidate, [dict(pins[0], chapter_index=1), pins[1]])),
+            ("new art", gate(mutate(candidate, "watermark-001.png", lambda _: png("green")))),
+            ("rule changes", gate(mutate(candidate, "main.css", lambda css: css.replace(b"opacity: 0.32;", b"opacity: 0.70;")))),
+            ("moved art", gate(mutate(candidate, "chap_0000.xhtml",
+                                      lambda body: body.replace(b"abf-chapter-watermark-001", b"abf-chapter-watermark-002")))),
+            ("credit's wrapper changed", gate(mutate(candidate, "chap_0000.xhtml",
+                                      lambda body: body.replace(b'abf-watermark-credit', b'ordinary-credit')))),
+            ("duplicate template", gate(mutate(candidate, "main.css", lambda css: css + template))),
+            ("nested template", gate(mutate(candidate, "main.css", lambda css: css.replace(template, b"\n@media all {" + template + b"}\n")))),
+            ("watermark class override", gate(mutate(candidate, "main.css", lambda css: css + b"\n.abf-chapter-watermark{opacity:0}"))),
+            ("another image URL", gate(mutate(candidate, "main.css",
+                                      lambda css: css + b'\np{background-image:url("../images/chapter-watermark-001.png")}'))),
+            ("remote URL", gate(mutate(candidate, "main.css", lambda css: css.replace(
+                                      b'../images/chapter-watermark-001.png', b'https://example.invalid/art.png')))),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(invalid["state"], "hold", invalid)
+                self.assertFalse(invalid["publication_approved"])
+
+
+    def test_real_stacked_native_art_needs_independent_exact_review_of_both_editions(self):
+        from autobookforge.core.authored_composition import load_authored_composition
+        from autobookforge.core.chapter_watermark import ChapterWatermarkSpec
+        from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
+        from check_epub_delivery import assess
+        from test_vet_whole_book_design_selection import fixture, png
+
+        title, credit, alt = "第一章 夜谈", "Map credit.", "Accessible map alt."
+        texture, map_png = png("red"), png("green")
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            fixture(root)
+            actual = AutoBookPipeline(cache_dir=str(root / "cache")).run(str(root / "book.txt"),
+                PipelineOptions(
+                    output_dir=str(root / "stack"), style="minimal", cover=False, llm=False, correct_level=0,
+                    font_embed="none", page_ornament="none", use_cache=False, stack_chapter_art=True,
+                    authored_composition=load_authored_composition(root / "design.json"),
+                    chapter_watermark=ChapterWatermarkSpec(0, title, texture, digest(texture), "Texture credit."),
+                    inline_figure=InlineFigureSpec(0, None, map_png, digest(map_png), alt, credit, title),
+                ))
+            self.assertTrue(actual.success, actual.message)
+            baseline = Path(actual.output_files["epub"]).read_bytes()
+        candidate = mutate(baseline, "main.css", lambda css: css + b"\np{color:teal}")
+        texture_note, opener_note = b"Author declaration for this exact texture.", b"Independent record for this map."
+        texture_decl = {"member": "EPUB/images/chapter-watermark-001.png", "chapter_index": 0,
+                        "sha256": digest(texture), "evidence": "texture.txt", "evidence_sha256": digest(texture_note)}
+        opener_decl = {"chapter": "EPUB/chap_0000.xhtml", "asset": "EPUB/images/figure-001.png", "placement": "chapter_opener",
+                       "chapter_title": title, "derivative_sha256": digest(map_png), "evidence_sha256": digest(opener_note),
+                       "alt": alt, "credit": credit}
+
+        def gate(current, *, prior=baseline, opener=opener_decl, art_note=opener_note, visual="operator_reviewed_no_veto"):
+            raw_opener = encoded(opener)
+            data = {"baseline_sha256": digest(prior), "candidate_sha256": digest(current), "visual_verdict": visual,
+                    "inline_assets": [{"declaration": "opener.json", "evidence": "opener.txt"}],
+                    "watermark_assets": [texture_decl]}
+            files = {"opener.json": raw_opener, "opener.txt": art_note, "texture.txt": texture_note}
+            return evaluate(prior, current, encoded(data), lambda name, _: files[name])
+
+        self.assertTrue(assess(baseline, encoded(opener_decl), opener_note)["ok"])
+        self.assertTrue(assess(candidate, encoded(opener_decl), opener_note)["ok"])
+        reviewed = gate(candidate)
+        self.assertEqual(reviewed["state"], "eligible_for_editor_review", reviewed)
+        roles, = reviewed["stacked_art_evidence"]
+        self.assertEqual(roles["watermark_sha256"], digest(texture))
+        self.assertEqual(roles["opener_sha256"], digest(map_png))
+        self.assertEqual(roles["opener_baseline_evidence"]["epub_sha256"], digest(baseline))
+        self.assertEqual(roles["opener_candidate_evidence"]["epub_sha256"], digest(candidate))
+        self.assertFalse(reviewed["publication_approved"])
+
+        displaced = mutate(baseline, "chap_0000.xhtml", lambda body: re.sub(
+            rb"(<header class=\"abf-chapter-watermark\">.*?</header>)\s*(<figure.*?</figure>)",
+            rb"\2\1", body, count=1, flags=re.S,
+        ))
+        self.assertNotEqual(displaced, baseline)
+        self.assertFalse(assess(displaced, encoded(opener_decl), opener_note)["ok"])
+        reused = mutate(baseline, "figure-001.png", lambda _: texture)
+        unsafe_css = mutate(candidate, "main.css", lambda css: css + b'\np{background-image:url("https://invalid.example/x.png")}')
+        fallback_width_changed = mutate(candidate, "chap_0000.xhtml", lambda body: re.sub(
+            rb'(src="images/figure-001.png" alt="[^"]+" width=")[0-9]+', rb"\g<1>99", body, count=1,
+        ))
+        for label, failed in (
+            ("changed opener", gate(mutate(candidate, "figure-001.png", lambda _: png("blue")))),
+            ("changed watermark", gate(mutate(candidate, "watermark-001.png", lambda _: png("blue")))),
+            ("noncanonical order in both EPUBs", gate(displaced, prior=displaced)),
+            ("identical digest in both roles", gate(reused, prior=reused, opener=dict(opener_decl, derivative_sha256=digest(texture)))),
+            ("reused evidence under different name", gate(candidate, art_note=texture_note,
+                                                          opener=dict(opener_decl, evidence_sha256=digest(texture_note)))),
+            ("unsafe CSS", gate(unsafe_css)),
+            ("changed width", gate(fallback_width_changed)),
+            ("awaiting human", gate(candidate, visual="not_reviewed")),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(failed["state"], "hold", failed)
+                self.assertFalse(failed["publication_approved"])
+
 
     def test_cli_returns_non_publishable_evidence_and_no_updates(self):
         with TemporaryDirectory() as folder:

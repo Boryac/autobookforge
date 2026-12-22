@@ -3,7 +3,7 @@
 import { expect,it,vi } from 'vitest';
 import readerHtml from '../../../web/reader/index.html?raw';
 
-it('returns from the opened author note to its exact final source fragment without changing page or reopening',async()=>{
+it('opens only the selected public note via its exact final fragment and returns to the same source node',async()=>{
   document.body.innerHTML=new DOMParser().parseFromString(readerHtml,'text/html').body.innerHTML;
   const source='Long source text '.repeat(73)+'EXACT SOURCE END';
   const raw={version:1,authors:[{id:'author',name:'Fixture'}],works:[{id:'book',title:'Book',author:'author',editions:[
@@ -28,16 +28,29 @@ it('returns from the opened author note to its exact final source fragment witho
     const notes=()=>prose().querySelectorAll<HTMLDetailsElement>('.authored-note');
     expect(notes()).toHaveLength(0);
     const buttons=document.querySelectorAll<HTMLButtonElement>('.pager button');
-    let turns=0;
-    while(!notes().length&&turns<8){buttons[1].click();turns++;}
-    expect(turns).toBeGreaterThan(1);
+    const directory=document.querySelector<HTMLDetailsElement>('[data-reader-authored-note-directory]')!;
+    const selected=directory.querySelector<HTMLButtonElement>('[data-reader-authored-note-jump="two-note"]')!;
+    expect([...directory.querySelectorAll('ol button')].map(item=>item.textContent)).toEqual([
+      '\u7b2c 2 \u6bb5 \u00b7 First note','\u7b2c 2 \u6bb5 \u00b7 Second note',
+    ]);
+    expect(directory.textContent).not.toContain('Second authored note');
+    selected.click();expect(notes()).toHaveLength(0);
+    directory.open=true;
+    selected.click();
+    expect(document.querySelector('.pager [role="status"]')?.textContent).toBe('');
     const exact=prose().querySelector<HTMLElement>('[data-paragraph="2"]')!;
     expect(exact.textContent?.endsWith('EXACT SOURCE END')).toBe(true);
     expect(exact.textContent).not.toBe(source);
     const [first,second]=notes();
     expect(first.previousElementSibling?.className).toBe('reader-public-translation');
     expect(second.previousElementSibling).toBe(first);
-    second.open=true;
+    expect(first.open).toBe(false);
+    expect(second.open).toBe(true);
+    expect(document.activeElement).toBe(second.querySelector('summary'));
+    first.open=true;
+    selected.click();
+    expect(first.open).toBe(true);
+    expect(notes()[1]).toBe(second);
     const back=second.querySelector<HTMLButtonElement>('[data-authored-note-return="2"]')!;
     back.click();
     expect(document.activeElement).toBe(exact);

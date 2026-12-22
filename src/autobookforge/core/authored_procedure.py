@@ -7,6 +7,7 @@ from pathlib import Path
 from .chapter_figure import _read_local_file
 from .splitter import BookSplit
 
+AUTHORED_PROCEDURE_MANIFEST_BYTES = 16 * 1024
 PROCEDURE_CSS = """
 .abf-procedure { margin-block: 1.5em; overflow-wrap: anywhere; }
 .abf-procedure h2, .abf-procedure h3 { text-align: start; }
@@ -33,6 +34,10 @@ def load_authored_procedure(path: str | Path) -> AuthoredProcedure:
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Technical procedure requires local JSON.")
 
+    return parse_authored_procedure(_read_local_file(path, AUTHORED_PROCEDURE_MANIFEST_BYTES))
+
+
+def parse_authored_procedure(raw: bytes) -> AuthoredProcedure:
     def unique(pairs):
         fields = {}
         for key, value in pairs:
@@ -42,7 +47,7 @@ def load_authored_procedure(path: str | Path) -> AuthoredProcedure:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 16 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 technical procedure manifest.") from exc
     required = {"chapter_index", "title", "preparation", "steps", "verification"}
@@ -62,12 +67,9 @@ def _line(value: str, limit: int) -> bool:
             and all(" " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c >= "\U00010000" for c in value))
 
 
-def prepare_authored_procedure(book: BookSplit, spec: AuthoredProcedure) -> dict[int, str]:
+def expected_authored_procedure_rows(spec: AuthoredProcedure) -> tuple[str, ...]:
     if type(spec.chapter_index) is not int or spec.chapter_index < 0:
         raise ValueError("Procedure requires one exact non-negative chapter index.")
-    chapter = [ch for ch in book.chapters if ch.index == spec.chapter_index]
-    if len(chapter) != 1:
-        raise ValueError("Procedure requires one exact chapter.")
     if (not _line(spec.title, 120) or not isinstance(spec.preparation, tuple) or len(spec.preparation) > 2
             or not isinstance(spec.steps, tuple) or not 2 <= len(spec.steps) <= 8
             or any(not _line(field, 320) for field in (*spec.preparation, *spec.steps, spec.verification))
@@ -76,9 +78,17 @@ def prepare_authored_procedure(book: BookSplit, spec: AuthoredProcedure) -> dict
     expected = [spec.title,*spec.preparation,*spec.steps,spec.verification]
     if spec.caution is not None:
         expected.append(spec.caution)
+    return tuple(expected)
+
+
+def prepare_authored_procedure(book: BookSplit, spec: AuthoredProcedure) -> dict[int, str]:
+    expected = expected_authored_procedure_rows(spec)
+    chapter = [ch for ch in book.chapters if ch.index == spec.chapter_index]
+    if len(chapter) != 1:
+        raise ValueError("Procedure requires one exact chapter.")
     rendered = [(i,line.strip()) for i,line in enumerate(chapter[0].content.split("\n")) if line.strip()]
     starts = [i for i in range(len(rendered)-len(expected)+1)
-              if [line for _,line in rendered[i:i+len(expected)]] == expected]
+              if tuple(line for _,line in rendered[i:i+len(expected)]) == expected]
     if len(starts) != 1:
         raise ValueError("Procedure needs one exact contiguous match in the authored text.")
     selected = rendered[starts[0]:starts[0]+len(expected)]

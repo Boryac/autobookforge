@@ -1,0 +1,71 @@
+/* Double-column editorial candidate. Column width scales with reader font.
+ * Native linear DOM remains unchanged, including paragraph reading order.
+ * Reflowable desktop screens only: physical print/reader columns unverified.
+ */
+body {
+  color: inherit;
+  font-family: var(--abf-font-body, serif);
+  line-height: 1.78;
+  letter-spacing: .005em;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  padding-inline: 1rem;
+  padding-inline: clamp(.8rem, 3vw, 1.6rem);
+  max-width: 58rem;
+  margin-inline: auto;
+}
+h1.chapter-title {
+  font-family: var(--abf-font-title, serif);
+  font-size: 1.65em;
+  font-weight: 600;
+  letter-spacing: .035em;
+  line-height: 1.35;
+  text-align: start;
+  text-indent: 0;
+  margin: 1.85em 0 .85em;
+  padding-block-end: .55em;
+  border-block-end: thin solid currentColor;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { max-width: 40em; margin-inline: auto; min-width: 0; }
+.chapter-body > p { margin-block: 0 .55em; text-wrap: pretty; orphans: 2; widows: 2; }
+.chapter-body > p:first-of-type { text-indent: 0; }
+.chapter-body h2, .chapter-body h3 { break-after: avoid; page-break-after: avoid; }
+.chapter-body figure { max-width: 100%; break-inside: avoid; }
+div[class^="abf-indent-"]:not(.abf-vertical) > figure {
+  max-width: 38rem;
+  margin-inline: auto;
+}
+div[class^="abf-indent-"] > figure figcaption {
+  font-size: .86em;
+  text-align: start;
+  line-height: 1.5;
+}
+@media screen and (min-width: 44em) {
+  @supports (column-width: 18em) {
+    div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body {
+      max-width: 54rem;
+      column-width: 18em;
+      column-count: 2;
+      column-gap: 2em;
+      column-rule: thin solid currentColor;
+      column-rule-color: color-mix(in srgb, currentColor 35%, transparent);
+      column-fill: balance;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body > p {
+      break-inside: avoid-column;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body > figure,
+    div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body > table {
+      column-span: all;
+      break-inside: avoid;
+      max-width: 100%;
+    }
+  }
+}
+@media print {
+  .chapter-body { column-count: auto; column-width: auto; }
+}

@@ -37,6 +37,7 @@ class ReviewedCoverExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
             source,brief,items=self.fixture(root)
+            self.assertNotIn("book", json.loads((root / "receipt.json").read_bytes()))
             accepted,receipt_sha=load_accepted_cover(brief,"decision.json","receipt.json","Local EPUB proof")
             self.assertEqual(accepted.png,(root/"ink.png").read_bytes())
             self.assertEqual(receipt_sha,sha256((root/"receipt.json").read_bytes()).hexdigest())

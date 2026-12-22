@@ -144,7 +144,8 @@ def test_plan_body_level_subset(tmp_path):
     assert plan.files[0][0].startswith("fonts/")
     # 许可随包
     names = [n for n, _ in plan.licenses]
-    assert "fonts/OFL.txt" in names
+    assert "fonts/FONT-LICENSES.txt" in names
+    assert plan.report["font_license_verified"] is False
 
 
 @pytest.mark.skipif(not fonttools_available(), reason="未安装 fontTools")

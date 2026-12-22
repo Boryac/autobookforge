@@ -1,0 +1,77 @@
+/* Translation Study / 译读. Each exact source+translation pair is one
+ * reading row. Only wide reflowable screens place the two roles side by side.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.76;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) > .abf-parallel {
+  box-sizing: border-box;
+  max-width: 55rem;
+  margin-inline: auto;
+  padding-inline: .8rem;
+  padding-inline: clamp(.8rem, 2.8vw, 1.6rem);
+}
+.abf-parallel > h1.chapter-title {
+  margin: 1.4em 0 1.2em;
+  padding-block-end: .68em;
+  border-block-end: thin solid currentColor;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.58em;
+  font-weight: 620;
+  line-height: 1.38;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+.abf-parallel > h1.chapter-title::before,
+.abf-parallel > h1.chapter-title::after { content: none; }
+.abf-parallel .chapter-body { min-width: 0; }
+.abf-parallel .chapter-body > p {
+  max-width: 36em;
+  margin-block: .65em;
+  margin-inline: auto;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+.abf-parallel .chapter-body > .parallel-text {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  margin-block: 1.05em;
+  padding-block: .75em;
+  border-block-start: thin solid currentColor;
+  border-block-start-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+.abf-parallel .chapter-body > .parallel-text > p {
+  margin: 0;
+  min-width: 0;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+.abf-parallel .chapter-body > .parallel-text > .parallel-source {
+  font-size: 1.05em;
+  line-height: 1.73;
+}
+.abf-parallel .chapter-body > .parallel-text > .parallel-translation {
+  font-size: 1em;
+  line-height: 1.67;
+  margin-block-start: .63em;
+  padding-block-start: .45em;
+}
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-parallel .chapter-body > .parallel-text {
+      display: grid;
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      column-gap: 1.6em;
+      align-items: start;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-parallel .chapter-body > .parallel-text > .parallel-translation {
+      margin-block-start: 0;
+      padding-block-start: 0;
+    }
+  }
+}

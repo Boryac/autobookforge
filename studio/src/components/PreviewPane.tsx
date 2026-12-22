@@ -1,12 +1,14 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { DraftSearchTarget } from '../core/studioDraftSearch';
 import { useStudio } from '../state/store';
+import { LinkedChapterPreview, PreviewChapterBlocks } from './LinkedChapterPreview';
 import { ChapterNotesPreview } from './ChapterNotesPreview';
 import type { BookAst, ChapterDto } from '../types';
 import { bodyFontSize, DEVICES, DEFAULT_TOGGLES, frameClasses, frameStyle, type ViewToggles } from '../devices';
 
 export function PreviewPane({ selectedChapter, draftTarget }: { selectedChapter?: ChapterDto; draftTarget?: DraftSearchTarget | null }) {
   const { ast } = useStudio();
+  const [linkedOpen, setLinkedOpen] = useState(false);
   const [deviceId, setDeviceId] = useState('kindle');
   const deviceGroup = useId();
   const [toggles, setToggles] = useState<ViewToggles>(DEFAULT_TOGGLES);
@@ -112,6 +114,11 @@ export function PreviewPane({ selectedChapter, draftTarget }: { selectedChapter?
         {noteChapter && <ChapterNotesPreview chapter={noteChapter} lang="zh" />}
       </div>}
 
+      {proseChapter && <div>
+        <button className="abf-btn tiny" type="button" aria-expanded={linkedOpen} onClick={() => setLinkedOpen(open => !open)}>同章宽窄对照</button>
+        {linkedOpen && <LinkedChapterPreview source={ast} chapter={proseChapter} />}
+      </div>}
+
       <div className="abf-frame-scroll">
         <div className={className} style={style as CSSProperties} data-device={device.id}>
           <div className="abf-book">
@@ -123,15 +130,7 @@ export function PreviewPane({ selectedChapter, draftTarget }: { selectedChapter?
             {proseChapter && (
               <section ref={content} className="abf-chapter" aria-label="当前章节正文">
                 <h2 className="abf-chapter-title">{proseChapter.title}</h2>
-                {proseChapter.blocks.map((b, i) => {
-                  if (b.kind === 'heading') {
-                    const Tag = (`h${Math.min(6, Math.max(3, (b.level ?? 1) + 2))}`) as 'h3';
-                    return <Tag key={i} data-draft-block-index={i} className="abf-h">{b.text}</Tag>;
-                  }
-                  if (b.kind === 'quote') return <blockquote key={i} data-draft-block-index={i} className="abf-quote">{b.text}</blockquote>;
-                  if (b.kind === 'separator') return <hr key={i} className="abf-sep" />;
-                  return <p key={i} data-draft-block-index={i} className="abf-p">{b.text}</p>;
-                })}
+                <PreviewChapterBlocks blocks={proseChapter.blocks} />
               </section>
             )}
           </div>

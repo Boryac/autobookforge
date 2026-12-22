@@ -1,0 +1,58 @@
+/* Poetry folio candidate: an independent quiet reading sheet for authored
+ * verse, with real hard lines and stanzas preserved in the EPUB DOM. */
+body {
+  color: inherit;
+  font-family: var(--abf-font-body, serif);
+  line-height: 1.9;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 42rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+h1.chapter-title {
+  font-family: var(--abf-font-title, serif);
+  font-weight: 500;
+  font-size: 1.8em;
+  color: inherit;
+  text-indent: 0;
+  text-align: center;
+  line-height: 1.4;
+  letter-spacing: .055em;
+  margin: 2em auto 1.75em;
+  max-width: 20em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { min-width: 0; max-width: 36em; margin-inline: auto; }
+.chapter-body > p { margin-block: 0 .7em; }
+.chapter-body .authored-verse {
+  box-sizing: border-box;
+  max-width: 29em;
+  margin: 1.35em auto 1.6em;
+  padding: 1.1em .65em;
+  border-block: thin solid currentColor;
+}
+.chapter-body .authored-verse .verse-stanza {
+  text-align: start;
+  margin: 0 0 1.6em;
+  text-indent: 0;
+  break-inside: avoid;
+}
+.chapter-body .authored-verse .verse-stanza:last-child { margin-block-end: 0; }
+.chapter-body .authored-verse .verse-line {
+  line-height: 1.85;
+  padding-inline-start: 1em;
+  text-indent: -1em;
+  overflow-wrap: anywhere;
+  line-break: strict;
+}
+@media screen and (min-width: 44em) {
+  .chapter-body .authored-verse { padding: 1.5em 1.8em; max-width: 27em; }
+  h1.chapter-title { margin-block: 2.1em 2em; }
+}
+@media print {
+  .chapter-body .authored-verse { max-width: 31em; }
+}

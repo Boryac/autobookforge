@@ -1,0 +1,5 @@
+# Web conversion admission
+
+A Web server process uses one conversion slot by default for both manuscript upload/export and the local conversion API. The slot is claimed before application-level upload staging or job creation and held until conversion completes, fails, or cannot start. While the slot is occupied, another conversion returns HTTP 503 with a retry-later message; it does not create a new job or wait in a Web conversion queue. Accepted responses keep their existing job IDs and result fields. Earlier completed jobs remain available subject to the existing history policy.
+
+FastAPI can already have parsed and spooled the multipart request when admission occurs. The independent [request body limits](WEB-UPLOAD-REQUEST-LIMITS.md) constrain what can enter that parser. Author-option dry-run and read-only artifact endpoints do not claim this conversion slot. Multiple Web server processes have independent slots. This does not reserve disk capacity, limit command-line batches, cancel workers, or clean up completed artifacts.

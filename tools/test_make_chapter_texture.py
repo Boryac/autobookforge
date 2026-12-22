@@ -28,7 +28,7 @@ class TextureTest(unittest.TestCase):
                     self.assertEqual(image.size, PRESET_SIZES[preset])
                     self.assertEqual(image.mode, "RGB")
                     self.assertFalse(image.is_animated)
-                    if preset in ("botanical-engraving", "river-mist-landscape"):
+                    if preset in ("botanical-engraving", "river-mist-landscape", "signal-geometry", "stone-arch-engraving"):
                         # Anti-aliased fine ink and midtones are purposeful; the old symbolic palette is unchanged.
                         self.assertGreater(len(image.getcolors(maxcolors=image.width * image.height)), 120)
                         continue

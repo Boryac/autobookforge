@@ -18,7 +18,7 @@ from prepare_registered_figure import leaf, line, read_regular
 from review_cover_candidates import evaluate
 
 
-def load_accepted_cover(brief, decision, receipt, intended_use):
+def load_accepted_cover(brief, decision, receipt, intended_use, *, expected_book=None):
     brief = Path(brief)
     _safe_local(brief)
     if (not line(intended_use, 512) or not all(leaf(n) and n.lower().endswith(".json") for n in (decision, receipt))
@@ -31,6 +31,8 @@ def load_accepted_cover(brief, decision, receipt, intended_use):
     if (recorded != report or recorded.get("publication_approved") is not False
             or report["intended_use"] != intended_use or report["human_record"]["decision"] != "accept"):
         raise ValueError("Cover receipt is stale, vetoed, or does not match the exact use.")
+    if expected_book is not None and "book" in report and report["book"] != expected_book:
+        raise ValueError("EPUB title and author must match the exact reviewed book metadata.")
     pin = report["human_record"]["candidate_sha256"]
     selected = [row for row in report["candidates"] if row["id"] == report["human_record"]["candidate_id"]]
     if len(selected) != 1 or selected[0]["technical_holds"] or selected[0]["sha256"] != pin:
@@ -53,7 +55,9 @@ def export(source, source_sha256, brief, decision, receipt, intended_use, destin
     raw = read_regular(source, 4 * 1024 * 1024)
     if sha256(raw).hexdigest() != source_sha256:
         raise ValueError("The source text changed from the selected source hash.")
-    cover, receipt_sha = load_accepted_cover(brief, decision, receipt, intended_use)
+    cover, receipt_sha = load_accepted_cover(
+        brief, decision, receipt, intended_use, expected_book={"title": title, "author": author},
+    )
     with TemporaryDirectory(prefix=".abf-reviewed-cover-",dir=destination.parent.resolve(strict=True)) as folder:
         root = Path(folder)
         staged = root / "manuscript.txt"

@@ -33,7 +33,7 @@ def _valid_line(value: object, limit: int) -> bool:
                     or c >= "\U00010000" for c in value))
 
 
-def _rows(spec: AuthoredLetter) -> tuple[str, ...]:
+def authored_letter_rows(spec: AuthoredLetter) -> tuple[str, ...]:
     if type(spec.chapter_index) is not int or spec.chapter_index < 0:
         raise ValueError("Letter needs an exact non-negative chapter index.")
     if (not isinstance(spec.paragraphs, tuple) or not 1 <= len(spec.paragraphs) <= 4
@@ -44,11 +44,18 @@ def _rows(spec: AuthoredLetter) -> tuple[str, ...]:
     return (spec.date, spec.salutation, *spec.paragraphs, spec.signoff)
 
 
+LETTER_MANIFEST_BYTES = 24 * 1024
+
+
 def load_authored_letter(path: str | Path) -> AuthoredLetter:
     path = Path(path)
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Letter requires one local JSON declaration.")
 
+    return parse_authored_letter(_read_local_file(path, LETTER_MANIFEST_BYTES))
+
+
+def parse_authored_letter(raw: bytes) -> AuthoredLetter:
     def unique(pairs):
         fields = dict(pairs)
         if len(fields) != len(pairs):
@@ -56,7 +63,7 @@ def load_authored_letter(path: str | Path) -> AuthoredLetter:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 24 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 letter declaration.") from exc
     if (not isinstance(data, dict) or set(data) != {"chapter_index", "date", "salutation", "paragraphs", "signoff"}
@@ -64,13 +71,13 @@ def load_authored_letter(path: str | Path) -> AuthoredLetter:
         raise ValueError("Expected chapter_index, date, salutation, paragraphs and signoff only.")
     data["paragraphs"] = tuple(data["paragraphs"])
     spec = AuthoredLetter(**data)
-    _rows(spec)
+    authored_letter_rows(spec)
     return spec
 
 
 def select_authored_letter(source: str, spec: AuthoredLetter) -> tuple[int, ...]:
     """Return exact nonblank row indices, leaving any interposed blank rows untouched."""
-    rows = _rows(spec)
+    rows = authored_letter_rows(spec)
     candidates = [(i, line.strip()) for i, line in enumerate(source.split("\n")) if line.strip()]
     matches = []
     for index, (_, line) in enumerate(candidates):
@@ -86,7 +93,7 @@ def select_authored_letter(source: str, spec: AuthoredLetter) -> tuple[int, ...]
 
 
 def prepare_authored_letter(book: BookSplit, spec: AuthoredLetter) -> dict[int, str]:
-    _rows(spec)
+    authored_letter_rows(spec)
     chapters = [chapter for chapter in book.chapters if chapter.index == spec.chapter_index]
     if len(chapters) != 1:
         raise ValueError("Select one exact final letter chapter.")

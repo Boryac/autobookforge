@@ -54,11 +54,31 @@ STYLE_ALIASES = {
     "business": "business.css",
     "classic": "classic.css",
     "guoxue": "guoxue.css",
+    "marginal": "marginal.css",
+    "openfolio": "openfolio.css",
+    "doublecolumn": "doublecolumn.css",
+    "versefolio": "versefolio.css",
+    "stepmanual": "stepmanual.css",
+    "atlasfolio": "atlasfolio.css",
+    "taleschat": "taleschat.css",
+    "registryfolio": "registryfolio.css",
+    "largeprint": "largeprint.css",
+    "parallelfolio": "parallelfolio.css",
     "简约": "minimal.css",
     "文艺": "literary.css",
     "商务": "business.css",
     "古籍": "classic.css",
     "国学": "guoxue.css",
+    "侧题": "marginal.css",
+    "开卷": "openfolio.css",
+    "双栏": "doublecolumn.css",
+    "诗笺": "versefolio.css",
+    "工序": "stepmanual.css",
+    "图鉴": "atlasfolio.css",
+    "叙语": "taleschat.css",
+    "表册": "registryfolio.css",
+    "大字": "largeprint.css",
+    "译读": "parallelfolio.css",
 }
 
 STYLE_LABELS = {
@@ -67,6 +87,16 @@ STYLE_LABELS = {
     "business": "商务",
     "classic": "古籍",
     "guoxue": "国学精排",
+    "marginal": "侧题（候选）",
+    "openfolio": "开卷（候选）",
+    "doublecolumn": "双栏（候选）",
+    "versefolio": "诗笺（候选）",
+    "stepmanual": "工序（候选）",
+    "atlasfolio": "图鉴（候选）",
+    "taleschat": "叙语（候选）",
+    "registryfolio": "表册（候选）",
+    "largeprint": "大字（候选）",
+    "parallelfolio": "译读（候选）",
 }
 
 DEFAULT_STYLE = "literary"
@@ -262,6 +292,21 @@ def prepare_verse_and_note(book: BookSplit, verse: AuthoredVerse, note: Scholarl
     return verse_blocks, note_plan
 
 
+def validate_chapter_art_stacking(
+    opener_digests: dict[int, str], watermark_digests: dict[int, str], *, stack: bool
+) -> None:
+    """Keep the two roles independent unless the author explicitly stacks them."""
+    overlapping = opener_digests.keys() & watermark_digests.keys()
+    if not stack:
+        if overlapping:
+            raise ValueError("Chapter opener pictures and heading backgrounds require different chapters.")
+        return
+    if not overlapping:
+        raise ValueError("Stacking requires at least one same-chapter opener and heading background.")
+    if any(opener_digests[index] == watermark_digests[index] for index in overlapping):
+        raise ValueError("A stacked opener and heading background require distinct PNG bytes.")
+
+
 def build_epub(
     book: BookSplit,
     output_path: str,
@@ -292,6 +337,7 @@ def build_epub(
     illustrated_lesson: IllustratedLesson | None = None,
     reference_table: ReferenceTable | None = None,
     chapter_watermark: ChapterWatermarkSpec | ChapterWatermarkCollection | None = None,
+    stack_chapter_art: bool = False,
     authored_procedure: AuthoredProcedure | None = None,
     authored_timeline: AuthoredTimeline | None = None,
     authored_chat: AuthoredChat | None = None,
@@ -308,15 +354,19 @@ def build_epub(
             raise ValueError("Expected validated ReviewedCover bytes.")
         if cover_path is not None:
             raise ValueError("A reviewed cover cannot be combined with cover_path.")
+    if stack_chapter_art and (authored_composition is None or inline_figure is None or chapter_watermark is None):
+        raise ValueError("Stacking requires authored composition, a chapter opener, and a heading background.")
     composition_blocks, composition_css = {}, ""
     if authored_composition is not None:
         if vertical or page_ornament == "segment" or any(layout is not None for layout in (
-            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
-            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table,
             authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check,
             authored_sidenote, authored_external_link, authored_letter,
         )):
-            raise ValueError("Composition requires horizontal EPUB without additional structures or segment ornaments.")
+            raise ValueError("Composition requires horizontal EPUB without other structural layouts or segment ornaments.")
+        if inline_figure is not None and not figures_are_openers(inline_figure):
+            raise ValueError("Composition accepts chapter openers only, not paragraph figures.")
         composition_blocks, composition_css = prepare_authored_composition(book, authored_composition)
     if authored_letter is not None and (
         vertical or page_ornament == "segment" or any(layout is not None for layout in (
@@ -388,10 +438,11 @@ def build_epub(
     procedure_blocks = prepare_authored_procedure(book, authored_procedure) if authored_procedure is not None else None
     if chapter_watermark is not None and (
         vertical or page_ornament == "segment" or any(layout is not None for layout in (
-            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
             authored_epigraph, authored_glossary, illustrated_lesson, reference_table))
+        or (inline_figure is not None and authored_composition is None)
     ):
-        raise ValueError("Chapter watermark requires standalone horizontal EPUB layout.")
+        raise ValueError("Chapter watermark requires horizontal EPUB; combine with openers only through authored composition.")
     prepared_watermarks = prepare_chapter_watermarks(book, chapter_watermark) if chapter_watermark is not None else ()
     watermarks_by_chapter = {spec.chapter_index: (style_class, credit) for spec, _, _, style_class, credit in prepared_watermarks}
     if reference_table is not None and (
@@ -452,6 +503,11 @@ def build_epub(
     if scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared_figures):
         raise ValueError("Scholarly note cannot be combined with a figure placed after a paragraph.")
     figures_by_chapter = {spec.chapter_index: placement for spec, _, _, placement in prepared_figures}
+    validate_chapter_art_stacking(
+        {spec.chapter_index: spec.sha256 for spec, _, _, _ in prepared_figures},
+        {spec.chapter_index: spec.sha256 for spec, _, _, _, _ in prepared_watermarks},
+        stack=stack_chapter_art,
+    )
     reserved_paths = {path.casefold() for _, path, _, _ in prepared_figures}
     if reviewed_cover is not None:
         reserved_paths.update(("cover.png", "cover.xhtml"))

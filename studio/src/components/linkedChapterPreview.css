@@ -1,0 +1,5 @@
+.abf-linked-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); margin-block: 8px; }
+.abf-linked-grid > section { min-width: 0; }
+.abf-linked-viewport { max-height: 18rem; overflow: auto; border: 1px solid currentColor; }
+.abf-linked-content { min-height: 0; max-width: none; box-sizing: border-box; overflow-wrap: anywhere; }
+.abf-linked-content [data-linked-anchor="active"] { outline: 2px solid currentColor; outline-offset: 2px; }

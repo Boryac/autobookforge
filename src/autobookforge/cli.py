@@ -51,7 +51,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍)"
+_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选)"
 
 
 def _parse_llm_tasks(spec: Optional[str]) -> Optional[dict]:
@@ -176,6 +176,9 @@ def convert(
     ),
     authored_procedure: Optional[Path] = typer.Option(
         None, "--authored-procedure", metavar="MANIFEST", help="技术步骤：选择原稿里的准备、步骤、核验和可选注意事项",
+    ),
+    stack_chapter_art: bool = typer.Option(
+        False, "--stack-chapter-art", help="组合排版中明确允许同章使用不同的章题底纹和章首插图",
     ),
     chapter_watermark: Optional[Path] = typer.Option(
         None, "--chapter-watermark", metavar="MANIFEST", help="章题底纹：单章或多章清单指定章题、本地已核对 PNG 与署名",
@@ -407,6 +410,7 @@ def convert(
         illustrated_lesson=lesson,
         reference_table=selected_table,
         chapter_watermark=watermark,
+        stack_chapter_art=stack_chapter_art,
         authored_procedure=procedure,
         authored_timeline=timeline,
         authored_chat=bubbles,
@@ -693,7 +697,7 @@ def fonts(
         )
     typer.echo("")
     typer.echo("风格默认角色字体：")
-    for sid in ("minimal", "literary", "business", "classic", "guoxue"):
+    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio"):
         mark = " <=" if style and style == sid else ""
         typer.echo("  %-9s %s%s" % (sid, reg.roles_for_style(sid), mark))
     typer.echo("")

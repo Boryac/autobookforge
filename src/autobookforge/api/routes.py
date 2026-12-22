@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from .. import __version__
@@ -44,6 +44,7 @@ from ..llm.settings import (
 from ..llm.tasks import ad_filter as llm_ad_filter
 from ..pipeline.config import default_ad_config_path, default_config_path, load_config
 from .artifacts import available_artifact
+from .artifact_download import send_receipt_bound_epub
 from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub_snapshot
 from .artifact_spine import ArtifactSpineError, inspect_epub_spine
 from .artifact_comparison import compare_uploaded_epub, view_epub_pair
@@ -53,11 +54,13 @@ from .artifact_delivery import preflight_epub_delivery
 from .artifact_isbn import isbn13, review_epub_isbn
 from .artifact_review import REVIEW_CARD_LIMIT, ReviewCardError, make_review_request, validate_review_response
 from .artifact_text_preview import epub_text_preview
+from .artifact_review_excerpt import make_epub_review_excerpt
 from .authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
-from .jobs import OPTIONAL_STAGES, STAGE_ORDER, manager
+from .jobs import ConversionBusyError, OPTIONAL_STAGES, STAGE_ORDER, manager
 from .upload_storage import UploadCapacityError, stage_uploaded_manuscript
 
 router = APIRouter(prefix="/api")
+_CONVERSION_BUSY = "已有转书任务正在处理，请稍后重试。"
 
 ROOT = Path(__file__).resolve().parents[3]
 UPLOAD_DIR = ROOT / "uploads"
@@ -237,15 +240,8 @@ def upload(
         except (OSError, ValueError):
             raise HTTPException(status_code=400, detail="无法读取稿件或检查所选段落。") from None
 
-    _ensure_runtime_dirs()
     safe_name = os.path.basename(file.filename)
-    try:
-        saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, file.file)
-    except UploadCapacityError:
-        raise HTTPException(status_code=507, detail="本机磁盘空间不足，无法接收新文件。") from None
-
     opts = {
-        "output_dir": str(output_dir),
         "style": style,
         "correct_level": int(correct_level),
         "cover": bool(cover),
@@ -264,14 +260,26 @@ def upload(
         "title_page": bool(title_page),
         "vertical": bool(vertical),
     }
-    job = manager.create(safe_name, str(saved), opts, dramatic_script=script, authored_verse=verse, scholarly_note=note)
-    manager.run_async(job)
+    def prepare():
+        _ensure_runtime_dirs()
+        try:
+            saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, file.file)
+        except UploadCapacityError:
+            raise HTTPException(status_code=507, detail="本机磁盘空间不足，无法接收新文件。") from None
+        prepared_opts = {**opts, "output_dir": str(output_dir)}
+        job = manager.create(safe_name, str(saved), prepared_opts, dramatic_script=script,
+                             authored_verse=verse, scholarly_note=note)
+        return job, size
+
+    try:
+        job, size = manager.submit(prepare)
+    except ConversionBusyError:
+        raise HTTPException(status_code=503, detail=_CONVERSION_BUSY) from None
     return {"job_id": job.id, "filename": safe_name, "size": size}
 
 
 @router.post("/convert-local")
 def convert_local(req: ConvertLocalRequest) -> dict:
-    _ensure_runtime_dirs()
     if not os.path.exists(req.path):
         raise HTTPException(status_code=404, detail=f"文件不存在: {req.path}")
     opts = {
@@ -294,8 +302,14 @@ def convert_local(req: ConvertLocalRequest) -> dict:
         "title_page": bool(req.title_page),
         "vertical": bool(req.vertical),
     }
-    job = manager.create(os.path.basename(req.path), req.path, opts)
-    manager.run_async(job)
+    def prepare():
+        _ensure_runtime_dirs()
+        return manager.create(os.path.basename(req.path), req.path, opts), None
+
+    try:
+        job, _ = manager.submit(prepare)
+    except ConversionBusyError:
+        raise HTTPException(status_code=503, detail=_CONVERSION_BUSY) from None
     return {"job_id": job.id, "filename": os.path.basename(req.path)}
 
 
@@ -353,6 +367,31 @@ def get_epub_receipt(job_id: str):
 
 
 _SPINE_INDEX_SLOT = BoundedSemaphore(1)
+
+
+def _completed_epub_path(job_id):
+    job = manager.get(job_id)
+    if job is None or job.status != "done" or job.result is None:
+        return None
+    return job.result.get("output_files", {}).get("epub") or None
+
+
+class _VerifiedEpubResponse(Response):
+    def __init__(self, job_id, digest):
+        super().__init__()
+        self.job_id = job_id
+        self.digest = digest
+
+    async def __call__(self, scope, receive, send):
+        await send_receipt_bound_epub(
+            send, job_id=self.job_id, digest=self.digest,
+            path_for_job=_completed_epub_path, slot=_SPINE_INDEX_SLOT,
+        )
+
+
+@router.get("/jobs/{job_id}/artifact-download", response_class=Response)
+async def download_verified_epub(job_id: str, sha256: str):
+    return _VerifiedEpubResponse(job_id, sha256)
 
 
 @router.get("/jobs/{job_id}/artifact-spine")
@@ -446,6 +485,15 @@ def get_epub_chapter(job_id: str, sha256: str, ordinal: int):
     if not 1 <= ordinal <= 256:
         raise HTTPException(status_code=400, detail="阅读顺序编号无效。")
     return _read_current_epub_view(job_id, sha256, lambda data, digest: epub_text_preview(data, digest, ordinal))
+
+
+@router.get("/jobs/{job_id}/artifact-review-excerpt")
+def get_epub_review_excerpt(job_id: str, sha256: str, ordinal: int, paragraph_sha256: str):
+    if not 1 <= ordinal <= 256 or re.fullmatch(r"[0-9a-f]{64}", paragraph_sha256) is None:
+        raise HTTPException(status_code=400, detail="请选择一个已核对的公开普通段落。")
+    return _read_current_epub_view(
+        job_id, sha256, lambda data, digest: make_epub_review_excerpt(data, digest, ordinal, paragraph_sha256),
+    )
 
 
 def _read_current_epub_view(job_id, sha256, view):

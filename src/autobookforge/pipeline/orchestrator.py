@@ -37,7 +37,9 @@ from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec, figu
 from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
 from ..core.encoding import detect_and_convert
 from ..core.dramatic_script import DramaticScript, prepare_script
-from ..core.epub_builder import build_epub, check_epub_structure, normalize_style, prepare_verse_and_note
+from ..core.epub_builder import (
+    build_epub, check_epub_structure, normalize_style, prepare_verse_and_note, validate_chapter_art_stacking,
+)
 from ..core.fonts import FontRegistry
 from ..core.mobi_converter import CALIBRE_OUTPUT_FORMATS, convert_formats, is_available as calibre_available
 from ..core.parallel_text import ParallelSelection, prepare_parallel_selection
@@ -155,6 +157,7 @@ class PipelineOptions:
     illustrated_lesson: IllustratedLesson | None = None
     reference_table: ReferenceTable | None = None
     chapter_watermark: ChapterWatermarkSpec | ChapterWatermarkCollection | None = None
+    stack_chapter_art: bool = False
     authored_procedure: AuthoredProcedure | None = None
     authored_timeline: AuthoredTimeline | None = None
     authored_chat: AuthoredChat | None = None
@@ -399,9 +402,11 @@ class AutoBookPipeline:
         attached_with_table = (*attached_with_lesson, opts.reference_table)
         if opts.chapter_watermark is not None and (
             [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
-            or any(layout is not None for layout in attached_with_table) or opts.page_ornament == "segment"
+            or any(layout is not None for layout in attached_with_table
+                   if layout is not opts.inline_figure or opts.authored_composition is None)
+            or opts.page_ornament == "segment"
         ):
-            return PipelineResult(False, input_path, "", "", message="章题底纹仅支持单独导出横排 EPUB。")
+            return PipelineResult(False, input_path, "", "", message="章题底纹仅支持横排 EPUB；与插图并用需要组合排版。")
         attached_with_watermark = (*attached_with_table, opts.chapter_watermark)
         if opts.authored_procedure is not None and (
             [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
@@ -463,12 +468,23 @@ class AutoBookPipeline:
             or any(layout is not None for layout in attached_with_link) or opts.page_ornament == "segment"
         ):
             return PipelineResult(False, input_path, "", "", message="书信排版仅支持离线单独导出横排 EPUB。")
+        if opts.stack_chapter_art and (opts.authored_composition is None or opts.inline_figure is None
+                                       or opts.chapter_watermark is None):
+            return PipelineResult(False, input_path, "", "", message="同章配图需要组合排版、章首插图和章题底纹清单。")
         attached_with_letter = (*attached_with_link, opts.authored_letter)
         if opts.authored_composition is not None and (
             [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
-            or any(layout is not None for layout in attached_with_letter) or opts.page_ornament == "segment"
+            or any(layout is not None for layout in attached_with_letter
+                   if layout is not opts.inline_figure and layout is not opts.chapter_watermark)
+            or opts.page_ornament == "segment"
         ):
-            return PipelineResult(False, input_path, "", "", message="组合排版仅支持不附加其他结构的离线横排 EPUB。")
+            return PipelineResult(False, input_path, "", "", message="组合排版仅支持离线横排 EPUB，可搭配章首插图与章题底纹，但不能附加其他结构或分段纹样。")
+        if opts.authored_composition is not None and opts.inline_figure is not None:
+            try:
+                if not figures_are_openers(opts.inline_figure):
+                    raise ValueError("组合排版只能添加章首插图，不能添加段后插图。")
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"插图清单不适用于组合排版：{exc}")
         explicit_layout = any(entry is not None for entry in (*attached_with_letter, opts.authored_composition))
 
         # 1) 编码检测
@@ -658,11 +674,13 @@ class AutoBookPipeline:
         correct_stats = {"total": len(correction_dicts), "by_source": by_source, "by_category": by_category}
         timings["correcting"] = time.perf_counter() - t
 
+        figure_digests: dict[int, str] = {}
         if opts.inline_figure is not None:
             try:
                 prepared = prepare_figures(book, opts.inline_figure)
                 if opts.scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared):
                     return PipelineResult(False, input_path, title, author, message="章末注释只能与章首插图组合，不能与段后插图组合。")
+                figure_digests = {spec.chapter_index: spec.sha256 for spec, _, _, _ in prepared}
                 del prepared
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"章内插图无法导出：{exc}")
@@ -728,7 +746,13 @@ class AutoBookPipeline:
 
         if opts.chapter_watermark is not None:
             try:
-                prepare_chapter_watermarks(book, opts.chapter_watermark)
+                watermarks = prepare_chapter_watermarks(book, opts.chapter_watermark)
+                validate_chapter_art_stacking(
+                    figure_digests,
+                    {spec.chapter_index: spec.sha256 for spec, _, _, _, _ in watermarks},
+                    stack=opts.stack_chapter_art,
+                )
+                del watermarks
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"章题底纹无法导出：{exc}")
 
@@ -862,6 +886,7 @@ class AutoBookPipeline:
                 illustrated_lesson=opts.illustrated_lesson,
                 reference_table=opts.reference_table,
                 chapter_watermark=opts.chapter_watermark,
+                stack_chapter_art=opts.stack_chapter_art,
                 authored_procedure=opts.authored_procedure,
                 authored_timeline=opts.authored_timeline,
                 authored_chat=opts.authored_chat,

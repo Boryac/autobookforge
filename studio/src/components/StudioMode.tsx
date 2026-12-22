@@ -4,6 +4,8 @@ import { preflightBlockMessage, studioEpubOptions } from '../core/preflight';
 import { uniqueChapterIndex, useStudio, type DraftImportOrigin } from '../state/store';
 import { BUILTIN_SAMPLE } from '../samples';
 import { StudioChapterBatchMove } from './StudioChapterBatchMove';
+import { StudioAuthoredComposition } from './StudioAuthoredComposition';
+import { StudioAuthoredSidenote } from './StudioAuthoredSidenote';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { PortableStudioDraft } from './PortableStudioDraft';
@@ -492,6 +494,8 @@ export function StudioMode() {
             commitChapterMerge={commitChapterMerge} commitChapterInsertion={commitChapterInsertion}
             undoChapterStructure={undoChapterStructure} onSelectChapter={id => { setDraftTarget(null); setSelectedChapter(id); }} />
           <StudioParagraphAppender source={ast} chapter={chapter} />
+          <StudioAuthoredSidenote source={ast} chapter={chapter} />
+          <StudioAuthoredComposition source={ast} />
           <StudioChapterBatchMove source={ast} />
           <OutlineTree selectedId={chapter?.id ?? null} onSelect={id => {
             setDraftTarget(null);

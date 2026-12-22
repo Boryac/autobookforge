@@ -10,3 +10,13 @@ Web 导出完成后，打开「产出文件」，先核对 EPUB 指纹，再手�
 - **明确数据表**：对具备明确数据表意图的原生表格查找显式表头和可读表题。不推断单元格关系；目的不明的表格记为未检查，声明为展示用途的表格不计。
 
 回执只显示检查项和数量，不输出原文、图注、链接地址或文件路径。「已查范围内未见问题」不等于 WCAG、EPUBCheck、阅读器实机或出版验收，也不会上传或发布文件。
+
+
+## Locate known findings
+
+The report lists up to eight concrete locations per rule, independently of the complete count. A package language item points to package metadata. Other locations are the one-based EPUB spine order and one-based occurrence of the stated native tag in that entry's original XHTML body, including hidden siblings in tag numbering. A broken local fragment points to the source link, not the absent or ambiguous destination. Unchecked cases do not receive a guessed location. The Web action opens the verified text-structure preview of that same reading entry; it does not highlight the original element and the inert preview can omit images and links. Locations contain no prose, alt text, href values, file paths, IDs, or chapter titles.
+
+
+## Export a local advisory handoff
+
+After a verified result appears, choose **Download static advisory JSON**. The Web page checks the current EPUB fingerprint again before exporting the already completed static advisory; it does not rescan the book. A missing, changed, or no-longer-current result is not downloaded. The JSON records exact artifact SHA-256 and byte count, the fixed static rule IDs, complete counts, and only the bounded locator fields listed above. It omits job IDs, titles, prose, file paths and private metadata. The file may list no findings within this scope; unchecked items remain explicit. Download is manual and local, with no upload, accessibility certification or publication approval.

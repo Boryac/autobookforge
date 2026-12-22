@@ -1,4 +1,5 @@
 from hashlib import sha256
+import json
 from io import BytesIO
 from pathlib import Path
 import re
@@ -11,10 +12,13 @@ from zipfile import ZipFile
 
 from PIL import Image
 
+from autobookforge.core.authored_timeline import AuthoredTimeline, TimelineEvent
 from autobookforge.core.chapter_figure import InlineFigureCollection, InlineFigureSpec
 from autobookforge.core.epub_builder import build_epub
+from autobookforge.core.reference_table import ReferenceTable
 from autobookforge.core.scholarly_note import ScholarlyNote
 from autobookforge.core.splitter import BookSplit, Chapter
+from check_editorial_design_candidate import evaluate as gate_evaluate
 from compare_epub_baseline import compare
 
 
@@ -120,3 +124,79 @@ class EpubBaselineTests(unittest.TestCase):
             self.assertEqual((withheld["state"], withheld["images"]["state"]), ("unverifiable", "unverifiable"), withheld)
         mismatch = compare(raw, rewrite(raw, png_members, lambda data: b"not a PNG" if data == red else data))
         self.assertEqual((mismatch["state"], mismatch["images"]["state"]), ("unverifiable", "unverifiable"), mismatch)
+    def test_production_table_and_timeline_native_changes_hold_existing_gate(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "native-table.epub"
+            timeline = root / "native-timeline.epub"
+            build_epub(BookSplit("Native table", [Chapter(0, "Reference", "Observation\nPhase | Status\nMorning | Ready")]),
+                       str(table), title_page=False, page_ornament="none",
+                       reference_table=ReferenceTable(0, "Observation", ("Phase", "Status"), (("Morning", "Ready"),)))
+            build_epub(BookSplit("Native timeline", [Chapter(0, "Notes", "Observations\nMorning\nOpened the gate.\nEvening\nClosed the gate.")]),
+                       str(timeline), title_page=False, page_ornament="none",
+                       authored_timeline=AuthoredTimeline(0, "Observations", (
+                           TimelineEvent("Morning", "Opened the gate."), TimelineEvent("Evening", "Closed the gate."),
+                       )))
+            local = lambda name: name.endswith("chap_0000.xhtml")
+            opts = (
+                (table, lambda html: html.replace(b'<th scope="col">Phase</th>', b'<td>Phase</td>', 1)),
+                (table, lambda html: html.replace(b'<th scope="col">Phase</th>', b'<th scope="row" colspan="2">Phase</th>', 1)),
+                (timeline, lambda html: html.replace(b"<ol>", b"<ul>", 1).replace(b"</ol>", b"</ul>", 1)),
+                (timeline, lambda html: html.replace(b"<ol>", b'<ol start="2" reversed="reversed">', 1)),
+            )
+
+            def gate(baseline, candidate):
+                dossier = json.dumps({
+                    "baseline_sha256": sha256(baseline).hexdigest(),
+                    "candidate_sha256": sha256(candidate).hexdigest(),
+                    "visual_verdict": "operator_reviewed_no_veto", "inline_assets": [],
+                }).encode()
+                return gate_evaluate(baseline, candidate, dossier, lambda *_: self.fail("No inline assets"))
+
+            for path, mutate in opts:
+                with self.subTest(path=path):
+                    raw = path.read_bytes()
+                    edited = rewrite(raw, local, mutate)
+                    with ZipFile(BytesIO(raw)) as original, ZipFile(BytesIO(edited)) as changed:
+                        name = "EPUB/chap_0000.xhtml"
+                        self.assertNotEqual(original.read(name), changed.read(name))
+                    verdict = compare(raw, edited)
+                    self.assertEqual(verdict["state"], "changed", verdict)
+                    self.assertEqual([x["reason"] for x in verdict["findings"]], ["checked semantics or links changed"])
+                    check = gate(raw, edited)
+                    self.assertEqual(check["state"], "hold", check)
+                    self.assertIn("baseline comparison", check["reasons"][0])
+            raw = table.read_bytes()
+            css = rewrite(raw, lambda n: n.endswith("main.css"), lambda data: data + b"\ntable {color: teal}")
+            self.assertEqual(compare(raw, css)["state"], "matched_scope")
+            result = gate(raw, css)
+            self.assertEqual(result["state"], "eligible_for_editor_review", result)
+            self.assertFalse(result["publication_approved"])
+
+    def test_native_grouping_contents_locale_and_css_wrappers_are_distinguished(self):
+        def local(name):
+            return name.endswith("chap_0000.xhtml")
+
+        extra = (b'<dl><dt>Word</dt><dd>Meaning</dd></dl>'
+                 b'<details open=""><summary>Read more</summary><p>Extra</p></details>'
+                 b'<figure><figcaption>Figure caption</figcaption></figure>'
+                 b'<p lang="fr" dir="ltr">Bonjour</p>')
+        with TemporaryDirectory() as folder:
+            raw = self.book(Path(folder)).read_bytes()
+        with_native = rewrite(raw, local, lambda body: body.replace(b"</body>", extra + b"</body>"))
+        for old, new in (
+            (b"<dd>Meaning</dd>", b"<dt>Meaning</dt>"),
+            (b'<details open="">', b"<details>"),
+            (b"<summary>Read more</summary>", b"<p>Read more</p>"),
+            (b"<figcaption>Figure caption</figcaption>", b"<p>Figure caption</p>"),
+            (b'lang="fr" dir="ltr"', b'lang="en" dir="rtl"'),
+        ):
+            with self.subTest(old=old):
+                candidate = rewrite(with_native, local, lambda body: body.replace(old, new))
+                result = compare(with_native, candidate)
+                self.assertEqual(result["state"], "changed", result)
+                self.assertEqual([one["reason"] for one in result["findings"]], ["checked semantics or links changed"])
+        wrapper = rewrite(with_native, local, lambda body: body.replace(extra, b'<div class="cosmetic">' + extra + b"</div>"))
+        self.assertEqual(compare(with_native, wrapper)["state"], "matched_scope")
+        boolean_spelling = rewrite(with_native, local, lambda body: body.replace(b'open=""', b'open="open"'))
+        self.assertEqual(compare(with_native, boolean_spelling)["state"], "matched_scope")

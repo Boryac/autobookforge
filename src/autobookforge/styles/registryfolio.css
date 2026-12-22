@@ -1,0 +1,74 @@
+/* Catalogue/reference folio candidate:
+ * prose and native table use different measures; no generated cells or labels.
+ * Native headers/caption/row order survive CSS-off and old readers.
+ */
+body { color:inherit; font-family:var(--abf-font-body,serif); line-height:1.76; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing:border-box;
+  max-width:55rem;
+  margin-inline:auto;
+  padding-inline:1rem;
+  padding-inline:clamp(.8rem,2.8vw,1.6rem);
+}
+h1.chapter-title {
+  color:inherit;
+  font-family:var(--abf-font-title,serif);
+  font-size:1.6em;
+  font-weight:600;
+  line-height:1.35;
+  text-align:start;
+  text-indent:0;
+  margin:1.55em 0 .9em;
+  padding-block-end:.55em;
+  border-block-end:thin solid currentColor;
+  overflow-wrap:anywhere;
+  text-wrap:balance;
+}
+h1.chapter-title::before,h1.chapter-title::after {content:none;}
+.chapter-body { min-width:0; }
+.chapter-body > p { max-width:34em; margin:.5em auto .72em; text-wrap:pretty; }
+.chapter-body .abf-reference-table {
+  width:100%;
+  max-width:100%;
+  margin:1.5em auto 1.8em;
+  table-layout:fixed;
+  border-collapse:collapse;
+  border-block:thin solid currentColor;
+  font-variant-numeric:tabular-nums;
+}
+.chapter-body .abf-reference-table caption {
+  text-align:start;
+  font-weight:600;
+  line-height:1.45;
+  padding:.45em 0 .65em;
+  margin:0;
+  font-size:1.12em;
+  text-wrap:balance;
+  overflow-wrap:anywhere;
+}
+.chapter-body .abf-reference-table thead th {
+  border-block:thin solid currentColor;
+  color-scheme:light dark;
+  background:color-mix(in srgb,CanvasText 8%,Canvas);
+  color:CanvasText;
+}
+.chapter-body .abf-reference-table tr { break-inside:avoid; }
+.chapter-body .abf-reference-table th,.chapter-body .abf-reference-table td {
+  box-sizing:border-box;
+  vertical-align:top;
+  padding:.62em .52em;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+}
+.chapter-body .abf-reference-table th:first-child {width:38%;}
+.chapter-body .abf-reference-table tbody tr:nth-child(even) {
+  background:color-mix(in srgb,CanvasText 3%,Canvas);
+}
+@media screen and (min-width:44em) {
+  .chapter-body .abf-reference-table th:first-child {width:31%;}
+  .chapter-body .abf-reference-table th,.chapter-body .abf-reference-table td {padding:.72em .9em;}
+}
+@media print {
+  .chapter-body .abf-reference-table thead {display:table-header-group;}
+  .chapter-body .abf-reference-table tr {break-inside:avoid;}
+}

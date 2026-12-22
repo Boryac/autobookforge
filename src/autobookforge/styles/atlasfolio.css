@@ -1,0 +1,75 @@
+/* Atlas folio candidate for author-selected illustration plates and notes.
+ * Wide reading: art on the left, its original caption on the right.
+ * Narrow or unsupported readers retain the native image-then-caption sequence.
+ */
+body { color: inherit; font-family: var(--abf-font-body, serif); line-height: 1.77; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 58rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+  padding-inline: clamp(.8rem, 3vw, 1.65rem);
+}
+h1.chapter-title {
+  color: inherit;
+  font-family: var(--abf-font-title, serif);
+  font-size: 1.64em;
+  font-weight: 500;
+  line-height: 1.4;
+  text-indent: 0;
+  text-align: start;
+  letter-spacing: .03em;
+  margin: 1.75em 0 1.25em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+h1.chapter-title::after, h1.chapter-title::before { content: none; }
+.chapter-body { max-width: 39em; min-width: 0; margin-inline: auto; }
+.chapter-body > p { margin-block: 0 .5em; text-wrap: pretty; }
+figure.abf-chapter-figure {
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 1.15em auto 1.55em;
+  padding-block: .65em;
+  border-block: thin solid currentColor;
+}
+figure.abf-chapter-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+figure.abf-chapter-figure figcaption {
+  color: inherit;
+  font-size: .9em;
+  line-height: 1.45;
+  text-align: start;
+  margin: .65em 0 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) > figure.abf-chapter-figure {
+      display: grid;
+      grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+      align-items: start;
+      gap: 1.1em;
+      max-width: 54rem;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) > figure.abf-chapter-figure > img {
+      grid-column: 1;
+      min-width: 0;
+      width: 100%;
+      max-width: 100%;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) > figure.abf-chapter-figure > figcaption {
+      grid-column: 2;
+      min-width: 0;
+      margin: 0;
+      padding-inline-start: .65em;
+      border-inline-start: thin solid currentColor;
+      text-align: start;
+    }
+  }
+}

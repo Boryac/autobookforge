@@ -273,7 +273,7 @@ const lowSurrogateAt=(value,index)=>{
   const code=value.charCodeAt(index);
   return code>=0xdc00 && code<=0xdfff;
 };
-export function findEditionText(edition, input) {
+export function findEditionText(edition, input, {headingsOnly=false}={}) {
   if (typeof input!=='string' || input.length>80) throw Error('\u8bf7\u8f93\u5165 80 \u5b57\u7b26\u4ee5\u5185\u7684\u67e5\u627e\u6587\u5b57\u3002');
   const needle=foldSearch(input.trim());
   const matches=[];
@@ -282,7 +282,10 @@ export function findEditionText(edition, input) {
   // catalogue. The stored trial manifest defines all text available here.
   for (const [chapterIndex,chapter] of edition.chapters.entries()) {
     for (const [index,text] of chapter.paragraphs.entries()) {
+      const headingLevel=chapter.heading_levels?.[index+1];
+      if(headingsOnly&&headingLevel!==2&&headingLevel!==3)continue;
       const haystack=foldSearch(text);
+      let occurrence=0;
       for (let offset=haystack.indexOf(needle);offset!==-1;
         offset=haystack.indexOf(needle,offset+needle.length)) {
         if (matches.length===SEARCH_MATCHES) return {matches,truncated:true};
@@ -290,9 +293,10 @@ export function findEditionText(edition, input) {
         let from=Math.max(0,offset-30), to=Math.min(text.length,end+36);
         if (lowSurrogateAt(text,from)) from--;
         if (lowSurrogateAt(text,to)) to++;
-        matches.push({chapterId:chapter.id,chapterTitle:chapter.title,chapterNumber:chapterIndex+1,paragraph:index+1,offset,end,
+        matches.push({chapterId:chapter.id,chapterTitle:chapter.title,chapterNumber:chapterIndex+1,paragraph:index+1,occurrence:++occurrence,offset,end,
           before:(from?'\u2026':'')+text.slice(from,offset),match:text.slice(offset,end),
           after:text.slice(end,to)+(to<text.length?'\u2026':'')});
+        if(headingsOnly)break;
       }
     }
   }

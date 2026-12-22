@@ -19,6 +19,7 @@ from zipfile import BadZipFile, ZipFile
 from check_epub_stylesheet_links import HTML, OCF, OPF, local_path
 from compare_epub_baseline import IMAGE_MAGIC, MAX_ARCHIVE, signature
 from editorial_proposal import read_bounded, write_new
+from validation_storage_budget import admit_proof
 
 
 CHROME = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
@@ -188,7 +189,9 @@ def shell_document(frame: str, width: int) -> str:
     )
 
 
-def browser_proof(path: Path, chrome: Path, ordinal: int, output: Path) -> dict:
+def browser_proof(path: Path, chrome: Path, ordinal: int, output: Path, *, proof_root: Path | None = None) -> dict:
+    if proof_root is not None:
+        admit_proof(proof_root, output)
     artifact = read_bounded(path, MAX_ARCHIVE)
     background_images = set()
     frames = {css: frame_source(artifact, ordinal, css, background_images) for css in (True, False)}
@@ -234,9 +237,10 @@ def main():
     parser.add_argument("spine_ordinal", type=int, help="1-based, counting all declared spine entries")
     parser.add_argument("output", type=Path, help="new local proof directory")
     parser.add_argument("--chrome", type=Path, default=CHROME, help="installed Chromium executable")
+    parser.add_argument("--proof-root", type=Path, help="explicit dedicated validation root; preflight 2 GiB retained, 8 GiB free, 128 MiB estimate")
     args = parser.parse_args()
     try:
-        browser_proof(args.epub, args.chrome, args.spine_ordinal, args.output)
+        browser_proof(args.epub, args.chrome, args.spine_ordinal, args.output, proof_root=args.proof_root)
     except (OSError, ValueError, KeyError, ET.ParseError, BadZipFile, subprocess.TimeoutExpired) as error:
         print(f"Static browser proof unavailable: {error}")
         return 2

@@ -11,7 +11,13 @@ it('shows explicit current static scope and discards outdated advisories', async
   const digest='a'.repeat(64);
   const requests:string[]=[];
   const pending:Array<(r:unknown)=>void>=[];
+  const chapterRequests:string[]=[];
   vi.stubGlobal('fetch',vi.fn(async (url:string)=>{
+    if(url.includes('/artifact-chapter')){
+      chapterRequests.push(url);
+      return {ok:true,json:async()=>({schema:'autobookforge.epub-text-preview.v1',job_id:'second',
+        sha256:digest,bytes:321,ordinal:2,title:'Preview item',html:'<p>Known preview.</p>'})};
+    }
     if(url.includes('/artifact-accessibility')){requests.push(url);return new Promise(r=>pending.push(r));}
     const data=url==='/api/upload'?{job_id:job}:url==='/api/jobs/'+job?{
       id:job,status:'done',result:{output_files:{epub:job+'.epub'}},
@@ -39,7 +45,9 @@ it('shows explicit current static scope and discards outdated advisories', async
       schema:'autobookforge.epub-accessibility-advisory.v1',job_id,sha256:digest,bytes:321,spine_documents:2,
       state:issue?'hold':'pass',
       checks:['package_primary_language','meaningful_image_alt','heading_level_steps','local_fragment_targets','actionable_link_label','semantic_table_structure'].map(
-        (id,i)=>({id,state:issue&&i===1?'hold':'pass',examined:1,findings:issue&&i===1?1:0,not_checked:0})),
+        (id,i)=>({id,state:issue&&i===1?'hold':'pass',examined:1,findings:issue&&i===1?1:0,not_checked:0,
+          locations:issue&&i===1?[{scope:'spine',spine_ordinal:2,tag:'img',tag_ordinal:4,private:'do not render'}]:[],
+          locations_truncated:false})),
     })});
     pending[1](outcome('second',true));await flush();
     pending[0](outcome('first',false));await flush();
@@ -49,5 +57,13 @@ it('shows explicit current static scope and discards outdated advisories', async
     expect(text).toContain('明确数据表的表题和表头：检查 1');
     expect(text).toContain('不代表 WCAG、EPUBCheck 或出版验收');
     expect(text).not.toContain('已查范围内未见问题');
+    expect(text).toContain('阅读顺序第 2 项，原正文第 4 个 img 元素');
+    expect(text).not.toContain('do not render');
+    expect(chapterRequests).toHaveLength(0);
+    [...document.querySelectorAll<HTMLButtonElement>('#fileList button')]
+      .find(button=>button.textContent==='查看此阅读条目')!.click();
+    await flush();
+    expect(chapterRequests).toEqual(['/api/jobs/second/artifact-chapter?sha256='+digest+'&ordinal=2']);
+    expect(document.querySelector<HTMLIFrameElement>('#fileList iframe')?.title).toBe('Preview item');
   }finally{vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
 });

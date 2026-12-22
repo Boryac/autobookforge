@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from PIL import Image
 
-from make_chapter_texture import BACKGROUND_CREDIT, BACKGROUND_PRESETS, BACKGROUND_SIZE, render_texture, write_texture
+from make_chapter_texture import BACKGROUND_CREDIT, BACKGROUND_SIZE, render_texture, write_texture
 
 
 class BackgroundTextureTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class BackgroundTextureTest(unittest.TestCase):
             source = folder / "book.txt"
             source.write_text(sample + "\n\n第三章 归家\n\n所有记录终于齐备。", encoding="utf8")
             rows, patterns = [], []
-            for index, preset in enumerate(BACKGROUND_PRESETS):
+            for index, preset in enumerate(("linen-swatch", "ink-edge")):
                 image_path = folder / (preset + ".png")
                 completed = subprocess.run([sys.executable, "-B", str(repo / "tools/make_chapter_texture.py"),
                                             preset, str(image_path)], capture_output=True, check=True)

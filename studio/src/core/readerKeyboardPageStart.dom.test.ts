@@ -25,6 +25,12 @@ it('brings the new page start into view after a keyboard turn from the prose', a
     await import('../../../web/reader/app.mjs');
     await vi.waitFor(() => expect(document.querySelector('.prose')?.textContent).toContain('Second page.'));
     const mode = document.querySelector<HTMLSelectElement>('.pager select')!;
+    const announcement = document.querySelector<HTMLElement>('.pager [role="status"]')!;
+    const output = document.querySelector<HTMLOutputElement>('.pager output')!;
+    expect(announcement.textContent).toBe('');
+    expect(output.getAttribute('aria-live')).toBe('off');
+    const observer = new MutationObserver(()=>{});
+    observer.observe(announcement,{subtree:true,childList:true,characterData:true});
     mode.value = 'compact';
     mode.dispatchEvent(new Event('change'));
     const prose = document.querySelector<HTMLElement>('.prose')!;
@@ -36,6 +42,8 @@ it('brings the new page start into view after a keyboard turn from the prose', a
     search.form!.dispatchEvent(new Event('submit', { cancelable: true }));
     search.closest('details')!.querySelector<HTMLButtonElement>('ol button')!.click();
     expect(document.activeElement).toBe(prose.querySelector('p'));
+    expect(announcement.textContent).toBe('');
+    expect(observer.takeRecords()).toHaveLength(0);
     intoView.mockClear();
 
     press(document.activeElement!);
@@ -43,15 +51,28 @@ it('brings the new page start into view after a keyboard turn from the prose', a
     expect(document.activeElement).toBe(prose);
     expect(intoView.mock.contexts).toEqual([prose]);
     expect(intoView).toHaveBeenCalledWith({ block: 'start' });
+    expect(announcement.textContent).toBe(output.value);
+    expect(announcement.textContent).toContain('2 / 2');
+    expect(observer.takeRecords()).toHaveLength(1);
 
     intoView.mockClear();
     press(prose); // Nothing changed at the last-page boundary.
+    expect(observer.takeRecords()).toHaveLength(0);
     expect(intoView).not.toHaveBeenCalled();
     const previous = document.querySelector<HTMLButtonElement>('.pager button')!;
     previous.focus();
     previous.click();
     expect(prose.textContent).toContain('Find me.');
     expect(document.activeElement).toBe(previous);
+    expect(announcement.textContent).toBe(output.value);
+    expect(announcement.textContent).toContain('1 / 2');
+    expect(observer.takeRecords()).toHaveLength(1);
+    const line = document.querySelector<HTMLInputElement>('#line')!;
+    line.value = '1.9';
+    line.dispatchEvent(new Event('input'));
+    expect(observer.takeRecords()).toHaveLength(0);
+    expect(announcement.textContent).toContain('1 / 2');
+    observer.disconnect();
     expect(intoView).not.toHaveBeenCalled();
   } finally {
     if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scroll);

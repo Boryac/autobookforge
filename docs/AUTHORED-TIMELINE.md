@@ -53,3 +53,10 @@ autobookforge convert notebook.txt --format epub --authored-timeline timeline.js
 ## 同一本书里排剧本和时间线
 
 使用 `--authored-timeline timeline.json --dramatic-script script.json`。两份清单须选不同的最终章号，并各自匹配原稿。启用时间线后，整稿（包括剧本章及未选中的正文）都不自动拼接短行或猜测场景标题。明确章节标记保持可识别；任意一份清单过时都会中止整次导出。
+
+
+## 从 Studio 核对时间线
+
+在 Studio 通过桌面导入尚未编辑的单章纯段落 TXT，打开「制作作者旁注清单」，选择「时间线」。重新选择同一份原始 UTF-8 TXT（最大 256 KiB），核对所有非空原文行。选择标题所在行和组数；标题之后须连续有 2–8 组原有的日期标签、事件，程序不会推断日期或重新排序。
+
+核对当前章节、清单章号以及预览中的所有原文后下载 `timeline.json`，交给上方的 Python CLI 命令。该清单含原文，不会修改稿件或在 Studio 原生预览中生成排版。CLI 仍会对清洗、分章后的稿件重新核对。

@@ -39,7 +39,7 @@ def span(positions, first, stop, text_length):
     return {"first_line": first + 1, "end_line_exclusive": stop + 1, "start": start, "end": end}
 
 
-def inspect(raw, filename, *, remove_ads=False, normalize_spaces=False, smart_linebreak=False, paragraph_indent=False):
+def evaluate(raw, filename, *, remove_ads=False, normalize_spaces=False, smart_linebreak=False, paragraph_indent=False):
     if not raw or len(raw) > MAX_SOURCE or b"\x00" in raw:
         raise ValueError("choose a nonempty UTF-8 TXT of at most 512 KiB")
     source = raw.decode("utf-8-sig")
@@ -49,6 +49,7 @@ def inspect(raw, filename, *, remove_ads=False, normalize_spaces=False, smart_li
         "smart_linebreak": smart_linebreak, "paragraph_indent": paragraph_indent,
     }
     draft = prepare(source, filename=filename, **options)
+    draft_bytes = draft.text.encode('utf-8')
     after, after_offsets = line_view(draft.text)
     groups = []
     tallies = {"equal_source_lines": 0, "source_lines_in_changed_spans": 0, "draft_lines_in_changed_spans": 0}
@@ -71,7 +72,7 @@ def inspect(raw, filename, *, remove_ads=False, normalize_spaces=False, smart_li
         "kind": "cleaner-fidelity-review-v1",
         "source_sha256": sha256(raw).hexdigest(),
         "source_basename_sha256": sha256(filename.encode("utf-8")).hexdigest(),
-        "draft_utf8_sha256": sha256(draft.text.encode("utf-8")).hexdigest(),
+        "draft_utf8_sha256": sha256(draft_bytes).hexdigest(),
         "disposition": "human_review_required_no_source_changes_or_approved_deletions",
         "source_basis": "utf8_input_after_optional_bom",
         "offset_unit": "unicode_code_point",
@@ -84,7 +85,12 @@ def inspect(raw, filename, *, remove_ads=False, normalize_spaces=False, smart_li
         },
         "changed_span_count": number, "truncated": number > MAX_GROUPS,
         "line_tallies": tallies, "changed_spans": groups,
-    }
+    }, draft_bytes
+
+def inspect(raw, filename, *, remove_ads=False, normalize_spaces=False, smart_linebreak=False, paragraph_indent=False):
+    report, _ = evaluate(raw, filename, remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+                         smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent)
+    return report
 
 
 def main():

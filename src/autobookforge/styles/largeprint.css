@@ -1,0 +1,68 @@
+/* Large Print / 大字: text-first, single-column, relative reader scale.
+ * The publisher does not lock zoom or assign a screen/paper size.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif);
+  font-size: 137.5%;
+  line-height: 1.8;
+  letter-spacing: .005em;
+  text-align: start;
+  color-scheme: light dark;
+  color: CanvasText;
+  background-color: Canvas;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 31em;
+  margin-inline: auto;
+  padding-inline: .65em;
+}
+div[class^="abf-indent-"]:not(.abf-vertical):lang(zh),
+div[class^="abf-indent-"]:not(.abf-vertical):lang(ja),
+div[class^="abf-indent-"]:not(.abf-vertical):lang(ko) {
+  max-width: 23em;
+}
+h1.chapter-title, h1.volume-title, h2.section-title {
+  color: inherit;
+  font-family: var(--abf-font-title, "Noto Sans CJK SC", sans-serif);
+  font-size: 1.4em;
+  font-weight: 650;
+  line-height: 1.42;
+  letter-spacing: normal;
+  margin: 1.05em 0 .72em;
+  text-align: start;
+  text-indent: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after,
+h1.volume-title::before, h1.volume-title::after,
+h2.section-title::before, h2.section-title::after { content: none; }
+.chapter-body {
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.chapter-body > p + p { margin-block-start: .78em; }
+.chapter-body > p { text-indent: 0; }
+.chapter-body h2, .chapter-body h3 {
+  font-size: 1.15em;
+  line-height: 1.5;
+  text-align: start;
+  color: inherit;
+}
+.chapter-body figcaption, div.abf-chapter-opener > figure > figcaption,
+.footnotes li, .toc-list li, .toc-list .toc-level-2, .toc-list .toc-level-3 {
+  font-size: 1em;
+  line-height: 1.65;
+  color: inherit;
+  text-align: start;
+}
+.chapter-body a, .footnotes a, .toc-list a {
+  color: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.chapter-body blockquote { color: inherit; padding-inline-start: .7em; }
+.chapter-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }

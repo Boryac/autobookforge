@@ -1,0 +1,5 @@
+# Local PDF print geometry
+
+Run `python tools/check_pdf_print_geometry.py proof.pdf --sha256 RECEIPT --trim-width-mm 148 --trim-height-mm 210 --minimum-bleed-mm 3` with an existing PyMuPDF runtime. The receipt is the SHA-256 of the exact PDF, not the source EPUB. Supply the intended physical trim dimensions and the minimum bleed **on each edge** from your print brief. The tool only reads local PDF bytes; it does not render, upload, modify, or print.
+
+Exit 0 means all inspected pages have matching static geometry within 0.25 PDF points. Exit 1 means hold; inspect the numbered page and box statuses. Exit 2 means not checked (including stale receipt or unavailable parser). The checker deliberately requires explicit direct MediaBox, CropBox, TrimBox and BleedBox arrays, and holds inherited/defaulted boxes, rotated pages and non-standard coordinate scales. It accepts at most 16 MiB and 500 pages. Reported measurements are in millimetres; edge order is left, bottom, right, top. Geometry alone cannot confirm ink extends into the bleed, artwork resolution, fonts, colour, imposition, or paper output. This is not printer or publication approval.

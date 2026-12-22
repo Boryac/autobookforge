@@ -1,0 +1,177 @@
+{
+  "schema": "autobookforge.local-open-asset-shortlist.v1",
+  "items": [
+    {
+      "id": "met-70033",
+      "title": "Stencil with Pattern of Waves",
+      "credit": "The Metropolitan Museum of Art, 53.101.50. Gift of Clarence McKenzie Lewis, 1953.",
+      "role": "illustration_reference_only",
+      "item_url": "https://www.metmuseum.org/art/collection/search/70033",
+      "policy_url": "https://www.metmuseum.org/hubs/open-access",
+      "source_notice": "Official object page displays Public Domain; the Met's Open Access policy publishes eligible images under CC0 1.0.",
+      "provenance": {
+        "path": "premium-open-art/provenance.json",
+        "sha256": "c59465c98814aaee13265412d97ab6939b9cdbd97420a0e6f26c7df8123bb42f"
+      },
+      "asset": {
+        "path": "premium-open-art/met-70033-original.jpg",
+        "sha256": "6e67d6d230a544a03fb9b59618591a0ef75880ffcaf6c67873e0d7d3c491b095",
+        "bytes": 768168,
+        "pixels": [
+          1408,
+          1872
+        ]
+      }
+    },
+    {
+      "id": "met-54400",
+      "title": "Two Fan Designs: Plum Blossom and Wave",
+      "credit": "Totoya Hokkei. The Metropolitan Museum of Art, JP1812. H. O. Havemeyer Collection, Bequest of Mrs. H. O. Havemeyer, 1929.",
+      "role": "illustration_reference_only",
+      "item_url": "https://www.metmuseum.org/art/collection/search/54400",
+      "policy_url": "https://www.metmuseum.org/hubs/open-access",
+      "source_notice": "Official object page displays Public Domain; the Met's Open Access policy publishes eligible images under CC0 1.0.",
+      "provenance": {
+        "path": "premium-open-art/provenance.json",
+        "sha256": "c59465c98814aaee13265412d97ab6939b9cdbd97420a0e6f26c7df8123bb42f"
+      },
+      "asset": {
+        "path": "premium-open-art/met-54400-original.jpg",
+        "sha256": "ccbe9fc76e09a0f83688bfd51c8be8acf5e83ba84626ff2769bed097818af578",
+        "bytes": 3507546,
+        "pixels": [
+          3162,
+          3655
+        ]
+      }
+    },
+    {
+      "id": "met-342932",
+      "title": "Acanthus Leaves",
+      "credit": "The Metropolitan Museum of Art, x.7. Museum Accession.",
+      "role": "illustration_reference_only",
+      "item_url": "https://www.metmuseum.org/art/collection/search/342932",
+      "policy_url": "https://www.metmuseum.org/hubs/open-access",
+      "source_notice": "Official object page displays Public Domain; the Met's Open Access policy publishes eligible images under CC0 1.0.",
+      "provenance": {
+        "path": "premium-open-art/provenance.json",
+        "sha256": "c59465c98814aaee13265412d97ab6939b9cdbd97420a0e6f26c7df8123bb42f"
+      },
+      "asset": {
+        "path": "premium-open-art/met-342932-original.jpg",
+        "sha256": "96fe6e6100b0a9db6c4c4ffa87b51e17182f5ec27b29132b0dee96fab5db8cf3",
+        "bytes": 2994593,
+        "pixels": [
+          2234,
+          2771
+        ]
+      }
+    },
+    {
+      "id": "cma-1978-49",
+      "title": "Plum Blossoms in Moonlight",
+      "credit": "Yan Hui. The Cleveland Museum of Art, 1978.49. Andrew R. and Martha Holden Jennings Fund.",
+      "role": "half_title_proof_only",
+      "item_url": "https://www.clevelandart.org/art/1978.49",
+      "policy_url": "https://www.clevelandart.org/open-access",
+      "source_notice": "Exact local provenance records the Cleveland Open Access CC0 notice; this item is scoped to half-title proof only.",
+      "provenance": {
+        "path": "premium-open-art/cma-1978.49.provenance.json",
+        "sha256": "1aacf885e3d63351a4068f2bfa35a32aa66212e5de07c25f8b88f4dea75097b3"
+      },
+      "asset": {
+        "path": "premium-open-art/cma-1978.49-original.jpg",
+        "sha256": "8427967cb5a1d61ea85403994975c286c2db72c1b91f9e55415cf238353f19a0",
+        "bytes": 9600792,
+        "pixels": [
+          3400,
+          3210
+        ]
+      }
+    },
+    {
+      "id": "getty-104jbv",
+      "title": "The Hand of Man",
+      "credit": "Alfred Stieglitz, 1902. J. Paul Getty Museum, 84.XM.695.22. Getty Open Content Program.",
+      "role": "chapter_opener_candidate",
+      "item_url": "https://www.getty.edu/art/collection/object/104JBV",
+      "policy_url": "https://www.getty.edu/projects/open-content-program/",
+      "source_notice": "Local archive records image-specific CC0 on the exact print. General Getty policy was rechecked; current item IIIF notice was not retrievable here.",
+      "provenance": {
+        "path": "premium-open-art/getty-84.XM.695.22.provenance.json",
+        "sha256": "2dda9eb5176f7b8b91976be935f5694d49d6176b269560028849092dd61f414b"
+      },
+      "asset": {
+        "path": "premium-open-art/getty-84.XM.695.22-original.jpg",
+        "sha256": "9c3a87af3cb89b164ecf96bafb3c07092913c4b0171e1c481b0121de9230a230",
+        "bytes": 4520570,
+        "pixels": [
+          4432,
+          3384
+        ]
+      }
+    },
+    {
+      "id": "ambient-paper-001",
+      "title": "Paper001 neutral texture",
+      "credit": "ambientCG, Paper001; neutral derivative recorded locally.",
+      "role": "chapter_watermark_candidate",
+      "item_url": "https://ambientcg.com/view?id=Paper001",
+      "policy_url": "https://docs.ambientcg.com/license/",
+      "source_notice": "Official ambientCG material page and policy list CC0 1.0; source-to-tile pins are local, not manual placement permission.",
+      "provenance": {
+        "path": "premium-textures/provenance.json",
+        "sha256": "a54a2a51c3633e43b5c72f7c8082cbe75c2659b08c6f93bfc3633a0899a3ec67"
+      },
+      "asset": {
+        "path": "premium-textures/paper-fiber-neutral.png",
+        "sha256": "81afcfa9f3cfb87e14e355f2dc7f3d6a516e5a1f5f51e6fe4f689b8dd7970847",
+        "bytes": 76850,
+        "pixels": [
+          384,
+          384
+        ]
+      },
+      "original": {
+        "path": "premium-textures/originals/Paper001_1K-JPG_Color.jpg",
+        "sha256": "e8db6f5b91f7882f4711ab5b2dc5c2e91f822d4f80a7d0081991532cf5cd9b9a",
+        "bytes": 398173,
+        "pixels": [
+          1024,
+          600
+        ]
+      }
+    },
+    {
+      "id": "ambient-paper-003",
+      "title": "Paper003 neutral texture",
+      "credit": "ambientCG, Paper003; neutral derivative recorded locally.",
+      "role": "chapter_watermark_candidate",
+      "item_url": "https://ambientcg.com/view?id=Paper003",
+      "policy_url": "https://docs.ambientcg.com/license/",
+      "source_notice": "Official ambientCG material page and policy list CC0 1.0; source-to-tile pins are local, not manual placement permission.",
+      "provenance": {
+        "path": "premium-textures/provenance.json",
+        "sha256": "a54a2a51c3633e43b5c72f7c8082cbe75c2659b08c6f93bfc3633a0899a3ec67"
+      },
+      "asset": {
+        "path": "premium-textures/paper-crease-neutral.png",
+        "sha256": "ddc47bcfe7a806c3579db0ff5b1c5f75f7d34b27b14885b1121759e27495bdf9",
+        "bytes": 49278,
+        "pixels": [
+          384,
+          384
+        ]
+      },
+      "original": {
+        "path": "premium-textures/originals/Paper003_1K-JPG_Color.jpg",
+        "sha256": "78a89e7a1f0da87ec00bfcd846d9cb9cb84af2180518186d25e9988015b77f9a",
+        "bytes": 116443,
+        "pixels": [
+          1024,
+          1024
+        ]
+      }
+    }
+  ]
+}

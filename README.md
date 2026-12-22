@@ -34,7 +34,7 @@
 | 质量自检 | 自研 | 章长分布、正文覆盖率、序号单调率，异常自动告警 |
 | 规则层纠错 | 自研规则引擎 | JSON 规则库 + 混淆集，同音错别字/标点误用/搭配不当/重复字词 |
 | 统计层纠错 | 自研轻量 NGram | 混淆集候选生成 + 词表打分，CPU 秒级，无需模型权重 |
-| 精排排版 | 自研 CSS 注入 | 简约/文艺/商务/古籍/国学 五套外观预设，规避 Kindle text-indent 覆盖 |
+| 精排排版 | 自研 CSS 注入 | 简约/文艺/商务/古籍/国学 五套基础外观预设及独立侧题、开卷、双栏、诗笺、工序、图鉴、叙语、表册候选，规避 Kindle text-indent 覆盖 |
 | EPUB 生成 | EbookLib | EPUB3，嵌套目录，封面，结构自检 |
 | MOBI/AZW3 | Calibre ebook-convert | 可选，未安装时优雅降级 |
 | 封面生成 | Pillow 直绘 | 基础配色及显式 folio/plate 构图，1600x2560，无浏览器依赖 |
@@ -104,7 +104,7 @@ autobookforge watch ./novels -o ./output
 | `input_file` | 必填 | 输入 TXT 文件路径 |
 | `--output, -o` | `./output` | 输出目录 |
 | `--format, -f` | `epub` | 输出格式，逗号分隔 |
-| `--style, -s` | `literary` | Python 排版预设：minimal/literary/business/classic/guoxue（别名：简约/文艺/商务/古籍/国学） |
+| `--style, -s` | `literary` | Python 基础排版预设：minimal/literary/business/classic/guoxue；另有 [marginal 侧题候选](docs/MARGINAL-LAYOUT-CANDIDATE.md)、[openfolio 开卷候选](docs/OPENFOLIO-LAYOUT-CANDIDATE.md)、[doublecolumn 双栏候选](docs/DOUBLECOLUMN-LAYOUT-CANDIDATE.md)、[versefolio 诗笺候选](docs/VERSEFOLIO-LAYOUT-CANDIDATE.md)、[stepmanual 工序候选](docs/STEPMANUAL-LAYOUT-CANDIDATE.md)、[atlasfolio 图鉴候选](docs/ATLASFOLIO-LAYOUT-CANDIDATE.md)、[taleschat 叙语候选](docs/TALESCHAT-LAYOUT-CANDIDATE.md)、[registryfolio 表册候选](docs/REGISTRYFOLIO-LAYOUT-CANDIDATE.md)（基础别名：简约/文艺/商务/古籍/国学） |
 | `--correct-level, -c` | `2` | 纠错强度：0=关闭，1=仅规则，2=规则+统计 |
 | `--cover / --no-cover` | 生成 | 是否生成封面 |
 | `--cover-style` | `auto` | 封面样式：auto/minimal/literary/business/classic/tech/design/folio/plate |

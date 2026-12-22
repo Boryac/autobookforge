@@ -1,0 +1,85 @@
+/* Split opening gate: title and illustration share an opening field,
+ * followed by a centered, independent reading measure. No semantic reordering.
+ * The native title/image/body sequence remains the fallback for old readers.
+ */
+body {
+  color: inherit;
+  font-family: var(--abf-font-body, serif);
+  line-height: 1.82;
+}
+h1.chapter-title {
+  font-family: var(--abf-font-title, serif);
+  font-weight: 500;
+  font-size: 1.8em;
+  color: inherit;
+  letter-spacing: .035em;
+  line-height: 1.4;
+  text-align: center;
+  text-indent: 0;
+  margin: 2em auto 1.45em;
+  max-width: 20em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body {
+  max-width: 32em;
+  min-width: 0;
+  margin-inline: auto;
+}
+.chapter-body > p { margin-block: 0 .48em; text-wrap: pretty; }
+.chapter-body > p:first-of-type { text-indent: 0; }
+div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body {
+  margin-block-start: 1.25em;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) > figure {
+  margin-inline: auto;
+  max-width: 100%;
+}
+div[class^="abf-indent-"] > figure figcaption {
+  font-size: .88em;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+@media screen and (min-width: 48em) {
+  @supports selector(div:has(> h1.chapter-title)) {
+    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical):has(> h1.chapter-title):has(> figure) {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      gap: 2em clamp(1.1rem, 3vw, 2.5rem);
+      align-items: center;
+      margin-inline: auto;
+      max-width: 58rem;
+      padding-block-start: .75em;
+    }
+    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > h1.chapter-title {
+      grid-column: 1;
+      grid-row: 1;
+      font-size: 1.9em;
+      margin: 0;
+      padding: .5em .15em .65em;
+      text-align: center;
+      border-block-end: thin solid currentColor;
+    }
+    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > figure {
+      grid-column: 2;
+      grid-row: 1;
+      margin: 0;
+      min-width: 0;
+      max-width: 100%;
+    }
+    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > .chapter-body {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      margin-inline: auto;
+      margin-block-start: 0;
+      width: 100%;
+      max-width: 32em;
+    }
+  }
+}
+@media print {
+  h1.chapter-title { margin: 1.25em auto 1em; }
+}

@@ -17,9 +17,11 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -129,6 +131,46 @@ ROLE_LABELS = {
 
 EMBED_LEVELS = ("none", "body", "body+title", "full")
 FORMATS = ("woff2", "ttf", "both")
+
+_MIB = 1024 * 1024
+FONT_PLAN_MAX_MEMBER_BYTES = 8 * _MIB
+FONT_PLAN_MAX_TOTAL_BYTES = 16 * _MIB
+FONT_PLAN_MAX_SUBSET_SOURCE_BYTES = 64 * _MIB
+
+
+def _font_budget(configured):
+    """Translate the MiB setting into a non-rounded byte ceiling."""
+    try:
+        value = Decimal(str(configured))
+        if not value.is_finite() or value < 0:
+            raise ValueError("invalid font budget")
+    except (InvalidOperation, ValueError):
+        value = Decimal(3)
+    return int(min(value, Decimal(FONT_PLAN_MAX_TOTAL_BYTES) / _MIB) * _MIB)
+
+
+class _RawWoff2Mismatch(ValueError):
+    pass
+
+
+def _read_font_for_plan(path, limit, *, raw_woff2=False):
+    """Stat before opening and cap the read even if a staged/source file grows."""
+    size = os.stat(path).st_size
+    if not 0 < size <= limit:
+        raise ValueError("font file is empty or exceeds admission budget")
+    with open(path, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            raise ValueError("font file changed or is not ordinary")
+        if raw_woff2:
+            if handle.read(4) != b"wOF2":
+                raise _RawWoff2Mismatch("raw font is not WOFF2")
+            handle.seek(0)
+        blob = handle.read(size + 1)
+    if len(blob) != size:
+        raise ValueError("font file changed while reading")
+    return blob
+
 
 
 # --------------------------------------------------------------------------
@@ -412,6 +454,7 @@ class FontRegistry:
             fmt = "woff2"
 
         notes: list[str] = []
+        max_out = _font_budget(self.embed.get("max_size_mb", 3))
         report: dict = {
             "level": level,
             "format": fmt,
@@ -419,6 +462,10 @@ class FontRegistry:
             "faces": [],
             "total_source_mb": 0.0,
             "total_out_mb": 0.0,
+            "total_out_bytes": 0,
+            "max_out_bytes": max_out,
+            "font_license_verified": False,
+            "font_license_status": "no_embedded_fonts",
             "elapsed": 0.0,
             "notes": notes,
         }
@@ -439,8 +486,10 @@ class FontRegistry:
         charset = collect_charset(texts)
         report["charset_size"] = len(charset)
 
-        out_dir = tmp_dir or _default_tmp_dir()
-        os.makedirs(out_dir, exist_ok=True)
+        out_dir = tmp_dir
+        if subset:
+            out_dir = tmp_dir or _default_tmp_dir()
+            os.makedirs(out_dir, exist_ok=True)
         t0 = time.perf_counter()
         license_lines: list[str] = []
         family_by_role: dict[str, str] = {}
@@ -450,8 +499,13 @@ class FontRegistry:
             if face is None:
                 notes.append("角色 %s 未配置可用字体" % ROLE_LABELS.get(role, role))
                 continue
-            if not os.path.exists(face.path):
-                notes.append("字体文件缺失：%s" % face.path)
+            try:
+                source_info = os.stat(face.path)
+                if not stat.S_ISREG(source_info.st_mode) or source_info.st_size <= 0:
+                    raise OSError("not an ordinary nonempty source file")
+                source_size = source_info.st_size
+            except OSError:
+                notes.append("Font source unavailable for role %s; using reader fallback." % role)
                 continue
 
             base_name = "%s-%s" % (_slug(face.family), role)
@@ -465,8 +519,9 @@ class FontRegistry:
                 "role_label": ROLE_LABELS.get(role, role),
                 "id": face.font_id,
                 "family": face.family,
-                "source_mb": round(face.source_size / 1048576, 2),
+                "source_mb": round(source_size / _MIB, 2),
                 "variants": [],
+                "skipped_variants": [],
                 "ok": False,
                 "error": "",
             }
@@ -475,27 +530,44 @@ class FontRegistry:
             for kind in wanted:
                 ext = ".woff2" if kind == "woff2" else _src_ext(face.path)
                 fname = base_name + ext
-                dst = os.path.join(out_dir, fname)
-                flavor = "woff2" if kind == "woff2" else None
+                limit = min(FONT_PLAN_MAX_MEMBER_BYTES, max_out - report["total_out_bytes"])
+                if limit <= 0 or (not subset and source_size > limit):
+                    face_report["skipped_variants"].append({"format": kind, "reason": "output-byte-budget"})
+                    notes.append("Font role %s (%s) exceeds the available byte budget; using available variants or reader fallback." % (role, kind))
+                    continue
+                if subset and source_size > FONT_PLAN_MAX_SUBSET_SOURCE_BYTES:
+                    face_report["skipped_variants"].append({"format": kind, "reason": "subset-source-byte-budget"})
+                    notes.append("Font role %s (%s) exceeds the subset source limit; using reader fallback." % (role, kind))
+                    continue
+                prepared = face.path
                 if subset:
-                    ok, err = cached_subset_font(face.path, charset, dst, flavor=flavor)
-                else:
-                    ok, err = _copy_raw(face.path, dst, flavor=flavor)
-                if not ok:
-                    face_report["error"] = err
-                    notes.append("字体 %s 处理失败：%s" % (face.display, err))
-                    continue
+                    prepared = os.path.join(out_dir, fname)
+                    flavor = "woff2" if kind == "woff2" else None
+                    ok, err = cached_subset_font(face.path, charset, prepared, flavor=flavor)
+                    if not ok:
+                        face_report["error"] = err
+                        notes.append("Font role %s (%s) could not be prepared: %s" % (role, kind, err))
+                        continue
                 try:
-                    with open(dst, "rb") as fh:
-                        blob = fh.read()
-                except Exception as exc:
-                    face_report["error"] = repr(exc)[:160]
+                    if os.stat(prepared).st_size > limit:
+                        face_report["skipped_variants"].append({"format": kind, "reason": "output-byte-budget"})
+                        notes.append("Font role %s (%s) exceeds the available byte budget; using available variants or reader fallback." % (role, kind))
+                        continue
+                    blob = _read_font_for_plan(prepared, limit, raw_woff2=not subset and kind == "woff2")
+                except _RawWoff2Mismatch:
+                    face_report["skipped_variants"].append({"format": kind, "reason": "raw-format-not-woff2"})
+                    notes.append("Font role %s: raw source is not WOFF2; no conversion was requested." % role)
                     continue
+                except (OSError, ValueError) as exc:
+                    face_report["error"] = repr(exc)[:160]
+                    notes.append("Font role %s (%s) could not be read; using available variants or reader fallback." % (role, kind))
+                    continue
+                report["total_out_bytes"] += len(blob)
                 entries_files.append(("fonts/" + fname, blob))
                 format_label = "woff2" if kind == "woff2" else ("opentype" if ext == ".otf" else "truetype")
                 variants.append((format_label, fname))
                 face_report["variants"].append(
-                    {"format": format_label, "file": fname, "size_mb": round(len(blob) / 1048576, 3)}
+                    {"format": format_label, "file": fname, "size_bytes": len(blob), "size_mb": round(len(blob) / _MIB, 3)}
                 )
 
             if not variants:
@@ -509,25 +581,22 @@ class FontRegistry:
                 report["total_out_mb"] += len(blob) / 1048576
             plan.files.extend(entries_files)
             family_by_role[role] = face.family
-            license_lines.append(
-                "%-28s  %s  (%s)" % (face.family, face.display, os.path.basename(face.path))
-            )
+            origin = "配置登记，未核验许可" if face.registered else "自动发现，未登记"
+            for arcname, blob in entries_files:
+                license_lines.append(
+                    "%s | %s | %s | %s | SHA-256 %s" %
+                    (role, face.family, origin, arcname, hashlib.sha256(blob).hexdigest())
+                )
             plan.css += _font_face_block(face, variants) + "\n"
 
         report["elapsed"] = round(time.perf_counter() - t0, 2)
         report["total_source_mb"] = round(report["total_source_mb"], 2)
-        report["total_out_mb"] = round(report["total_out_mb"], 2)
-
-        # 体积超限自动降级
-        limit = float(self.embed.get("max_size_mb") or 3.0)
-        if report["total_out_mb"] > limit and level != "body":
-            notes.append(
-                "嵌入体积 %.2f MB 超出上限 %.1f MB，已降级为 body 档" % (report["total_out_mb"], limit)
-            )
-            return self.plan(texts, level="body", fmt=fmt, subset=subset, tmp_dir=tmp_dir, roles=role_table)
+        report["total_out_mb"] = round(report["total_out_bytes"] / _MIB, 2)
 
         if plan.files:
             plan.licenses = self._license_files(license_lines)
+            report["font_license_status"] = "author_evidence_required"
+            notes.append("字体文件授权未逐一核实；出版前需要按实际嵌入字体提供相应许可与权利声明")
         # 只为「实际嵌入」的角色输出字体覆盖；未嵌入的角色交给风格 CSS 的回退链
         plan.family_by_role = dict(family_by_role)
         report["family_by_role"] = dict(family_by_role)
@@ -555,12 +624,14 @@ class FontRegistry:
 
     def _license_files(self, lines: list[str]) -> list:
         notice = (
-            "本电子书内嵌的字体均为 SIL Open Font License 1.1 授权，\n"
-            "允许嵌入、再分发与商业使用。字体未作改名的修改，仅按本书\n"
-            "字符集做了子集化裁剪。\n\n"
-            "内嵌字体清单：\n" + "\n".join("  " + l for l in lines) + "\n"
+            "内嵌字体文件清点（仅记录实际文件，不是许可证）\n"
+            "本程序没有逐字体核对许可、著作权声明、嵌入或再分发权限。\n"
+            "配置登记、字体家族名或自动发现均不是授权证明；不同字体许可可能不同。\n"
+            "作者须按确切原字体文件及派生文件的相应条款准备实际许可和署名，方可进行出版审核。\n\n"
+            "内嵌字体清单（角色 | 家族 | 登记状态 | EPUB 成员 | 精确摘要）：\n"
+            + "\n".join("  " + l for l in lines) + "\n"
         )
-        return [("fonts/OFL.txt", OFL_TEXT), ("fonts/FONT-LICENSES.txt", notice)]
+        return [("fonts/FONT-LICENSES.txt", notice)]
 
 
 # --------------------------------------------------------------------------
@@ -788,21 +859,11 @@ def cached_subset_font(src: str, chars: str, dst: str, flavor: Optional[str] = "
         return subset_font(src, chars, dst, flavor=flavor)
 
 
-def _copy_raw(src: str, dst: str, flavor: Optional[str] = None) -> tuple[bool, str]:
-    """不子集化时的原样复制（flavor 仅支持 None）。"""
-    try:
-        import shutil
-
-        shutil.copyfile(src, dst)
-        return True, ""
-    except Exception as exc:
-        return False, repr(exc)[:180]
-
-
 # --------------------------------------------------------------------------
 # CSS 生成
 # --------------------------------------------------------------------------
-def _font_face_block(face: FontFace, variants: list[tuple[str, str]], url_prefix: str = "fonts/") -> str:
+def _font_face_block(face: FontFace, variants: list[tuple[str, str]], url_prefix: str = "../fonts/") -> str:
+    # stylesheet is EPUB/style/typography.css; font assets are EPUB/fonts/.
     srcs = ",\n       ".join(
         'url("%s%s") format("%s")' % (url_prefix, fname, fmt) for fmt, fname in variants
     )

@@ -10,22 +10,28 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 from _botanical_engraving import ENGRAVING_SIZE, render_engraving
+from _dusk_accent import DUSK_CREDIT, render_dusk
 from _river_landscape import LANDSCAPE_SIZE, render_landscape
+from _signal_geometry import SIGNAL_CREDIT, SIGNAL_SIZE, render_signal_geometry
+from _stone_arch_engraving import STONE_ARCH_CREDIT, STONE_ARCH_SIZE, render_stone_arch
 
 SIZE = (900, 420)
 PRESET_SIZES = {"tidal-contour": SIZE, "ledger-weave": SIZE,
                 "moon-gate": (900, 360), "field-specimen": (900, 480),
-                "botanical-engraving": ENGRAVING_SIZE, "river-mist-landscape": LANDSCAPE_SIZE}
+                "botanical-engraving": ENGRAVING_SIZE, "river-mist-landscape": LANDSCAPE_SIZE,
+                "signal-geometry": SIGNAL_SIZE, "stone-arch-engraving": STONE_ARCH_SIZE}
 PRESETS = tuple(PRESET_SIZES)
 
 
 BACKGROUND_SIZE = (720, 360)
-BACKGROUND_PRESETS = ("linen-swatch", "ink-edge")
+BACKGROUND_PRESETS = ("linen-swatch", "ink-edge", "dusk-flight")
 BACKGROUND_CREDIT = "AutoBookForge 程序纹样"
 
 
 def _background_texture(preset):
     """Original transparent monochrome strokes, confined to an inset right-hand swatch."""
+    if preset == "dusk-flight":
+        return render_dusk(BACKGROUND_SIZE)
     mask = Image.new("L", BACKGROUND_SIZE)
     draw = ImageDraw.Draw(mask)
     if preset == "linen-swatch":
@@ -68,6 +74,10 @@ def render_texture(preset: str) -> bytes:
         image = render_engraving()
     elif preset == "river-mist-landscape":
         image = render_landscape()
+    elif preset == "signal-geometry":
+        image = render_signal_geometry()
+    elif preset == "stone-arch-engraving":
+        image = render_stone_arch()
     elif preset == "tidal-contour":
         image = Image.new("RGB", SIZE, (240, 236, 225))
         draw = ImageDraw.Draw(image)
@@ -186,11 +196,16 @@ def main():
     width, height = PRESET_SIZES.get(args.preset, BACKGROUND_SIZE)
     report = {"preset": args.preset, "width_px": width, "height_px": height, "sha256": digest}
     if args.preset in BACKGROUND_PRESETS:
-        report.update(source="local-procedural-original", credit=BACKGROUND_CREDIT)
+        report.update(source="local-procedural-original",
+                      credit=DUSK_CREDIT if args.preset == "dusk-flight" else BACKGROUND_CREDIT)
     if args.preset == "botanical-engraving":
         report.update(source="local-procedural-original", credit="AutoBookForge 程序植物版画")
     if args.preset == "river-mist-landscape":
         report.update(source="local-procedural-original", credit="AutoBookForge 程序山水")
+    if args.preset == "signal-geometry":
+        report.update(source="local-procedural-original", credit=SIGNAL_CREDIT)
+    if args.preset == "stone-arch-engraving":
+        report.update(source="local-procedural-original", credit=STONE_ARCH_CREDIT)
     print(json.dumps(report))
     return 0
 

@@ -17,7 +17,7 @@
 章号从 0 开始，章题按最终渲染的文字核对、且全文只可出现一个同名章题。只接受相邻的静态 PNG 与精确摘要，不接受作者填写 CSS、地址或网络素材。单张上限 4 MiB、长边 4096 像素，面积 800 万像素；清单上限 16 KiB。图片是装饰；署名仍显示。不把浏览器样张当成读器、印刷或版权审批。
 
 
-只导出横排 EPUB，不与段落插图、开场图或其他结构版式同时使用。以样稿 `opening.txt` 和清单 `watermark.json` 导出：
+只导出横排 EPUB，始终不与段后插图同用。默认单独使用；如需与原文结构或章首插图搭配，请用[整书组合清单](AUTHORED-COMPOSITION.md#同一本书加入章题底纹)。以样稿 `opening.txt` 和清单 `watermark.json` 导出：
 
 ```powershell
 autobookforge convert opening.txt --format epub --chapter-watermark watermark.json --correct-level 0 --no-cover --font-embed none -o ./watermark-output
@@ -41,3 +41,5 @@ autobookforge convert opening.txt --format epub --chapter-watermark watermark.js
 ```
 
 仍使用 `--chapter-watermark`，改传集合清单。章号、章题、文件名和图片内容不能重复，包内编号只取决于章序，不受 JSON 记录顺序影响。集合压缩图片总量上限 10 MiB，解码总量上限 1800 万像素；单项限制不变。任一章题或图片不符都拒绝整个集合，不会只导出一部分。未选章节保持原样。
+
+同一章需要章首插图时，必须在组合排版中[明确启用同章图像角色](AUTHORED-COMPOSITION.md#明确允许同章叠放两种图像角色)，并给两个角色使用不同的 PNG。未启用时仍须分章。

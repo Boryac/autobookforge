@@ -87,3 +87,40 @@ autobookforge convert opening.txt --format epub --inline-figure mist.json --corr
 ```
 
 图版与正文分开，在深色主题保留自身浅纸底；小屏时仍可看出岸线和留白，细松针不是阅读所必需的内容。实体印刷需另行按成品大小校样。
+
+
+## 暮色剪影章首底纹
+
+`dusk-flight`（720 × 360）以右侧薄月、渐细的枯枝和两道飞影给悬疑或夜行章节作点缀。它是透明的原创程序纹样，不含文字、外部图像或历史作品的临摹。
+
+```powershell
+python tools/make_chapter_texture.py dusk-flight dusk.png
+```
+
+将命令输出的 `sha256` 与署名填入[单章底纹清单](AUTHORED-CHAPTER-WATERMARK.md)，写下准确章号和章名，然后用 `--chapter-watermark dusk.json` 导出。它只在选定的章首显示，不能当作有正文的插图或全页底图。深浅主题下均为低对比装饰，小屏上只宜期待月与枝条的轮廓；关闭 CSS 时章名和署名仍为可读文本。
+
+
+## 非虚构几何章首图
+
+`signal-geometry`（900 × 420）用偏右的局部构造网格、交错的墨色与青色斜面、环形轮廓和少量引线做科技或方法论章节的章首图。左侧保留大块留白；细引线在小屏下可以退居背景，主体形状仍可辨认。它是原创程序图版，不含刻度、数据和文字，不应作为统计图、测量示意或证据。
+
+```powershell
+python tools/make_chapter_texture.py signal-geometry signal.png --chapter 0 --chapter-title "第一章 无声信号" --alt "重叠的墨色与青色图形，背景保留细网格" --caption "几何章首纹样，不对应实测数据。"
+autobookforge convert book.txt --format epub --style marginal --inline-figure signal.json --correct-level 0 --no-llm -o ./signal-output
+```
+
+将例中的章名换成原稿的准确标题。图版自身的浅底不随阅读器主题换色；标题、替代文本和图注仍由 EPUB 文本承担。
+
+
+## 石拱建筑版画
+
+`stone-arch-engraving`（900 × 420）用斜向收远的三座石拱、桥面侧边、拱券石缝和浅刻线形成完整的渡河建筑图。米色纸底留出宽阔的天空和水面，适合地方志、游记或建筑史章节开场。它是虚构的程序绘图，不指向真实桥梁，也不是结构图或历史档案。
+
+用[开章图示例](CHAPTER-OPENER-FIGURE.md)中的原稿试用：
+
+```powershell
+python tools/make_chapter_texture.py stone-arch-engraving arches.png --chapter 0 --chapter-title "第一章 潮线" --alt "三孔石桥向右远去，河岸留有疏线" --caption "石拱渡桥。AutoBookForge 程序建筑版画"
+autobookforge convert opening.txt --format epub --style openfolio --inline-figure arches.json --correct-level 0 --no-llm -o ./arch-output
+```
+
+在小屏上首先保留桥的整体轮廓，砖缝和刻线供较大尺寸查看。纸本请按成品尺寸另做校样。

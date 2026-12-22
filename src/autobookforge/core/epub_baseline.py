@@ -33,6 +33,26 @@ EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 
 
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+LOCALE_ATTRS = ("lang", XML_LANG, "dir")
+NATIVE_STRUCTURES = {
+    "table": (), "caption": (), "colgroup": ("span",), "col": ("span",),
+    "thead": (), "tbody": (), "tfoot": (), "tr": (),
+    "th": ("scope", "rowspan", "colspan", "headers", "abbr"),
+    "td": ("rowspan", "colspan", "headers"),
+    "ol": ("start", "type"), "ul": (), "li": ("value",),
+    "dl": (), "dt": (), "dd": (),
+    "details": ("name",), "summary": (), "figure": (), "figcaption": (),
+    "bdi": (), "bdo": (), "wbr": (),
+}
+STRUCTURAL_ACCESSIBILITY = ("role", "aria-label", "aria-labelledby", "aria-describedby")
+BOOLEAN_STRUCTURE_ATTR = {"ol": "reversed", "details": "open"}
+
+
+def declared_locale(node):
+    return tuple((key, node.get(key)) for key in LOCALE_ATTRS if key in node.attrib)
+
+
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
@@ -102,7 +122,7 @@ def signature(raw: bytes) -> list:
                 if anchor is not None:
                     require(anchor and anchor not in anchors, "empty or duplicate XHTML ID")
                     anchors.add(anchor)
-            documents[path] = (len(documents), body, anchors, entry.get("linear", "yes"))
+            documents[path] = (len(documents), body, anchors, entry.get("linear", "yes"), declared_locale(root))
 
         def target(path, href):
             parsed = urlsplit(href)
@@ -112,7 +132,7 @@ def signature(raw: bytes) -> list:
                     and not any(c in href for c in "%\\?"), "unsupported link target")
             dest = local_path(path, parsed.path) if parsed.path else path
             require(dest in documents, "link resolves outside the XHTML spine")
-            ordinal, _, anchors, _ = documents[dest]
+            ordinal, _, anchors, _, _ = documents[dest]
             require(not parsed.fragment or parsed.fragment in anchors, "missing fragment target")
             return ("spine", ordinal, parsed.fragment)
 
@@ -144,11 +164,19 @@ def signature(raw: bytes) -> list:
             return image_cache[dest]
 
         result = []
-        for path, (_, body, _, linear) in documents.items():
+        for path, (_, body, _, linear, root_locale) in documents.items():
             offset = 0
             text_hash = sha256()
-            events = []
+            semantic_hash = sha256()
             images = []
+
+            def event(*values):
+                semantic_hash.update(json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode())
+                # JSON escapes line breaks, making this event stream unambiguous.
+                semantic_hash.update(b"\n")
+
+            if root_locale:
+                event("document-locale", root_locale)
 
             def add_text(value):
                 nonlocal offset
@@ -169,20 +197,33 @@ def signature(raw: bytes) -> list:
                 if kind == "style":
                     return
                 if node.get("id") is not None or "hidden" in node.attrib or node.get("aria-hidden") is not None:
-                    events.append(("anchor-or-visibility", start, node.get("id"), "hidden" in node.attrib,
-                                   node.get("aria-hidden")))
+                    event("anchor-or-visibility", start, node.get("id"), "hidden" in node.attrib, node.get("aria-hidden"))
+                locale = declared_locale(node)
+                if locale:
+                    event("locale-enter", start, locale)
+                structural = kind in NATIVE_STRUCTURES
+                if structural:
+                    fields = NATIVE_STRUCTURES[kind] + STRUCTURAL_ACCESSIBILITY
+                    attributes = [(key, node.get(key)) for key in fields if key in node.attrib]
+                    flag = BOOLEAN_STRUCTURE_ATTR.get(kind)
+                    if flag is not None and flag in node.attrib:
+                        attributes.append((flag, True))
+                    event("native-enter", kind, start, attributes)
                 add_text(node.text)
                 for child in node:
                     walk(child, depth + 1)
                     add_text(child.tail)
                 if kind == "a" and "href" in node.attrib:
-                    events.append(("a", start, offset, node.get(EPUB_TYPE), target(path, node.get("href"))))
+                    event("a", start, offset, node.get(EPUB_TYPE), target(path, node.get("href")))
                 elif kind in {"h1", "h2", "h3", "h4", "h5", "h6", "br", "img", "ruby"} or node.get(EPUB_TYPE):
-                    events.append((kind, start, offset, node.get(EPUB_TYPE), node.get("alt") if kind == "img" else None))
+                    event(kind, start, offset, node.get(EPUB_TYPE), node.get("alt") if kind == "img" else None)
+                if structural:
+                    event("native-leave", kind, offset)
+                if locale:
+                    event("locale-leave", offset)
 
             walk(body, 0)
-            fingerprint = sha256(json.dumps(events, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-            result.append((linear, text_hash.hexdigest(), fingerprint, images))
+            result.append((linear, text_hash.hexdigest(), semantic_hash.hexdigest(), images))
         return result
 
 

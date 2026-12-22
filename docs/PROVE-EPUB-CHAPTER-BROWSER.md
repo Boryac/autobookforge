@@ -19,3 +19,9 @@ python tools/prove_epub_chapter_browser.py candidate.epub 2 candidate-chapter-pr
 资料表原生的 `<wbr>` 和表头 `scope`（行或列表头关联）都按安全子集保留，关闭样式也一样。章首水印只允许一个 `background-image: url(相对路径)` 声明引用包内唯一登记的 PNG/JPEG。工具用原文件的字节内嵌，不请求外链；支持 CSS 文件相对路径，也支持章内安全的直接样式。外部路径、CSS 导入、转义的 URL 语法和复杂图片组合会拒绝，不默默忽略。内嵌素材总量最多 2 MiB，单个文件最多 1 MiB。
 
 报告 `embedded_css_images` 列出内嵌水印素材的媒体类型和 SHA-256；`computed_data_backgrounds` 是前 200 个正文元素及伪元素中出现的计算背景数，仅证明静态样张里匹配了背景样式，并不说明透明度、印刷或审美是否合格。关闭 CSS 的样张不会装入水印 CSS。
+
+### Bounded local proof storage
+
+Use the optional `--proof-root PATH` to explicitly scope validation storage before Chromium is launched. The read-only preflight counts ordinary files and directories up to 100,000 entries without following links/reparse points. It holds when observed retained logical bytes plus a 128 MiB estimate would exceed 2 GiB, free space after the estimate would be below 8 GiB, or the scan is incomplete. These are default admission thresholds, not OS reservations, actual allocation measurement, a RAM check, or a runtime output cap. No cleanup runs, and the user must separately authorize removal of old retained proofs. Existing invocations without this flag remain unchanged.
+
+Run `python tools/validation_storage_budget.py PATH` alone to report the current snapshot without creating any proof.

@@ -24,9 +24,8 @@ class AuthoredVerse:
     stanzas: tuple[tuple[str, ...], ...]
 
 
-def prepare_verse(book: BookSplit, verse: AuthoredVerse) -> dict[int, str]:
-    chapters = [ch for ch in book.chapters if ch.index == verse.chapter_index]
-    if type(verse.chapter_index) is not int or len(chapters) != 1:
+def expected_verse_rows(verse: AuthoredVerse) -> tuple[str, ...]:
+    if type(verse.chapter_index) is not int:
         raise ValueError("Verse selection requires one exact chapter index.")
     stanzas = verse.stanzas
     if (not isinstance(stanzas, tuple) or not 1 <= len(stanzas) <= 8
@@ -39,9 +38,18 @@ def prepare_verse(book: BookSplit, verse: AuthoredVerse) -> dict[int, str]:
         for line in fields
     ):
         raise ValueError("Verse selection requires at least two exact, nonempty single-line fields.")
+    return tuple(fields)
+
+
+def prepare_verse(book: BookSplit, verse: AuthoredVerse) -> dict[int, str]:
+    chapters = [ch for ch in book.chapters if ch.index == verse.chapter_index]
+    if type(verse.chapter_index) is not int or len(chapters) != 1:
+        raise ValueError("Verse selection requires one exact chapter index.")
+    fields = expected_verse_rows(verse)
+    stanzas = verse.stanzas
     lines = [(i, line.strip()) for i, line in enumerate(chapters[0].content.split("\n")) if line.strip()]
     n = len(fields)
-    matches = [i for i in range(len(lines) - n + 1) if [line for _, line in lines[i:i+n]] == fields]
+    matches = [i for i in range(len(lines) - n + 1) if tuple(line for _, line in lines[i:i+n]) == fields]
     if len(matches) != 1:
         raise ValueError("Verse selection requires one exact, unique line sequence.")
     indices = [i for i, _ in lines[matches[0]:matches[0]+n]]

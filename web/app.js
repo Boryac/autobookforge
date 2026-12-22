@@ -845,6 +845,16 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     const chapterView = document.createElement('div');
     details.append(heading, chapters, chapterStatus, chapterView);
     let activeReceipt = null;
+    const verifiedDownload = document.createElement('a');
+    verifiedDownload.hidden = true;
+    verifiedDownload.dataset.epubReceipt = '';
+    verifiedDownload.dataset.verifiedEpubDownload = '';
+    verifiedDownload.textContent = '下载已核对的 EPUB';
+    verifiedDownload.target = '_blank';
+    verifiedDownload.rel = 'noopener noreferrer';
+    verifiedDownload.addEventListener('click', event => {
+      if (!current() || !activeReceipt || !verifiedDownload.hasAttribute('href')) event.preventDefault();
+    });
     const authorReview = authorReviewControls(artifactJob,current,() => activeReceipt);
     const delivery = deliveryPreflightControls(artifactJob,current,() => activeReceipt);
     const channel = document.createElement('li');
@@ -908,12 +918,52 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     const accessibilityStatus = document.createElement('p');
     accessibilityStatus.setAttribute('role','status');
     const accessibilityFindings = document.createElement('ul');
-    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings);
+    const accessibilityExport = document.createElement('button');
+    accessibilityExport.type = 'button';
+    accessibilityExport.className = 'chip';
+    accessibilityExport.hidden = true;
+    accessibilityExport.dataset.accessibilityHandoff = '';
+    accessibilityExport.textContent = '下载静态建议 JSON';
+    const accessibilityExportStatus = document.createElement('p');
+    accessibilityExportStatus.setAttribute('role','status');
+    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings,accessibilityExport,accessibilityExportStatus);
+    let currentAccessibilityExport = null;
+    const resetAccessibilityExport = () => {
+      currentAccessibilityExport = null;
+      accessibilityExport.hidden = true;
+      accessibilityExport.disabled = false;
+      accessibilityExportStatus.textContent = '';
+    };
+    accessibilityExport.addEventListener('click', async () => {
+      const selected = currentAccessibilityExport;
+      if (!current() || !selected || activeReceipt !== selected.receipt) return;
+      const fresh = () => current() && currentAccessibilityExport === selected && activeReceipt === selected.receipt;
+      accessibilityExport.disabled = true;
+      accessibilityExportStatus.textContent = '正在重新核对报告对应的 EPUB…';
+      try {
+        const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-receipt', {cache:'no-store'});
+        const now = await response.json();
+        if (!fresh()) return;
+        if (!response.ok || now?.schema !== 'autobookforge.epub-byte-receipt.v1' || now.job_id !== artifactJob
+            || now.format !== 'epub' || now.sha256 !== selected.receipt.sha256 || now.bytes !== selected.receipt.bytes) {
+          resetAccessibilityExport();
+          accessibilityExportStatus.textContent = '当前文件与建议报告不匹配。请重新核对 EPUB 并运行静态检查。';
+          return;
+        }
+        downloadReviewCard(selected.report, 'epub-accessibility-' + now.sha256.slice(0,12) + '.json');
+        accessibilityExportStatus.textContent = '已生成本地建议文件。未发送，也不构成无障碍认证。';
+      } catch {
+        if (fresh()) accessibilityExportStatus.textContent = '无法重新核对 EPUB，未下载建议文件。';
+      } finally {
+        if (fresh()) accessibilityExport.disabled = false;
+      }
+    });
     accessibilityButton.addEventListener('click', async () => {
       const receipt = activeReceipt;
       if (!current() || !receipt) return;
       const fresh = () => current() && activeReceipt === receipt;
       accessibilityButton.disabled = true;
+      resetAccessibilityExport();
       accessibilityStatus.textContent = '正在核对当前 EPUB 的已知静态线索…';
       accessibilityFindings.replaceChildren();
       try {
@@ -940,11 +990,62 @@ function renderFiles(result, emptyMessage = '无产出文件') {
         const status = report.state === 'hold' ? '有线索待核对' : '已查范围内未见问题';
         accessibilityStatus.textContent = status + '；检查 ' + report.spine_documents
           + ' 个包内条目。仅为静态线索，不代表 WCAG、EPUBCheck 或出版验收。';
-        for (const rule of report.checks) {
+        const allowedTag = {meaningful_image_alt:['img'],heading_level_steps:['h1','h2','h3','h4','h5','h6'],
+          local_fragment_targets:['a'],actionable_link_label:['a'],semantic_table_structure:['table']};
+        const validLocation = (rule, at) => at && (
+          rule.id === 'package_primary_language' ? at.scope === 'package_metadata'
+          : at.scope === 'spine' && count(at.spine_ordinal) && at.spine_ordinal > 0
+            && at.spine_ordinal <= report.spine_documents && count(at.tag_ordinal) && at.tag_ordinal > 0
+            && allowedTag[rule.id]?.includes(at.tag));
+        const checks = report.checks.map(rule => {
+          const locations = Array.isArray(rule.locations) && rule.locations.length <= 8
+            && rule.locations.length <= rule.findings && rule.locations.every(at => validLocation(rule,at))
+            ? rule.locations.map(at => at.scope === 'package_metadata' ? {scope:'package_metadata'}
+              : {scope:'spine',spine_ordinal:at.spine_ordinal,tag:at.tag,tag_ordinal:at.tag_ordinal}) : [];
+          return {id:rule.id,state:rule.state,examined:rule.examined,findings:rule.findings,not_checked:rule.not_checked,
+            locations,locations_incomplete:locations.length < rule.findings};
+        });
+        currentAccessibilityExport = {receipt,report:{schema:'autobookforge.epub-accessibility-handoff.v1',
+          scope:'bounded_static_advisory',artifact_sha256:receipt.sha256,artifact_bytes:receipt.bytes,
+          spine_documents:report.spine_documents,state:report.state,checks,accessibility_certified:false}};
+        accessibilityExport.hidden = false;
+        for (const rule of checks) {
           const row = document.createElement('li');
           row.style.display = 'list-item';
           row.textContent = labels[rule.id] + '：检查 ' + rule.examined + '，待核对 ' + rule.findings
             + (rule.not_checked ? '，未检查 ' + rule.not_checked : '') + '。';
+          if (rule.locations.length) {
+            const places = document.createElement('ul');
+            for (const at of rule.locations) {
+              const entry = document.createElement('li');
+              entry.style.display = 'list-item';
+              if (at.scope === 'package_metadata') {
+                entry.textContent = '位置：EPUB 包元数据。';
+              } else {
+                entry.textContent = '阅读顺序第 ' + at.spine_ordinal + ' 项，原正文第 ' + at.tag_ordinal + ' 个 ' + at.tag + ' 元素。';
+                const view = document.createElement('button');
+                view.type = 'button';
+                view.className = 'chip';
+                view.textContent = '查看此阅读条目';
+                view.addEventListener('click', () => {
+                  if (!fresh()) return;
+                  details.hidden = false;
+                  details.style.display = 'block';
+                  heading.textContent = '仅打开同一阅读条目的文字结构，不高亮原元素。';
+                  showChapter(receipt, at.spine_ordinal);
+                });
+                entry.append(' ',view);
+              }
+              places.append(entry);
+            }
+            if (rule.locations_incomplete) {
+              const note = document.createElement('li');
+              note.style.display = 'list-item';
+              note.textContent = '仅列出前 ' + rule.locations.length + ' 个位置。';
+              places.append(note);
+            }
+            row.append(places);
+          }
           accessibilityFindings.append(row);
         }
       } catch {if (fresh()) accessibilityStatus.textContent = '无法读取此 EPUB 的静态线索。';}
@@ -1208,6 +1309,75 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       } catch { if (fresh()) compareStatus.textContent = 'EPUB 对比失败。'; }
       finally { if (fresh()) compare.disabled = false; }
     });
+    function publicExcerptControls(receipt, ordinal, isCurrent) {
+      const area = document.createElement('section');
+      area.dataset.publicReviewExcerpt = '';
+      const prompt = document.createElement('label');
+      prompt.textContent = '仅供审阅：粘贴一段要公开审阅的准确正文。';
+      const text = document.createElement('textarea');
+      text.rows = 3;
+      text.maxLength = 4096;
+      prompt.append(text);
+      const consentLabel = document.createElement('label');
+      const consent = document.createElement('input');
+      consent.type = 'checkbox';
+      consentLabel.append(consent, document.createTextNode(' 我确认只分享这一个公开段落。'));
+      const submit = document.createElement('button');
+      submit.type = 'button';
+      submit.className = 'chip';
+      submit.textContent = '下载单段审阅 HTML';
+      const feedback = document.createElement('p');
+      feedback.setAttribute('role', 'status');
+      area.append(prompt, consentLabel, submit, feedback);
+      let publicSelectionGeneration = 0;
+      text.addEventListener('input', () => { publicSelectionGeneration++; consent.checked = false; feedback.textContent = ''; });
+      consent.addEventListener('change', () => { publicSelectionGeneration++; });
+      submit.addEventListener('click', async () => {
+        if (!isCurrent() || !consent.checked || !text.value.trim()) {
+          feedback.textContent = '请粘贴一个准确段落并确认其审阅范围。';
+          return;
+        }
+        const selected = text.value;
+        const generation = publicSelectionGeneration;
+        const fresh = () => isCurrent() && generation === publicSelectionGeneration && text.value === selected && consent.checked;
+        try {
+          const data = new TextEncoder().encode(selected);
+          if (data.length > 4096 || !globalThis.crypto?.subtle) {
+            feedback.textContent = '该段超过 4 KiB，或浏览器无法计算本地指纹。';
+            return;
+          }
+          submit.disabled = true;
+          feedback.textContent = '正在核对所选段落…';
+          const bytes = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', data));
+          const paragraph = Array.from(bytes, x => x.toString(16).padStart(2,'0')).join('');
+          if (!fresh()) return;
+          const path = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-review-excerpt?sha256='
+            + receipt.sha256 + '&ordinal=' + ordinal + '&paragraph_sha256=' + paragraph;
+          const response = await fetch(path, {cache:'no-store'});
+          const review = await response.json();
+          if (!fresh()) return;
+          if (!response.ok || review?.schema !== 'autobookforge.epub-review-excerpt-html.v1'
+              || review.job_id !== artifactJob || review.sha256 !== receipt.sha256 || review.bytes !== receipt.bytes
+              || review.ordinal !== ordinal || review.paragraph_sha256 !== paragraph
+              || typeof review.html !== 'string' || review.html.length <= 0 || review.html.length > 28000) {
+            feedback.textContent = '无法核对：仅支持此章节唯一的普通正文段落。';
+            return;
+          }
+          const url = URL.createObjectURL(new Blob([review.html], {type:'text/html;charset=utf-8'}));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'paragraph-review.html';
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 0);
+          feedback.textContent = '已生成单段审阅文件。请先检查内容，再自行分享。';
+        } catch {
+          if (fresh()) feedback.textContent = '无法生成单段审阅文件。';
+        } finally {
+          if (isCurrent()) submit.disabled = false;
+        }
+      });
+      return area;
+    }
     let chapterGeneration = 0;
     const clearChapter = () => {
       chapterGeneration++;
@@ -1233,7 +1403,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
           chapterStatus.textContent = '无法读取所选条目的文字结构。';
           return;
         }
-        chapterView.append(inertEpubFrame(page));
+        chapterView.append(inertEpubFrame(page), publicExcerptControls(receipt, ordinal, fresh));
         chapterStatus.textContent = '仅显示包内文字结构，不载入样式、图片或链接；不代表实际阅读器效果。';
       } catch { if (fresh()) chapterStatus.textContent = '无法读取所选条目的文字结构。'; }
     };
@@ -1280,6 +1450,8 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       if (!current()) return;
       button.disabled = true;
       activeReceipt = null;
+      verifiedDownload.hidden = true;
+      verifiedDownload.removeAttribute('href');
       authorReview.reset();
       delivery.reset();
       channel.hidden = true;
@@ -1292,6 +1464,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       accessibilityStatus.textContent = '';
       accessibilityButton.disabled = false;
       accessibilityFindings.replaceChildren();
+      resetAccessibilityExport();
       isbn.hidden = true;
       isbn.style.display = 'none';
       isbnInput.value = '';
@@ -1318,6 +1491,8 @@ function renderFiles(result, emptyMessage = '无产出文件') {
           return;
         }
         activeReceipt = receipt;
+        verifiedDownload.href = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-download?sha256=' + receipt.sha256;
+        verifiedDownload.hidden = false;
         authorReview.show();
         delivery.show();
         channel.hidden = false;
@@ -1334,7 +1509,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       } catch { if (current()) status.textContent = '无法读取 EPUB 指纹。'; }
       finally { if (current()) button.disabled = false; }
     });
-    row.append(button, status, inspect);
+    row.append(button, status, inspect, verifiedDownload);
     ul.append(details, channel, comparison, isbn, accessibility, authorReview.node, delivery.node);
   }
 }

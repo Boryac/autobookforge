@@ -34,11 +34,18 @@ class AuthoredTimeline:
     events: tuple[TimelineEvent, ...]
 
 
+TIMELINE_MANIFEST_BYTES = 16 * 1024
+
+
 def load_authored_timeline(path: str | Path) -> AuthoredTimeline:
     path = Path(path)
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Timeline requires a local JSON file.")
 
+    return parse_authored_timeline(_read_local_file(path, TIMELINE_MANIFEST_BYTES))
+
+
+def parse_authored_timeline(raw: bytes) -> AuthoredTimeline:
     def unique(pairs):
         fields = {}
         for key, value in pairs:
@@ -48,7 +55,7 @@ def load_authored_timeline(path: str | Path) -> AuthoredTimeline:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 16 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 timeline manifest.") from exc
     if (not isinstance(data, dict) or data.keys() != {"chapter_index", "title", "events"}
@@ -64,21 +71,26 @@ def _line(value: str, limit: int) -> bool:
             and all(" " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c >= "\U00010000" for c in value))
 
 
-def prepare_authored_timeline(book: BookSplit, spec: AuthoredTimeline) -> dict[int, str]:
+def authored_timeline_rows(spec: AuthoredTimeline) -> tuple[str, ...]:
     if type(spec.chapter_index) is not int or spec.chapter_index < 0:
         raise ValueError("Timeline requires an exact non-negative chapter index.")
-    chapters = [c for c in book.chapters if c.index == spec.chapter_index]
-    if len(chapters) != 1:
-        raise ValueError("Timeline requires one exact chapter.")
     if (not _line(spec.title, 120) or not isinstance(spec.events, tuple) or not 2 <= len(spec.events) <= 8
             or any(not isinstance(e, TimelineEvent) or not _line(e.date_label, 64) or not _line(e.event, 320)
                    for e in spec.events)):
         raise ValueError("Timeline fields must be nonblank bounded single lines.")
     expected = [spec.title]
     expected.extend(field for e in spec.events for field in (e.date_label, e.event))
+    return tuple(expected)
+
+
+def prepare_authored_timeline(book: BookSplit, spec: AuthoredTimeline) -> dict[int, str]:
+    expected = authored_timeline_rows(spec)
+    chapters = [c for c in book.chapters if c.index == spec.chapter_index]
+    if len(chapters) != 1:
+        raise ValueError("Timeline requires one exact chapter.")
     rendered = [(i,line.strip()) for i,line in enumerate(chapters[0].content.split("\n")) if line.strip()]
     starts = [i for i in range(len(rendered)-len(expected)+1)
-              if [line for _,line in rendered[i:i+len(expected)]] == expected]
+              if tuple(line for _,line in rendered[i:i+len(expected)]) == expected]
     if len(starts) != 1:
         raise ValueError("Timeline must match one exact contiguous authored date-event sequence.")
     selected = rendered[starts[0]:starts[0]+len(expected)]

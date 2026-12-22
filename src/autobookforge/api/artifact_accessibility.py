@@ -11,6 +11,8 @@ _XHTML = "{http://www.w3.org/1999/xhtml}"
 _LANGUAGE_SHAPE = re.compile(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,8}")
 _MAX_NODES = 100_000
 _MAX_REFERENCES = 8_192
+_LOCATION_LIMIT = 8
+_LOCATION_TAGS = {"a","img","table","h1","h2","h3","h4","h5","h6"}
 _LABEL_CHILDREN = {"span","p","b","strong","i","em","u","small","s","abbr","cite","q","code","sup","sub","br","img"}
 _TABLE_ROWS = {_XHTML+"thead", _XHTML+"tbody", _XHTML+"tfoot"}
 _TABLE_CELLS = {_XHTML+"td", _XHTML+"th"}
@@ -80,17 +82,30 @@ def _table_signal(table):
     return _label_signal(captions[0])
 
 
-def _observe_signal(rule, state):
+def _finding(rule, location):
+    rule["findings"] += 1
+    if len(rule["locations"]) < _LOCATION_LIMIT:
+        rule["locations"].append(location)
+    else:
+        rule["locations_truncated"] = True
+
+
+def _spine_location(spine, tag, occurrence):
+    return {"scope": "spine", "spine_ordinal": spine, "tag": tag, "tag_ordinal": occurrence}
+
+
+def _observe_signal(rule, state, location):
     if state == "not_checked":
         rule["not_checked"] += 1
     elif state is not None:
         rule["examined"] += 1
         if state == "hold":
-            rule["findings"] += 1
+            _finding(rule, location)
 
 
 def advise_epub_accessibility(payload: bytes, expected_sha256: str) -> dict:
-    rules = {key: {"id": key, "examined": 0, "findings": 0, "not_checked": 0} for key in (
+    rules = {key: {"id": key, "examined": 0, "findings": 0, "not_checked": 0,
+                   "locations": [], "locations_truncated": False} for key in (
         "package_primary_language", "meaningful_image_alt", "heading_level_steps", "local_fragment_targets",
         "actionable_link_label", "semantic_table_structure",
     )}
@@ -105,9 +120,11 @@ def advise_epub_accessibility(payload: bytes, expected_sha256: str) -> dict:
             primary = document.find(_DC + "language")
             lang["examined"] = 1
             if primary is None or len(primary) or not _LANGUAGE_SHAPE.fullmatch((primary.text or "").strip()):
-                lang["findings"] = 1
+                _finding(lang, {"scope": "package_metadata"})
             return
         ids = targets[member] = Counter()
+        spine = len(targets)
+        occurrences = Counter()
         heading = None
         body = document.find(_XHTML + "body")
         stack = [(body, False, 0)]
@@ -120,33 +137,37 @@ def advise_epub_accessibility(payload: bytes, expected_sha256: str) -> dict:
                 ids[element.get("id")] += 1
             hidden = hidden or _hidden(element)
             tag = _local_tag(element)
+            if tag in _LOCATION_TAGS:
+                occurrences[tag] += 1
             if not hidden:
                 if tag == "img" and element.get("role", "").lower() not in {"presentation", "none"}:
                     rule = rules["meaningful_image_alt"]
                     rule["examined"] += 1
                     if not element.get("alt", "").strip():
-                        rule["findings"] += 1
+                        _finding(rule, _spine_location(spine, tag, occurrences[tag]))
                 if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
                     rule = rules["heading_level_steps"]
                     rule["examined"] += 1
                     level = int(tag[1])
                     if heading is not None and level > heading + 1:
-                        rule["findings"] += 1
+                        _finding(rule, _spine_location(spine, tag, occurrences[tag]))
                     heading = level
                 href = element.get("href") if tag == "a" else None
                 if href and href.strip():
-                    _observe_signal(rules["actionable_link_label"], _label_signal(element, attribute_labels=True))
+                    _observe_signal(rules["actionable_link_label"], _label_signal(element, attribute_labels=True),
+                                    _spine_location(spine, tag, occurrences[tag]))
                 if tag == "table":
-                    _observe_signal(rules["semantic_table_structure"], _table_signal(element))
+                    _observe_signal(rules["semantic_table_structure"], _table_signal(element),
+                                    _spine_location(spine, tag, occurrences[tag]))
                 if href and "#" in href:
                     if len(links) >= _MAX_REFERENCES:
                         raise ArtifactSpineError("Accessibility advisory outside link budget.")
-                    links.append((member, href))
+                    links.append((member, href, spine, occurrences[tag]))
             stack.extend((child, hidden, depth + 1) for child in reversed(element))
 
     visit_epub_documents(payload, expected_sha256, observe)
     fragment = rules["local_fragment_targets"]
-    for source, href in links:
+    for source, href, spine, occurrence in links:
         if len(href) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in href):
             fragment["not_checked"] += 1
             continue
@@ -168,7 +189,7 @@ def advise_epub_accessibility(payload: bytes, expected_sha256: str) -> dict:
             continue
         fragment["examined"] += 1
         if ids[parsed.fragment] != 1:
-            fragment["findings"] += 1
+            _finding(fragment, _spine_location(spine, "a", occurrence))
 
     checks = list(rules.values())
     for check in checks:

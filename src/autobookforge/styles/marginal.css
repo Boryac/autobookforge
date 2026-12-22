@@ -1,0 +1,75 @@
+/* Marginal chapter-title candidate. Linear reading order is the fallback.
+ * No fixed backgrounds, colors, negative margins, generated labels or absolute positioning.
+ * The rail is opt-in and applies only to native horizontal chapter wrappers.
+ */
+body {
+  color: inherit;
+  font-family: var(--abf-font-body, serif);
+  line-height: 1.82;
+  letter-spacing: .01em;
+}
+h1.chapter-title {
+  font-family: var(--abf-font-title, serif);
+  font-size: 1.7em;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: .025em;
+  text-align: start;
+  text-indent: 0;
+  color: inherit;
+  margin: 1.65em 0 1.45em;
+  padding-block-start: .5em;
+  border-block-start: thin solid currentColor;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { min-width: 0; }
+.chapter-body > p { margin-block: 0 .48em; }
+.chapter-body > p:first-of-type { text-indent: 0; }
+.chapter-body figure { margin-inline: 0; max-width: 100%; }
+.chapter-body figcaption { font-size: .88em; line-height: 1.5; text-align: start; }
+h1.volume-title, h2.section-title {
+  text-align: start;
+  letter-spacing: .035em;
+  margin-block: 1.65em 1.1em;
+}
+@media screen and (min-width: 48em) {
+  @supports selector(div:has(> h1.chapter-title)) {
+    /* Native opener/title/body remain in source order. Only place existing nodes. */
+    div[class^="abf-indent-"]:not(.abf-vertical):has(> h1.chapter-title):has(> .chapter-body) {
+      display: grid;
+      grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr);
+      gap: 0 clamp(1.25rem, 3vw, 2.25rem);
+      align-items: start;
+      max-width: 56rem;
+      margin-inline: auto;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical):has(> h1.chapter-title) > h1.chapter-title {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      font-size: 1.45em;
+      margin: 0;
+      padding: .35em .6em .8em 0;
+      border-block-start: 0;
+      border-inline-end: thin solid currentColor;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical):has(> h1.chapter-title) > figure {
+      grid-column: 2;
+      grid-row: 1;
+      margin-inline: 0;
+      max-width: 100%;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical):has(> h1.chapter-title) > .chapter-body {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical):has(> h1.chapter-title):has(> figure) > .chapter-body {
+      grid-row: 2;
+    }
+  }
+}
+@media print {
+  h1.chapter-title { margin: 1.2em 0 1em; border-block-start: thin solid currentColor; }
+}

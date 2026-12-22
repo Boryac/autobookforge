@@ -14,8 +14,10 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.formparsers import MultiPartException
 
 from .. import __version__
+from .request_body_admission import UploadBodyAdmission
 from .routes import router
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -28,6 +30,8 @@ app = FastAPI(
     description="全自动 TXT 精排电子书生产引擎（零 API 成本，纯本地 CPU）",
 )
 
+# Keep CORS outside the request gate so bounded failures retain CORS headers.
+app.add_middleware(UploadBodyAdmission, overflow_error=MultiPartException)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
