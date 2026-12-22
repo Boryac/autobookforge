@@ -1,3 +1,4 @@
+import { isIssueCatalogBinding } from './catalog.mjs';
 // Explicit, local-only, address-free issue cards for an exact served text edition.
 export const MAX_READER_ISSUE_BYTES=2048;
 export const READER_ISSUES=Object.freeze({
@@ -15,7 +16,7 @@ const mismatch=()=>Error('问题卡与当前版本的正文、排版或范围不
 
 export function readerIssueAvailable(edition){
   return Array.isArray(edition?.chapters)&&edition.chapters.length>0&&edition.chapters.length<=1000
-    &&edition.chapters.every(ch=>!ch.inline_figure&&!ch.picture_pages?.length&&!ch.annotations?.length&&!ch.quizzes?.length);
+    &&edition.chapters.every(ch=>!ch.public_translation&&!ch.public_translations?.length&&!ch.inline_figure&&!ch.picture_pages?.length&&!ch.annotations?.length&&!ch.quizzes?.length);
 }
 
 function target(catalog,route,paragraph,issue){
@@ -79,5 +80,38 @@ async function verifyIssueCard(raw,catalog,route,requireChapter){
   const targetRoute={...route,chapterId:card.chapter_id};
   const served=target(catalog,targetRoute,card.paragraph,card.issue);
   if(served.scope!==card.scope||await editionFingerprint(targetRoute,served)!==card.edition_sha256)throw mismatch();
+  return {chapterId:card.chapter_id,paragraph:card.paragraph,issue:card.issue};
+}
+const v2Keys=['type','version','scope','work_id','edition_id','chapter_id','paragraph','issue','edition_catalog_sha256'];
+
+function boundTarget(catalog,binding,route,paragraph,issue){
+  if(!isIssueCatalogBinding(binding,catalog)||!route||!Number.isSafeInteger(paragraph)||paragraph<1||
+     typeof issue!=='string'||!Object.hasOwn(READER_ISSUES,issue))throw mismatch();
+  const [work]=catalog.works,[edition]=work.editions;
+  if(binding.edition!==edition||route.workId!==work.id||route.editionId!==edition.id)throw mismatch();
+  const chapter=edition.chapters.find(item=>item.id===route.chapterId);
+  if(!chapter||paragraph>chapter.paragraphs.length)throw mismatch();
+  return edition.sample?'trial':'full';
+}
+
+export function makeReaderIssueCardV2(catalog,binding,route,paragraph,issue){
+  const scope=boundTarget(catalog,binding,route,paragraph,issue);
+  return JSON.stringify({type,version:2,scope,work_id:route.workId,edition_id:route.editionId,
+    chapter_id:route.chapterId,paragraph,issue,edition_catalog_sha256:binding.sha256})+'\n';
+}
+
+export function verifyReaderIssueCardV2InEdition(raw,catalog,binding,route){
+  if(typeof raw!=='string'||raw.length>MAX_READER_ISSUE_BYTES||encoder.encode(raw).length>MAX_READER_ISSUE_BYTES)throw invalid();
+  let card;
+  try{card=JSON.parse(raw);}catch{throw invalid();}
+  const tokens=/"(?:[^"\\]|\\[\s\S])*"(\s*:)?/g;
+  const assignments=Array.from(raw.matchAll(tokens)).filter(match=>match[1]).length;
+  if(!card||typeof card!=='object'||Array.isArray(card)||Object.keys(card).length!==v2Keys.length||
+     assignments!==v2Keys.length||!v2Keys.every(key=>Object.hasOwn(card,key))||card.type!==type||card.version!==2||
+     typeof card.edition_catalog_sha256!=='string'||!hex.test(card.edition_catalog_sha256))throw invalid();
+  if(!route||card.work_id!==route.workId||card.edition_id!==route.editionId||
+     card.edition_catalog_sha256!==binding?.sha256)throw mismatch();
+  const scope=boundTarget(catalog,binding,{...route,chapterId:card.chapter_id},card.paragraph,card.issue);
+  if(card.scope!==scope)throw mismatch();
   return {chapterId:card.chapter_id,paragraph:card.paragraph,issue:card.issue};
 }

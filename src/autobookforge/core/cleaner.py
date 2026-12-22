@@ -157,6 +157,7 @@ def prepare(
     meta: Optional[BookMeta] = None,
     indent: str = DEFAULT_INDENT,
     keep_all: bool = False,
+    preserve_exact_rows: frozenset[int] = frozenset(),
 ) -> PreparedText:
     """完整清洗，返回文本 + 统计 + 元信息 + 标题行号。"""
     stats = CleanStats()
@@ -183,6 +184,9 @@ def prepare(
         s = s.strip("\u3000 \t")
         if not s:
             kept.append("")
+            continue
+        if i in preserve_exact_rows:
+            kept.append(s)
             continue
         if remove_ads and looks_like_watermark(s, cfg):
             stats.ads_removed += 1

@@ -24,6 +24,16 @@ from .pipeline.config import default_config_path, load_config
 from .pipeline.orchestrator import AutoBookPipeline, PipelineOptions
 from .core.annals_manifest import load_annal_record
 from .core.chapter_figure import load_inline_figure
+from .core.authored_composition import load_authored_composition
+from .core.authored_letter import load_authored_letter
+from .core.authored_external_link import load_authored_external_link
+from .core.authored_sidenote import load_authored_sidenote
+from .core.authored_self_check import load_authored_self_check
+from .core.magazine_feature import load_magazine_feature
+from .core.authored_chat import load_authored_chat
+from .core.authored_timeline import load_authored_timeline
+from .core.authored_procedure import load_authored_procedure
+from .core.chapter_watermark import load_chapter_watermark
 from .core.reference_table import load_reference_table
 from .core.illustrated_lesson import load_illustrated_lesson
 from .core.authored_glossary import load_authored_glossary
@@ -140,6 +150,36 @@ def convert(
     ornament: str = typer.Option("chapter", "--ornament", help="纹样: none / chapter 章首 / segment 逻辑页"),
     title_page: bool = typer.Option(True, "--title-page/--no-title-page", help="是否生成扉页"),
     vertical: bool = typer.Option(False, "--vertical/--no-vertical", help="竖排（仅 Apple Books 等少数阅读器支持良好）"),
+    authored_composition: Optional[Path] = typer.Option(
+        None, "--authored-composition", metavar="MANIFEST", help="组合排版：逐章选定原稿中的书信、对话或时间线",
+    ),
+    authored_letter: Optional[Path] = typer.Option(
+        None, "--authored-letter", metavar="MANIFEST", help="书信排版：明确选定原稿日期、称呼、正文和落款",
+    ),
+    authored_external_link: Optional[Path] = typer.Option(
+        None, "--authored-external-link", metavar="MANIFEST", help="明示出版链接：作者选定的相邻原文标签和 HTTPS 地址，不访问站点",
+    ),
+    authored_sidenote: Optional[Path] = typer.Option(
+        None, "--authored-sidenote", metavar="MANIFEST", help="段落旁注：明确选定原稿中相邻的正文和注释",
+    ),
+    authored_self_check: Optional[Path] = typer.Option(
+        None, "--authored-self-check", metavar="MANIFEST", help="自查题：明确选定原稿中的题目、选项、答案和解析",
+    ),
+    magazine_feature: Optional[Path] = typer.Option(
+        None, "--magazine-feature", metavar="MANIFEST", help="杂志特稿：明确选定的栏目题、标题、导语、署名、正文和图",
+    ),
+    authored_chat: Optional[Path] = typer.Option(
+        None, "--authored-chat", metavar="MANIFEST", help="对话气泡：作者明确选定的说话人、原句和左右位置",
+    ),
+    authored_timeline: Optional[Path] = typer.Option(
+        None, "--authored-timeline", metavar="MANIFEST", help="时间线：按原文顺序排出日期标签和事件",
+    ),
+    authored_procedure: Optional[Path] = typer.Option(
+        None, "--authored-procedure", metavar="MANIFEST", help="技术步骤：选择原稿里的准备、步骤、核验和可选注意事项",
+    ),
+    chapter_watermark: Optional[Path] = typer.Option(
+        None, "--chapter-watermark", metavar="MANIFEST", help="章题底纹：单章或多章清单指定章题、本地已核对 PNG 与署名",
+    ),
     reference_table: Optional[Path] = typer.Option(
         None, "--reference-table", metavar="MANIFEST", help="参考表：原稿中的表题、两列表头与数据行",
     ),
@@ -173,6 +213,76 @@ def convert(
 ) -> None:
     """将 TXT 文件转换为精排电子书。"""
     formats = [f.strip().lower() for f in format.split(",") if f.strip()]
+    composition = None
+    if authored_composition is not None:
+        try:
+            composition = load_authored_composition(authored_composition)
+        except (OSError, ValueError):
+            typer.secho("组合排版清单无效；请检查章节和作者选段。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1)
+    letter = None
+    if authored_letter is not None:
+        try:
+            letter = load_authored_letter(authored_letter)
+        except (OSError, ValueError):
+            typer.secho("书信清单无效；请检查原稿和清单。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1)
+    external_link = None
+    if authored_external_link is not None:
+        try:
+            external_link = load_authored_external_link(authored_external_link)
+        except (OSError, ValueError):
+            typer.secho("出版链接清单无效；请检查所选原文和 HTTPS 地址。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    sidenote = None
+    if authored_sidenote is not None:
+        try:
+            sidenote = load_authored_sidenote(authored_sidenote)
+        except (OSError, ValueError):
+            typer.secho("段落旁注清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    check = None
+    if authored_self_check is not None:
+        try:
+            check = load_authored_self_check(authored_self_check)
+        except (OSError, ValueError):
+            typer.secho("自查题清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    magazine = None
+    if magazine_feature is not None:
+        try:
+            magazine = load_magazine_feature(magazine_feature)
+        except (OSError, ValueError):
+            typer.secho("杂志特稿清单无效；请检查原文选择与相邻 PNG 摘要。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    bubbles = None
+    if authored_chat is not None:
+        try:
+            bubbles = load_authored_chat(authored_chat)
+        except (OSError, ValueError):
+            typer.secho("对话气泡清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    timeline = None
+    if authored_timeline is not None:
+        try:
+            timeline = load_authored_timeline(authored_timeline)
+        except (OSError, ValueError):
+            typer.secho("时间线清单无效；请检查 JSON 字段与约束。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    procedure = None
+    if authored_procedure is not None:
+        try:
+            procedure = load_authored_procedure(authored_procedure)
+        except (OSError, ValueError):
+            typer.secho("技术步骤清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    watermark = None
+    if chapter_watermark is not None:
+        try:
+            watermark = load_chapter_watermark(chapter_watermark)
+        except (OSError, ValueError):
+            typer.secho("章题底纹清单无效；请检查字段、安全位置和 PNG 摘要。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
     selected_table = None
     if reference_table is not None:
         try:
@@ -296,6 +406,16 @@ def convert(
         authored_glossary=glossary,
         illustrated_lesson=lesson,
         reference_table=selected_table,
+        chapter_watermark=watermark,
+        authored_procedure=procedure,
+        authored_timeline=timeline,
+        authored_chat=bubbles,
+        magazine_feature=magazine,
+        authored_self_check=check,
+        authored_sidenote=sidenote,
+        authored_external_link=external_link,
+        authored_letter=letter,
+        authored_composition=composition,
     )
     result = pipeline.run(str(input_file), opts, progress=None if quiet else _progress_printer)
 
@@ -388,6 +508,39 @@ def exercise_edition(
         artifact = build_exercise_edition(source, manifest, output, edition)
     except (OSError, ValueError) as exc:
         typer.secho(f"练习分册无法导出：{exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(str(artifact))
+
+
+@app.command("ssml-reading-script")
+def ssml_reading_script(
+    source: Path = typer.Argument(..., help="原稿 UTF-8 TXT"),
+    plan: Path = typer.Argument(..., help="明确指定章节、原文段落和声音标签的本地 JSON"),
+    output: Path = typer.Option(..., "--output", "-o", help="尚不存在的 SSML ZIP 文件"),
+) -> None:
+    """按明示角色导出离线阅读脚本，不合成音频。"""
+    from .core.ssml_reading_script import build_ssml_reading_script
+
+    try:
+        artifact = build_ssml_reading_script(source, plan, output)
+    except (OSError, ValueError) as exc:
+        typer.secho(f"SSML 阅读脚本无法导出：{exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(str(artifact))
+
+
+@app.command("fixed-layout-edition")
+def fixed_layout_edition(
+    manifest: Path = typer.Argument(..., help="图像、图注和页面位置的本地清单 JSON"),
+    output: Path = typer.Option(..., "--output", "-o", help="尚不存在的固定版式 EPUB 文件"),
+) -> None:
+    """按明示页面大小和文本框导出固定版式样书。"""
+    from .core.fixed_layout_edition import build_fixed_layout_edition
+
+    try:
+        artifact = build_fixed_layout_edition(manifest, output)
+    except (OSError, ValueError) as exc:
+        typer.secho(f"固定版式无法导出：{exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
     typer.echo(str(artifact))
 

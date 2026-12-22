@@ -1,0 +1,9 @@
+name = "paired-punctuation-review"
+version = "1.0.0"
+domain = "editorial"
+output_schema = "paired-punctuation-proposal-v1"
+author = "AutoBookForge Community"
+license = "MIT"
+description = "Review exact Chinese paired-punctuation findings; write only an explicitly approved new manuscript copy."
+tags = ["editorial", "punctuation", "author-review"]
+min_engine = "0.1.0"

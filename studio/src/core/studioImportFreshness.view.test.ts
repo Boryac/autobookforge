@@ -128,7 +128,7 @@ it.each(['unchanged', 'export options changed', 'sample changed', 'local path', 
   },
 );
 
-it.each(['clean', 'dirty cancel', 'failure', 'Markdown apply', 'Markdown cancel', 'edit invalidates confirmation', 'edit invalidates result', 'close invalidates result'] as const)(
+it.each(['clean', 'dirty cancel', 'failure', 'Markdown apply', 'Markdown cancel', 'EPUB apply', 'EPUB cancel', 'EPUB stale draft', 'edit invalidates confirmation', 'edit invalidates result', 'close invalidates result'] as const)(
   'replaces a loaded Studio draft only when the exact replacement is accepted: %s', async scenario => {
     const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prior = env.IS_REACT_ACT_ENVIRONMENT;
@@ -136,7 +136,8 @@ it.each(['clean', 'dirty cancel', 'failure', 'Markdown apply', 'Markdown cancel'
     const originalBook = draft('Existing draft');
     const editedBook = draft('Unsaved edit');
     const laterEdit = draft('Later unsaved edit');
-    const nextBook: BookAst = { ...replacement, source_kind: scenario.startsWith('Markdown') ? 'markdown' : 'epub' };
+    const epub = scenario.startsWith('EPUB');
+    const nextBook: BookAst = { ...replacement, source_kind: scenario.startsWith('Markdown') ? 'markdown' : epub ? 'epub' : 'txt' };
     let resolveImport!: (book: BookAst) => void;
     let rejectImport!: (error: Error) => void;
     const ingest = vi.spyOn(api, 'ingestBook').mockImplementation(
@@ -165,7 +166,7 @@ it.each(['clean', 'dirty cancel', 'failure', 'Markdown apply', 'Markdown cancel'
     const root = createRoot(host);
     const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent === label)!;
     const out = (id: string) => host.querySelector('#' + id)?.textContent;
-    const preview = () => host.querySelector('[aria-label="Markdown 目录预览"]');
+    const preview = () => host.querySelector(epub ? '[aria-label="EPUB 导入预览"]' : '[aria-label="Markdown 目录预览"]');
     try {
       await act(() => root.render(h(StudioProvider, { children: h(Harness) })));
       await act(() => host.querySelector<HTMLButtonElement>('#seed')!.click());
@@ -208,8 +209,12 @@ it.each(['clean', 'dirty cancel', 'failure', 'Markdown apply', 'Markdown cancel'
           resolveImport(nextBook);
         }
       });
-      if (scenario.startsWith('Markdown')) {
-        expect(preview()?.textContent).toContain('旧规则解析');
+      if (scenario.startsWith('Markdown') || epub) {
+        expect(preview()?.textContent).toContain(epub ? 'EPUB 导入核对' : '旧规则解析');
+        if (epub) {
+          expect(preview()?.textContent).toContain('已提取 ' + nextBook.chapters.length + ' 章');
+          expect(preview()?.textContent).toContain('注释跳转和对应关系不会保留');
+        }
         expect(out('live')).toBe(oldTitle);
         expect(out('baseline')).toBe(originalBook.title);
         await act(() => button('Preflight 体检').click());
@@ -217,14 +222,15 @@ it.each(['clean', 'dirty cancel', 'failure', 'Markdown apply', 'Markdown cancel'
         expect(preflight.mock.calls.map(([book]) => book.title)).toEqual([oldTitle]);
         const apply = button('应用已预览书稿');
         await act(() => {
-          if (scenario === 'Markdown cancel') button('取消预览').click();
+          if (scenario === 'Markdown cancel' || scenario === 'EPUB cancel') button('取消预览').click();
+          if (scenario === 'EPUB stale draft') host.querySelector<HTMLButtonElement>('#edit-later')!.click();
           apply.click();
           apply.click();
         });
         expect(preview()).toBeNull();
       }
-      const accepted = scenario === 'clean' || scenario === 'Markdown apply';
-      expect(out('live')).toBe(accepted ? nextBook.title : scenario === 'edit invalidates result' ? laterEdit.title : oldTitle);
+      const accepted = scenario === 'clean' || scenario === 'Markdown apply' || scenario === 'EPUB apply';
+      expect(out('live')).toBe(accepted ? nextBook.title : scenario === 'edit invalidates result' || scenario === 'EPUB stale draft' ? laterEdit.title : oldTitle);
       expect(out('baseline')).toBe(accepted ? nextBook.title : originalBook.title);
       expect(out('busy')).toBe('false');
       expect(out('error')).toBe(scenario === 'failure' ? '导入失败：read failed' : '');

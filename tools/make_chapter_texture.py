@@ -4,23 +4,71 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import re
-from math import sin
+from math import cos, sin
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
+
+from _botanical_engraving import ENGRAVING_SIZE, render_engraving
+from _river_landscape import LANDSCAPE_SIZE, render_landscape
 
 SIZE = (900, 420)
 PRESET_SIZES = {"tidal-contour": SIZE, "ledger-weave": SIZE,
-                "moon-gate": (900, 360), "field-specimen": (900, 480)}
+                "moon-gate": (900, 360), "field-specimen": (900, 480),
+                "botanical-engraving": ENGRAVING_SIZE, "river-mist-landscape": LANDSCAPE_SIZE}
 PRESETS = tuple(PRESET_SIZES)
 
 
+BACKGROUND_SIZE = (720, 360)
+BACKGROUND_PRESETS = ("linen-swatch", "ink-edge")
+BACKGROUND_CREDIT = "AutoBookForge 程序纹样"
+
+
+def _background_texture(preset):
+    """Original transparent monochrome strokes, confined to an inset right-hand swatch."""
+    mask = Image.new("L", BACKGROUND_SIZE)
+    draw = ImageDraw.Draw(mask)
+    if preset == "linen-swatch":
+        # Interrupted ribbon ends avoid a hard card edge or a dense full-page grid.
+        for n, y in enumerate(range(73, 285, 8)):
+            for x in range(296 + (n % 3) * 8, 696, 24):
+                taper = min(1, (x - 266) / 82, (727 - x) / 72, (296 - y) / 48, (y - 49) / 48)
+                draw.line((x, y, x + 12, y + 2), fill=round(215 * taper), width=3)
+        for n, x in enumerate(range(309, 695, 8)):
+            for y in range(75 + (n % 2) * 8, 273, 16):
+                taper = min(1, (x - 263) / 84, (721 - x) / 71, (291 - y) / 50, (y - 53) / 50)
+                draw.line((x, y, x - 1, y + 8), fill=round(175 * taper), width=3)
+    else:
+        # Three transparent, feathered contour bands recall ink wash without using scanned art.
+        for n, (offset, strength) in enumerate(((0, 63), (27, 116), (57, 183))):
+            top, bottom = [], []
+            for x in range(235 + n * 39, 720, 4):
+                lift = 44 * sin(x / 85 + n * 0.48) + 17 * sin(x / 31 + n * 0.37)
+                center = 207 - offset + lift + 0.10 * (720 - x)
+                half = max(1, 42 * sin((x - 230 - n * 36) / 510 * 1.56) + 5 * cos(x / 19))
+                top.append((x, round(center - half)))
+                bottom.append((x, round(center + half)))
+            draw.polygon(top + bottom[::-1], fill=strength)
+        with mask:
+            mask = mask.filter(ImageFilter.GaussianBlur(7))
+    image = Image.new("RGBA", BACKGROUND_SIZE, (125, 124, 120, 0))
+    with mask:
+        image.putalpha(mask)
+    return image
+
+
 def render_texture(preset: str) -> bytes:
-    if preset not in PRESETS:
+    if preset not in PRESETS and preset not in BACKGROUND_PRESETS:
         raise ValueError("unknown texture preset")
-    size = PRESET_SIZES[preset]
+    size = PRESET_SIZES.get(preset, BACKGROUND_SIZE)
     w, h = size
-    if preset == "tidal-contour":
+    if preset in BACKGROUND_PRESETS:
+        image = _background_texture(preset)
+    elif preset == "botanical-engraving":
+        image = render_engraving()
+    elif preset == "river-mist-landscape":
+        image = render_landscape()
+    elif preset == "tidal-contour":
         image = Image.new("RGB", SIZE, (240, 236, 225))
         draw = ImageDraw.Draw(image)
         for n in range(-2, 25):
@@ -67,7 +115,8 @@ def render_texture(preset: str) -> bytes:
                 draw.line((598, y, 598 + length, y), fill=shadow if length == 68 else wash, width=3)
             draw.line((192, 397, 665, 397), fill=ash, width=2)
     out = BytesIO()
-    image.save(out, format="PNG", compress_level=6)
+    with image:
+        image.save(out, format="PNG", compress_level=6)
     return out.getvalue()
 
 
@@ -76,6 +125,8 @@ def write_texture(preset, output, *, chapter=None, anchor=None, chapter_title=No
     output = Path(output)
     if output.suffix.lower() != ".png":
         raise ValueError("output must end in .png")
+    if preset in BACKGROUND_PRESETS and any(value is not None for value in (chapter, anchor, chapter_title, alt, caption)):
+        raise ValueError("background presets use the chapter-watermark manifest, not inline figure options")
     data = render_texture(preset)
     digest = sha256(data).hexdigest()
     manifest_path = None
@@ -117,7 +168,7 @@ def write_texture(preset, output, *, chapter=None, anchor=None, chapter_title=No
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("preset", choices=PRESETS)
+    parser.add_argument("preset", choices=PRESETS + BACKGROUND_PRESETS)
     parser.add_argument("output", type=Path, help="new .png file; never overwrites")
     parser.add_argument("--chapter", type=int, help="zero-based chapter number")
     location = parser.add_mutually_exclusive_group()
@@ -132,9 +183,15 @@ def main():
                                alt=args.alt, caption=args.caption)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    width, height = PRESET_SIZES[args.preset]
-    print(json.dumps({"preset": args.preset, "width_px": width, "height_px": height,
-                      "sha256": digest}))
+    width, height = PRESET_SIZES.get(args.preset, BACKGROUND_SIZE)
+    report = {"preset": args.preset, "width_px": width, "height_px": height, "sha256": digest}
+    if args.preset in BACKGROUND_PRESETS:
+        report.update(source="local-procedural-original", credit=BACKGROUND_CREDIT)
+    if args.preset == "botanical-engraving":
+        report.update(source="local-procedural-original", credit="AutoBookForge 程序植物版画")
+    if args.preset == "river-mist-landscape":
+        report.update(source="local-procedural-original", credit="AutoBookForge 程序山水")
+    print(json.dumps(report))
     return 0
 
 

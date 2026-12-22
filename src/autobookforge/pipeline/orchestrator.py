@@ -13,6 +13,18 @@ from dataclasses import dataclass, field
 from tempfile import TemporaryDirectory
 from typing import Callable, Optional, Sequence
 
+from ..core.reviewed_cover import ReviewedCover
+from ..core.authored_composition import AuthoredComposition, prepare_authored_composition, validate_composition_source
+from ..core.authored_chapter_scope import validate_explicit_chapter_numbering
+from ..core.authored_letter import AuthoredLetter, prepare_authored_letter, select_authored_letter
+from ..core.authored_external_link import AuthoredExternalLink, prepare_authored_external_link
+from ..core.authored_sidenote import AuthoredSidenote, prepare_authored_sidenote
+from ..core.authored_self_check import AuthoredSelfCheck, prepare_authored_self_check
+from ..core.magazine_feature import MagazineFeature, prepare_magazine_feature
+from ..core.authored_chat import AuthoredChat, prepare_authored_chat
+from ..core.authored_timeline import AuthoredTimeline, prepare_authored_timeline
+from ..core.authored_procedure import AuthoredProcedure, prepare_authored_procedure
+from ..core.chapter_watermark import ChapterWatermarkCollection, ChapterWatermarkSpec, prepare_chapter_watermarks
 from ..core.reference_table import ReferenceTable, prepare_reference_table
 from ..core.illustrated_lesson import IllustratedLesson, prepare_illustrated_lesson
 from ..core.authored_glossary import AuthoredGlossary, prepare_glossary
@@ -21,7 +33,7 @@ from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note
 from ..core.authored_verse import AuthoredVerse, prepare_verse
 from ..core.annals import AnnalRecord, prepare_annal
 from ..core.boilerplate import AdConfig
-from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec, prepare_figures
+from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec, figures_are_openers, prepare_figures
 from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
 from ..core.encoding import detect_and_convert
 from ..core.dramatic_script import DramaticScript, prepare_script
@@ -142,6 +154,17 @@ class PipelineOptions:
     authored_glossary: AuthoredGlossary | None = None
     illustrated_lesson: IllustratedLesson | None = None
     reference_table: ReferenceTable | None = None
+    chapter_watermark: ChapterWatermarkSpec | ChapterWatermarkCollection | None = None
+    authored_procedure: AuthoredProcedure | None = None
+    authored_timeline: AuthoredTimeline | None = None
+    authored_chat: AuthoredChat | None = None
+    magazine_feature: MagazineFeature | None = None
+    authored_self_check: AuthoredSelfCheck | None = None
+    authored_sidenote: AuthoredSidenote | None = None
+    authored_external_link: AuthoredExternalLink | None = None
+    authored_letter: AuthoredLetter | None = None
+    reviewed_cover: ReviewedCover | None = None
+    authored_composition: AuthoredComposition | None = None
 
 
 @dataclass
@@ -308,6 +331,12 @@ class AutoBookPipeline:
             names = ", ".join(repr(fmt) for fmt in sorted(unsupported))
             return PipelineResult(False, input_path, "", "", message=f"不支持的格式: {names}")
 
+        if opts.reviewed_cover is not None and (
+            type(opts.reviewed_cover) is not ReviewedCover or opts.cover is not True or opts.llm or opts.dry_run
+            or [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+        ):
+            return PipelineResult(False, input_path, "", "", message="已审核封面仅支持启用封面的离线 EPUB 实际导出。")
+
         if opts.inline_figure is not None and [fmt.strip().lower() for fmt in opts.formats] != ["epub"]:
             return PipelineResult(False, input_path, "", "", message="章内插图仅支持单独导出 EPUB。")
 
@@ -367,18 +396,128 @@ class AutoBookPipeline:
             or any(layout is not None for layout in attached_with_lesson) or opts.page_ornament == "segment"
         ):
             return PipelineResult(False, input_path, "", "", message="参考表仅支持单独导出横排 EPUB。")
-        explicit_layout = any(entry is not None for entry in (*attached_with_lesson, opts.reference_table))
+        attached_with_table = (*attached_with_lesson, opts.reference_table)
+        if opts.chapter_watermark is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_table) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="章题底纹仅支持单独导出横排 EPUB。")
+        attached_with_watermark = (*attached_with_table, opts.chapter_watermark)
+        if opts.authored_procedure is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_watermark) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="技术步骤仅支持单独导出横排 EPUB。")
+        attached_with_procedure = (*attached_with_watermark, opts.authored_procedure)
+        if opts.authored_timeline is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_procedure if layout is not opts.dramatic_script)
+            or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="时间线仅支持横排 EPUB，可与不同章节的剧本选段组合。")
+        if (opts.authored_timeline is not None and opts.dramatic_script is not None
+                and opts.authored_timeline.chapter_index == opts.dramatic_script.chapter_index):
+            return PipelineResult(False, input_path, "", "", message="时间线和剧本选段须选不同的章节。")
+        attached_with_timeline = (*attached_with_procedure, opts.authored_timeline)
+        chat_with_figures = opts.authored_chat is not None and opts.inline_figure is not None
+        if opts.authored_chat is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_timeline if layout is not opts.inline_figure)
+            or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="对话气泡仅支持不带分段纹样的横排 EPUB，可与章首插图组合。")
+        if chat_with_figures:
+            try:
+                supported = figures_are_openers(opts.inline_figure)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"插图清单无效：{exc}")
+            if not supported or opts.llm:
+                return PipelineResult(False, input_path, "", "", message="对话气泡与插图组合仅支持离线章首插图，不支持段后插图。")
+        attached_with_chat = (*attached_with_timeline, opts.authored_chat)
+        if opts.magazine_feature is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_chat) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="杂志特稿仅支持单独导出横排 EPUB。")
+        attached_with_magazine = (*attached_with_chat, opts.magazine_feature)
+        if opts.authored_self_check is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_magazine) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="自查题仅支持单独导出横排 EPUB。")
+        attached_with_self_check = (*attached_with_magazine, opts.authored_self_check)
+        if opts.authored_sidenote is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_self_check) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="段落旁注仅支持单独导出横排 EPUB。")
+        attached_with_sidenote = (*attached_with_self_check, opts.authored_sidenote)
+        if opts.authored_external_link is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or any(layout is not None for layout in attached_with_sidenote) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="明示出版链接仅支持离线单独导出横排 EPUB。")
+        attached_with_link = (*attached_with_sidenote, opts.authored_external_link)
+        if opts.authored_letter is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or any(layout is not None for layout in attached_with_link) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="书信排版仅支持离线单独导出横排 EPUB。")
+        attached_with_letter = (*attached_with_link, opts.authored_letter)
+        if opts.authored_composition is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or any(layout is not None for layout in attached_with_letter) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="组合排版仅支持不附加其他结构的离线横排 EPUB。")
+        explicit_layout = any(entry is not None for entry in (*attached_with_letter, opts.authored_composition))
 
         # 1) 编码检测
         cb("encoding", 0, 1, "检测文件编码")
         t = time.perf_counter()
         decoded = detect_and_convert(input_path)
         timings["encoding"] = time.perf_counter() - t
+        # Reject raw numbered boundaries that splitting would discard before any
+        # LLM, cleaning, or output can quietly relocate an authored selection.
+        split_opts = self._split_options() if explicit_layout else None
+        if split_opts is not None:
+            try:
+                validate_explicit_chapter_numbering(decoded.text, families=split_opts.get("families"))
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"原稿章节编号无法确认：{exc}")
+
+        if opts.authored_composition is not None:
+            try:
+                validate_composition_source(decoded.text, opts.authored_composition)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"组合排版无法导出：{exc}")
 
         # 1.5) LLM 去广告兜底（规则前置：仅规则未判定的可疑行进入模型）
-        runner = self._setup_runner(opts)
+        offline = (opts.authored_external_link is not None or opts.authored_letter is not None
+                   or chat_with_figures or opts.reviewed_cover is not None or opts.authored_composition is not None)
+        runner = None if offline else self._setup_runner(opts)
         clean_opts = self._clean_options(opts.indent_mode)
         raw_text = decoded.text
+        if opts.authored_letter is not None:
+            try:
+                select_authored_letter(raw_text, opts.authored_letter)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"书信无法导出：{exc}")
+        if opts.authored_external_link is not None:
+            # Bypass ad stripping only for the exact authored pair, not other URLs.
+            previous = None
+            chosen = None
+            for index, raw_line in enumerate(raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
+                line = raw_line.strip()
+                if not line:
+                    continue
+                if previous is not None and previous[1] == opts.authored_external_link.label and line == opts.authored_external_link.url:
+                    if chosen is not None:
+                        return PipelineResult(False, input_path, "", "", message="原稿中的出版链接标签和网址须唯一相邻。")
+                    chosen = (previous[0], index)
+                previous = (index, line)
+            if chosen is None:
+                return PipelineResult(False, input_path, "", "", message="原稿中的出版链接标签和网址须唯一相邻。")
+            clean_opts["preserve_exact_rows"] = frozenset(chosen)
         _ad_rule_dropped = 0
         _ad_llm_dropped = 0
         if runner is not None and runner.task_on("ad_filter"):
@@ -393,7 +532,7 @@ class AutoBookPipeline:
         cb("cleaning", 0, 1, "清洗文本")
         t = time.perf_counter()
         src_name = os.path.basename(input_path)
-        if opts.authored_verse is not None or opts.authored_epigraph is not None or opts.reference_table is not None:
+        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition)):
             clean_opts["smart_linebreak"] = False
         prepared = prepare(raw_text, filename=src_name, **clean_opts)
         cleaned = prepared.text
@@ -415,8 +554,9 @@ class AutoBookPipeline:
         else:
             title = fn_title if len(fn_title) >= 2 else infer_title(cleaned)
         author = opts.author or meta.author or extract_author(cleaned) or "佚名"
-        split_opts = self._split_options()
-        if opts.authored_verse is not None or opts.authored_epigraph is not None or opts.reference_table is not None:
+        if split_opts is None:
+            split_opts = self._split_options()
+        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition)):
             split_opts["allow_scene_fallback"] = False
         book = split_chapters(cleaned, book_title=title, **split_opts)
         book.title = title
@@ -586,6 +726,66 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"参考表无法导出：{exc}")
 
+        if opts.chapter_watermark is not None:
+            try:
+                prepare_chapter_watermarks(book, opts.chapter_watermark)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"章题底纹无法导出：{exc}")
+
+        if opts.authored_procedure is not None:
+            try:
+                prepare_authored_procedure(book, opts.authored_procedure)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"技术步骤无法导出：{exc}")
+
+        if opts.authored_timeline is not None:
+            try:
+                prepare_authored_timeline(book, opts.authored_timeline)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"时间线无法导出：{exc}")
+
+        if opts.authored_chat is not None:
+            try:
+                prepare_authored_chat(book, opts.authored_chat)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"对话气泡无法导出：{exc}")
+
+        if opts.magazine_feature is not None:
+            try:
+                prepare_magazine_feature(book, opts.magazine_feature)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"杂志特稿无法导出：{exc}")
+
+        if opts.authored_self_check is not None:
+            try:
+                prepare_authored_self_check(book, opts.authored_self_check)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"自查题无法导出：{exc}")
+
+        if opts.authored_sidenote is not None:
+            try:
+                prepare_authored_sidenote(book, opts.authored_sidenote)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"段落旁注无法导出：{exc}")
+
+        if opts.authored_letter is not None:
+            try:
+                prepare_authored_letter(book, opts.authored_letter)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"书信无法导出：{exc}")
+
+        if opts.authored_external_link is not None:
+            try:
+                prepare_authored_external_link(book, opts.authored_external_link)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"出版链接无法导出：{exc}")
+
+        if opts.authored_composition is not None:
+            try:
+                prepare_authored_composition(book, opts.authored_composition)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"组合排版无法导出：{exc}")
+
         # 输出目录
         out_dir = opts.output_dir or os.path.join(os.getcwd(), "output")
         if not explicit_layout or not opts.dry_run:
@@ -596,7 +796,7 @@ class AutoBookPipeline:
         cover_path = ""
         t = time.perf_counter()
         cover_design: dict = {}
-        if opts.cover and not opts.dry_run:
+        if opts.cover and not opts.dry_run and opts.reviewed_cover is None:
             cb("cover", 0, 1, "生成封面")
             cover_path = os.path.join(out_dir, f"{base}_cover.png")
             if runner is not None and runner.task_on("cover_params"):
@@ -643,6 +843,7 @@ class AutoBookPipeline:
                 style=opts.style,
                 author=author,
                 cover_path=cover_path or None,
+                reviewed_cover=opts.reviewed_cover,
                 language=opts.language,
                 font_plan=font_plan,
                 title_page=bool(opts.title_page),
@@ -660,6 +861,16 @@ class AutoBookPipeline:
                 authored_glossary=opts.authored_glossary,
                 illustrated_lesson=opts.illustrated_lesson,
                 reference_table=opts.reference_table,
+                chapter_watermark=opts.chapter_watermark,
+                authored_procedure=opts.authored_procedure,
+                authored_timeline=opts.authored_timeline,
+                authored_chat=opts.authored_chat,
+                magazine_feature=opts.magazine_feature,
+                authored_self_check=opts.authored_self_check,
+                authored_sidenote=opts.authored_sidenote,
+                authored_external_link=opts.authored_external_link,
+                authored_letter=opts.authored_letter,
+                authored_composition=opts.authored_composition,
             )
             output_files["epub"] = epub_path
             epub_check = check_epub_structure(epub_path)

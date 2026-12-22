@@ -1,0 +1,9 @@
+name = "author-glossary-review"
+version = "1.0.0"
+domain = "editorial"
+output_schema = "author-glossary-proposal-v1"
+author = "AutoBookForge Community"
+license = "MIT"
+description = "只整理作者提供的术语、释义和原稿锚点，整稿摘要与人工批准由离线工具核对。"
+tags = ["editorial", "glossary", "author-review"]
+min_engine = "0.1.0"

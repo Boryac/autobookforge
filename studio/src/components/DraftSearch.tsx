@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { searchStudioDraft, MAX_DRAFT_QUERY, type DraftSearchHit, type DraftSearchResults, type DraftSearchTarget } from '../core/studioDraftSearch';
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { searchStudioDraft, MAX_DRAFT_QUERY, MAX_DRAFT_SCOPE, MAX_DRAFT_SCOPE_OPTIONS, type DraftSearchHit, type DraftSearchResults, type DraftSearchTarget } from '../core/studioDraftSearch';
 import type { BookAst, BlockDto } from '../types';
 import { useStudio } from '../state/store';
 import { DraftBatchReplace } from './DraftBatchReplace';
@@ -26,17 +26,34 @@ export function DraftSearch({ source, captureRevision, onSelect }: {
   const [run, setRun] = useState<Run | null>(null);
   const [choice, setChoice] = useState<DraftSearchHit | null>(null);
   const [replacement, setReplacement] = useState('');
+  const [scopeMode, setScopeMode] = useState<'all' | 'selected'>('all');
+  const [scope, setScope] = useState<string[]>([]);
   const [proposal, setProposal] = useState<{ hit: DraftSearchHit; block: BlockDto; text: string; current: () => boolean } | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const undoRevision = useRef<{ undo: Undo; current: () => boolean } | null>(null);
 
   useLayoutEffect(() => {
     setRun(null);
+    setScope([]);
     setChoice(null);
     setProposal(null);
     return () => { runRevision.current++; };
   }, [source]);
   const currentRun = run?.source === source && run.current() ? run : null;
+  const availableChapters = useMemo(() => {
+    if (scopeMode !== 'selected' || source.chapters.length > MAX_DRAFT_SCOPE_OPTIONS) return [];
+    const counts = new Map<string, number>();
+    for (const chapter of source.chapters) counts.set(chapter.id, (counts.get(chapter.id) ?? 0) + 1);
+    return source.chapters.flatMap((chapter, index) => chapter.id.trim() && counts.get(chapter.id) === 1
+      ? [{ id: chapter.id, number: index + 1, title: chapter.title.slice(0, 80).replace(/[\uD800-\uDBFF]$/, '') }]
+      : []);
+  }, [scopeMode, source]);
+  const invalidScope = scopeMode === 'selected' && (scope.length < 1 || scope.length > MAX_DRAFT_SCOPE ||
+    scope.some(id => !availableChapters.some(chapter => chapter.id === id)));
+  function clearSearch() {
+    runRevision.current++;
+    setRun(null); setChoice(null); setProposal(null);
+  }
   const activeUndo = undo?.ast === source ? undo : null;
   useLayoutEffect(() => {
     if (!activeUndo) {
@@ -91,18 +108,35 @@ export function DraftSearch({ source, captureRevision, onSelect }: {
     if (!value.trim() || value.length > MAX_DRAFT_QUERY) { setRun(null); return; }
     const workspaceCurrent = captureRevision();
     const current = () => runRevision.current === revision && workspaceCurrent();
-    const results = searchStudioDraft(source, value);
+    const results = searchStudioDraft(source, value, scopeMode === 'selected' ? scope : undefined);
     if (current()) setRun({ source, current, results });
   }
 
   return <form aria-label="查找当前书稿" className="abf-draft-search" onSubmit={submit}>
     <label>查找当前书稿 <input type="search" ref={input} maxLength={MAX_DRAFT_QUERY}
-      required onInput={() => { runRevision.current++; setRun(null); setChoice(null); setProposal(null); }} /></label>
-    <button className="abf-btn" type="submit">查找</button>
+      required onInput={clearSearch} /></label>
+    <button className="abf-btn" type="submit" disabled={invalidScope}>查找</button>
+    <label>查找范围 <select value={scopeMode} onChange={event => {
+      clearSearch(); setScopeMode(event.currentTarget.value === 'selected' ? 'selected' : 'all');
+    }}>
+      <option value="all">全书正文</option>
+      <option value="selected">选定章节正文</option>
+    </select></label>
+    {scopeMode === 'selected' && (source.chapters.length > MAX_DRAFT_SCOPE_OPTIONS ?
+      <p className="abf-hint">章节过多，无法列出选章范围。不会自动改为全书查找。</p> :
+      <label>选择章节（可不连续，最多 {MAX_DRAFT_SCOPE} 章）
+        <select multiple size={Math.min(6, Math.max(2, availableChapters.length))} value={scope}
+          onChange={event => { clearSearch(); setScope(Array.from(event.currentTarget.selectedOptions, option => option.value)); }}>
+          {availableChapters.map(chapter => <option key={chapter.id} value={chapter.id}>
+            第 {chapter.number} 章 · {chapter.title || '无标题章节'}
+          </option>)}
+        </select>
+      </label>)}
     <p role="status" className="abf-hint">{currentRun
-      ? '找到 ' + currentRun.results.hits.length + ' 个命中块。' +
+      ? currentRun.results.invalidScope ? '选章范围无效，未执行查找。' :
+        (scopeMode === 'selected' ? '在 ' + scope.length + ' 个选定章节中' : '') + '找到 ' + currentRun.results.hits.length + ' 个命中块。' +
         (currentRun.results.limited ? '已到扫描或结果上限，未显示部分不等于没有匹配。' : '')
-      : '按原文查找；只定位，不自动修改。'}
+      : invalidScope ? '请选择 1–16 个当前稿件中的唯一章节。' : '按原文查找；只定位，不自动修改。'}
     </p>
     {currentRun && <ol className="abf-draft-search-results">
       {currentRun.results.hits.map(hit => <li key={JSON.stringify([hit.chapterId, hit.blockIndex])}>

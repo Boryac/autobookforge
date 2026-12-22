@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "fields": {
+    "schema": {"type": "string"},
+    "source_sha256": {"type": "string"},
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "fields": {
+          "term": {"type": "string"},
+          "definition": {"type": "string"},
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "fields": {"chapter_index": {"type": "number"}, "paragraph": {"type": "string"}},
+              "required": ["chapter_index", "paragraph"]
+            }
+          }
+        },
+        "required": ["term", "definition", "references"]
+      }
+    }
+  },
+  "required": ["schema", "source_sha256", "entries"],
+  "forbid": ["html", "html_doc", "body_html", "final_text", "final_html", "page_html", "decision", "approval"]
+}

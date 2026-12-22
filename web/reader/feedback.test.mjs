@@ -89,3 +89,49 @@ test('edition review gives a trusted chapter only for the exact active edition',
   changed.works[0].editions[0].chapters[1].paragraphs[0]+=' revised';
   await assert.rejects(verifyReaderIssueCardInEdition(raw,changed,route));
 });
+
+test('explicit v2 issues bind exact bundled rich public bytes and never include content',async()=>{
+  const {readVerifiedBundledCatalog}=await import('./catalog.mjs');
+  const {createHash}=await import('node:crypto');
+  const {makeReaderIssueCardV2,verifyReaderIssueCardV2InEdition,makeReaderIssueCard}=await import('./feedback.mjs');
+  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const raw=structuredClone(loaded);
+  raw.works[0].editions=raw.works[0].editions.slice(0,1);
+  const [chapter]=raw.works[0].editions[0].chapters;
+  chapter.inline_figure={paragraph:1,png:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMBAAZZ/FsAAAAASUVORK5CYII=',alt:'Public raster',caption:'Public caption',credit:'Public author'};
+  chapter.public_translation={paragraph:1,language:'ar',direction:'rtl',text:'PUBLIC TRANSLATION'};
+  chapter.annotations=[{id:'known',paragraph:1,text:'PUBLIC NOTE'}];
+  const bytes=Buffer.from(JSON.stringify(raw)), expected=sha(bytes);
+  const bound=await readVerifiedBundledCatalog(new Response(bytes),expected);
+  assert.equal(bound.binding,null);assert.equal(bound.issueBinding?.sha256,expected);
+  assert.throws(()=>{bound.catalog.works[0].editions[0].chapters[0].paragraphs[0]='changed in place';},TypeError);
+  const card=makeReaderIssueCardV2(bound.catalog,bound.issueBinding,route,1,'layout_issue');
+  assert.deepEqual(JSON.parse(card),{type:'abf-reader-issue',version:2,scope:'full',work_id:route.workId,edition_id:route.editionId,
+    chapter_id:route.chapterId,paragraph:1,issue:'layout_issue',edition_catalog_sha256:expected});
+  assert.doesNotMatch(card,/PUBLIC|caption|Test line|note|reader_id|date|metric/);
+  assert.deepEqual(verifyReaderIssueCardV2InEdition(card,bound.catalog,bound.issueBinding,route),{chapterId:'dawn',paragraph:1,issue:'layout_issue'});
+  const other={...route,chapterId:'return'};
+  assert.deepEqual(verifyReaderIssueCardV2InEdition(card,bound.catalog,bound.issueBinding,other),{chapterId:'dawn',paragraph:1,issue:'layout_issue'});
+  assert.throws(()=>makeReaderIssueCardV2(bound.catalog,{...bound.issueBinding},route,1,'layout_issue'));
+  assert.throws(()=>makeReaderIssueCardV2(bound.catalog,bound.issueBinding,route,3,'layout_issue'));
+  await assert.rejects(makeReaderIssueCard(bound.catalog,route,1,'layout_issue'));
+  const compatibleBytes=Buffer.concat([bytes,Buffer.from('\n')]);
+  const stale=await readVerifiedBundledCatalog(new Response(compatibleBytes),sha(compatibleBytes));
+  assert.throws(()=>verifyReaderIssueCardV2InEdition(card,stale.catalog,stale.issueBinding,route));
+  const unmarked=await readVerifiedBundledCatalog(new Response(bytes));
+  assert.equal(unmarked.issueBinding,null);
+  assert.throws(()=>verifyReaderIssueCardV2InEdition(card,unmarked.catalog,bound.issueBinding,route));
+  const multi=Buffer.from(JSON.stringify(loaded));
+  assert.equal((await readVerifiedBundledCatalog(new Response(multi),sha(multi))).issueBinding,null);
+  for(const edit of [{scope:'trial'},{paragraph:3},{chapter_id:'unloaded'},{device:'private'},{edition_catalog_sha256:'0'.repeat(64)}]){
+    assert.throws(()=>verifyReaderIssueCardV2InEdition(JSON.stringify({...JSON.parse(card),...edit}),bound.catalog,bound.issueBinding,route));
+  }
+  const duplicate=card.replace('"paragraph":1','"para\\u0067raph":1,"paragraph":1');
+  assert.throws(()=>verifyReaderIssueCardV2InEdition(duplicate,bound.catalog,bound.issueBinding,route));
+  const pictures=structuredClone(raw);
+  pictures.works[0].editions[0].chapters[0].picture_pages=[{width_px:600,height_px:400,title:'Picture',
+    language:'en',illustration:{rect:{x:0,y:0,width:600,height:225},asset_path:'art/p.png',alt:'Unpinned external byte'},
+    child:{rect:{x:0,y:225,width:600,height:70},text:'A sample',font_px:24},cues:{child_ms:500}}];
+  const pictureBytes=Buffer.from(JSON.stringify(pictures));
+  assert.equal((await readVerifiedBundledCatalog(new Response(pictureBytes),sha(pictureBytes))).issueBinding,null);
+});

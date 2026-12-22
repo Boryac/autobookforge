@@ -14,7 +14,7 @@ const label=(value,max)=>typeof value==='string'&&value.length<=max&&!!value.tri
   !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value);
 const keys=['chapter','paragraph','anchor','file','sha256','alt','caption','credit'];
 
-async function readLocal(file,cap){
+export async function readLocal(file,cap){
   const candidate=path.resolve(file);
   if (process.platform==='win32' ? !/^[A-Za-z]:\\[^:]*/.test(candidate) || candidate.slice(2).includes(':') : candidate.startsWith('//')) throw reject();
   const resolved=await fs.realpath(candidate);

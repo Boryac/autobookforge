@@ -49,3 +49,5 @@ autobookforge convert script.txt --format epub --dramatic-script script.json --c
 - `speech` 对应相邻的两段：第一段为角色名或提示，第二段为对白。`direction` 对应一段舞台提示。一次支持 1–16 个角色条目，其中至少一条为 `speech`。UTF-8 JSON 上限 16 KiB，不接受额外或重复字段。
 - 仅支持单独生成 EPUB，不能与章内插图、纪事条目、双语对照或分段纹样同时使用。清单无效或定位不唯一时先报错，不创建这次导出的 EPUB 或封面。
 - 实际 EPUB 的对白与提示保留原顺序。合成样稿包内 XHTML 在 Windows Chrome 的 778 像素横排显示角色栏与对白栏，在 320 像素或关闭样式时按角色、对白、提示顺序展开；正常和 200% 文字测试未发现横向溢出。这不是实际 EPUB 阅读器、竖排剧本或印刷验收。
+
+也可以与[另一个章节的时间线](AUTHORED-TIMELINE.md)同时导出为横排 EPUB。启用时间线会保留整稿的短行边界并停用自动猜测场景标题，包括剧本所在章；原稿请使用明确章节标记。

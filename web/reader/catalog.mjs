@@ -66,6 +66,20 @@ const chapterLocale = chapter => ({
   ...(chapter.direction === undefined ? {} : {direction: chapterDirection(chapter.direction)}),
 });
 // One-based visible paragraph positions, shared with search, notes and paging.
+export const MAX_TRANSLATION_PAIRS=8;
+export const publicTranslationAt=(chapter,paragraph)=>
+  chapter.public_translation?.paragraph===paragraph?chapter.public_translation:
+  chapter.public_translations?.find(pair=>pair.paragraph===paragraph);
+
+export function validatedPublicTranslation(raw,paragraphs){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==4||
+     !['paragraph','language','direction','text'].every(key=>Object.hasOwn(raw,key))||
+     !Number.isSafeInteger(raw.paragraph)||raw.paragraph<1||raw.paragraph>paragraphs||
+     typeof raw.text!=='string'||!raw.text.trim()||raw.text.length>4000||
+     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(raw.text))throw Error('公开译文格式无效。');
+  return {paragraph:raw.paragraph,language:chapterLanguage(raw.language),direction:chapterDirection(raw.direction),text:raw.text.trim()};
+}
+
 function chapterHeadingLevels(chapter) {
   if (!Object.hasOwn(chapter,'heading_levels')) return {};
   const raw=chapter.heading_levels;
@@ -87,6 +101,7 @@ export function validateCatalog(input) {
   if (input?.version !== 1) throw new Error('不支持的书库清单版本。');
   let chars = 0;
   let allImageBytes = 0;
+  let translations = 0;
   const authors = list(input.authors, '作者', 1000).map(value => ({
     id: slug(value?.id, '作者'), name: str(value.name, '作者姓名', 150), bio: str(value.bio, '作者简介', 2000, true),
   }));
@@ -100,7 +115,7 @@ export function validateCatalog(input) {
     if (!authorIds.has(value.author)) throw new Error('作品的作者不存在。');
     if (value.series != null && !seriesIds.has(value.series)) throw new Error('作品的书系不存在。');
     const editions = list(value.editions, '版本', 25).map(edition => {
-      let figures=0, imageBytes=0;
+      let figures=0, imageBytes=0, editionTranslations=0;
       const editionId = slug(edition?.id, '版本');
       if (edition.format !== 'web') throw new Error('只支持 web 格式正文。');
       if (edition.sample !== undefined && typeof edition.sample !== 'boolean') throw new Error('试读设置应为布尔值。');
@@ -121,6 +136,24 @@ export function validateCatalog(input) {
           return paragraph;
         }),
         ...chapterHeadingLevels(chapter),
+        ...(() => {
+          if(chapter.public_translation===undefined&&chapter.public_translations===undefined)return {};
+          const singular=chapter.public_translation!==undefined;
+          if(singular&&chapter.public_translations!==undefined)throw Error('书库不能混用单段和多段公开译文。');
+          const raw=singular?[chapter.public_translation]:chapter.public_translations;
+          if(!Array.isArray(raw)||!raw.length||raw.length>MAX_TRANSLATION_PAIRS||
+             (editionTranslations+=raw.length)>MAX_TRANSLATION_PAIRS||
+             (translations+=raw.length)>2*MAX_TRANSLATION_PAIRS)throw Error('书库公开译文数量过多。');
+          const used=new Set();
+          const pairs=raw.map(value=>{
+            const pair=validatedPublicTranslation(value,chapter.paragraphs.length);
+            if(used.has(pair.paragraph))throw Error('同段公开译文重复。');
+            used.add(pair.paragraph);chars+=pair.text.length;
+            if(chars>MAX_CHARS)throw Error('书库正文过长。');
+            return pair;
+          }).sort((a,b)=>a.paragraph-b.paragraph);
+          return singular?{public_translation:pairs[0]}:{public_translations:pairs};
+        })(),
         ...(() => {
           if (chapter.inline_figure===undefined) return {};
           const encoded=chapter.inline_figure?.png;
@@ -184,7 +217,8 @@ export function settingsFor(input) {
   const font = typeof input?.font === 'number' && Number.isFinite(input.font) ? Math.min(28, Math.max(16, Math.round(input.font))) : 19;
   const line = typeof input?.line === 'number' && Number.isFinite(input.line) ? Math.min(2.4, Math.max(1.5,input.line)) : 1.8;
   const theme = ['system','light','dark','paper'].includes(input?.theme) ? input.theme : 'system';
-  return {theme,font,line};
+  const width = ['narrow','medium'].includes(input?.width) ? input.width : undefined;
+  return {theme,font,line,...(width?{width}:{})};
 }
 
 // Rust Book ({ meta, chapters }) and Studio BookAst ({title, chapters}) both
@@ -289,7 +323,9 @@ export function printableChapter({work,edition,chapter}, {paper}={}){
     const figure=chapter.inline_figure?.paragraph===i+1?chapter.inline_figure:null;
     const image=figure?'<figure><img src="'+inlineFigureSource(figure)+'" alt="'+esc(figure.alt).replace(/"/g,'&quot;')+'">'+
       '<figcaption>'+esc(figure.caption)+' <small>'+esc(figure.credit)+'</small></figcaption></figure>':'';
-    return '<'+tag+'>'+esc(p)+'</'+tag+'>'+image+(annotations.get(i+1)??[]).join('');
+    const translation=publicTranslationAt(chapter,i+1);
+    const translated=translation?'<aside aria-label="公开译文"><strong>译文</strong><p lang="'+translation.language+'" dir="'+translation.direction+'">'+esc(translation.text)+'</p></aside>':'';
+    return '<'+tag+'>'+esc(p)+'</'+tag+'>'+translated+image+(annotations.get(i+1)??[]).join('');
   }).join('\n');
   const sample=edition.sample?'<p class="sample" lang="zh-CN">\u8bd5\u8bfb\u00b7\u5f53\u524d\u7ae0\u8282</p>':'';
   return '<!doctype html>\n<html lang="und"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
@@ -303,14 +339,35 @@ export function printableChapter({work,edition,chapter}, {paper}={}){
     body+'</main></html>';
 }
 
+
+// Outline entries point to exact normalized source ordinals, never matching text.
+export function readerChapterHeadings(chapter){
+  if(!Array.isArray(chapter?.paragraphs)||!chapter.heading_levels)return [];
+  return Object.entries(chapter.heading_levels).flatMap(([ordinal,level])=>{
+    if(!/^[1-9]\d*$/.test(ordinal)||(level!==2&&level!==3))return [];
+    const paragraph=Number(ordinal), text=chapter.paragraphs[paragraph-1];
+    if(!Number.isSafeInteger(paragraph)||typeof text!=='string'||!text.length)return [];
+    let label='',count=0;
+    for(const unit of text){
+      if(count++===100){label+='…';break;}
+      label+=unit;
+    }
+    return [{paragraph,level,label}];
+  }).sort((a,b)=>a.paragraph-b.paragraph);
+}
+
 /** Filter only displayed bibliographic identity, never manuscript or personal text. */
 export function findCatalogWorks(catalog,query,scope={type:'catalog'}){
   if(typeof query!=='string'||query.length>120)return [];
   const needle=query.trim().toLowerCase();
   const authors=new Map(catalog.authors.map(({id,name})=>[id,name]));
   const series=new Map(catalog.series.map(({id,title})=>[id,title]));
+  const related=scope.type==='related-series'?catalog.works.find(work=>work.id===scope.id):null;
+  if(scope.type==='related-series'&&(!related?.series||!series.has(related.series)))return [];
   return catalog.works.filter(work=>{
-    if(scope.type!=='catalog'&&(!['author','series'].includes(scope.type)||work[scope.type]!==scope.id))return false;
+    if(related){
+      if(work.id===related.id||work.series!==related.series||(scope.sameAuthor===true&&work.author!==related.author))return false;
+    } else if(scope.type!=='catalog'&&(!['author','series'].includes(scope.type)||work[scope.type]!==scope.id))return false;
     return !needle||[work.title,authors.get(work.author),series.get(work.series)]
       .some(label=>label?.toLowerCase().includes(needle));
   });
@@ -349,19 +406,39 @@ export async function readBundledCatalogText(response){
   return new TextDecoder('utf-8',{fatal:true}).decode(await readCatalogBytes(response));
 }
 
+const knownIssueBindings=new WeakSet();
+export function isIssueCatalogBinding(binding,catalog){
+  return !!binding&&knownIssueBindings.has(binding)&&binding.catalog===catalog;
+}
+function freezeCatalog(value){
+  if(value&&typeof value==='object'&&!Object.isFrozen(value)){
+    for(const item of Object.values(value))freezeCatalog(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 // This is a publication-byte match, not a reader identifier or publisher attestation.
 export async function readVerifiedBundledCatalog(response,expectedSha256){
   const bytes=await readCatalogBytes(response);
   const catalog=validateCatalog(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
   const [work]=catalog.works;
   const edition=catalog.works.length===1&&work.editions.length===1?work.editions[0]:null;
-  const result={catalog,binding:null};
+  const result={catalog,binding:null,issueBinding:null};
   if(!edition||typeof expectedSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha256)
-    ||edition.chapters.some(ch=>ch.inline_figure||ch.picture_pages.length||ch.annotations.length||ch.quizzes?.length)
-    ||!globalThis.crypto?.subtle)return result;
+    ||edition.chapters.some(ch=>ch.picture_pages.length)||!globalThis.crypto?.subtle)return result;
   let digest;
   try{digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);}catch{return result;}
   const sha256=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
-  if(sha256===expectedSha256)result.binding={edition,sha256};
+  if(sha256===expectedSha256){
+    const textOnly=!edition.chapters.some(ch=>ch.public_translation||ch.public_translations?.length||
+      ch.inline_figure||ch.annotations.length||ch.quizzes?.length);
+    if(textOnly)result.binding={edition,sha256};
+    if(edition.chapters.some(ch=>ch.paragraphs.length)){
+      freezeCatalog(catalog);
+      result.issueBinding=Object.freeze({catalog,edition,sha256});
+      knownIssueBindings.add(result.issueBinding);
+    }
+  }
   return result;
 }

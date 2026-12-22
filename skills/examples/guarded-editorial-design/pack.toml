@@ -1,0 +1,9 @@
+name = "guarded-editorial-design"
+version = "1.0.0"
+domain = "visual"
+output_schema = "art-direction"
+author = "AutoBookForge Community"
+license = "MIT"
+description = "只提基于确定性样书的样式建议，保留文字、素材、人工否决和发布边界。"
+tags = ["visual", "editorial", "quality-gate"]
+min_engine = "0.1.0"

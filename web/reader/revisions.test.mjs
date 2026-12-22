@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validateCatalog, routeFor, readView} from './catalog.mjs';
-import {stageRevisions, applyRevision} from './revisions.mjs';
+import {stageRevisions, applyRevision, compareAnchoredRevisionChapter, localEditionLineage, movedRevisionPublicAnchor} from './revisions.mjs';
 import {createNoteSession} from './notes.mjs';
 const edition=(id,chapters,more={})=>({id,label:'版本 '+id,format:'web',chapters:chapters.map(id=>({id,title:id,paragraphs:['正文']})),...more});
 const catalog=(editions,work='atlas')=>validateCatalog({
@@ -185,4 +185,73 @@ test('reports authored headings independently of exact retained prose changes',(
   assert.deepEqual(result.changed,[]);
   assert.deepEqual(result.headingChanges.map(chapter=>chapter.id),['three','two','one']);
   assert.equal(result.unsupported,0);
+});
+
+test('anchored revision excerpts require same identity and unchanged unique neighbors',()=>{
+  const old='same '.repeat(90)+'旧𠮷old'+' tail'.repeat(300);
+  const revised='same '.repeat(90)+'新🐦new'+' tail'.repeat(300);
+  const before={id:'chapter',paragraphs:['stable left',old,'stable right','paragraph stays']};
+  const after={id:'chapter',paragraphs:['stable left',revised,'stable right','paragraph stays']};
+  const exact=compareAnchoredRevisionChapter(before,after);
+  assert.equal(exact.state,'ready');
+  assert.equal(exact.rows.length,1);assert.equal(exact.rows[0].paragraph,2);
+  assert.match(exact.rows[0].before,/旧𠮷old/);
+  assert.match(exact.rows[0].after,/新🐦new/);
+  assert.ok(exact.rows[0].before.length<=165);
+  assert.equal(exact.skipped,0);
+  assert.equal(compareAnchoredRevisionChapter(before,{...after,id:'renamed'}).state,'unsupported');
+  assert.equal(compareAnchoredRevisionChapter(before,{...after,paragraphs:['insertion',...after.paragraphs]}).state,'unstable');
+  assert.equal(compareAnchoredRevisionChapter({id:'one',paragraphs:['before']},{id:'one',paragraphs:['after']}).skipped,1);
+  const repeated=compareAnchoredRevisionChapter({id:'one',paragraphs:['anchor','before','anchor']},{id:'one',paragraphs:['anchor','after','anchor']});
+  assert.deepEqual(repeated.rows,[]);assert.equal(repeated.skipped,1);
+  const tooLong={id:'one',paragraphs:Array(301).fill('x')};
+  assert.equal(compareAnchoredRevisionChapter(tooLong,tooLong).state,'too-long');
+});
+
+test('work lineage uses only declared relationships and flags missing, cycles and scope conflicts',()=>{
+  const rows=[
+    {id:'next-b',supersedes:'origin'}, {id:'cycle-tail',supersedes:'cycle-a'},
+    {id:'trial-mismatch',supersedes:'origin',sample:true}, {id:'next-a',supersedes:'origin'},
+    {id:'origin'}, {id:'unknown-tail',supersedes:'missing-direct'},
+    {id:'cycle-a',supersedes:'cycle-b'}, {id:'cycle-b',supersedes:'cycle-a'},
+    {id:'missing-direct',supersedes:'not-loaded'}, {id:'trial-tail',supersedes:'trial-mismatch',sample:true},
+  ].map(row=>({label:'label-'+row.id,sample:false,...row,chapters:[{paragraphs:['NOT PROVIDED TO LINEAGE']}]}));
+  const expected={
+    'next-b':'linked','cycle-tail':'cycle','trial-mismatch':'cross-scope','next-a':'linked',
+    origin:'undeclared','unknown-tail':'missing-ancestor','cycle-a':'cycle','cycle-b':'cycle',
+    'missing-direct':'missing','trial-tail':'cross-scope-ancestor',
+  };
+  const actual=localEditionLineage({editions:rows});
+  assert.deepEqual(actual.map(row=>row.id),rows.map(row=>row.id));
+  assert.deepEqual(Object.fromEntries(actual.map(row=>[row.id,row.state])),expected);
+  assert.equal(actual.find(row=>row.id==='unknown-tail').missing,'not-loaded');
+  assert.doesNotMatch(JSON.stringify(actual),/NOT PROVIDED TO LINEAGE|chapters|paragraphs/);
+  assert.deepEqual(localEditionLineage({editions:[rows[0],rows[0]]}),[]);
+});
+
+test('moved revision continuation requires a unique exact public paragraph in a different chapter on both sides',()=>{
+  const original='A long exact public source paragraph. '.repeat(18);
+  const oldEdition=edition('old',['deleted','control']);
+  oldEdition.chapters[0].paragraphs=[original];
+  const replacement=edition('next',['fallback','destination'],{supersedes:'old'});
+  replacement.chapters[1].paragraphs=['Other material',original];
+  const active=routeFor('#read/atlas/old/deleted'), base=catalog([oldEdition]);
+  const [offer]=stageRevisions(base,catalog([replacement]),active);
+  assert.equal(offer.chapterRetained,false);
+  assert.deepEqual(movedRevisionPublicAnchor(base,offer,active,{paragraph:1,offset:410}),
+    {chapterId:'destination',paragraph:2,offset:410});
+  assert.equal(movedRevisionPublicAnchor(base,offer,active,{paragraph:1,offset:original.length}),null);
+  assert.equal(movedRevisionPublicAnchor(base,offer,{...active,chapterId:'control'},{paragraph:1,offset:0}),null);
+  const duplicate=structuredClone(replacement);
+  duplicate.chapters[0].paragraphs.push(original);
+  const [ambiguous]=stageRevisions(base,catalog([duplicate]),active);
+  assert.equal(movedRevisionPublicAnchor(base,ambiguous,active,{paragraph:1,offset:0}),null);
+  const duplicatedSource=structuredClone(oldEdition);
+  duplicatedSource.chapters[1].paragraphs.push(original);
+  const doubled=catalog([duplicatedSource]),[unsafe]=stageRevisions(doubled,catalog([replacement]),active);
+  assert.equal(movedRevisionPublicAnchor(doubled,unsafe,active,{paragraph:1,offset:0}),null);
+  const changed=structuredClone(replacement);
+  changed.chapters[1].paragraphs[1]+='small edit';
+  const [inexact]=stageRevisions(base,catalog([changed]),active);
+  assert.equal(movedRevisionPublicAnchor(base,inexact,active,{paragraph:1,offset:0}),null);
 });

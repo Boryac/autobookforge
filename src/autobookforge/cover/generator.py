@@ -15,6 +15,8 @@ from typing import Optional, Sequence
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from .editorial import EDITORIAL_STYLES, render_editorial_cover
+
 COVER_W, COVER_H = 1600, 2560
 MAX_LOGO_PIXELS = 4 * 1024 * 1024
 
@@ -188,6 +190,14 @@ def generate_cover(
     seed: Optional[int] = None,
 ) -> str:
     """生成竖版封面 PNG，返回输出路径。"""
+    if style in EDITORIAL_STYLES:
+        # These compositions intentionally omit the legacy brand block and logo.
+        with render_editorial_cover(title, author, subtitle, style=style,
+                                    width=width, height=height, load_font=load_font) as cover:
+            out_dir = os.path.dirname(os.path.abspath(output_path))
+            os.makedirs(out_dir, exist_ok=True)
+            cover.save(output_path, "PNG", optimize=True)
+        return output_path
     if style in ("auto", "", None):
         style = DEFAULT_STYLE
     cfg = _resolve_style(style)
@@ -325,4 +335,4 @@ def generate_cover_from_template(
 
 
 def available_styles() -> Sequence[str]:
-    return tuple(COVER_STYLES.keys())
+    return (*COVER_STYLES, *EDITORIAL_STYLES)

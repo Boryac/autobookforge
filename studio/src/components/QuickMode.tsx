@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { api } from '../ipc';
+import { api, isTauri } from '../ipc';
 import { preflightBlockMessage } from '../core/preflight';
-import { useStudio } from '../state/store';
+import { useStudio, type DraftImportOrigin } from '../state/store';
 import { BUILTIN_SAMPLE } from '../samples';
+import { EpubImportDetails } from './EpubImportDetails';
 import type { AssetsReportDto, BookAst, BuildReportDto } from '../types';
 
 const PRESETS = [
@@ -20,7 +21,7 @@ const TIERS = [
   { id: 'L2', label: 'L2 AI 生成', note: '成本最高 / 需端侧模型(M3)' },
 ];
 
-type MarkdownPreview = { book: BookAst; current: () => boolean };
+type MarkdownPreview = { book: BookAst; origin: DraftImportOrigin; current: () => boolean };
 const PREVIEW_TITLE_LIMIT = 80;
 const PREVIEW_CHAPTER_LIMIT = 8;
 
@@ -79,10 +80,11 @@ export function QuickMode() {
   }
 
   function applyMarkdownPreview() {
+    if (busy) return;
     const staged = pendingMarkdown.current;
     clearMarkdownPreview();
     if (!staged?.current()) return;
-    loadAst(staged.book);
+    loadAst(staged.book, staged.origin);
     setStep(1);
   }
 
@@ -120,15 +122,16 @@ export function QuickMode() {
     setBusy(true);
     setError(null);
     try {
+      const origin = path === null ? 'builtin' : isTauri() ? 'desktop-local' : 'browser-demo';
       const book = await api.ingestBook(path ?? BUILTIN_SAMPLE.source);
       if (!current()) return;
-      if (book.source_kind === 'markdown') {
-        const staged = { book, current };
+      if (book.source_kind === 'markdown' || book.source_kind === 'epub') {
+        const staged = { book, origin, current } as const;
         pendingMarkdown.current = staged;
         setMarkdownPreview(staged);
         return;
       }
-      loadAst(book);
+      loadAst(book, origin);
       setStep(1);
     } catch (e) {
       if (current()) {
@@ -219,8 +222,8 @@ export function QuickMode() {
               <button type="button" className="abf-btn" disabled={busy} onClick={acceptImport}>确认导入</button>
             </div>
           ) : markdownPreview ? (
-            <section aria-label="Markdown 目录预览">
-              <h3>Markdown 目录预览 · 旧规则解析</h3>
+            <section aria-label={markdownPreview.book.source_kind === 'epub' ? 'EPUB 导入预览' : 'Markdown 目录预览'}>
+              {markdownPreview.book.source_kind === 'epub' ? <EpubImportDetails book={markdownPreview.book} /> : <><h3>Markdown 目录预览 · 旧规则解析</h3>
               <p className="abf-hint">
                 《{clipPreviewTitle(markdownPreview.book.title)}》· {markdownPreview.book.chapters.length} 章。仅供检查目录，不会纠正标题层级；应用后才会替换当前书稿。
               </p>
@@ -232,6 +235,7 @@ export function QuickMode() {
               {markdownPreview.book.chapters.length > PREVIEW_CHAPTER_LIMIT && (
                 <p className="abf-hint">仅显示前 {PREVIEW_CHAPTER_LIMIT} 章。</p>
               )}
+              </>}
               <div className="abf-actions">
                 <button type="button" className="abf-btn" onClick={clearMarkdownPreview}>取消预览</button>
                 <button type="button" className="abf-btn primary" disabled={busy} onClick={applyMarkdownPreview}>应用已预览书稿</button>

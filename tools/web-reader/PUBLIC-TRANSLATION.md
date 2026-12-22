@@ -1,0 +1,25 @@
+# 在 Web Reader 发布一段作者译文
+
+本功能只发布作者明确提供的译文，不发起翻译，也不判断译文的准确性。准备原稿 JSON，用 `(Get-FileHash -Algorithm SHA256 .\book.json).Hash.ToLowerInvariant()` 取原始文件摘要，再写下面的清单：
+
+```json
+{
+  "schema_version": 1,
+  "source_sha256": "<原稿文件摘要>",
+  "chapter": 1,
+  "paragraph": 2,
+  "anchor": "整段原文",
+  "language": "ar",
+  "direction": "rtl",
+  "translation": "النص العربي"
+}
+```
+
+章、段按 Reader 导入后的次序从 1 开始，不计分隔块。锚点必须与导入后去掉首尾空白的整段完全相同。译文语种和 ltr／rtl 方向均须明确填写，不猜测。清单上限 128 KiB，译文不超过 4,000 个 UTF-16 单元。
+
+```powershell
+node tools/web-reader/package.mjs --input book.json --out reader-full --full --public-translation translation.json
+node tools/web-reader/package.mjs --input book.json --out reader-trial --trial-chapters 1 --last-chapter-paragraphs 1 --public-translation translation.json
+```
+
+每次打包最多一段公开译文。译文跟在目标原文之后，原文跨页时跟在最后一片之后。打印 HTML 也沿用相同顺序和语种／方向标记。试读范围外的译文及其元数据不会进入试读包。不会覆盖旧目录或上传；带公开译文的版本暂不参与 v1 修订增量或段落问题卡。

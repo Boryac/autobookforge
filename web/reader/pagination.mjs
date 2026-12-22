@@ -25,7 +25,8 @@ export function paginateChapter(paragraphs,requested,settings={}, {materializeTe
   if(profile==='continuous') return [paragraphs.map((text,i)=>part(text,i+1,0,text.length,true))];
   const font=Number.isFinite(settings.font)?Math.min(28,Math.max(16,settings.font)):19;
   const line=Number.isFinite(settings.line)?Math.min(2.4,Math.max(1.5,settings.line)):1.8;
-  const capacity=Math.max(90,Math.floor(profiles[profile]*(19/font)*(1.8/line)));
+  const measure=settings.width==='narrow'?31/43:settings.width==='medium'?37/43:1;
+  const capacity=Math.max(90,Math.floor(profiles[profile]*(19/font)*(1.8/line)*measure));
   const pages=[];
   let page=[],remaining=capacity;
   function turn(){if(page.length)pages.push(page);page=[];remaining=capacity;}
@@ -71,4 +72,17 @@ export function readingDirection(key,direction){
   if(key==='ArrowRight')return direction==='rtl'?-1:1;
   if(key==='ArrowLeft')return direction==='rtl'?1:-1;
   return null;
+}
+
+// Keep the same normalized source coordinates across two simulated page widths.
+export function compareParagraphPages(paragraphs){
+  if (!Array.isArray(paragraphs)||paragraphs.length<1||paragraphs.length>300) return null;
+  let units=0;
+  for(const text of paragraphs){
+    if(typeof text!=='string'||(units+=text.length)>120_000)return null;
+  }
+  return {
+    phone:paginateChapter(paragraphs,'compact',{},{materializeText:false}),
+    wide:paginateChapter(paragraphs,'paged',{},{materializeText:false}),
+  };
 }

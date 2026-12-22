@@ -190,3 +190,58 @@ it('previews a literal first match, confirms exactly one, and never replays stal
     env.IS_REACT_ACT_ENVIRONMENT = was;
   }
 });
+
+it('searches only explicitly chosen noncontiguous chapters and invalidates old exact hits when scope changes', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const was = env.IS_REACT_ACT_ENVIRONMENT; env.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const fixture: BookAst = { title: 'scope', source_kind: 'txt', word_count: 0, total_blocks: 3,
+    chapters: ['one', 'two', 'three'].map(id => ({ id, title: id, word_count: 0,
+      blocks: [{ kind: 'paragraph', text: 'needle in ' + id }] })) };
+  const latest: { ast: BookAst | null } = { ast: null };
+  function Harness() {
+    const studio = useStudio();
+    latest.ast = studio.ast;
+    return h('div', null,
+      h('button', { id: 'scope-load', onClick: () => { studio.loadAst(fixture); studio.setMode('studio'); } }), h(App));
+  }
+  const form = () => host.querySelector<HTMLFormElement>('.abf-draft-search')!;
+  const hits = () => [...form().querySelectorAll<HTMLButtonElement>('[data-draft-locate]')];
+  function setScope(ids: string[]) {
+    const list = form().querySelector<HTMLSelectElement>('select[multiple]')!;
+    for (const option of list.options) option.selected = ids.includes(option.value);
+    list.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function submit() { form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }
+  try {
+    await act(() => root.render(h(StudioProvider, { children: h(Harness) })));
+    await act(() => host.querySelector<HTMLButtonElement>('#scope-load')!.click());
+    const original = latest.ast;
+    await act(() => {
+      const mode = form().querySelector<HTMLSelectElement>('select')!;
+      mode.value = 'selected';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(form().querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true);
+    await act(() => setScope(['one', 'three']));
+    await act(() => { form().querySelector<HTMLInputElement>('input[type=search]')!.value = 'needle'; submit(); });
+    expect(hits().map(button => button.textContent)).toEqual([expect.stringContaining('needle in one'), expect.stringContaining('needle in three')]);
+    await act(() => hits()[1].click());
+    expect(document.activeElement?.textContent).toBe('needle in three');
+    const old = hits()[1];
+    await act(() => setScope(['two']));
+    expect(hits()).toHaveLength(0);
+    await act(() => old.click());
+    expect(host.querySelector('.abf-chapter-title')?.textContent).toBe('three');
+    await act(submit);
+    expect(hits().map(button => button.textContent)).toEqual([expect.stringContaining('needle in two')]);
+    expect(latest.ast).toBe(original);
+    expect(searchStudioDraft(fixture,'needle',[])).toMatchObject({ hits: [], invalidScope: true });
+    expect(searchStudioDraft(fixture,'needle',['one','one'])).toMatchObject({ hits: [], invalidScope: true });
+    expect(searchStudioDraft(fixture,'needle',['missing'])).toMatchObject({ hits: [], invalidScope: true });
+    expect(searchStudioDraft(fixture,'needle',['three','one']).hits.map(hit => hit.chapterId)).toEqual(['one','three']);
+  } finally {
+    await act(() => root.unmount()); host.remove(); env.IS_REACT_ACT_ENVIRONMENT = was;
+  }
+});

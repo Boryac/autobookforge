@@ -45,3 +45,45 @@ autobookforge convert opening.txt --format epub --inline-figure opener.json --co
 ### 开场图页面的留白
 
 横排开场图章节会把章题、插图、图注和正文收进同一栏：窄屏两侧各留至少 16 像素，宽屏至少 28 像素，长行居中收窄。章题原有的装饰不再和开场图争抢视线。段后插图、无图章节和竖排章节不套用这组间距。关掉样式仍按章题、开场图、正文阅读。
+
+
+## 透明章题底纹：织物与墨晕
+
+`linen-swatch` 是留白逐渐收束的稀疏交织短线，适合札记、书信和纪实章节；`ink-edge` 是右侧多层羽化墨形，适合古典叙事、诗集或人文随笔。两款都是 720 × 360 的原创程序 PNG，不含外购素材或扫描原图，几何不同，不靠换色区分。
+
+```powershell
+python tools/make_chapter_texture.py linen-swatch linen.png
+python tools/make_chapter_texture.py ink-edge ink.png
+```
+
+每条命令输出 PNG 的 SHA-256、来源标识和建议署名 `AutoBookForge 程序纹样`。将两份 PNG、各自摘要与署名填入[多章底纹清单](AUTHORED-CHAPTER-WATERMARK.md)，指定两章不同的准确章名与章号，然后用 `--chapter-watermark` 导出。无需把底纹当作插图，也不能给这两个预设传 `--anchor` 或 `--chapter-title`。
+
+透明背景可顺应阅读器主题；底纹只在章首背景显示，不进入正文。关闭 CSS 时底纹消失，章名和署名仍可读。深色、灰阶和实际印刷表现仍应单独校样，不应放大当作满版出血图。
+
+
+## 多枝植物版画开章图
+
+`botanical-engraving`（900 × 420）在暖纸底上，用弯曲分枝、深浅叶脉、局部交叉刻线和小花芽构成一幅较细致的原创程序插图。不同于 `field-specimen` 的单叶图表构图，适合自然札记、散文或植物主题手记。它不是物种鉴定图，也不是扫描、外购或模型生成的作品。
+
+用[开章图示例](CHAPTER-OPENER-FIGURE.md)中的 `opening.txt` 试导：
+
+```powershell
+python tools/make_chapter_texture.py botanical-engraving engraving.png --chapter 0 --chapter-title "第一章 潮线" --alt "带有细纹的抽象枝叶版画" --caption "章首纹样。AutoBookForge 程序植物版画"
+autobookforge convert opening.txt --format epub --inline-figure engraving.json --correct-level 0 --no-cover --font-embed none -o ./engraving-output
+```
+
+PNG 中没有正文或标题文字。图版在深色阅读主题中仍保留自身纸底；关闭 CSS 时正文、标题和替代文本不依赖图案。实际细线印刷效果需按成品尺寸校样。
+
+
+## 河雾山水开章图
+
+`river-mist-landscape`（900 × 420）以偏左的多层远山、斜向浅河和右下疏松构成章首横图，不同距离的墨色、淡纸纹与断续水线各自服务于层次。可用于古典叙事、地理志或游记开章。它是工具绘制的原创程序插图，不对应历史画作、真实地貌或馆藏，不含下载或模型生成的素材。
+
+用[开章图示例](CHAPTER-OPENER-FIGURE.md)中的 `opening.txt` 试导：
+
+```powershell
+python tools/make_chapter_texture.py river-mist-landscape mist.png --chapter 0 --chapter-title "第一章 潮线" --alt "疏松立在近岸，浅河穿过远山" --caption "河岸烟岚。AutoBookForge 程序山水"
+autobookforge convert opening.txt --format epub --inline-figure mist.json --correct-level 0 --no-cover --font-embed none -o ./mist-output
+```
+
+图版与正文分开，在深色主题保留自身浅纸底；小屏时仍可看出岸线和留白，细松针不是阅读所必需的内容。实体印刷需另行按成品大小校样。

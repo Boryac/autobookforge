@@ -45,8 +45,8 @@ it('requests reading order only explicitly after a receipt and discards outdated
     buttons(1).click();
     pending[1](index('second','<script>literal title</script>')); await flush();
     const entry = document.querySelector('#fileList ol li')!;
-    expect(entry.textContent).toBe('<script>literal title</script>');
-    expect(entry.children).toHaveLength(0);
+    expect(entry.firstChild?.textContent).toBe('<script>literal title</script>');
+    expect(entry.querySelector('script')).toBeNull();
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();

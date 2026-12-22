@@ -322,6 +322,29 @@
       </div>
 
       <!-- 统计磁贴 -->
+      <details class="tile" id="offlineReviewPanel">
+        <summary>填写离线审阅回复</summary>
+        <p>手动选择收到的请求卡和同一份 EPUB。校验在此浏览器完成，不上传文件。</p>
+        <label>审阅请求卡 <input id="reviewerRequest" type="file" accept=".json,application/json"></label>
+        <label>收到的 EPUB <input id="reviewerEpub" type="file" accept=".epub,application/epub+zip"></label>
+        <button type="button" class="chip" id="reviewerVerify">核对收到的请求与 EPUB</button>
+        <p id="reviewerStatus" role="status"></p>
+        <fieldset id="reviewerDecision" disabled>
+          <legend>审阅建议（不代表发布或身份认证）</legend>
+          <label>结论 <select id="reviewerDisposition">
+            <option value="">请选择</option><option value="no_issue_observed">未发现问题</option>
+            <option value="revise">建议修改</option><option value="unable_to_review">无法审阅</option>
+          </select></label>
+          <div>建议修改时请选择问题类别（最多五项）</div>
+          <label><input type="checkbox" value="layout">排版</label>
+          <label><input type="checkbox" value="content">内容</label>
+          <label><input type="checkbox" value="accessibility">无障碍</label>
+          <label><input type="checkbox" value="links">链接</label>
+          <label><input type="checkbox" value="rights">权利材料</label>
+          <label><input type="checkbox" value="other">其他</label>
+          <button type="button" class="chip" id="reviewerDownload">下载审阅回复卡</button>
+        </fieldset>
+      </details>
       <div class="tile tile-stats">
         <div class="tile-label">处理统计</div>
         <div class="stat-grid">

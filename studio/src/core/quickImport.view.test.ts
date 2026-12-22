@@ -106,8 +106,9 @@ it.each([
   }
 });
 
-it.each(['apply', 'cancel', 'draft edit', 'mode change', 'path change'] as const)(
-  'holds the parsed Markdown draft until explicit, current confirmation: %s', async variant => {
+it.each([['markdown', 'apply'], ['markdown', 'cancel'], ['markdown', 'draft edit'], ['markdown', 'mode change'],
+  ['markdown', 'path change'], ['epub', 'apply'], ['epub', 'cancel'], ['epub', 'draft edit']] as const)(
+  'holds the parsed %s draft until explicit, current confirmation: %s', async (format, variant) => {
     const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prior = env.IS_REACT_ACT_ENVIRONMENT;
     env.IS_REACT_ACT_ENVIRONMENT = true;
@@ -116,7 +117,7 @@ it.each(['apply', 'cancel', 'draft edit', 'mode change', 'path change'] as const
     const markdown: BookAst = {
       ...draft,
       title: 'Markdown outline',
-      source_kind: 'markdown',
+      source_kind: format,
       chapters: Array.from({ length: 9 }, (_, i) => ({
         id: 'chapter-' + i,
         title: i === 0 ? '雪'.repeat(79) + '𠮷'.repeat(30) : 'chapter title ' + i,
@@ -144,22 +145,24 @@ it.each(['apply', 'cancel', 'draft edit', 'mode change', 'path change'] as const
     };
     const title = () => host.querySelector('#title')?.textContent;
     const original = () => host.querySelector('#original')?.textContent;
-    const preview = () => host.querySelector('[aria-label="Markdown 目录预览"]');
+    const preview = () => host.querySelector(format === 'epub' ? '[aria-label="EPUB 导入预览"]' : '[aria-label="Markdown 目录预览"]');
     try {
       await act(() => root.render(h(StudioProvider, { children: h(Harness) })));
-      await act(async () => { setPath('C:/fixtures/sample.md'); });
+      const samplePath = format === 'epub' ? 'C:/fixtures/sample.epub' : 'C:/fixtures/sample.md';
+      await act(async () => { setPath(samplePath); });
       await act(async () => host.querySelector<HTMLButtonElement>('.abf-quick button.primary')!.click());
-      expect(ingest).toHaveBeenCalledWith('C:/fixtures/sample.md');
+      expect(ingest).toHaveBeenCalledWith(samplePath);
       expect(ingest).toHaveBeenCalledTimes(1);
       expect(title()).toBe('Original');
       await act(async () => { finish(markdown); });
       expect(title()).toBe('Original');
       expect(original()).toBe('Original');
-      expect(preview()?.textContent).toContain('旧规则解析');
+      expect(preview()?.textContent).toContain(format === 'epub' ? 'EPUB 导入核对' : '旧规则解析');
+      if (format === 'epub') expect(preview()?.textContent).toContain('注释跳转和对应关系不会保留');
       expect(preview()?.textContent).toContain('9 章');
       const rows = preview()!.querySelectorAll('li');
       expect(rows).toHaveLength(8);
-      expect(rows[0].textContent).toBe('雪'.repeat(79) + '𠮷…');
+      expect(rows[0].textContent).toBe('雪'.repeat(79) + '𠮷…' + (format === 'epub' ? ' · 0 块' : ''));
       expect(preview()?.textContent).not.toContain('chapter title 8');
 
       const button = (name: string) => [...preview()!.querySelectorAll('button')].find(node => node.textContent === name)!;

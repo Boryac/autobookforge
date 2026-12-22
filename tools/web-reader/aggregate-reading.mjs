@@ -134,12 +134,13 @@ async function readBoundScope(file,expectedSha256){
     throw Error('所选书库无效，或其确切内容与 v2 报告不匹配。');
   }
 }
-const HELP='用法：node tools/web-reader/aggregate-reading.mjs (--scope 范围.json | --catalog 书库.json) --report 报告1.json [--report …] --out 新结果.json [--minimum 5]';
+const HELP='用法：node tools/web-reader/aggregate-reading.mjs (--scope 范围.json | --catalog 书库.json) --report 报告1.json [--report …] --out 新结果.json [--minimum 5] [--with-catalog-binding]';
 function args(argv){
   const reports=[],unique=new Map();
   for(let i=0;i<argv.length;i++){
     const key=argv[i];
-    if(!['--scope','--catalog','--report','--out','--minimum'].includes(key)||unique.has(key))throw Error('存在未知或重复参数。');
+    if(!['--scope','--catalog','--report','--out','--minimum','--with-catalog-binding'].includes(key)||unique.has(key))throw Error('存在未知或重复参数。');
+    if(key==='--with-catalog-binding'){unique.set(key,true);continue;}
     const value=argv[++i];
     if(!value||value.startsWith('--'))throw Error('参数缺少值。');
     if(key==='--report')reports.push(value);
@@ -147,9 +148,10 @@ function args(argv){
   }
   if(unique.has('--scope')===unique.has('--catalog')||!unique.has('--out')||!reports.length||reports.length>REPORT_MAX)
     throw Error('须明确指定范围、1–300 份报告和新输出文件。');
+  if(unique.has('--with-catalog-binding')&&!unique.has('--catalog'))throw Error('精确绑定仅能在 --catalog 模式下输出。');
   const raw=unique.get('--minimum');
   if(raw!==undefined&&!/^\d{1,3}$/.test(raw))throw Error('阈值必须为整数。');
-  return {scope:unique.get('--scope'),catalog:unique.get('--catalog'),out:unique.get('--out'),reports,minimum:raw===undefined?THRESHOLD_MIN:Number(raw)};
+  return {scope:unique.get('--scope'),catalog:unique.get('--catalog'),out:unique.get('--out'),reports,withCatalogBinding:unique.has('--with-catalog-binding'),minimum:raw===undefined?THRESHOLD_MIN:Number(raw)};
 }
 async function main(argv){
   if(argv.includes('--help')){console.log(HELP);return;}
@@ -159,7 +161,8 @@ async function main(argv){
     const {scope,sha256}=options.catalog
       ?await readBoundScope(options.catalog,reports[0]?.edition_catalog_sha256)
       :{scope:await readSanitized(options.scope),sha256:null};
-    const out=aggregateReports(reports,scope,options.minimum,sha256);
+    const generated=aggregateReports(reports,scope,options.minimum,sha256);
+    const out=options.withCatalogBinding?{...generated,edition_catalog_sha256:sha256}:generated;
     try{await fs.writeFile(options.out,JSON.stringify(out,null,2)+'\n',{flag:'wx'});}
     catch(error){throw Error(error.code==='EEXIST'?'输出已存在，不会覆盖。':'无法创建新输出文件。');}
     console.log('离线汇总文件已创建。没有上传任何数据。');

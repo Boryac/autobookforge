@@ -1,0 +1,9 @@
+name = "alt-text-review"
+version = "1.0.0"
+domain = "accessibility"
+output_schema = "author-alt-text-proposal-v1"
+author = "AutoBookForge Community"
+license = "MIT"
+description = "仅整理作者明示的图片替代文字提案，确切素材、证据和人工采纳必须独立核对。"
+tags = ["accessibility", "alt-text", "author-review"]
+min_engine = "0.1.0"

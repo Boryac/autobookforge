@@ -1,4 +1,5 @@
 """Index a bounded immutable EPUB snapshot without extracting or rendering it."""
+from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 import re
@@ -68,8 +69,8 @@ def _bound_central_directory(payload):
     return total
 
 
-def inspect_epub_spine(payload: bytes, expected_sha256: str) -> dict:
-    """Return ordinal/title pairs bound to exact snapshot; not rendered or certified."""
+@contextmanager
+def _open_epub_package(payload: bytes, expected_sha256: str):
     if not isinstance(payload, bytes) or not 0 < len(payload) <= EPUB_RECEIPT_LIMIT:
         raise ArtifactSpineError("Missing or oversized EPUB snapshot.")
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
@@ -99,37 +100,82 @@ def inspect_epub_spine(payload: bytes, expected_sha256: str) -> dict:
                 raise ArtifactSpineError("Unsupported EPUB package root.")
             package = _local_path(roots[0].get("full-path", ""))
             opf, _ = _read_xml(archive, members, package)
-            manifests, spines = opf.findall(_OPF + "manifest"), opf.findall(_OPF + "spine")
-            if opf.tag != _OPF + "package" or len(manifests) != 1 or len(spines) != 1:
+            if opf.tag != _OPF + "package":
                 raise ArtifactSpineError("Invalid EPUB package structure.")
-            base = package.rpartition("/")[0]
-            by_id = {}
-            for item in manifests[0].findall(_OPF + "item"):
-                key = item.get("id")
-                href = _local_path(item.get("href", ""))
-                member = (base + "/" if base else "") + href
-                if not key or key in by_id or member not in members or members[member].is_dir():
-                    raise ArtifactSpineError("Invalid or ambiguous EPUB manifest item.")
-                by_id[key] = (member, item.get("media-type"))
-            rows = spines[0].findall(_OPF + "itemref")
-            if not 0 < len(rows) <= _SPINE_LIMIT:
-                raise ArtifactSpineError("Unsupported EPUB spine length.")
-            seen = set()
-            chapters = []
-            total = 0
-            for ordinal, row in enumerate(rows, 1):
-                member, media = by_id.get(row.get("idref"), (None, None))
-                if media != "application/xhtml+xml" or member in seen:
-                    raise ArtifactSpineError("Spine must locate unique local XHTML members.")
-                seen.add(member)
-                total += members[member].file_size
-                if total > _SPINE_XML_LIMIT:
-                    raise ArtifactSpineError("EPUB spine XML exceeds its total size limit.")
-                document, _ = _read_xml(archive, members, member, allow_html_doctype=True)
-                if document.tag != _XHTML + "html" or document.find(_XHTML + "body") is None:
-                    raise ArtifactSpineError("Spine member is not XHTML.")
-                chapters.append({"ordinal": ordinal, "title": _title(document)})
+            yield archive, members, package, opf
     except (BadZipFile, RuntimeError, NotImplementedError, OSError) as exc:
         raise ArtifactSpineError("Unreadable EPUB archive.") from exc
+
+
+def read_epub_package_metadata(payload: bytes, expected_sha256: str):
+    """Read only the verified package XML, without opening any chapter."""
+    with _open_epub_package(payload, expected_sha256) as (_, _, _, opf):
+        metadata = opf.findall(_OPF + "metadata")
+        if len(metadata) != 1:
+            raise ArtifactSpineError("EPUB requires one package metadata element.")
+        return metadata[0]
+
+
+def _inspect_epub_spine(payload: bytes, expected_sha256: str, selected: int | None = None, visitor=None):
+    """Return ordinal/title pairs bound to exact snapshot; not rendered or certified."""
+    selected_body = None
+    with _open_epub_package(payload, expected_sha256) as (archive, members, package, opf):
+        if visitor is not None:
+            metadata = opf.findall(_OPF + "metadata")
+            if len(metadata) != 1:
+                raise ArtifactSpineError("EPUB requires one package metadata element.")
+            visitor(None, metadata[0])
+        manifests, spines = opf.findall(_OPF + "manifest"), opf.findall(_OPF + "spine")
+        if opf.tag != _OPF + "package" or len(manifests) != 1 or len(spines) != 1:
+            raise ArtifactSpineError("Invalid EPUB package structure.")
+        base = package.rpartition("/")[0]
+        by_id = {}
+        for item in manifests[0].findall(_OPF + "item"):
+            key = item.get("id")
+            href = _local_path(item.get("href", ""))
+            member = (base + "/" if base else "") + href
+            if not key or key in by_id or member not in members or members[member].is_dir():
+                raise ArtifactSpineError("Invalid or ambiguous EPUB manifest item.")
+            by_id[key] = (member, item.get("media-type"))
+        rows = spines[0].findall(_OPF + "itemref")
+        if not 0 < len(rows) <= _SPINE_LIMIT:
+            raise ArtifactSpineError("Unsupported EPUB spine length.")
+        seen = set()
+        chapters = []
+        total = 0
+        for ordinal, row in enumerate(rows, 1):
+            member, media = by_id.get(row.get("idref"), (None, None))
+            if media != "application/xhtml+xml" or member in seen:
+                raise ArtifactSpineError("Spine must locate unique local XHTML members.")
+            seen.add(member)
+            total += members[member].file_size
+            if total > _SPINE_XML_LIMIT:
+                raise ArtifactSpineError("EPUB spine XML exceeds its total size limit.")
+            document, _ = _read_xml(archive, members, member, allow_html_doctype=True)
+            if document.tag != _XHTML + "html" or document.find(_XHTML + "body") is None:
+                raise ArtifactSpineError("Spine member is not XHTML.")
+            if visitor is not None:
+                visitor(member, document)
+            chapters.append({"ordinal": ordinal, "title": _title(document)})
+            if ordinal == selected:
+                selected_body = document.find(_XHTML + "body")
+    if selected is not None and selected_body is None:
+        raise ArtifactSpineError("Chapter ordinal is not in this EPUB.")
     return {"schema": "autobookforge.epub-spine-index.v1", "sha256": expected_sha256, "bytes": len(payload),
-            "spine": chapters}
+            "spine": chapters}, selected_body
+
+
+def inspect_epub_spine(payload: bytes, expected_sha256: str) -> dict:
+    return _inspect_epub_spine(payload, expected_sha256)[0]
+
+
+def select_epub_spine_body(payload: bytes, expected_sha256: str, ordinal: int):
+    if type(ordinal) is not int or not 1 <= ordinal <= _SPINE_LIMIT:
+        raise ArtifactSpineError("Invalid EPUB chapter ordinal.")
+    index, body = _inspect_epub_spine(payload, expected_sha256, ordinal)
+    return index["spine"][ordinal - 1]["title"], body
+
+
+def visit_epub_documents(payload: bytes, expected_sha256: str, visitor) -> None:
+    """Visit package metadata (name None), then exact bounded local spine documents."""
+    _inspect_epub_spine(payload, expected_sha256, visitor=visitor)

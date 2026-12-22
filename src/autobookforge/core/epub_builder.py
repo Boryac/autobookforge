@@ -23,6 +23,17 @@ from typing import Optional
 from ebooklib import epub
 
 from . import ornaments as orn
+from .authored_composition import AuthoredComposition, prepare_authored_composition
+from .reviewed_cover import ReviewedCover
+from .authored_letter import AuthoredLetter, LETTER_CSS, prepare_authored_letter
+from .authored_external_link import AuthoredExternalLink, EXTERNAL_LINK_CSS, prepare_authored_external_link
+from .authored_sidenote import AuthoredSidenote, SIDENOTE_CSS, prepare_authored_sidenote
+from .authored_self_check import AuthoredSelfCheck, SELF_CHECK_CSS, prepare_authored_self_check
+from .magazine_feature import MagazineFeature, FEATURE_CSS, FEATURE_IMAGE_PATH, prepare_magazine_feature
+from .authored_chat import AuthoredChat, CHAT_CSS, prepare_authored_chat
+from .authored_timeline import AuthoredTimeline, TIMELINE_CSS, prepare_authored_timeline
+from .authored_procedure import AuthoredProcedure, PROCEDURE_CSS, prepare_authored_procedure
+from .chapter_watermark import ChapterWatermarkCollection, ChapterWatermarkSpec, prepare_chapter_watermarks, watermark_styles
 from .reference_table import ReferenceTable, TABLE_CSS, prepare_reference_table
 from .illustrated_lesson import IllustratedLesson, LESSON_CSS, LESSON_IMAGE_PATH, prepare_illustrated_lesson
 from .authored_glossary import AuthoredGlossary, GLOSSARY_CSS, GLOSSARY_PATH, GLOSSARY_TITLE, prepare_glossary
@@ -30,7 +41,7 @@ from .authored_epigraph import AuthoredEpigraph, EPIGRAPH_CSS, prepare_epigraph
 from .scholarly_note import ScholarlyNote, prepare_scholarly_note
 from .authored_verse import AuthoredVerse, VERSE_CSS, prepare_verse
 from .annals import ANNALS_CSS, AnnalRecord, prepare_annal
-from .chapter_figure import InlineFigureCollection, InlineFigureSpec, prepare_figures
+from .chapter_figure import InlineFigureCollection, InlineFigureSpec, figures_are_openers, prepare_figures
 from .dramatic_script import SCRIPT_CSS, DramaticScript, prepare_script
 from .parallel_text import PARALLEL_CSS, ParallelSelection, prepare_parallel_selection
 from .splitter import BookSplit, Chapter
@@ -200,9 +211,20 @@ def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str
                      _glossary: dict[int, str] | None = None,
                      _lesson: dict[int, str] | None = None,
                      _table: dict[int, str] | None = None,
+                     _procedure: dict[int, str] | None = None,
+                     _timeline: dict[int, str] | None = None,
+                     _chat: dict[int, str] | None = None,
+                     _magazine: dict[int, str] | None = None,
+                     _self_check: dict[int, str] | None = None,
+                     _sidenote: dict[int, str] | None = None,
+                     _letter: dict[int, str] | None = None,
+                     _composition: dict[int, str] | None = None,
+                     _external_link: dict[int, str] | None = None,
+                     _watermark_credit: str = "",
+                     _watermark_class: str = "",
                      _epigraph: dict[int, str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table
+    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition
     if _annal is not None:
         indices, markup = _annal
         blocks = dict.fromkeys(indices, "")
@@ -217,7 +239,8 @@ def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str
     inline = _figure if _figure is not None and _figure[0] is not None else None
     opener = _figure[1] if _figure is not None and _figure[0] is None else ""
     inner = orn.chapter_xhtml(ch, ornament=ornament, _figure=inline, _authored_blocks=blocks,
-                              _chapter_open=opener, _chapter_end=end)
+                              _chapter_open=opener, _chapter_end=end, _watermark_credit=_watermark_credit,
+                              _watermark_class=_watermark_class)
     if _annal is not None and not vertical:
         inner = '<div class="abf-annals">' + inner + '</div>'
     if _parallel is not None and not vertical:
@@ -246,6 +269,7 @@ def build_epub(
     style: str = DEFAULT_STYLE,
     author: str = "",
     cover_path: Optional[str] = None,
+    reviewed_cover: ReviewedCover | None = None,
     identifier: Optional[str] = None,
     language: str = "zh-Hans",
     publisher: str = "AutoBookForge",
@@ -267,8 +291,109 @@ def build_epub(
     authored_glossary: AuthoredGlossary | None = None,
     illustrated_lesson: IllustratedLesson | None = None,
     reference_table: ReferenceTable | None = None,
+    chapter_watermark: ChapterWatermarkSpec | ChapterWatermarkCollection | None = None,
+    authored_procedure: AuthoredProcedure | None = None,
+    authored_timeline: AuthoredTimeline | None = None,
+    authored_chat: AuthoredChat | None = None,
+    magazine_feature: MagazineFeature | None = None,
+    authored_self_check: AuthoredSelfCheck | None = None,
+    authored_sidenote: AuthoredSidenote | None = None,
+    authored_external_link: AuthoredExternalLink | None = None,
+    authored_letter: AuthoredLetter | None = None,
+    authored_composition: AuthoredComposition | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
+    if reviewed_cover is not None:
+        if type(reviewed_cover) is not ReviewedCover:
+            raise ValueError("Expected validated ReviewedCover bytes.")
+        if cover_path is not None:
+            raise ValueError("A reviewed cover cannot be combined with cover_path.")
+    composition_blocks, composition_css = {}, ""
+    if authored_composition is not None:
+        if vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check,
+            authored_sidenote, authored_external_link, authored_letter,
+        )):
+            raise ValueError("Composition requires horizontal EPUB without additional structures or segment ornaments.")
+        composition_blocks, composition_css = prepare_authored_composition(book, authored_composition)
+    if authored_letter is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check,
+            authored_sidenote, authored_external_link))
+    ):
+        raise ValueError("Authored letter requires standalone horizontal EPUB layout.")
+    letter_blocks = prepare_authored_letter(book, authored_letter) if authored_letter is not None else None
+    if authored_external_link is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check, authored_sidenote))
+    ):
+        raise ValueError("Authored external link requires standalone horizontal EPUB layout.")
+    external_link_blocks = prepare_authored_external_link(book, authored_external_link) if authored_external_link is not None else None
+    if authored_sidenote is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check))
+    ):
+        raise ValueError("Authored sidenote requires standalone horizontal EPUB layout.")
+    sidenote_blocks = prepare_authored_sidenote(book, authored_sidenote) if authored_sidenote is not None else None
+    if authored_self_check is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature))
+    ):
+        raise ValueError("Authored self-check requires standalone horizontal EPUB layout.")
+    self_check_blocks = prepare_authored_self_check(book, authored_self_check) if authored_self_check is not None else None
+    if magazine_feature is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat))
+    ):
+        raise ValueError("Magazine feature requires standalone horizontal EPUB layout.")
+    magazine_blocks = prepare_magazine_feature(book, magazine_feature) if magazine_feature is not None else None
+    if authored_chat is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline))
+    ):
+        raise ValueError("Authored chat requires horizontal EPUB without other structural layouts or segment ornaments.")
+    if authored_chat is not None and inline_figure is not None and not figures_are_openers(inline_figure):
+        raise ValueError("Authored chat can only be combined with chapter openers, not paragraph figures.")
+    chat_blocks = prepare_authored_chat(book, authored_chat) if authored_chat is not None else None
+    if authored_timeline is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark, authored_procedure))
+    ):
+        raise ValueError("Timeline requires horizontal EPUB and may combine only with a dramatic script.")
+    if (authored_timeline is not None and dramatic_script is not None
+            and authored_timeline.chapter_index == dramatic_script.chapter_index):
+        raise ValueError("Timeline and dramatic script must select different chapters.")
+    timeline_blocks = prepare_authored_timeline(book, authored_timeline) if authored_timeline is not None else None
+    if authored_procedure is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark))
+    ):
+        raise ValueError("Technical procedure requires standalone horizontal EPUB layout.")
+    procedure_blocks = prepare_authored_procedure(book, authored_procedure) if authored_procedure is not None else None
+    if chapter_watermark is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table))
+    ):
+        raise ValueError("Chapter watermark requires standalone horizontal EPUB layout.")
+    prepared_watermarks = prepare_chapter_watermarks(book, chapter_watermark) if chapter_watermark is not None else ()
+    watermarks_by_chapter = {spec.chapter_index: (style_class, credit) for spec, _, _, style_class, credit in prepared_watermarks}
     if reference_table is not None and (
         vertical or page_ornament == "segment" or any(layout is not None for layout in (
             annal_record, inline_figure, parallel_text, dramatic_script, authored_verse,
@@ -328,10 +453,15 @@ def build_epub(
         raise ValueError("Scholarly note cannot be combined with a figure placed after a paragraph.")
     figures_by_chapter = {spec.chapter_index: placement for spec, _, _, placement in prepared_figures}
     reserved_paths = {path.casefold() for _, path, _, _ in prepared_figures}
+    if reviewed_cover is not None:
+        reserved_paths.update(("cover.png", "cover.xhtml"))
     if glossary_markup:
         reserved_paths.add(GLOSSARY_PATH.casefold())
     if lesson_blocks is not None:
         reserved_paths.add(LESSON_IMAGE_PATH.casefold())
+    if magazine_blocks is not None:
+        reserved_paths.add(FEATURE_IMAGE_PATH.casefold())
+    reserved_paths.update(path.casefold() for _, path, _, _, _ in prepared_watermarks)
     if reserved_paths:
         import posixpath
 
@@ -379,7 +509,17 @@ def build_epub(
                     + (EPIGRAPH_CSS if prepared_epigraph is not None else "")
                     + (GLOSSARY_CSS if glossary_markup else "")
                     + (LESSON_CSS if lesson_blocks is not None else "")
-                    + (TABLE_CSS if table_blocks is not None else ""),
+                    + (TABLE_CSS if table_blocks is not None else "")
+                    + watermark_styles(prepared_watermarks)
+                    + (PROCEDURE_CSS if procedure_blocks is not None else "")
+                    + (TIMELINE_CSS if timeline_blocks is not None else "")
+                    + (CHAT_CSS if chat_blocks is not None else "")
+                    + (FEATURE_CSS if magazine_blocks is not None else "")
+                    + (SELF_CHECK_CSS if self_check_blocks is not None else "")
+                    + (SIDENOTE_CSS if sidenote_blocks is not None else "")
+                    + (EXTERNAL_LINK_CSS if external_link_blocks is not None else "")
+                    + (LETTER_CSS if letter_blocks is not None else "")
+                    + composition_css,
         )
     )
 
@@ -423,7 +563,10 @@ def build_epub(
 
     # ---- 封面 ----
     spine: list = ["nav"]
-    if cover_path and os.path.exists(cover_path):
+    if reviewed_cover is not None:
+        eb.set_cover("cover.png", reviewed_cover.png)
+        spine = ["cover", "nav"]
+    elif cover_path and os.path.exists(cover_path):
         with open(cover_path, "rb") as fh:
             cover_bytes = fh.read()
         # EbookLib derives the OPF media type from the packaged filename.
@@ -451,8 +594,14 @@ def build_epub(
     if illustrated_lesson is not None:
         eb.add_item(epub.EpubItem(uid="illustrated_lesson_png", file_name=LESSON_IMAGE_PATH,
                                  media_type="image/png", content=illustrated_lesson.figure.png))
+    if magazine_feature is not None:
+        eb.add_item(epub.EpubItem(uid="magazine_feature_png", file_name=FEATURE_IMAGE_PATH,
+                                 media_type="image/png", content=magazine_feature.figure.png))
+    for spec, path, uid, _, _ in prepared_watermarks:
+        eb.add_item(epub.EpubItem(uid=uid, file_name=path, media_type="image/png", content=spec.png))
     items: list = []
     for ch in book.chapters:
+        watermark_class, watermark_credit = watermarks_by_chapter.get(ch.index, ("", ""))
         item = epub.EpubHtml(
             title=ch.title or f"第{ch.index + 1}章",
             file_name=f"chap_{ch.index:04d}.xhtml",
@@ -469,6 +618,17 @@ def build_epub(
             _glossary=glossary_blocks.get(ch.index),
             _lesson=lesson_blocks if illustrated_lesson is not None and ch.index == illustrated_lesson.figure.chapter_index else None,
             _table=table_blocks if reference_table is not None and ch.index == reference_table.chapter_index else None,
+            _procedure=procedure_blocks if authored_procedure is not None and ch.index == authored_procedure.chapter_index else None,
+            _timeline=timeline_blocks if authored_timeline is not None and ch.index == authored_timeline.chapter_index else None,
+            _chat=chat_blocks if authored_chat is not None and ch.index == authored_chat.chapter_index else None,
+            _magazine=magazine_blocks if magazine_feature is not None and ch.index == magazine_feature.figure.chapter_index else None,
+            _self_check=self_check_blocks if authored_self_check is not None and ch.index == authored_self_check.chapter_index else None,
+            _sidenote=sidenote_blocks if authored_sidenote is not None and ch.index == authored_sidenote.chapter_index else None,
+            _composition=composition_blocks.get(ch.index),
+            _letter=letter_blocks if authored_letter is not None and ch.index == authored_letter.chapter_index else None,
+            _external_link=external_link_blocks if authored_external_link is not None and ch.index == authored_external_link.chapter_index else None,
+            _watermark_credit=watermark_credit,
+            _watermark_class=watermark_class,
             _note=prepared_note if scholarly_note is not None and ch.index == scholarly_note.chapter_index else None,
         )
         _link_css(item)
@@ -487,7 +647,7 @@ def build_epub(
     eb.add_item(epub.EpubNcx())
     eb.add_item(epub.EpubNav())
 
-    epub.write_epub(output_path, eb, {})
+    epub.write_epub(output_path, eb, {"raise_exceptions": True} if reviewed_cover is not None else {})
     return output_path
 
 

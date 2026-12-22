@@ -1,6 +1,6 @@
 # AutoBookForge
 
-全自动 TXT 精排电子书生产引擎。把任意格式混乱的纯文本 TXT，通过规则驱动的编码检测、文本清洗、智能分章、双层纠错、精排样式注入与封面生成，一键输出出版社级别的 EPUB / MOBI / AZW3。
+面向书稿整理、精细排版和本地交付的电子书生产工具。通过确定性的编码检测、文本清洗、分章、纠错、版式和封面生成，输出可进一步核对的 EPUB；可选转换 MOBI / AZW3。出版级质量需要独立的编辑和实际设备/印刷验收。
 
 **核心指标**：默认零大语言模型 API 调用，纯本地 CPU 运行，API 成本为零；另提供可选的 LLM 增强层（API 地址与密钥由使用者自行填写），用于章节命名、封面设计参数与语义级校对。
 
@@ -34,10 +34,10 @@
 | 质量自检 | 自研 | 章长分布、正文覆盖率、序号单调率，异常自动告警 |
 | 规则层纠错 | 自研规则引擎 | JSON 规则库 + 混淆集，同音错别字/标点误用/搭配不当/重复字词 |
 | 统计层纠错 | 自研轻量 NGram | 混淆集候选生成 + 词表打分，CPU 秒级，无需模型权重 |
-| 精排排版 | 自研 CSS 注入 | 简约/文艺/商务/古籍 四套风格，规避 Kindle text-indent 覆盖 |
+| 精排排版 | 自研 CSS 注入 | 简约/文艺/商务/古籍/国学 五套外观预设，规避 Kindle text-indent 覆盖 |
 | EPUB 生成 | EbookLib | EPUB3，嵌套目录，封面，结构自检 |
 | MOBI/AZW3 | Calibre ebook-convert | 可选，未安装时优雅降级 |
-| 封面生成 | Pillow 直绘 | 6 套配色，9:16 竖版 1600x2560，零浏览器依赖 |
+| 封面生成 | Pillow 直绘 | 基础配色及显式 folio/plate 构图，1600x2560，无浏览器依赖 |
 | CLI | Typer | convert / info / watch / serve 子命令 |
 | Web UI | FastAPI + 原生前端 | 拖拽上传、六步导航、左右分栏 diff、进度轮询 |
 | 自动化 | watchdog | 目录监听，批量处理 |
@@ -75,6 +75,8 @@ pip install -e .
 
 ## 快速开始
 
+第一次制书可先阅读[本地出版工作流](docs/LOCAL-PUBLISHING-WORKFLOW.md)：从整理原稿、选择版式、核对素材，到纠错、预检、交付和定稿归档。复杂结构和可选功能都有各自指南；样书未经独立验收不能称为正式出版级。
+
 ```bash
 # 基础用法：TXT 转 EPUB（文艺风格，双层纠错）
 autobookforge convert novel.txt -o ./output
@@ -103,9 +105,9 @@ autobookforge watch ./novels -o ./output
 | `--output, -o` | `./output` | 输出目录 |
 | `--format, -f` | `epub` | 输出格式，逗号分隔 |
 | `--style, -s` | `literary` | Python 排版预设：minimal/literary/business/classic/guoxue（别名：简约/文艺/商务/古籍/国学） |
-| `--correct-level, -c` | `2` | 纠错强度：1=仅规则，2=规则+统计 |
+| `--correct-level, -c` | `2` | 纠错强度：0=关闭，1=仅规则，2=规则+统计 |
 | `--cover / --no-cover` | 生成 | 是否生成封面 |
-| `--cover-style` | `auto` | 封面配色：auto/minimal/literary/business/classic/tech/design |
+| `--cover-style` | `auto` | 封面样式：auto/minimal/literary/business/classic/tech/design/folio/plate |
 | `--title / --author` | 自动推断 | 书名 / 作者 |
 | `--report` | 关闭 | 输出纠错报告 |
 | `--llm / --no-llm` | 关闭 | 启用 LLM 增强（需先填写 API 地址与密钥） |
@@ -150,6 +152,8 @@ autobookforge convert novel.txt --format epub --inline-figure figure.json -o ./o
 
 整本书可组合[多章插图清单](docs/CHAPTER-FIGURE-COLLECTION.md)，也可用[合并已选清单](docs/COMBINE-FIGURE-MANIFESTS.md)一次准备。
 
+[公开素材来源](docs/OPEN-ASSET-SOURCES.md)供作者核对，另有[非破坏性图片裁切](docs/PREPARE-ASSET-DERIVATIVES.md)、[从派生回执登记](docs/REGISTRY-FROM-DERIVATIVES.md)及[印刷分辨率核对](docs/ASSET-PRINT-QUALITY.md)。
+
 ### EPUB 纪事条目（Python CLI）
 
 要把书稿里连续的日期、记录、按语排成一条纪事，可使用 [纪事条目示例](docs/AUTHORED-ANNALS.md)。程序保留原文顺序，不推断日期或生成内容。
@@ -166,9 +170,15 @@ autobookforge convert novel.txt --format epub --inline-figure figure.json -o ./o
 
 教材可从同一原稿分别生成[学生练习册、答案分册及教师版](docs/EXERCISE-EDITIONS.md)；对稿件进行确定性的局部修订时，可先[预览并批准编辑建议](docs/EDITORIAL-PROPOSAL.md)，将结果保存为新副本。
 
+其他作者交付：[SSML 阅读脚本](docs/SSML-READING-SCRIPT.md)、[封面宣发图](docs/PREPARE-COVER-PROMOS.md)、[封面展开样张](docs/PREPARE-COVER-WRAP.md)及[事实限定的文案候选](docs/DRAFT-BOOK-POSITIONING.md)。
+
 其他结构：[跨章术语表](docs/AUTHORED-GLOSSARY.md) · [参考表格](docs/AUTHORED-REFERENCE-TABLE.md) · [亲子共读图文分区](docs/ILLUSTRATED-READING-LESSON.md)。
 
+还提供[对白气泡](docs/AUTHORED-CHAT-BUBBLES.md)、[连续年表](docs/AUTHORED-TIMELINE.md)、[技术步骤](docs/AUTHORED-TECHNICAL-PROCEDURE.md)、[杂志式图文](docs/AUTHORED-MAGAZINE-FEATURE.md)及[固定版面](docs/FIXED-LAYOUT-EDITION.md)；装饰性章题底纹参见[明确章节底纹](docs/AUTHORED-CHAPTER-WATERMARK.md)。
+
 想知道样书实际通过了什么检查？查看[结构版式验收台账](docs/STRUCTURAL-LAYOUT-ACCEPTANCE.md)。
+
+近期样书的详细验收缺口见[出版就绪复核](docs/PORTFOLIO-READINESS.md)，完整需求对照见[PRD v2 状态审查](docs/PRD-V2-STATUS-AUDIT.md)。
 
 校对可先[核对成对标点](docs/PAIRED-PUNCTUATION-REVIEW.md)与[指定术语变体](docs/REVIEW-GLOSSARY-VARIANTS.md)，再将明确选中的结果[转成需批准的编辑建议](docs/GLOSSARY-TO-EDITORIAL-PROPOSAL.md)。
 

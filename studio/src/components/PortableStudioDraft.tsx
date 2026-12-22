@@ -1,19 +1,26 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_OPTIONS, useStudio } from '../state/store';
+import { StudioSnapshotMetadata, snapshotMetadataFields } from './StudioSnapshotMetadata';
+import { validateStudioBookMetadata } from '../core/studioBookMetadata';
 import type { BookAst } from '../types';
-import { compareStudioDraftVersions } from '../core/compareStudioDraftVersions';
+import { StudioSnapshotChapterCompare } from './StudioSnapshotChapterCompare';
+import { compareStudioDraftSettings, compareStudioDraftVersions } from '../core/compareStudioDraftVersions';
 import { MAX_STUDIO_DRAFT_BYTES, parseStudioDraft, saveStudioDraft, type PortableStudioDraft } from '../core/portableStudioDraft';
 
 export function PortableStudioDraft({ apply }: { apply: (ast: BookAst) => void }) {
-  const { ast, options, busy, dirty, captureStudioBuild, setOptions } = useStudio();
+  const { ast, options, busy, dirty, captureStudioBuild, setOptions, commitBookMetadata } = useStudio();
   const latest = useRef(0);
   const [proposal, setProposal] = useState<{ draft: PortableStudioDraft; current: () => boolean } | null>(null);
   const [status, setStatus] = useState('');
   const [compareRequested, setCompareRequested] = useState(false);
+  const [copyField, setCopyField] = useState<typeof snapshotMetadataFields[number]['key'] | null>(null);
+  const [snapshotCompare, setSnapshotCompare] = useState(false);
   useLayoutEffect(() => () => { latest.current++; }, []);
   const active = proposal?.current() ? proposal : null;
   const comparison = useMemo(() => ast && active && compareRequested
     ? compareStudioDraftVersions(ast, active.draft.ast) : null, [ast, active, compareRequested]);
+  const settingsChanges = useMemo(() => active && compareRequested
+    ? compareStudioDraftSettings(options, active.draft.options) : [], [options, active, compareRequested]);
 
   async function read(file?: File) {
     const id = ++latest.current;
@@ -21,6 +28,8 @@ export function PortableStudioDraft({ apply }: { apply: (ast: BookAst) => void }
     const valid = () => latest.current === id && current();
     setProposal(null);
     setCompareRequested(false);
+    setCopyField(null);
+    setSnapshotCompare(false);
     setStatus('');
     if (!file) return;
     try {
@@ -33,6 +42,24 @@ export function PortableStudioDraft({ apply }: { apply: (ast: BookAst) => void }
     } catch {
       if (valid()) setStatus('无法读取 Studio 草稿，请选择有效的 2 MiB 以内草稿文件。');
     }
+  }
+
+  function confirmMetadataCopy() {
+    if (busy || !ast || !active?.current() || !copyField) return;
+    const value = active.draft.ast[copyField];
+    try {
+      const exact = validateStudioBookMetadata({ title: 'Draft', author: '', language: '', [copyField]: value ?? '' });
+      if ((exact[copyField] ?? undefined) !== (value ?? undefined)) throw new Error('Not exact');
+    } catch {
+      setStatus('此快照值不符合当前编辑规则，未复制；可手动编辑项目书目信息。');
+      return;
+    }
+    const next = commitBookMetadata(ast, { title: ast.title, author: ast.author, language: ast.language, [copyField]: value });
+    if (!next) return;
+    latest.current++;
+    setProposal(null);
+    setCopyField(null);
+    setStatus('已复制所选书目字段；未打开快照，未修改正文或排版设置。');
   }
 
   function download() {
@@ -62,12 +89,36 @@ export function PortableStudioDraft({ apply }: { apply: (ast: BookAst) => void }
       onChange={event => { void read(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} /></label>
     {active && <div>
       <p>草稿：{active.draft.ast.title} · {active.draft.ast.chapters.length} 章</p>
+      <button type="button" onClick={() => setSnapshotCompare(open => !open)}>
+        {snapshotCompare ? '关闭两份草稿对比' : '与另一份草稿只读对比'}
+      </button>
+      {snapshotCompare && <StudioSnapshotChapterCompare first={active.draft} firstCurrent={active.current} />}
       {dirty && <p>当前稿件有未保存的编辑，打开草稿会替换这些编辑。</p>}
       {ast && <button type="button" onClick={() => {
         if (active.current()) setCompareRequested(true);
       }}>只读对比当前稿件</button>}
       {ast && compareRequested && <section aria-label="草稿版本对比">
-        <p>以选中的草稿为旧版，对比当前编辑稿。对比不修改稿件，也不比对排版设置。</p>
+        <p>以选中的草稿为旧版，对比当前编辑稿和可携带的排版设置。对比不修改稿件或设置。</p>
+        <StudioSnapshotMetadata before={active.draft.ast} after={ast} beforeLabel="旧版草稿" afterLabel="当前草稿" />
+        <p>可只复制一个书目字段，不替换正文或排版设置。</p>
+        {snapshotMetadataFields.filter(({ key }) => active.draft.ast[key] !== ast[key]).map(({ key, label }) =>
+          <button key={key} type="button" disabled={busy} aria-pressed={copyField === key}
+            onClick={() => { if (active.current()) { setCopyField(key); setStatus(''); } }}>选取旧版{label}</button>
+        )}
+        {copyField && <div>
+          <p>只复制已选字段，以上表中的旧版值为准。</p>
+          <button type="button" disabled={busy} onClick={confirmMetadataCopy}>确认复制所选书目字段</button>
+          <button type="button" onClick={() => setCopyField(null)}>取消复制</button>
+        </div>}
+        <h4>排版和导出偏好</h4>
+        <p>只比较保存的设置，不核验已导出的 EPUB 或 PDF，也不比较本机路径及版权审批。</p>
+        {settingsChanges.length ? <table>
+          <caption>变化的排版和导出偏好</caption>
+          <thead><tr><th scope="col">设置</th><th scope="col">旧版草稿</th><th scope="col">当前设置</th></tr></thead>
+          <tbody>{settingsChanges.map(row => <tr key={row.key}>
+            <th scope="row">{row.label}</th><td>{row.previous}</td><td>{row.current}</td>
+          </tr>)}</tbody>
+        </table> : <p>可携带的排版设置没有变化。</p>}
         {!comparison && <p role="status">稿件超出对比范围，或有缺失、重复的章节标识；未尝试猜测对应关系。</p>}
         {comparison && <>
           <p>旧版：{comparison.previousTitle} · 当前：{comparison.currentTitle}</p>

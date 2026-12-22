@@ -2,6 +2,10 @@
 // AST 编辑操作以不可变方式更新，保留 originalAst 快照供 Diff 审校对比。
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BlockDto, BookAst, BuildOptions, BuildReportDto, StudioMode } from '../types';
+import { prepareStudioChapterInsertion, prepareStudioChapterMerge, prepareStudioChapterSplit, type ChapterMergePlan, type ChapterMergeRequest,
+  type ChapterSplitPlan, type ChapterSplitRequest, type ChapterInsertionPlan, type ChapterInsertionRequest } from '../core/studioChapterSplit';
+
+import { prepareStudioChapterBatchMove, type ChapterBatchMoveRequest } from '../core/studioChapterBatchMove';
 
 export const DEFAULT_OPTIONS: BuildOptions = {
   preset: 'simple',
@@ -19,6 +23,10 @@ export const DEFAULT_OPTIONS: BuildOptions = {
   out_dir: 'output',
 };
 
+export type DraftImportOrigin = 'desktop-local' | 'browser-demo' | 'builtin' | 'portable' | 'authored' | 'unrecorded';
+
+export type BookMetadataEdit = Pick<BookAst, 'title' | 'author' | 'language'>;
+
 export type DraftBlockEdit = { chapterId: string; blockIndex: number; block: BlockDto; text: string };
 
 export interface OutlineEditCommit {
@@ -33,6 +41,7 @@ export interface StudioState {
   mode: StudioMode;
   ast: BookAst | null;
   original: BookAst | null;
+  importOrigin: DraftImportOrigin;
   options: BuildOptions;
   report: BuildReportDto | null;
   busy: boolean;
@@ -41,7 +50,7 @@ export interface StudioState {
   setOptions: (patch: Partial<BuildOptions>) => void;
   setAst: (ast: BookAst) => void;
   /** 载入新书：同时刷新原文快照。 */
-  loadAst: (ast: BookAst) => void;
+  loadAst: (ast: BookAst, origin?: DraftImportOrigin) => void;
   captureQuickImport: () => () => boolean;
   beginStudioImport: () => { current: () => boolean; release: () => void } | null;
   captureQuickBuild: () => () => boolean;
@@ -55,6 +64,13 @@ export interface StudioState {
   updateChapterTitle: (chapterId: string, title: string) => void;
   /** 提交绑定来源 AST 的纲要草稿；来源稿被替换或目标不唯一时拒绝。 */
   commitOutlineEdit: (edit: OutlineEditCommit) => BookAst | null;
+  commitBookMetadata: (source: BookAst, metadata: BookMetadataEdit) => BookAst | null;
+  commitChapterSplit: (source: BookAst, request: ChapterSplitRequest) => ChapterSplitPlan | null;
+  commitChapterMerge: (source: BookAst, request: ChapterMergeRequest) => ChapterMergePlan | null;
+  commitChapterInsertion: (source: BookAst, request: ChapterInsertionRequest) => ChapterInsertionPlan | null;
+  commitChapterBatchMove: (source: BookAst, request: ChapterBatchMoveRequest) => BookAst | null;
+  undoChapterStructure: (source: BookAst) => BookAst | null;
+  appendAuthoredParagraph: (source: BookAst, chapterId: string, text: string) => BookAst | null;
   commitDraftBlockBatch: (source: BookAst, edits: readonly DraftBlockEdit[]) => BookAst | null;
   /** 丢弃编辑，回到原文快照。 */
   resetToOriginal: () => void;
@@ -199,8 +215,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const manuscriptRevision = useRef(0);
   const optionsRevision = useRef(0);
   const astRef = useRef<BookAst | null>(null);
+  const chapterStructureUndo = useRef<{ before: BookAst; after: BookAst; mode: StudioMode; options: number; revision: number } | null>(null);
   const [ast, setAstState] = useState<BookAst | null>(null);
   const [original, setOriginal] = useState<BookAst | null>(null);
+  const [importOrigin, setImportOrigin] = useState<DraftImportOrigin>('unrecorded');
   const [options, setOptionsState] = useState<BuildOptions>(DEFAULT_OPTIONS);
   const [report, setReport] = useState<BuildReportDto | null>(null);
   const [busy, setBusyState] = useState(false);
@@ -213,6 +231,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     astRef.current = ast;
+    if (chapterStructureUndo.current?.after !== ast) chapterStructureUndo.current = null;
   }, [ast]);
 
   const setMode = useCallback((next: StudioMode) => {
@@ -276,12 +295,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setAstState(computed);
   }, []);
 
-  const loadAst = useCallback((next: BookAst) => {
+  const loadAst = useCallback((next: BookAst, origin: DraftImportOrigin = 'unrecorded') => {
     manuscriptRevision.current++;
     const n = recompute(next);
     astRef.current = n;
     setAstState(n);
     setOriginal(n);
+    setImportOrigin(origin);
     setReport(null);
     setError(null);
   }, [setError]);
@@ -305,6 +325,99 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       astRef.current = next;
       return next;
     });
+  }, []);
+
+  const commitChapterStructure = useCallback((source: BookAst, next: BookAst) => {
+    if (astRef.current !== source) return false;
+    astRef.current = next;
+    const token = { before: source, after: next, mode: currentMode.current,
+      options: optionsRevision.current, revision: manuscriptRevision.current + 1 };
+    chapterStructureUndo.current = token;
+    setAstState(prev => {
+      if (prev !== source) {
+        if (prev) astRef.current = prev;
+        if (chapterStructureUndo.current === token) chapterStructureUndo.current = null;
+        return prev;
+      }
+      manuscriptRevision.current++;
+      astRef.current = next;
+      return next;
+    });
+    return true;
+  }, []);
+
+  const appendAuthoredParagraph = useCallback((source: BookAst, chapterId: string, text: string) => {
+    if (astRef.current !== source || !text.trim() || text.length > 20_000 ||
+        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/.test(text) || source.total_blocks >= 10_000)
+      return null;
+    const ci = uniqueChapterIndex(source, chapterId);
+    if (ci < 0 || !chapterId.trim()) return null;
+    const chapter = source.chapters[ci], chapters = source.chapters.slice();
+    const count = countCodePoints(text);
+    chapters[ci] = { ...chapter, blocks: [...chapter.blocks, { kind: 'paragraph', text }],
+      word_count: chapter.word_count + count };
+    const next = { ...source, chapters, total_blocks: source.total_blocks + 1, word_count: source.word_count + count };
+    return commitChapterStructure(source, next) ? next : null;
+  }, [commitChapterStructure]);
+
+  const commitChapterSplit = useCallback((source: BookAst, request: ChapterSplitRequest): ChapterSplitPlan | null => {
+    if (astRef.current !== source) return null;
+    const plan = prepareStudioChapterSplit(source, request);
+    return plan && commitChapterStructure(source, plan.next) ? plan : null;
+  }, [commitChapterStructure]);
+
+  const commitChapterMerge = useCallback((source: BookAst, request: ChapterMergeRequest): ChapterMergePlan | null => {
+    if (astRef.current !== source) return null;
+    const plan = prepareStudioChapterMerge(source, request);
+    return plan && commitChapterStructure(source, plan.next) ? plan : null;
+  }, [commitChapterStructure]);
+
+  const commitChapterInsertion = useCallback((source: BookAst, request: ChapterInsertionRequest): ChapterInsertionPlan | null => {
+    if (astRef.current !== source) return null;
+    const plan = prepareStudioChapterInsertion(source, request);
+    return plan && commitChapterStructure(source, plan.next) ? plan : null;
+  }, [commitChapterStructure]);
+
+  const commitChapterBatchMove = useCallback((source: BookAst, request: ChapterBatchMoveRequest) => {
+    if (astRef.current !== source) return null;
+    const next = prepareStudioChapterBatchMove(source, request);
+    return next && commitChapterStructure(source, next) ? next : null;
+  }, [commitChapterStructure]);
+
+  const undoChapterStructure = useCallback((source: BookAst) => {
+    const token = chapterStructureUndo.current;
+    if (!token || astRef.current !== source || token.after !== source ||
+        token.mode !== currentMode.current || token.options !== optionsRevision.current ||
+        token.revision !== manuscriptRevision.current) return null;
+    chapterStructureUndo.current = null;
+    astRef.current = token.before;
+    setAstState(prev => {
+      if (prev !== source) {
+        if (prev) astRef.current = prev;
+        return prev;
+      }
+      manuscriptRevision.current++;
+      astRef.current = token.before;
+      return token.before;
+    });
+    return token.before;
+  }, []);
+
+  const commitBookMetadata = useCallback((source: BookAst, metadata: BookMetadataEdit) => {
+    if (astRef.current !== source) return null;
+    if (source.title === metadata.title && source.author === metadata.author && source.language === metadata.language) return null;
+    const updated: BookAst = { ...source, title: metadata.title, author: metadata.author, language: metadata.language };
+    astRef.current = updated;
+    setAstState(prev => {
+      if (prev !== source) {
+        if (prev) astRef.current = prev;
+        return prev;
+      }
+      manuscriptRevision.current++;
+      astRef.current = updated;
+      return updated;
+    });
+    return updated;
   }, []);
 
   const commitDraftBlockBatch = useCallback((source: BookAst, edits: readonly DraftBlockEdit[]) => {
@@ -356,6 +469,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     mode,
     ast,
     original,
+    importOrigin,
     options,
     report,
     busy,
@@ -375,6 +489,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     updateChapterTitle,
     commitOutlineEdit,
     commitDraftBlockBatch,
+    commitBookMetadata,
+    commitChapterSplit,
+    commitChapterMerge,
+    commitChapterInsertion,
+    commitChapterBatchMove,
+    undoChapterStructure,
+    appendAuthoredParagraph,
     resetToOriginal,
     dirty,
   };

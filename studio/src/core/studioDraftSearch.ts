@@ -2,6 +2,8 @@ import type { BookAst } from '../types';
 
 export const MAX_DRAFT_QUERY = 80;
 export const MAX_DRAFT_HITS = 24;
+export const MAX_DRAFT_SCOPE = 16;
+export const MAX_DRAFT_SCOPE_OPTIONS = 1000;
 const MAX_SCAN_BLOCKS = 10_000;
 const MAX_SCAN_UNITS = 1_000_000;
 const MAX_SCAN_CHAPTERS = 10_000;
@@ -9,7 +11,7 @@ const CONTEXT = 22;
 const MAX_TITLE_UNITS = 80;
 
 export type DraftSearchHit = { chapterId: string; blockIndex: number; chapterTitle: string; snippet: string; offset: number; literal: string };
-export type DraftSearchResults = { hits: DraftSearchHit[]; limited: boolean };
+export type DraftSearchResults = { hits: DraftSearchHit[]; limited: boolean; invalidScope?: true };
 
 export type DraftSearchTarget = Pick<DraftSearchHit, 'chapterId' | 'blockIndex'> & {
   source: BookAst;
@@ -30,16 +32,22 @@ function snippet(text: string, start: number, end: number, clipped: boolean): st
   return (from ? '…' : '') + text.slice(from, to) + (to < text.length || clipped ? '…' : '');
 }
 
-export function searchStudioDraft(source: BookAst, input: string): DraftSearchResults {
+export function searchStudioDraft(source: BookAst, input: string, selectedChapters?: readonly string[]): DraftSearchResults {
   const query = input.trim();
   const hits: DraftSearchHit[] = [];
+  if (selectedChapters && (selectedChapters.length < 1 || selectedChapters.length > MAX_DRAFT_SCOPE ||
+      source.chapters.length > MAX_DRAFT_SCOPE_OPTIONS)) return { hits, limited: false, invalidScope: true };
   if (!query || input.length > MAX_DRAFT_QUERY) return { hits, limited: false };
   if (source.chapters.length > MAX_SCAN_CHAPTERS) return { hits, limited: true };
   const counts = new Map<string, number>();
   for (const chapter of source.chapters) counts.set(chapter.id, (counts.get(chapter.id) ?? 0) + 1);
+  const selected = selectedChapters ? new Set(selectedChapters) : null;
+  if (selected && (selected.size !== selectedChapters!.length ||
+      [...selected].some(id => !id.trim() || counts.get(id) !== 1)))
+    return { hits, limited: false, invalidScope: true };
   let blocks = 0, units = MAX_SCAN_UNITS;
   for (const chapter of source.chapters) {
-    if (!chapter.id.trim() || counts.get(chapter.id) !== 1) continue;
+    if (!chapter.id.trim() || counts.get(chapter.id) !== 1 || (selected && !selected.has(chapter.id))) continue;
     for (const [blockIndex, block] of chapter.blocks.entries()) {
       if (++blocks > MAX_SCAN_BLOCKS || units === 0) return { hits, limited: true };
       if (block.kind === 'separator') continue;

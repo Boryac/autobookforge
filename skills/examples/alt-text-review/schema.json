@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "fields": {
+    "schema": {"type": "string"},
+    "asset_id": {"type": "string"},
+    "source_png_sha256": {"type": "string"},
+    "alt": {"type": "string"}
+  },
+  "required": ["schema", "asset_id", "source_png_sha256", "alt"],
+  "forbid": ["html", "html_doc", "body_html", "final_text", "final_html", "page_html", "caption", "approval"]
+}

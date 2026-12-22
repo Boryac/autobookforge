@@ -1,0 +1,33 @@
+# Compare cleaner changes before accepting a draft
+
+Inspect what the deterministic cleaner would change without writing a cleaned draft
+or editing the original. Use a UTF-8 TXT and a new local report path:
+
+```text
+python tools/review_cleaner_fidelity.py book.txt no-ad-review.json --profile no-ad-rules
+python tools/review_cleaner_fidelity.py book.txt ad-review.json --profile with-ad-rules
+```
+
+Both profiles run the real cleaner, with its built-in default rules and normal
+metadata/blank-line handling. Only `with-ad-rules` enables watermark/ad detection
+and inline stripping. Space normalization, line joining and paragraph indentation
+are off unless you add `--normalize-spaces`, `--smart-linebreak` or
+`--paragraph-indent` respectively. The report is for those explicit options,
+not a promise that the settings in an external conversion config match them.
+Use the same input basename when comparing runs because the cleaner can use it.
+
+Reports contain raw-source and cleaned UTF-8 digests, options, production counts,
+and aligned before/after spans, without including manuscript text. Open the
+original and inspect any span that matters before choosing your cleaning options.
+A deletion in the line alignment is not a determination that the original prose
+was a false positive, nor proof of which cleaner rule changed it. In particular,
+identical or repeated lines do not have unique identity, and a replacement region
+can represent several adjacent effects. No changes are approved or applied.
+
+Line ranges are 1-based with an exclusive ending line. Text offsets are Unicode
+code points after the optional BOM (raw line terminators still occupy positions),
+and spans exclude the last row's terminator. An empty side denotes an insertion
+or deletion boundary. Line alignment compares content without terminators; a
+separate newline summary records CRLF, lone CR and the final line-break condition.
+Limits: 512 KiB source, 2,400 physical lines per side, and the first 64 span groups
+with explicit truncation and full group/line counts.

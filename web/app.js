@@ -490,6 +490,314 @@ function renderCover(result, emptyMessage = '未生成封面') {
   }
 }
 
+const REVIEW_REQUEST_KEYS = ['schema', 'request_id', 'epub_sha256', 'epub_bytes', 'scope'];
+const REVIEW_DECISIONS = {no_issue_observed:'未发现问题', revise:'建议修改', unable_to_review:'无法审阅'};
+const REVIEW_ISSUES = {layout:'排版',content:'内容',accessibility:'无障碍',links:'链接',rights:'权利材料',other:'其他'};
+function validReviewRequest(request) {
+  return request?.schema === 'autobookforge.epub-review-request.v1' && request.scope === 'whole_epub'
+    && typeof request.request_id === 'string' && /^[a-f0-9]{32}$/.test(request.request_id)
+    && typeof request.epub_sha256 === 'string' && /^[a-f0-9]{64}$/.test(request.epub_sha256)
+    && Number.isSafeInteger(request.epub_bytes) && request.epub_bytes > 0 && request.epub_bytes <= 32 * 1024 * 1024;
+}
+function validReviewDecision(decision, issues) {
+  return typeof decision === 'string' && Object.hasOwn(REVIEW_DECISIONS, decision) && Array.isArray(issues) && issues.length <= 5
+    && issues.every(issue => typeof issue === 'string' && Object.hasOwn(REVIEW_ISSUES, issue)) && new Set(issues).size === issues.length
+    && (decision === 'revise') === (issues.length > 0);
+}
+function downloadReviewCard(card, filename) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(card,null,2)+'\n'],{type:'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+function bindOfflineReviewer() {
+  const requestInput = $('#reviewerRequest');
+  const epubInput = $('#reviewerEpub');
+  const verify = $('#reviewerVerify');
+  const status = $('#reviewerStatus');
+  const fieldset = $('#reviewerDecision');
+  const reset = () => {
+    verified = null;
+    fieldset.disabled = true;
+    status.textContent = '';
+  };
+  let verified = null;
+  let busy = false;
+  for (const input of [requestInput, epubInput]) input.addEventListener('change', reset);
+  verify.addEventListener('click', async () => {
+    if (busy) return;
+    reset();
+    const card = requestInput.files[0];
+    const epub = epubInput.files[0];
+    if (!card || !epub || !/\.json$/i.test(card.name) || !/\.epub$/i.test(epub.name)
+        || !card.size || card.size > 4096 || !epub.size || epub.size > 32 * 1024 * 1024) {
+      status.textContent = '请选择不超过 4 KiB 的请求卡和不超过 32 MiB 的 EPUB。';
+      return;
+    }
+    const fresh = () => requestInput.files[0] === card && epubInput.files[0] === epub;
+    verify.disabled = busy = true;
+    status.textContent = '正在本地核对两份文件…';
+    try {
+      const raw = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await card.arrayBuffer());
+      const request = JSON.parse(raw);
+      // This schema is a flat object containing only ASCII primitive fields. Reject
+      // escapes/duplicate keys and non-integer notation before relying on JSON.parse.
+      const keys = Array.from(raw.matchAll(/"([a-z0-9_]+)"\s*:/g), match => match[1]);
+      if (raw.includes('\\') || keys.length !== 5 || new Set(keys).size !== 5
+          || !keys.every(key => REVIEW_REQUEST_KEYS.includes(key))
+          || !/"epub_bytes"\s*:\s*[1-9][0-9]*\s*[,}]/.test(raw)
+          || !validReviewRequest(request) || request.epub_bytes !== epub.size) throw new Error('bad review request');
+      if (!globalThis.crypto?.subtle) {
+        if (fresh()) status.textContent = '此浏览器上下文不能本地核验，请用 localhost 或安全连接打开。';
+        return;
+      }
+      const digestBytes = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await epub.arrayBuffer()));
+      const digest = Array.from(digestBytes, x => x.toString(16).padStart(2,'0')).join('');
+      if (!fresh()) return;
+      if (digest !== request.epub_sha256) throw new Error('wrong EPUB bytes');
+      verified = {request, card, epub};
+      $('#reviewerDisposition').selectedIndex = 0;
+      for (const check of $$('input[type=checkbox]',fieldset)) check.checked = false;
+      fieldset.disabled = false;
+      status.textContent = '请求卡和 EPUB 字节一致。请阅读该 EPUB 后手动填写建议。';
+    } catch { if (fresh()) status.textContent = '请求卡无效，或 EPUB 与请求的字节不符。'; }
+    finally {verify.disabled = busy = false;}
+  });
+  $('#reviewerDownload').addEventListener('click', () => {
+    if (!verified || requestInput.files[0] !== verified.card || epubInput.files[0] !== verified.epub) return;
+    const decision = $('#reviewerDisposition').value;
+    const issues = $$('input[type=checkbox]:checked',fieldset).map(node => node.value);
+    if (!validReviewDecision(decision,issues)) {
+      status.textContent = '请选择有效结论；仅建议修改时选择 1–5 项问题类别。';
+      return;
+    }
+    downloadReviewCard({...verified.request,schema:'autobookforge.epub-review-response.v1',decision,issues},
+      'epub-review-response.json');
+    status.textContent = '回复卡已生成；请自行交回，不会自动发送。';
+  });
+}
+function authorReviewControls(job, current, readReceipt) {
+  const node = document.createElement('li');
+  node.dataset.epubReceipt = '';
+  const create = document.createElement('button');
+  create.type = 'button';
+  create.className = 'chip';
+  create.textContent = '生成并下载审阅请求卡';
+  const group = document.createElement('div');
+  group.hidden = true;
+  const title = document.createElement('label');
+  title.textContent = '导入本轮审阅回复卡 ';
+  const responseFile = document.createElement('input');
+  responseFile.type = 'file';
+  responseFile.accept = '.json,application/json';
+  title.append(responseFile);
+  const check = document.createElement('button');
+  check.type = 'button';
+  check.className = 'chip';
+  check.textContent = '核对本轮回复';
+  group.append(title,check);
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  node.append(create,group,status);
+  let request = null;
+  let version = 0;
+  let responseVersion = 0;
+  const clear = () => {
+    version++;
+    responseVersion++;
+    request = null;
+    group.hidden = true;
+    create.disabled = false;
+    check.disabled = false;
+    responseFile.value = '';
+    status.textContent = '';
+  };
+  const reset = () => {
+    clear();
+    node.style.display = 'none';
+    node.hidden = true;
+  };
+  reset();
+  const show = () => { node.style.display = 'block'; node.hidden = false; };
+  responseFile.addEventListener('change', () => {
+    responseVersion++;
+    check.disabled = false;
+    status.textContent = '';
+  });
+  create.addEventListener('click', async () => {
+    const receipt = readReceipt();
+    if (!current() || !receipt) return;
+    clear();
+    const id = version;
+    const fresh = () => current() && readReceipt() === receipt && id === version;
+    create.disabled = true;
+    status.textContent = '正在准备审阅请求卡…';
+    try {
+      const body = new FormData();
+      body.append('sha256',receipt.sha256);
+      const fetched = await fetch('/api/jobs/'+encodeURIComponent(job)+'/artifact-review-request',
+        {method:'POST',cache:'no-store',body});
+      const card = await fetched.json();
+      if (!fresh()) return;
+      if (!fetched.ok || !validReviewRequest(card) || card.job_id !== job
+          || card.epub_sha256 !== receipt.sha256 || card.epub_bytes !== receipt.bytes) {
+        status.textContent = '无法为当前 EPUB 生成请求卡。请重新核对指纹。';
+        return;
+      }
+      request = Object.fromEntries(REVIEW_REQUEST_KEYS.map(key => [key,card[key]]));
+      downloadReviewCard(request,'epub-review-request.json');
+      group.hidden = false;
+      status.textContent = '请求卡已生成。请自行分享请求卡和同一份 EPUB；刷新页面会结束本轮。';
+    } catch {if (fresh()) status.textContent = '无法生成本轮审阅请求卡。';}
+    finally {if (fresh()) create.disabled = false;}
+  });
+  check.addEventListener('click', async () => {
+    const receipt = readReceipt();
+    const selected = responseFile.files[0];
+    const expected = request;
+    if (!current() || !receipt || !expected) return;
+    if (!selected || !/\.json$/i.test(selected.name) || !selected.size || selected.size > 4096) {
+      status.textContent = '请选择不超过 4 KiB 的回复卡。';
+      return;
+    }
+    const generation = ++responseVersion;
+    const fresh = () => current() && readReceipt() === receipt && request === expected
+      && responseVersion === generation && responseFile.files[0] === selected;
+    check.disabled = true;
+    status.textContent = '正在核对本轮回复…';
+    try {
+      const body = new FormData();
+      body.append('sha256',receipt.sha256);
+      body.append('request_card',JSON.stringify(expected));
+      body.append('response_card',selected);
+      const fetched = await fetch('/api/jobs/'+encodeURIComponent(job)+'/artifact-review-response',
+        {method:'POST',cache:'no-store',body});
+      const reply = await fetched.json();
+      if (!fresh()) return;
+      if (!fetched.ok || reply?.schema !== 'autobookforge.epub-review-response.v1' || reply.job_id !== job
+          || !REVIEW_REQUEST_KEYS.filter(key => key !== 'schema').every(key => reply[key] === expected[key])
+          || !validReviewDecision(reply.decision,reply.issues)) {
+        status.textContent = '回复卡无效，或与本轮和当前 EPUB 不匹配。';
+        return;
+      }
+      status.textContent = '本轮回复已核对：' + REVIEW_DECISIONS[reply.decision]
+        + (reply.issues.length ? '（' + reply.issues.map(issue => REVIEW_ISSUES[issue]).join('、') + '）' : '')
+        + '。这是审阅建议，不认证身份，也不会发布。';
+    } catch {if (fresh()) status.textContent = '无法核对本轮回复卡。';}
+    finally {if (fresh()) check.disabled = false;}
+  });
+  return {node,reset,show};
+}
+function normalizeEnteredIsbn(raw) {
+  const digits = raw.replace(/[ -]/g, '');
+  if (raw.length > 36 || !/^97[89][0-9]{10}$/.test(digits)
+      || Array.from(digits).reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10 !== 0) return null;
+  return digits;
+}
+function deliveryPreflightControls(job, current, readReceipt) {
+  const node = document.createElement('li');
+  node.dataset.epubReceipt = '';
+  const label = document.createElement('label');
+  label.textContent = '交付总预检 ISBN-13（可选） ';
+  const expected = document.createElement('input');
+  expected.type = 'text';
+  expected.inputMode = 'numeric';
+  expected.maxLength = 36;
+  label.append(expected);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'chip';
+  button.textContent = '运行交付总预检';
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  const rows = document.createElement('ul');
+  node.append(label,button,status,rows);
+  let revision = 0;
+  const invalidate = () => {
+    revision++;
+    button.disabled = false;
+    status.textContent = '';
+    rows.replaceChildren();
+  };
+  expected.addEventListener('input',invalidate);
+  const reset = () => {
+    invalidate();
+    node.hidden = true;
+    node.style.display = 'none';
+    expected.value = '';
+  };
+  reset();
+  const show = () => {node.hidden = false;node.style.display = 'block';};
+  button.addEventListener('click', async () => {
+    const receipt = readReceipt();
+    if (!current() || !receipt) return;
+    invalidate();
+    const raw = expected.value;
+    const isbn = raw.trim() ? normalizeEnteredIsbn(raw) : '';
+    if (isbn === null) {
+      status.textContent = '可留空；如填写，请只输入一个有效的 ISBN-13。';
+      return;
+    }
+    const generation = revision;
+    const fresh = () => current() && readReceipt() === receipt && revision === generation && expected.value === raw;
+    button.disabled = true;
+    status.textContent = '正在核对同一份 EPUB 的本地交付项目…';
+    try {
+      const body = new FormData();
+      body.append('sha256',receipt.sha256);
+      if (isbn) body.append('expected_isbn13',isbn);
+      const result = await fetch('/api/jobs/'+encodeURIComponent(job)+'/artifact-delivery-preflight',
+        {method:'POST',cache:'no-store',body});
+      const data = await result.json();
+      if (!fresh()) return;
+      const stages = {pass:'通过',hold:'暂缓',unavailable:'无法检查'};
+      const isbnStates = {skipped:'未填写，未检查',match:'元数据一致',missing:'缺少明确的 ISBN 声明',
+        mismatch:'元数据不一致',ambiguous:'存在多个或歧义声明',unavailable:'无法检查'};
+      const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;
+      const ready = data?.channel?.state==='pass' && data?.accessibility?.state==='pass'
+        && ['match','skipped'].includes(data?.isbn?.state);
+      if (!result.ok || data?.schema !== 'autobookforge.epub-delivery-preflight.v1'
+          || data.job_id !== job || data.sha256 !== receipt.sha256 || data.bytes !== receipt.bytes
+          || data.state !== (ready?'pass':'hold') || data.receipt?.state !== 'pass'
+          || data.channel?.preset !== 'local-editorial-epub' || !['pass','hold'].includes(data.channel.state)
+          || !Object.hasOwn(stages,data.accessibility?.state) || !Object.hasOwn(isbnStates,data.isbn?.state)
+          || (data.accessibility.state !== 'unavailable' && (!count(data.accessibility.findings) || !count(data.accessibility.not_checked)))
+          || (isbn ? (data.isbn.state === 'skipped' || data.isbn.expected_isbn13 !== isbn)
+            : (data.isbn.state !== 'skipped' || Object.hasOwn(data.isbn,'expected_isbn13')))) {
+        status.textContent = '无法核对当前 EPUB。请重新核对指纹。';
+        return;
+      }
+      status.textContent = (ready?'已查范围内通过':'本地交付预检暂缓')
+        + '。不会自动修复、上传或发布；不代表 EPUBCheck、WCAG 或平台验收。';
+      const a11y = data.accessibility;
+      const texts = ['文件指纹：一致（'+receipt.bytes+' 字节）',
+        '本地审阅交付预设：'+stages[data.channel.state],
+        '静态无障碍线索：'+stages[a11y.state]+(a11y.state==='unavailable'?'':'；待核对 '+a11y.findings+'，未检查 '+a11y.not_checked),
+        'ISBN：'+isbnStates[data.isbn.state]];
+      for (const text of texts) {
+        const item = document.createElement('li');
+        item.style.display = 'list-item';
+        item.textContent = text;
+        rows.append(item);
+      }
+    } catch {if (fresh()) status.textContent = '无法完成当前 EPUB 的交付总预检。';}
+    finally {if (fresh()) button.disabled = false;}
+  });
+  return {node,reset,show};
+}
+function inertEpubFrame(page) {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', '');
+  frame.setAttribute('referrerpolicy', 'no-referrer');
+  frame.title = page.title || 'EPUB 文字结构';
+  frame.style.width = '100%';
+  frame.style.height = '18rem';
+  frame.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">` + page.html;
+  return frame;
+}
+
 function renderFiles(result, emptyMessage = '无产出文件') {
   const ul = $('#fileList');
   const files = result.output_files || {};
@@ -532,8 +840,403 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     const heading = document.createElement('p');
     heading.setAttribute('role', 'status');
     const chapters = document.createElement('ol');
-    details.append(heading, chapters);
+    const chapterStatus = document.createElement('p');
+    chapterStatus.setAttribute('role', 'status');
+    const chapterView = document.createElement('div');
+    details.append(heading, chapters, chapterStatus, chapterView);
     let activeReceipt = null;
+    const authorReview = authorReviewControls(artifactJob,current,() => activeReceipt);
+    const delivery = deliveryPreflightControls(artifactJob,current,() => activeReceipt);
+    const channel = document.createElement('li');
+    channel.dataset.epubReceipt = '';
+    channel.hidden = true;
+    channel.style.display = 'none';
+    const channelButton = document.createElement('button');
+    channelButton.type = 'button';
+    channelButton.className = 'chip';
+    channelButton.textContent = '检查本地审阅交付';
+    const channelStatus = document.createElement('p');
+    channelStatus.setAttribute('role', 'status');
+    const channelChecks = document.createElement('ul');
+    channel.append(channelButton, channelStatus, channelChecks);
+    channelButton.addEventListener('click', async () => {
+      const receipt = activeReceipt;
+      if (!current() || !receipt) return;
+      const fresh = () => current() && activeReceipt === receipt;
+      channelButton.disabled = true;
+      channelStatus.textContent = '正在按本地审阅预设检查…';
+      channelChecks.replaceChildren();
+      try {
+        const preset = 'local-editorial-epub';
+        const url = '/api/jobs/' + encodeURIComponent(artifactJob)
+          + '/artifact-channel-preflight?sha256=' + receipt.sha256 + '&preset=' + preset;
+        const response = await fetch(url, {cache: 'no-store'});
+        const check = await response.json();
+        if (!fresh()) return;
+        const rules = {size_at_most_16_mib: '文件不超过 16 MiB',
+          first_stored_mimetype: '首个条目为未压缩 EPUB 类型标记',
+          local_xhtml_spine: '本地 XHTML 阅读顺序可核对'};
+        if (!response.ok || check?.schema !== 'autobookforge.epub-channel-preflight.v1'
+            || check.job_id !== artifactJob || check.preset !== preset
+            || check.sha256 !== receipt.sha256 || check.bytes !== receipt.bytes
+            || !Array.isArray(check.checks) || check.checks.length !== 3
+            || !Object.keys(rules).every(id => check.checks.filter(rule => rule?.id === id
+              && ['pass', 'hold'].includes(rule.state)).length === 1)
+            || check.state !== (check.checks.every(rule => rule.state === 'pass') ? 'pass' : 'hold')) {
+          channelStatus.textContent = '无法检查当前 EPUB。请重新核对指纹。';
+          return;
+        }
+        channelStatus.textContent = (check.state === 'pass' ? '本地审阅预设通过。' : '本地审阅预设暂缓。')
+          + '这不是 EPUBCheck 或平台审核；没有上传或发布文件。';
+        for (const rule of check.checks) {
+          const line = document.createElement('li');
+          line.style.display = 'list-item';
+          line.textContent = (rule.state === 'pass' ? '通过：' : '暂缓：') + rules[rule.id];
+          channelChecks.append(line);
+        }
+      } catch { if (fresh()) channelStatus.textContent = '无法检查当前 EPUB 的本地审阅交付。'; }
+      finally { if (fresh()) channelButton.disabled = false; }
+    });
+    const accessibility = document.createElement('li');
+    accessibility.dataset.epubReceipt = '';
+    accessibility.hidden = true;
+    accessibility.style.display = 'none';
+    const accessibilityButton = document.createElement('button');
+    accessibilityButton.type = 'button';
+    accessibilityButton.className = 'chip';
+    accessibilityButton.textContent = '检查包内无障碍线索';
+    const accessibilityStatus = document.createElement('p');
+    accessibilityStatus.setAttribute('role','status');
+    const accessibilityFindings = document.createElement('ul');
+    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings);
+    accessibilityButton.addEventListener('click', async () => {
+      const receipt = activeReceipt;
+      if (!current() || !receipt) return;
+      const fresh = () => current() && activeReceipt === receipt;
+      accessibilityButton.disabled = true;
+      accessibilityStatus.textContent = '正在核对当前 EPUB 的已知静态线索…';
+      accessibilityFindings.replaceChildren();
+      try {
+        const url = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-accessibility?sha256=' + receipt.sha256;
+        const response = await fetch(url,{cache:'no-store'});
+        const report = await response.json();
+        if (!fresh()) return;
+        const labels = {package_primary_language:'主语言声明',meaningful_image_alt:'非装饰图片的替代文字',
+          heading_level_steps:'页内标题层级跳级',local_fragment_targets:'本地片段链接目标',
+          actionable_link_label:'可操作链接的静态标签',semantic_table_structure:'明确数据表的表题和表头'};
+        const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;
+        const safeCheck = rule => rule && Object.hasOwn(labels,rule.id) && count(rule.examined) && count(rule.findings)
+          && rule.findings <= rule.examined && count(rule.not_checked)
+          && rule.state === (rule.findings || rule.not_checked ? 'hold' : 'pass');
+        if (!response.ok || report?.schema !== 'autobookforge.epub-accessibility-advisory.v1'
+            || report.job_id !== artifactJob || report.sha256 !== receipt.sha256 || report.bytes !== receipt.bytes
+            || !count(report.spine_documents) || !report.spine_documents || report.spine_documents > 256
+            || !Array.isArray(report.checks) || report.checks.length !== Object.keys(labels).length || !report.checks.every(safeCheck)
+            || new Set(report.checks.map(rule=>rule.id)).size !== Object.keys(labels).length
+            || report.state !== (report.checks.every(x=>x.state==='pass') ? 'pass' : 'hold')) {
+          accessibilityStatus.textContent = '无法核对当前 EPUB 的静态线索。请重新核对指纹。';
+          return;
+        }
+        const status = report.state === 'hold' ? '有线索待核对' : '已查范围内未见问题';
+        accessibilityStatus.textContent = status + '；检查 ' + report.spine_documents
+          + ' 个包内条目。仅为静态线索，不代表 WCAG、EPUBCheck 或出版验收。';
+        for (const rule of report.checks) {
+          const row = document.createElement('li');
+          row.style.display = 'list-item';
+          row.textContent = labels[rule.id] + '：检查 ' + rule.examined + '，待核对 ' + rule.findings
+            + (rule.not_checked ? '，未检查 ' + rule.not_checked : '') + '。';
+          accessibilityFindings.append(row);
+        }
+      } catch {if (fresh()) accessibilityStatus.textContent = '无法读取此 EPUB 的静态线索。';}
+      finally {if (fresh()) accessibilityButton.disabled = false;}
+    });
+    const isbn = document.createElement('li');
+    isbn.dataset.epubReceipt = '';
+    isbn.hidden = true;
+    isbn.style.display = 'none';
+    const isbnLabel = document.createElement('label');
+    isbnLabel.textContent = '要核对的 ISBN-13 ';
+    const isbnInput = document.createElement('input');
+    isbnInput.type = 'text';
+    isbnInput.inputMode = 'numeric';
+    isbnInput.maxLength = 36;
+    isbnLabel.append(isbnInput);
+    const isbnButton = document.createElement('button');
+    isbnButton.type = 'button';
+    isbnButton.className = 'chip';
+    isbnButton.textContent = '核对包内 ISBN';
+    const isbnStatus = document.createElement('p');
+    isbnStatus.setAttribute('role', 'status');
+    isbn.append(isbnLabel, isbnButton, isbnStatus);
+    let isbnRevision = 0;
+    const resetIsbn = () => {
+      isbnRevision++;
+      isbnButton.disabled = false;
+      isbnStatus.textContent = '';
+    };
+    isbnInput.addEventListener('input', resetIsbn);
+    isbnButton.addEventListener('click', async () => {
+      const receipt = activeReceipt;
+      if (!current() || !receipt) return;
+      resetIsbn();
+      const raw = isbnInput.value;
+      const digits = normalizeEnteredIsbn(raw);
+      if (!digits) {
+        isbnStatus.textContent = '请输入校验位正确的 ISBN-13。';
+        return;
+      }
+      const revision = isbnRevision;
+      const fresh = () => current() && activeReceipt === receipt && isbnRevision === revision && isbnInput.value === raw;
+      isbnButton.disabled = true;
+      isbnStatus.textContent = '正在读取这份 EPUB 的 ISBN 声明…';
+      try {
+        const body = new FormData();
+        body.append('sha256', receipt.sha256);
+        body.append('expected_isbn13', digits);
+        const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-isbn-review',
+          {method:'POST', cache:'no-store', body});
+        const result = await response.json();
+        if (!fresh()) return;
+        const labels = {match:'与包内 ISBN 声明一致', missing:'包内没有明确的 ISBN 声明',
+          mismatch:'与包内 ISBN 声明不一致，或声明不是可核对的 ISBN-13',
+          ambiguous:'包内 ISBN 声明存在歧义，无法确认唯一值'};
+        if (!response.ok || result?.schema !== 'autobookforge.epub-isbn-review.v1' || result.job_id !== artifactJob
+            || result.sha256 !== receipt.sha256 || result.bytes !== receipt.bytes || result.expected_isbn13 !== digits
+            || !Object.hasOwn(labels, result.state)) {
+          isbnStatus.textContent = '无法核对当前 EPUB 的 ISBN。请重新核对指纹。';
+          return;
+        }
+        isbnStatus.textContent = digits + '：' + labels[result.state] + '。仅核对文件元数据，不分配书号或查询登记。';
+      } catch { if (fresh()) isbnStatus.textContent = '无法读取当前 EPUB 的 ISBN 声明。'; }
+      finally { if (fresh()) isbnButton.disabled = false; }
+    });
+    const comparison = document.createElement('li');
+    comparison.dataset.epubReceipt = '';
+    comparison.hidden = true;
+    comparison.style.display = 'none';
+    const baselineLabel = document.createElement('label');
+    baselineLabel.textContent = '旧版 EPUB（由你选择） ';
+    const baselineFile = document.createElement('input');
+    baselineFile.type = 'file';
+    baselineFile.accept = '.epub,application/epub+zip';
+    baselineLabel.append(baselineFile);
+    const compare = document.createElement('button');
+    compare.type = 'button';
+    compare.className = 'chip';
+    compare.textContent = '对比旧版和当前 EPUB';
+    const compareStatus = document.createElement('p');
+    compareStatus.setAttribute('role', 'status');
+    compareStatus.style.overflowWrap = 'anywhere';
+    const differences = document.createElement('ol');
+    comparison.append(baselineLabel, compare, compareStatus, differences);
+    const pair = document.createElement('section');
+    pair.hidden = true;
+    const loadPair = document.createElement('button');
+    loadPair.type = 'button';
+    loadPair.className = 'chip';
+    loadPair.textContent = '选择两版的条目';
+    const pairStatus = document.createElement('p');
+    pairStatus.setAttribute('role', 'status');
+    const pairControls = document.createElement('div');
+    pairControls.hidden = true;
+    const selector = label => {
+      const container = document.createElement('label');
+      container.textContent = label + ' ';
+      const control = document.createElement('select');
+      container.append(control);
+      pairControls.append(container);
+      return control;
+    };
+    const priorOrdinal = selector('旧版阅读顺序');
+    const currentOrdinal = selector('当前版阅读顺序');
+    const showPair = document.createElement('button');
+    showPair.type = 'button';
+    showPair.className = 'chip';
+    showPair.textContent = '并排查看文字结构';
+    pairControls.append(showPair);
+    const pairView = document.createElement('div');
+    pairView.style.display = 'grid';
+    pairView.style.gridTemplateColumns = 'repeat(auto-fit,minmax(min(100%, 300px),1fr))';
+    pairView.style.gap = '12px';
+    pair.append(loadPair, pairStatus, pairControls, pairView);
+    comparison.append(pair);
+    let comparisonGeneration = 0;
+    let comparisonEvidence = null;
+    let pairGeneration = 0;
+    const clearPairView = () => {
+      pairGeneration++;
+      pairView.replaceChildren();
+      pairStatus.textContent = '';
+      showPair.disabled = false;
+    };
+    for (const select of [priorOrdinal, currentOrdinal]) select.addEventListener('change', clearPairView);
+    const pairRequest = async isPreview => {
+      const evidence = comparisonEvidence;
+      const baseline = baselineFile.files[0];
+      const receipt = activeReceipt;
+      if (!current() || !evidence || !receipt || !baseline) return;
+      const chosen = [Number(priorOrdinal.value), Number(currentOrdinal.value)];
+      clearPairView();
+      if (isPreview && chosen.some(n => !Number.isInteger(n) || n < 1 || n > 256)) {
+        pairStatus.textContent = '请分别选择旧版和当前版的条目。';
+        return;
+      }
+      if (!isPreview) pairControls.hidden = true;
+      const generation = pairGeneration;
+      const fresh = () => current() && activeReceipt === receipt && comparisonEvidence === evidence
+        && baselineFile.files[0] === baseline && pairGeneration === generation;
+      const action = isPreview ? showPair : loadPair;
+      action.disabled = true;
+      pairStatus.textContent = isPreview ? '正在读取两份包内文字结构…' : '正在读取两份 EPUB 的阅读顺序…';
+      const body = new FormData();
+      body.append('baseline', baseline);
+      body.append('sha256', receipt.sha256);
+      body.append('prior_sha256', evidence.baseline_sha256);
+      if (isPreview) {
+        body.append('prior_ordinal', String(chosen[0]));
+        body.append('current_ordinal', String(chosen[1]));
+      }
+      try {
+        const suffix = isPreview ? '/artifact-compare-chapters' : '/artifact-compare-spines';
+        const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob) + suffix,
+          {method: 'POST', cache: 'no-store', body});
+        const result = await response.json();
+        if (!fresh()) return;
+        const expected = isPreview ? 'autobookforge.epub-pair-preview.v1' : 'autobookforge.epub-pair-spines.v1';
+        if (!response.ok || result?.schema !== expected || result.job_id !== artifactJob
+            || result.prior?.sha256 !== evidence.baseline_sha256 || result.prior.bytes !== evidence.baseline_bytes
+            || result.current?.sha256 !== receipt.sha256 || result.current.bytes !== receipt.bytes) {
+          pairStatus.textContent = '无法核对两份 EPUB 的当前字节。请重新执行对比。';
+          return;
+        }
+        const sides = [result.prior, result.current];
+        if (!isPreview) {
+          if (sides.some(index => index.schema !== 'autobookforge.epub-spine-index.v1' || !Array.isArray(index.spine)
+              || !index.spine.length || index.spine.length > 256 || !index.spine.every((row, i) => row?.ordinal === i + 1
+                && typeof row.title === 'string' && row.title.length <= 320))) {
+            pairStatus.textContent = '无法核对两份 EPUB 的阅读顺序。';
+            return;
+          }
+          [priorOrdinal, currentOrdinal].forEach((select, i) => {
+            select.replaceChildren(new Option('请选择', ''));
+            for (const row of sides[i].spine) select.add(new Option(row.ordinal + ' · ' + (row.title || '无标题'), String(row.ordinal)));
+          });
+          pairControls.hidden = false;
+          pairStatus.textContent = '请分别选择条目。相同顺序编号不等于同一章节。';
+        } else {
+          if (sides.some((page, i) => page.schema !== 'autobookforge.epub-text-preview.v1'
+              || page.ordinal !== chosen[i] || typeof page.title !== 'string' || page.title.length > 320
+              || typeof page.html !== 'string' || page.html.length > 1024 * 1024)) {
+            pairStatus.textContent = '无法核对所选条目的文字结构。';
+            return;
+          }
+          sides.forEach((page, i) => {
+            const column = document.createElement('section');
+            const title = document.createElement('h4');
+            title.textContent = (i === 0 ? '旧版' : '当前版') + ' · 第 ' + page.ordinal + ' 项：' + (page.title || '无标题');
+            column.append(title, inertEpubFrame(page));
+            pairView.append(column);
+          });
+          pairStatus.textContent = '仅对照包内文字结构，不载入原样式或图像，也不等同于阅读器或印样效果。';
+        }
+      } catch { if (fresh()) pairStatus.textContent = '无法读取选定的 EPUB 条目。'; }
+      finally { if (fresh()) action.disabled = false; }
+    };
+    loadPair.addEventListener('click', () => pairRequest(false));
+    showPair.addEventListener('click', () => pairRequest(true));
+    const clearComparison = () => {
+      comparisonGeneration++;
+      compareStatus.textContent = '';
+      differences.replaceChildren();
+      compare.disabled = false;
+      comparisonEvidence = null;
+      pair.hidden = true;
+      pairControls.hidden = true;
+      loadPair.disabled = false;
+      clearPairView();
+    };
+    baselineFile.addEventListener('change', clearComparison);
+    compare.addEventListener('click', async () => {
+      if (!current() || !activeReceipt) return;
+      clearComparison();
+      const baseline = baselineFile.files[0];
+      if (!baseline || !/\.epub$/i.test(baseline.name) || !baseline.size || baseline.size > 32 * 1024 * 1024) {
+        compareStatus.textContent = '请选择不超过 32 MiB 的旧版 EPUB。';
+        return;
+      }
+      const receipt = activeReceipt;
+      const generation = comparisonGeneration;
+      const fresh = () => current() && activeReceipt === receipt && comparisonGeneration === generation
+        && baselineFile.files[0] === baseline;
+      compare.disabled = true;
+      compareStatus.textContent = '正在比对两个实际 EPUB…';
+      const form = new FormData();
+      form.append('baseline', baseline);
+      form.append('sha256', receipt.sha256);
+      try {
+        const url = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-compare';
+        const response = await fetch(url, {method: 'POST', body: form, cache: 'no-store'});
+        const result = await response.json();
+        if (!fresh()) return;
+        const states = {matched_scope: '核对范围内一致', changed: '核对范围内发现差异', unverifiable: '无法完整核对'};
+        if (!response.ok || result?.schema !== 'autobookforge.epub-baseline-comparison.v1' || result.job_id !== artifactJob
+            || result.candidate_sha256 !== receipt.sha256 || result.candidate_bytes !== receipt.bytes
+            || result.baseline_bytes !== baseline.size || !/^[a-f0-9]{64}$/.test(result.baseline_sha256)
+            || !Object.hasOwn(states, result.state) || !Array.isArray(result.findings) || result.findings.length > 50) {
+          compareStatus.textContent = '无法核对这两份文件；请重新核对当前 EPUB 指纹。';
+          return;
+        }
+        if (result.state !== 'unverifiable') {
+          comparisonEvidence = result;
+          pair.hidden = false;
+        }
+        compareStatus.textContent = states[result.state] + '。旧版 SHA-256：' + result.baseline_sha256
+          + '；当前 SHA-256：' + result.candidate_sha256
+          + '。仅对比包内文字、选定结构和图像字节；顺序编号不等于同一章节，不代表视觉或出版验收。'
+          + (result.truncated ? '仅显示前 50 条差异。' : '');
+        const labels = {spine_count:'阅读顺序条目总数改变',spine_linearity:'阅读顺序的线性属性改变',
+          body_text:'包内正文改变',checked_structure:'已核对的结构或链接改变',
+          referenced_images:'受支持的引用图像改变',unverifiable:'有内容超出检查范围'};
+        for (const issue of result.findings) {
+          if (!issue || !Object.hasOwn(labels, issue.code)) continue;
+          const row = document.createElement('li');
+          row.style.display = 'list-item';
+          row.textContent = (Number.isSafeInteger(issue.spine_ordinal) && issue.spine_ordinal > 0
+            ? '阅读顺序第 ' + issue.spine_ordinal + ' 项：' : '') + labels[issue.code];
+          differences.append(row);
+        }
+      } catch { if (fresh()) compareStatus.textContent = 'EPUB 对比失败。'; }
+      finally { if (fresh()) compare.disabled = false; }
+    });
+    let chapterGeneration = 0;
+    const clearChapter = () => {
+      chapterGeneration++;
+      chapterStatus.textContent = '';
+      chapterView.replaceChildren();
+    };
+    const showChapter = async (receipt, ordinal) => {
+      if (!current() || activeReceipt !== receipt) return;
+      clearChapter();
+      const generation = chapterGeneration;
+      const fresh = () => current() && activeReceipt === receipt && generation === chapterGeneration;
+      chapterStatus.textContent = '正在读取所选条目的文字结构…';
+      try {
+        const url = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-chapter?sha256='
+          + receipt.sha256 + '&ordinal=' + ordinal;
+        const res = await fetch(url, {cache: 'no-store'});
+        const page = await res.json();
+        if (!fresh()) return;
+        if (!res.ok || page?.schema !== 'autobookforge.epub-text-preview.v1' || page.job_id !== artifactJob
+            || page.sha256 !== receipt.sha256 || page.bytes !== receipt.bytes || page.ordinal !== ordinal
+            || typeof page.title !== 'string' || page.title.length > 320
+            || typeof page.html !== 'string' || page.html.length > 1024 * 1024) {
+          chapterStatus.textContent = '无法读取所选条目的文字结构。';
+          return;
+        }
+        chapterView.append(inertEpubFrame(page));
+        chapterStatus.textContent = '仅显示包内文字结构，不载入样式、图片或链接；不代表实际阅读器效果。';
+      } catch { if (fresh()) chapterStatus.textContent = '无法读取所选条目的文字结构。'; }
+    };
     inspect.addEventListener('click', async () => {
       if (!current() || !activeReceipt) return;
       const receipt = activeReceipt;
@@ -542,6 +1245,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       details.hidden = false;
       details.style.display = 'block';
       chapters.replaceChildren();
+      clearChapter();
       heading.textContent = '正在读取这份 EPUB 的阅读顺序…';
       try {
         const url = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-spine?sha256=' + receipt.sha256;
@@ -560,6 +1264,13 @@ function renderFiles(result, emptyMessage = '无产出文件') {
           const line = document.createElement('li');
           line.style.display = 'list-item';
           line.textContent = item.title || '无标题条目';
+          const view = document.createElement('button');
+          view.type = 'button';
+          view.className = 'chip';
+          view.textContent = '查看文字结构';
+          view.setAttribute('aria-label', '查看第 ' + item.ordinal + ' 项的文字结构');
+          view.addEventListener('click', () => showChapter(receipt, item.ordinal));
+          line.append(' ', view);
           chapters.append(line);
         }
       } catch { if (fresh()) heading.textContent = '无法读取当前 EPUB 的阅读顺序。'; }
@@ -569,11 +1280,32 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       if (!current()) return;
       button.disabled = true;
       activeReceipt = null;
+      authorReview.reset();
+      delivery.reset();
+      channel.hidden = true;
+      channel.style.display = 'none';
+      channelButton.disabled = false;
+      channelStatus.textContent = '';
+      channelChecks.replaceChildren();
+      accessibility.hidden = true;
+      accessibility.style.display = 'none';
+      accessibilityStatus.textContent = '';
+      accessibilityButton.disabled = false;
+      accessibilityFindings.replaceChildren();
+      isbn.hidden = true;
+      isbn.style.display = 'none';
+      isbnInput.value = '';
+      resetIsbn();
+      comparison.hidden = true;
+      comparison.style.display = 'none';
+      baselineFile.value = '';
+      clearComparison();
       inspect.hidden = true;
       inspect.disabled = false;
       details.hidden = true;
       details.style.display = 'none';
       chapters.replaceChildren();
+      clearChapter();
       status.textContent = '正在读取文件…';
       try {
         const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-receipt', {cache: 'no-store'});
@@ -586,6 +1318,16 @@ function renderFiles(result, emptyMessage = '无产出文件') {
           return;
         }
         activeReceipt = receipt;
+        authorReview.show();
+        delivery.show();
+        channel.hidden = false;
+        channel.style.display = 'block';
+        accessibility.hidden = false;
+        accessibility.style.display = 'block';
+        isbn.hidden = false;
+        isbn.style.display = 'block';
+        comparison.hidden = false;
+        comparison.style.display = 'block';
         inspect.hidden = false;
         status.textContent = receipt.bytes + ' 字节 · SHA-256：' + receipt.sha256
           + '。请与下载副本比较；不代表出版验收，也不保证之后的下载未改变。';
@@ -593,7 +1335,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       finally { if (current()) button.disabled = false; }
     });
     row.append(button, status, inspect);
-    ul.append(details);
+    ul.append(details, channel, comparison, isbn, accessibility, authorReview.node, delivery.node);
   }
 }
 
@@ -750,6 +1492,7 @@ function bind() {
   }));
 
   bindTypography();
+  bindOfflineReviewer();
   bindLlm();
   loadFonts();
 

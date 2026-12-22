@@ -46,6 +46,13 @@ from ..pipeline.config import default_ad_config_path, default_config_path, load_
 from .artifacts import available_artifact
 from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub_snapshot
 from .artifact_spine import ArtifactSpineError, inspect_epub_spine
+from .artifact_comparison import compare_uploaded_epub, view_epub_pair
+from .artifact_channel import LOCAL_REVIEW_PRESET, check_local_editorial_channel
+from .artifact_accessibility import advise_epub_accessibility
+from .artifact_delivery import preflight_epub_delivery
+from .artifact_isbn import isbn13, review_epub_isbn
+from .artifact_review import REVIEW_CARD_LIMIT, ReviewCardError, make_review_request, validate_review_response
+from .artifact_text_preview import epub_text_preview
 from .authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
 from .jobs import OPTIONAL_STAGES, STAGE_ORDER, manager
 from .upload_storage import UploadCapacityError, stage_uploaded_manuscript
@@ -350,6 +357,98 @@ _SPINE_INDEX_SLOT = BoundedSemaphore(1)
 
 @router.get("/jobs/{job_id}/artifact-spine")
 def get_epub_spine(job_id: str, sha256: str):
+    return _read_current_epub_view(job_id, sha256, inspect_epub_spine)
+
+
+@router.post("/jobs/{job_id}/artifact-compare")
+def compare_epub_job(job_id: str, baseline: UploadFile = File(...), sha256: str = Form(...)):
+    _validate_baseline_file(baseline)
+    return _read_current_epub_view(job_id, sha256, lambda data, digest: compare_uploaded_epub(baseline.file, data, digest))
+
+
+def _validate_baseline_file(baseline: UploadFile) -> None:
+    if not baseline.filename or not baseline.filename.lower().endswith(".epub"):
+        raise HTTPException(status_code=400, detail="请选择旧版 EPUB 文件。")
+
+
+@router.post("/jobs/{job_id}/artifact-compare-spines")
+def compare_epub_spines(job_id: str, baseline: UploadFile = File(...), sha256: str = Form(...), prior_sha256: str = Form(...)):
+    _validate_baseline_file(baseline)
+    return _read_current_epub_view(
+        job_id, sha256, lambda data, digest: view_epub_pair(baseline.file, data, prior_sha256, digest),
+    )
+
+
+@router.post("/jobs/{job_id}/artifact-compare-chapters")
+def compare_epub_chapters(
+    job_id: str, baseline: UploadFile = File(...), sha256: str = Form(...), prior_sha256: str = Form(...),
+    prior_ordinal: int = Form(...), current_ordinal: int = Form(...),
+):
+    _validate_baseline_file(baseline)
+    if not (1 <= prior_ordinal <= 256 and 1 <= current_ordinal <= 256):
+        raise HTTPException(status_code=400, detail="请选择两份 EPUB 的阅读顺序条目。")
+    return _read_current_epub_view(
+        job_id, sha256, lambda data, digest: view_epub_pair(
+            baseline.file, data, prior_sha256, digest, ordinals=(prior_ordinal, current_ordinal),
+        ),
+    )
+
+
+@router.get("/jobs/{job_id}/artifact-channel-preflight")
+def get_epub_channel_preflight(job_id: str, sha256: str, preset: str):
+    if preset != LOCAL_REVIEW_PRESET:
+        raise HTTPException(status_code=400, detail="此交付预设不可用。")
+    return _read_current_epub_view(job_id, sha256, check_local_editorial_channel)
+
+
+@router.post("/jobs/{job_id}/artifact-isbn-review")
+def get_epub_isbn_review(job_id: str, sha256: str = Form(...), expected_isbn13: str = Form(...)):
+    try:
+        isbn13(expected_isbn13)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="请输入校验位正确的 ISBN-13。") from None
+    return _read_current_epub_view(job_id, sha256, lambda data, digest: review_epub_isbn(data, digest, expected_isbn13))
+
+
+@router.post("/jobs/{job_id}/artifact-review-request")
+def create_epub_review_request(job_id: str, sha256: str = Form(...)):
+    return _read_current_epub_view(job_id, sha256, make_review_request)
+
+
+@router.post("/jobs/{job_id}/artifact-review-response")
+def import_epub_review_response(job_id: str, sha256: str = Form(...), request_card: str = Form(...),
+                                response_card: UploadFile = File(...)):
+    if len(request_card) > REVIEW_CARD_LIMIT:
+        raise HTTPException(status_code=400, detail="审阅请求卡超出大小限制。")
+    return _read_current_epub_view(
+        job_id, sha256, lambda data, digest: validate_review_response(
+            response_card.file.read(REVIEW_CARD_LIMIT + 1), request_card.encode("utf-8"), data, digest,
+        ),
+    )
+
+
+@router.get("/jobs/{job_id}/artifact-accessibility")
+def get_epub_accessibility(job_id: str, sha256: str):
+    return _read_current_epub_view(job_id, sha256, advise_epub_accessibility)
+
+
+@router.post("/jobs/{job_id}/artifact-delivery-preflight")
+def get_epub_delivery_preflight(job_id: str, sha256: str = Form(...), expected_isbn13: str = Form("")):
+    try:
+        expected = isbn13(expected_isbn13) if expected_isbn13 else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="可不填写 ISBN；如填写，请只输入一个有效的 ISBN-13。") from None
+    return _read_current_epub_view(job_id, sha256, lambda data, digest: preflight_epub_delivery(data, digest, expected))
+
+
+@router.get("/jobs/{job_id}/artifact-chapter")
+def get_epub_chapter(job_id: str, sha256: str, ordinal: int):
+    if not 1 <= ordinal <= 256:
+        raise HTTPException(status_code=400, detail="阅读顺序编号无效。")
+    return _read_current_epub_view(job_id, sha256, lambda data, digest: epub_text_preview(data, digest, ordinal))
+
+
+def _read_current_epub_view(job_id, sha256, view):
     if not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise HTTPException(status_code=400, detail="请先核对当前 EPUB 指纹。")
     job = manager.get(job_id)
@@ -359,14 +458,16 @@ def get_epub_spine(job_id: str, sha256: str):
     if not recorded_path:
         raise HTTPException(status_code=404, detail="当前没有可核对的 EPUB。")
     if not _SPINE_INDEX_SLOT.acquire(blocking=False):
-        raise HTTPException(status_code=429, detail="另一份 EPUB 正在读取目录，请稍后再试。")
+        raise HTTPException(status_code=429, detail="另一份 EPUB 正在读取，请稍后再试。")
     try:
         snapshot = read_epub_snapshot(Path(recorded_path), job_id, sha256)
-        return dict(inspect_epub_spine(snapshot, sha256), job_id=job_id)
+        return dict(view(snapshot, sha256), job_id=job_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="当前没有可核对的 EPUB。") from None
+    except ReviewCardError:
+        raise HTTPException(status_code=409, detail="回复卡无效，或与当前审阅请求及 EPUB 不匹配。") from None
     except (OSError, ArtifactReceiptError, ArtifactSpineError):
-        raise HTTPException(status_code=409, detail="无法读取目录：请重新核对文件，或检查此 EPUB 是否超出目录读取限制。") from None
+        raise HTTPException(status_code=409, detail="无法读取或核对 EPUB：请重新核对文件，并确认文件在读取限制内。") from None
     finally:
         _SPINE_INDEX_SLOT.release()
 

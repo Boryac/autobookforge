@@ -9,6 +9,9 @@ import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
+from PIL import Image
+
+from autobookforge.core.chapter_figure import InlineFigureCollection, InlineFigureSpec
 from autobookforge.core.epub_builder import build_epub
 from autobookforge.core.scholarly_note import ScholarlyNote
 from autobookforge.core.splitter import BookSplit, Chapter
@@ -80,3 +83,40 @@ class EpubBaselineTests(unittest.TestCase):
         self.assertEqual(script["state"], "unverifiable", script)
         head_script = compare(raw, rewrite(raw, local, lambda data: data.replace(b"</head>", b"<script>ignored()</script></head>")))
         self.assertEqual(head_script["state"], "unverifiable", head_script)
+
+    def test_real_images_compare_exact_bytes_and_order_despite_same_alt(self):
+        def png(color):
+            out = BytesIO()
+            Image.new("RGB", (24, 12), color).save(out, format="PNG")
+            return out.getvalue()
+
+        red, blue, green = png("red"), png("blue"), png("green")
+        contents = ["The first authored paragraph.", "The second authored paragraph."]
+        figures = InlineFigureCollection(tuple(
+            InlineFigureSpec(i, phrase, data, sha256(data).hexdigest(), "Same alt", "Similar caption")
+            for i, (phrase, data) in enumerate(zip(contents, (red, blue)))
+        ))
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "with-images.epub"
+            book = BookSplit("Image review", [Chapter(i, f"Chapter {i+1}", text, len(text), None, None)
+                                             for i, text in enumerate(contents)])
+            build_epub(book, str(output), title_page=False, page_ornament="none", inline_figure=figures)
+            raw = output.read_bytes()
+        css = rewrite(raw, lambda n: n.endswith("main.css"), lambda data: data + b"\nbody {color: slateblue}")
+        css_result = compare(raw, css)
+        self.assertEqual((css_result["state"], css_result["images"]["state"]), ("matched_scope", "unchanged"), css_result)
+        self.assertIn(("image/png", sha256(red).hexdigest()),
+                      [item for chapter in css_result["images"]["baseline_spine"] for item in chapter])
+        png_members = lambda n: n.endswith(".png")
+        changed = compare(raw, rewrite(raw, png_members, lambda data: green if data == red else data))
+        self.assertEqual((changed["state"], changed["images"]["state"]), ("changed", "changed"), changed)
+        self.assertEqual([f["reason"] for f in changed["findings"]], ["referenced image bytes, type or order changed"])
+        reordered = compare(raw, rewrite(raw, png_members, lambda data: blue if data == red else red if data == blue else data))
+        self.assertEqual(len(reordered["findings"]), 2, reordered)
+        self.assertEqual(reordered["images"]["state"], "changed")
+        for bad in ("absent.png", "https://example.invalid/image.png"):
+            withheld = compare(raw, rewrite(raw, lambda n: n.endswith("chap_0000.xhtml"),
+                                            lambda s: re.sub(rb'src="[^"]+"', f'src="{bad}"'.encode(), s, count=1)))
+            self.assertEqual((withheld["state"], withheld["images"]["state"]), ("unverifiable", "unverifiable"), withheld)
+        mismatch = compare(raw, rewrite(raw, png_members, lambda data: b"not a PNG" if data == red else data))
+        self.assertEqual((mismatch["state"], mismatch["images"]["state"]), ("unverifiable", "unverifiable"), mismatch)

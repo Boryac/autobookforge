@@ -1,0 +1,77 @@
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from PIL import Image, ImageDraw
+
+from prepare_cover_promos import _fit
+
+
+class CoverPromoTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.cover = self.root / "cover.png"
+        with Image.new("RGB", (600, 900), (200, 130, 20)) as image:
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((0, 0, 299, 449), fill=(30, 110, 140))
+            draw.rectangle((300, 450, 599, 899), fill=(80, 30, 120))
+            image.save(self.cover)
+        self.pin = sha256(self.cover.read_bytes()).hexdigest()
+
+    def cli(self, output, source=None, digest=None, scope="local synthetic proof"):
+        return subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).with_name("prepare_cover_promos.py")),
+             str(source or self.cover), output, "--sha256", digest or self.pin, "--use", scope],
+            capture_output=True,
+        )
+
+    def test_real_square_and_portrait_keep_exact_unstretched_art_and_no_clobber(self):
+        original = self.cover.read_bytes()
+        result = self.cli("promo")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder = self.root / "promo"
+        receipt = json.loads((folder / "receipt.json").read_bytes())
+        self.assertFalse(receipt["added_copy"])
+        self.assertFalse(receipt["publication_approved"])
+        self.assertEqual(receipt["source_sha256"], self.pin)
+        self.assertEqual(receipt["source_pixels"], [600,900])
+        self.assertEqual([row["canvas_pixels"] for row in receipt["outputs"]], [[1080,1080],[1080,1440]])
+        self.assertEqual(receipt["outputs"][1]["cover_rect_xywh"][2:], [600,900])
+        for row in receipt["outputs"]:
+            path = folder / row["file"]
+            self.assertEqual(sha256(path.read_bytes()).hexdigest(), row["sha256"])
+            with Image.open(path) as image:
+                self.assertEqual(list(image.size), row["canvas_pixels"])
+                x, y, width, height = row["cover_rect_xywh"]
+                self.assertLessEqual(abs(width*900-height*600), 450)
+                self.assertEqual(image.getpixel((x+8,y+8)), (30,110,140))
+                self.assertEqual(image.getpixel((x+width-8,y+height-8)), (80,30,120))
+                self.assertEqual(image.getpixel((0,0)), (245,241,234))
+        self.assertEqual(self.cli("repeat").returncode, 0)
+        for row in receipt["outputs"]:
+            self.assertEqual((folder / row["file"]).read_bytes(), (self.root / "repeat" / row["file"]).read_bytes())
+        self.assertEqual(self.cli("promo").returncode, 2)
+        self.assertEqual(self.cover.read_bytes(), original)
+
+    def test_wrong_digest_invalid_cover_and_rotated_input_leave_no_folder(self):
+        truncated = self.root / "bad.png"
+        truncated.write_bytes(self.cover.read_bytes()[:36])
+        rotated = self.root / "rotated.jpg"
+        image = Image.new("RGB",(20,40))
+        exif = Image.Exif()
+        exif[274] = 6
+        image.save(rotated, exif=exif)
+        for source, pin in ((self.cover,"0"*64),(truncated,sha256(truncated.read_bytes()).hexdigest()),
+                            (rotated,sha256(rotated.read_bytes()).hexdigest())):
+            result = self.cli("reject",source=source,digest=pin)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse((self.root / "reject").exists())
+        self.assertEqual(self.cli("reject",scope="").returncode, 2)
+        self.assertFalse((self.root / "reject").exists())
+        self.assertEqual(_fit(700, 350, 300, 300), (300,150))

@@ -27,7 +27,7 @@ export function compareRetainedParagraphs(before,after) {
   for(const chapter of after.chapters){
     const prior=old.get(chapter.id);
     if(!prior)continue;
-    if(prior.inline_figure||chapter.inline_figure||prior.picture_pages?.length||chapter.picture_pages?.length||
+    if(prior.public_translation||chapter.public_translation||prior.public_translations?.length||chapter.public_translations?.length||prior.inline_figure||chapter.inline_figure||prior.picture_pages?.length||chapter.picture_pages?.length||
        !Array.isArray(prior.paragraphs)||!Array.isArray(chapter.paragraphs)){
       result.unsupported++;
       continue;
@@ -126,6 +126,44 @@ export function resumeRevisionParagraph(current,offer,route,paragraph) {
   return index>=0&&index===destination.lastIndexOf(source)?index+1:null;
 }
 
+
+// Public exact continuation only; the caller has already verified the revision delta.
+export function movedRevisionPublicAnchor(current,offer,route,anchor){
+  const view=readView(current,route);
+  if(!view||!offer||!anchor||!Number.isSafeInteger(anchor.paragraph)||anchor.paragraph<1||
+     !Number.isSafeInteger(anchor.offset)||anchor.offset<0||view.work.id!==offer.workId||
+     view.edition.id!==offer.fromEditionId||view.chapter.id!==offer.fromChapterId||
+     !revisionGate(view)(offer.edition))return null;
+  const source=view.chapter.paragraphs?.[anchor.paragraph-1];
+  if(typeof source!=='string'||anchor.offset>=source.length)return null;
+  let points=0;
+  for(const _ of source)if(++points===20)break;
+  if(points<20)return null;
+  // Reject positions inside a surrogate pair without changing the author's offset.
+  const at=source.charCodeAt(anchor.offset);
+  if(at>=0xdc00&&at<=0xdfff&&anchor.offset>0){
+    const previous=source.charCodeAt(anchor.offset-1);
+    if(previous>=0xd800&&previous<=0xdbff)return null;
+  }
+  function unique(edition){
+    let visited=0, units=0, match=null;
+    for(const chapter of edition.chapters){
+      if(chapter.picture_pages?.length||!Array.isArray(chapter.paragraphs))return null;
+      for(const [index,text] of chapter.paragraphs.entries()){
+        if(++visited>50_000||typeof text!=='string'||(units+=text.length)>2_000_000)return null;
+        if(text!==source)continue;
+        if(match)return null;
+        match={chapterId:chapter.id,paragraph:index+1};
+      }
+    }
+    return match;
+  }
+  const old=unique(view.edition);
+  if(old?.chapterId!==view.chapter.id||old.paragraph!==anchor.paragraph)return null;
+  const next=unique(offer.edition);
+  return next&&next.chapterId!==view.chapter.id?{...next,offset:anchor.offset}:null;
+}
+
 export function applyRevision(current, offer, route) {
   const view = readView(current,route);
   if (!view || !offer || view.work.id!==offer.workId || view.edition.id!==offer.fromEditionId ||
@@ -135,4 +173,70 @@ export function applyRevision(current, offer, route) {
       ? {...work, editions:[...work.editions,offer.edition]} : work)},
     hash:'#read/'+view.work.id+'/'+offer.edition.id+'/'+offer.chapterId,
   };
+}
+const MAX_COMPARE_PARAGRAPHS=300, MAX_COMPARE_UNITS=200_000, MAX_COMPARE_CHANGES=8;
+const countsOf=paragraphs=>{
+  const n=new Map();
+  for(const text of paragraphs)n.set(text,(n.get(text)??0)+1);
+  return n;
+};
+function excerpts(before,after){
+  const [left,right]=[Array.from(before),Array.from(after)];
+  let first=0;
+  while(first<Math.min(left.length,right.length)&&left[first]===right[first])first++;
+  const start=Math.max(0,first-40), end=first+120;
+  return [left,right].map(points=>(start?'…':'')+points.slice(start,end).join('')+(end<points.length?'…':''));
+}
+
+export function compareAnchoredRevisionChapter(current,candidate){
+  if(!current||!candidate||current.id!==candidate.id||current.picture_pages?.length||candidate.picture_pages?.length)
+    return {state:'unsupported'};
+  const before=current.paragraphs,after=candidate.paragraphs;
+  if(!Array.isArray(before)||!Array.isArray(after)||before.length!==after.length||!before.length)
+    return {state:'unstable'};
+  if(before.length>MAX_COMPARE_PARAGRAPHS)return {state:'too-long'};
+  let units=0;
+  for(const source of [before,after]){
+    for(const value of source){
+      if(typeof value!=='string'||(units+=value.length)>MAX_COMPARE_UNITS)return {state:'too-long'};
+    }
+  }
+  const oldCounts=countsOf(before),newCounts=countsOf(after);
+  const stable=index=>{
+    const value=before[index];
+    return value===after[index]&&oldCounts.get(value)===1&&newCounts.get(value)===1;
+  };
+  const rows=[];
+  let skipped=0,remaining=0;
+  for(let i=0;i<before.length;i++){
+    if(before[i]===after[i])continue;
+    const left=i>0,right=i+1<before.length;
+    if((!left&&!right)||(left&&!stable(i-1))||(right&&!stable(i+1))){skipped++;continue;}
+    if(rows.length===MAX_COMPARE_CHANGES){remaining++;continue;}
+    const [prior,next]=excerpts(before[i],after[i]);
+    rows.push({paragraph:i+1,before:prior,after:next});
+  }
+  return {state:'ready',rows,skipped,remaining};
+}
+// Orders and relationships are declared metadata; no dates, "latest", or reader history.
+export function localEditionLineage(work) {
+  if(!Array.isArray(work?.editions)||work.editions.length>25)return [];
+  const entries=new Map(work.editions.map(edition=>[edition.id,edition]));
+  if(entries.size!==work.editions.length)return [];
+  function lineage(edition){
+    const first=edition.supersedes;
+    if(!first)return {state:'undeclared',previous:null};
+    const seen=new Set([edition.id]);
+    let target=first, hops=0;
+    while(target){
+      if(seen.has(target))return {state:'cycle',previous:first};
+      seen.add(target);
+      const ancestor=entries.get(target);
+      if(!ancestor)return {state:hops?'missing-ancestor':'missing',previous:first,missing:target};
+      if(ancestor.sample!==edition.sample)return {state:hops?'cross-scope-ancestor':'cross-scope',previous:first};
+      hops++;target=ancestor.supersedes;
+    }
+    return {state:'linked',previous:first};
+  }
+  return work.editions.map(edition=>({id:edition.id,label:edition.label,sample:edition.sample,...lineage(edition)}));
 }

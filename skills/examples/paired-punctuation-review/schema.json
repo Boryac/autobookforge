@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "fields": {
+    "schema": {"type": "string"},
+    "source_sha256": {"type": "string"},
+    "edits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "fields": {"start": {"type": "number"}, "token": {"type": "string"}, "replacement": {"type": "string"}},
+        "required": ["start", "token", "replacement"]
+      }
+    }
+  },
+  "required": ["schema", "source_sha256", "edits"]
+}

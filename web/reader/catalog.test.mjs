@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCatalog, routeFor, readView, safeHttps, settingsFor } from './catalog.mjs';
+import { validateCatalog, routeFor, readView, safeHttps, settingsFor, findCatalogWorks, readerChapterHeadings } from './catalog.mjs';
 const fixture = () => ({
   version: 1,
   authors: [{id:'lin',name:'林舟',bio:'测试作者。'}],
@@ -284,4 +284,38 @@ test('A5 is an explicit print-only page preset without changing selected chapter
   assert.match(custom,/<h2>[^<]+<\/h2><aside><h2>Authored note<\/h2><p>Anchored body<\/p><\/aside>/);
   assert.doesNotMatch(custom,/WITHHELD CHAPTER/);
   assert.equal(custom.split('</style>')[1],baseline.split('</style>')[1]);
+});
+
+test('related series uses validated exact IDs, excludes the active work and optionally keeps the author',()=>{
+  const raw=fixture(), seed=raw.works[0];
+  raw.authors=[{id:'author-a',name:'One writer'},{id:'author-b',name:'Other writer'}];
+  raw.series=[{id:'true-series',title:'Same visible series name'},{id:'other-series',title:'Same visible series name'}];
+  raw.works=[
+    {...seed,id:'current',title:'Current',author:'author-a',series:'true-series'},
+    {...seed,id:'relative',title:'Shared phrase One',author:'author-a',series:'true-series'},
+    {...seed,id:'anthology',title:'Shared phrase Two',author:'author-b',series:'true-series'},
+    {...seed,id:'unrelated',title:'Shared phrase Three',author:'author-a',series:'other-series'},
+    {...seed,id:'standalone',title:'Shared phrase Four',author:'author-a',series:null},
+  ];
+  const catalog=validateCatalog(raw), scope={type:'related-series',id:'current'};
+  const ids=(query,filter)=>findCatalogWorks(catalog,query,filter).map(work=>work.id);
+  assert.deepEqual(ids('shared phrase',scope),['relative','anthology']);
+  assert.deepEqual(ids('other writer',scope),['anthology']);
+  assert.deepEqual(ids('shared phrase',{...scope,sameAuthor:true}),['relative']);
+  assert.deepEqual(ids('',{...scope,id:'standalone'}),[]);
+  assert.deepEqual(ids('',{...scope,id:'not-in-catalog'}),[]);
+  assert.deepEqual(ids('still plain text',scope),[]);
+});
+
+test('chapter outline uses only exact authored heading ordinals and bounded Unicode labels',()=>{
+  const chapter={paragraphs:['Same label','Not heading','Same label','𠮷'.repeat(101),'Unmarked'],
+    heading_levels:{3:3,1:2,4:2,'02':2,5:4,7:2}};
+  const records=readerChapterHeadings(chapter);
+  assert.deepEqual(records.slice(0,2),[
+    {paragraph:1,level:2,label:'Same label'},{paragraph:3,level:3,label:'Same label'},
+  ]);
+  assert.equal(records[2].paragraph,4);
+  assert.equal(records[2].label,'𠮷'.repeat(100)+'…');
+  assert.equal(records.length,3);
+  assert.deepEqual(readerChapterHeadings({paragraphs:['looks like heading']}),[]);
 });

@@ -98,6 +98,8 @@ def chapter_xhtml(
     _authored_blocks: dict[int, str] | None = None,
     _chapter_end: str = "",
     _chapter_open: str = "",
+    _watermark_credit: str = "",
+    _watermark_class: str = "",
 ) -> str:
     """把 Chapter 转为 XHTML 片段。
 
@@ -109,6 +111,9 @@ def chapter_xhtml(
     mode = (ornament or "chapter").strip().lower()
 
     parts: list[str] = []
+    if _watermark_credit:
+        suffix = " " + html.escape(_watermark_class, quote=True) if _watermark_class else ""
+        parts.append(f'<header class="abf-chapter-watermark{suffix}">')
     if level == 1:
         parts.append('<h1 class="volume-title">%s</h1>' % html.escape(title))
     elif level == 3:
@@ -117,6 +122,9 @@ def chapter_xhtml(
         classes = "chapter-title no-opening-ornament" if mode in ("none", "segment") else "chapter-title"
         parts.append('<h1 class="%s">%s</h1>' % (classes, html.escape(title)))
 
+    if _watermark_credit:
+        parts.append(f'<p class="abf-watermark-credit">{_watermark_credit}</p>')
+        parts.append('</header>')
     if _chapter_open:
         parts.append(_chapter_open)
     parts.append('<div class="chapter-body">')

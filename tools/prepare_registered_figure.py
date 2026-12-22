@@ -42,7 +42,7 @@ def leaf(value):
     return isinstance(value, str) and NAME.fullmatch(value) is not None
 
 
-def prepare(registry, asset_id, scope, chapter, *, anchor=None, chapter_title=None, alt, caption, output):
+def load_registry(registry):
     registry = Path(registry)
     if str(registry).startswith(("\\\\", "//")) or registry.suffix.lower() != ".json":
         raise ValueError("registry must be an explicit local JSON file")
@@ -50,9 +50,6 @@ def prepare(registry, asset_id, scope, chapter, *, anchor=None, chapter_title=No
     if any(parent.is_symlink() or (getattr(parent.lstat(), "st_file_attributes", 0) &
                                    stat.FILE_ATTRIBUTE_REPARSE_POINT) for parent in (folder, *folder.parents)):
         raise ValueError("registry folder must not use a link or reparse point")
-    if (not leaf(output) or not output.lower().endswith(".json") or
-            not isinstance(asset_id, str) or not KEY.fullmatch(asset_id)):
-        raise ValueError("use an exact asset ID and a new adjacent JSON filename")
     raw = read_regular(registry, 64 * 1024)
     entries = json.loads(raw.decode("utf8"), object_pairs_hook=unique_fields)
     if (not isinstance(entries, dict) or set(entries) != {"schema", "assets"}
@@ -60,7 +57,13 @@ def prepare(registry, asset_id, scope, chapter, *, anchor=None, chapter_title=No
             or not 1 <= len(entries["assets"]) <= 128
             or not all(KEY.fullmatch(k) for k in entries["assets"])):
         raise ValueError("invalid local asset registry")
-    entry = entries["assets"].get(asset_id)
+    return folder, entries["assets"]
+
+
+def registered_figure_row(folder, assets, asset_id, scope, chapter, *, anchor=None, chapter_title=None, alt, caption):
+    if not isinstance(asset_id, str) or not KEY.fullmatch(asset_id):
+        raise ValueError("use an exact asset ID")
+    entry = assets.get(asset_id)
     if (not isinstance(entry, dict) or set(entry) != ENTRY_FIELDS
             or not all(leaf(entry[k]) for k in ("png", "evidence"))
             or not entry["png"].lower().endswith(".png") or entry["evidence"].lower() == entry["png"].lower()
@@ -89,13 +92,23 @@ def prepare(registry, asset_id, scope, chapter, *, anchor=None, chapter_title=No
     else:
         payload["after_paragraph"] = anchor
     payload.update(png=entry["png"], sha256=entry["png_sha256"], alt=alt, caption=caption_with_credit)
+    return payload, entry["evidence_sha256"]
+
+
+def prepare(registry, asset_id, scope, chapter, *, anchor=None, chapter_title=None, alt, caption, output):
+    if not leaf(output) or not output.lower().endswith(".json"):
+        raise ValueError("use a new adjacent JSON filename")
+    folder, assets = load_registry(registry)
+    payload, evidence_sha256 = registered_figure_row(
+        folder, assets, asset_id, scope, chapter, anchor=anchor, chapter_title=chapter_title, alt=alt, caption=caption,
+    )
     encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf8")
     if len(encoded) > 16 * 1024:
         raise ValueError("generated figure manifest exceeds 16 KiB")
     with (folder / output).open("xb") as stream:
         stream.write(encoded)
-    return {"manifest": output, "asset_id": asset_id, "png_sha256": entry["png_sha256"],
-            "evidence_sha256": entry["evidence_sha256"], "publication_approved": False}
+    return {"manifest": output, "asset_id": asset_id, "png_sha256": payload["sha256"],
+            "evidence_sha256": evidence_sha256, "publication_approved": False}
 
 
 def main():

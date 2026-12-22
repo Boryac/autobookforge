@@ -1,11 +1,19 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { api } from '../ipc';
+import { api, isTauri } from '../ipc';
 import { preflightBlockMessage, studioEpubOptions } from '../core/preflight';
-import { uniqueChapterIndex, useStudio } from '../state/store';
+import { uniqueChapterIndex, useStudio, type DraftImportOrigin } from '../state/store';
 import { BUILTIN_SAMPLE } from '../samples';
+import { StudioChapterBatchMove } from './StudioChapterBatchMove';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { PortableStudioDraft } from './PortableStudioDraft';
+import { BookMetadataEditor } from './BookMetadataEditor';
+import { StudioImportProvenance } from './StudioImportProvenance';
+import { EpubImportDetails } from './EpubImportDetails';
+import { StudioChapterStructureEditor, type ChapterStructureCommand } from './StudioChapterStructureEditor';
+import { StudioCommandPalette, type StudioCommand } from './StudioCommandPalette';
+import { StudioDraftStarter } from './StudioDraftStarter';
+import { StudioParagraphAppender } from './StudioParagraphAppender';
 import { NativeChapterPreview } from './NativeChapterPreview';
 import { DiffViewer } from './DiffViewer';
 import { PreflightPanel, type SavedPreflightReport } from './Preflight';
@@ -20,7 +28,7 @@ type ReaderSampleRequest = {
   current: () => boolean;
 };
 
-type MarkdownImport = { book: BookAst; current: () => boolean };
+type MarkdownImport = { book: BookAst; origin: DraftImportOrigin; current: () => boolean };
 type ImportConfirmation = { current: () => boolean };
 
 function trimOutlineLabel(text: string) {
@@ -34,10 +42,12 @@ function trimOutlineLabel(text: string) {
 }
 
 export function StudioMode() {
-  const { mode, ast, original, options, setOptions, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal, captureStudioBuild, beginStudioImport, commitOutlineEdit } = useStudio();
+  const { mode, ast, original, options, setOptions, dirty, busy, setBusy, setError, loadAst, setReport, resetToOriginal, captureStudioBuild, beginStudioImport, commitOutlineEdit, commitChapterSplit, commitChapterMerge, commitChapterInsertion, undoChapterStructure } = useStudio();
   const [tab, setTab] = useState<'diff' | 'preflight'>('diff');
   const [buildGateReport, setBuildGateReport] = useState<SavedPreflightReport | null>(null);
   const [selectedChapter, setSelectedChapter] = useState<string | null>(null);
+  const [structureCommand, setStructureCommand] = useState<ChapterStructureCommand | null>(null);
+  const preflightTab = useRef<HTMLButtonElement>(null);
   const [explicitSampleSelection, setExplicitSampleSelection] = useState<{ source: BookAst; id: string; revision: number } | null>(null);
   const sampleSelectionRevision = useRef(0);
   const [readerSample, setReaderSample] = useState<ReaderSampleRequest | null>(null);
@@ -180,12 +190,12 @@ export function StudioMode() {
     if (pendingMarkdownImport.current !== staged || (apply && busy)) return;
     pendingMarkdownImport.current = null;
     setMarkdownImport(null);
-    if (apply && staged.current()) acceptImportedBook(staged.book);
+    if (apply && staged.current()) acceptImportedBook(staged.book, staged.origin);
   }
 
-  function acceptImportedBook(book: BookAst) {
+  function acceptImportedBook(book: BookAst, origin: DraftImportOrigin) {
     setReplacementOpen(false);
-    loadAst(book);
+    loadAst(book, origin);
     setSelectedChapter(book.chapters[0]?.id ?? null);
   }
 
@@ -242,15 +252,16 @@ export function StudioMode() {
       importPathRevision.current === revision && request.current() && (!replacementOpen || workspaceCurrent());
     setError(null);
     try {
+      const origin = path === null ? 'builtin' : isTauri() ? 'desktop-local' : 'browser-demo';
       const book = await api.ingestBook(path ?? BUILTIN_SAMPLE.source);
       if (!current()) return;
-      if (book.source_kind === 'markdown') {
+      if (book.source_kind === 'markdown' || book.source_kind === 'epub') {
         if (!previewCurrent()) return;
-        const staged = { book, current: previewCurrent };
+        const staged = { book, origin, current: previewCurrent } as const;
         pendingMarkdownImport.current = staged;
         setMarkdownImport(staged);
       } else {
-        acceptImportedBook(book);
+        acceptImportedBook(book, origin);
       }
     } catch (e) {
       if (current()) {
@@ -334,12 +345,13 @@ export function StudioMode() {
           <button type="button" className="abf-btn primary" disabled={busy}
             onClick={() => confirmImport(confirmation)}>确认导入</button>
         </div>}
-        {staged && <section aria-label="Markdown 目录预览" style={{ overflowWrap: 'anywhere' }}>
-          <h3>Markdown 目录预览 · 旧规则解析</h3>
+        {staged && <section aria-label={staged.book.source_kind === 'epub' ? 'EPUB 导入预览' : 'Markdown 目录预览'} style={{ overflowWrap: 'anywhere' }}>
+          {staged.book.source_kind === 'epub' ? <EpubImportDetails book={staged.book} /> : <><h3>Markdown 目录预览 · 旧规则解析</h3>
           <p>《{trimOutlineLabel(staged.book.title)}》共 {staged.book.chapters.length} 章。请核对章节划分；应用后才会载入书稿。</p>
           <ol>{staged.book.chapters.slice(0, 8).map((chapter, index) =>
             <li key={index}>{trimOutlineLabel(chapter.title)}</li>)}</ol>
           {staged.book.chapters.length > 8 && <p>仅显示前 8 章。</p>}
+          </>}
           <button type="button" className="abf-btn" onClick={() => finishMarkdownImport(staged, false)}>取消预览</button>
           <button type="button" className="abf-btn primary" disabled={busy}
             onClick={() => finishMarkdownImport(staged, true)}>应用已预览书稿</button>
@@ -354,12 +366,30 @@ export function StudioMode() {
         <h2>Studio 精编台</h2>
         <p className="abf-hint">先导入一份稿件，查看 AST 大纲、校对 Diff，并运行出版前体检。</p>
         {renderImportForm()}
-        <PortableStudioDraft apply={acceptImportedBook} />
+        <StudioDraftStarter apply={book => acceptImportedBook(book, 'authored')} />
+        <PortableStudioDraft apply={book => acceptImportedBook(book, 'portable')} />
       </div>
     );
   }
 
   const chapter = ast.chapters.find((c) => c.id === selectedChapter) ?? ast.chapters[0];
+  const commands: StudioCommand[] = [{ id: 'preflight', label: '打开出版前体检', keywords: 'preflight 检查 导出', run: () => {
+    setTab('preflight'); preflightTab.current?.focus();
+  } }];
+  const commandChapter = chapter && chapter.id.trim() && uniqueChapterIndex(ast, chapter.id) >= 0 ? chapter : null;
+  if (!busy && commandChapter) {
+    const request = (kind: ChapterStructureCommand['kind']) => setStructureCommand({
+      kind, source: ast, chapter: commandChapter, current: captureStudioBuild(),
+    });
+    commands.push({ id: 'chapter-insert', label: '在当前章后插入章节', keywords: 'chapter insert 新增 空白章',
+      run: () => request('insert') });
+    if (commandChapter.blocks.length > 1)
+      commands.push({ id: 'chapter-split', label: '打开拆章表单', keywords: 'chapter split 拆分',
+        run: () => request('split') });
+    if (ast.chapters.indexOf(commandChapter) < ast.chapters.length - 1)
+      commands.push({ id: 'chapter-merge', label: '预览与下一章合并', keywords: 'chapter merge 合章',
+        run: () => request('merge') });
+  }
   const originalIndex = chapter ? uniqueChapterIndex(original, chapter.id) : -1;
   const invalidDiffChapter = chapter && (!chapter.id.trim() || uniqueChapterIndex(ast, chapter.id) < 0 ||
     (originalIndex < 0 && original.chapters.some(candidate => candidate.id === chapter.id)));
@@ -437,7 +467,11 @@ export function StudioMode() {
         </div>
       )}
       {readerSampleError && <p className="abf-hint" role="alert">{readerSampleError}</p>}
-      <PortableStudioDraft apply={acceptImportedBook} />
+      <StudioCommandPalette commands={commands} />
+      <StudioImportProvenance />
+      <BookMetadataEditor source={ast} />
+      <StudioDraftStarter apply={book => acceptImportedBook(book, 'authored')} />
+      <PortableStudioDraft apply={book => acceptImportedBook(book, 'portable')} />
 
       {exportReceipt && (
         <output className="abf-hint abf-studio-export-receipt" style={{ display: 'block', overflowWrap: 'anywhere' }}>
@@ -454,6 +488,11 @@ export function StudioMode() {
             selectChapterForSample(ast, target.chapterId);
             setDraftTarget(target);
           }} />
+          <StudioChapterStructureEditor source={ast} chapter={chapter} command={structureCommand} commitChapterSplit={commitChapterSplit}
+            commitChapterMerge={commitChapterMerge} commitChapterInsertion={commitChapterInsertion}
+            undoChapterStructure={undoChapterStructure} onSelectChapter={id => { setDraftTarget(null); setSelectedChapter(id); }} />
+          <StudioParagraphAppender source={ast} chapter={chapter} />
+          <StudioChapterBatchMove source={ast} />
           <OutlineTree selectedId={chapter?.id ?? null} onSelect={id => {
             setDraftTarget(null);
             selectChapterForSample(ast, id);
@@ -471,7 +510,7 @@ export function StudioMode() {
             <button role="tab" aria-selected={tab === 'diff'} className={tab === 'diff' ? 'active' : ''} onClick={() => setTab('diff')}>
               Diff 审校
             </button>
-            <button role="tab" aria-selected={tab === 'preflight'} className={tab === 'preflight' ? 'active' : ''} onClick={() => setTab('preflight')}>
+            <button role="tab" ref={preflightTab} aria-selected={tab === 'preflight'} className={tab === 'preflight' ? 'active' : ''} onClick={() => setTab('preflight')}>
               Preflight 体检
             </button>
           </div>

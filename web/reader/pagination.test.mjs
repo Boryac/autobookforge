@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validateCatalog} from './catalog.mjs';
-import {readingProfile, paginateChapter, pageAtAnchor, pageAnchor, readingDirection} from './pagination.mjs';
+import {readingProfile, compareParagraphPages, paginateChapter, pageAtAnchor, pageAnchor, readingDirection} from './pagination.mjs';
 test('limited pages preserve Unicode text and original paragraph coordinates',()=>{
  const paragraph='海🧑🏽‍🚀。晴。'.repeat(160);
  const source=['开头。',paragraph,'结尾。'];
@@ -62,4 +62,31 @@ test('offset-only pagination retains exact Unicode boundaries without part text'
      assert.doesNotMatch(rendered,/^[\uDC00-\uDFFF]/);
    }
  }
+});
+
+test('comparison profiles stay bounded, preserve ranges and map both offsets',()=>{
+  const paragraphs=['a'.repeat(410)+'𠮷'+'b'.repeat(800),'Description'];
+  const both=compareParagraphPages(paragraphs);
+  assert.ok(both);
+  assert.notEqual(both.phone.length,both.wide.length);
+  const anchor=pageAnchor(both.phone,1);
+  assert.equal(anchor.paragraph,1);assert.equal(anchor.offset,410);
+  const wide=both.wide[pageAtAnchor(both.wide,anchor)];
+  assert.ok(wide.some(part=>part.paragraph===1&&part.start<=anchor.offset&&part.end>anchor.offset));
+  assert.ok(both.phone.flat().every(part=>!Object.hasOwn(part,'text')));
+  assert.equal(compareParagraphPages(['X'.repeat(120001)]),null);
+  assert.equal(compareParagraphPages(Array(301).fill('P')),null);
+});
+
+test('width presets only change estimated capacity and keep exact source anchor available',()=>{
+  const long='a'.repeat(410)+'This exact marker is unique'+'z'.repeat(700);
+  const standard=paginateChapter([long],'compact',{font:19,line:1.8},{materializeText:false});
+  const anchor=pageAnchor(standard,1);
+  assert.deepEqual(anchor,{paragraph:1,offset:410});
+  for(const width of ['medium','narrow']){
+    const altered=paginateChapter([long],'compact',{font:19,line:1.8,width},{materializeText:false});
+    assert.ok(altered[0][0].end<standard[0][0].end);
+    assert.ok(altered[pageAtAnchor(altered,anchor)].some(p=>p.paragraph===1&&p.start<=anchor.offset&&p.end>anchor.offset));
+  }
+  assert.deepEqual(paginateChapter([long],'compact',{width:'invalid'},{materializeText:false}),standard);
 });

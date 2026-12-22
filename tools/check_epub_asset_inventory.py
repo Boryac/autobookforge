@@ -1,0 +1,217 @@
+"""Inventory actual EPUB image bytes against explicit local asset records; no rights approval."""
+import argparse
+from collections import defaultdict
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path, PurePosixPath
+import re
+import stat
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZipFile
+
+from catalog_registered_assets import _Budget, _inspect
+from check_epub_stylesheet_links import HTML, OCF, OPF, local_path
+from check_publisher_asset import bounded_read
+from prepare_registered_figure import DIGEST, line, load_registry, read_regular
+from publisher_asset_receipt import EPUB_LIMIT
+
+SVG = "{http://www.w3.org/2000/svg}"
+XLINK = "{http://www.w3.org/1999/xlink}"
+CSS_URL = re.compile(r'''url\(\s*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'()]+))\s*\)''', re.I)
+FONT_TYPES = {"application/vnd.ms-opentype", "application/font-sfnt", "application/font-woff", "application/x-font-ttf"}
+IMAGE_LIMIT = 8 * 1024 * 1024
+
+
+def _scan(snapshot, findings):
+    with ZipFile(BytesIO(snapshot)) as archive:
+        names = archive.namelist()
+        if len(names) > 4096 or len(set(names)) != len(names):
+            raise ValueError("archive members exceed scope or are ambiguous")
+        known = set(names)
+        remaining = 32 * 1024 * 1024
+
+        def read(member, limit):
+            nonlocal remaining
+            allowance = min(limit, remaining)
+            if member not in known or archive.getinfo(member).file_size > allowance:
+                raise ValueError("missing or oversized member")
+            with archive.open(member) as stream:
+                data = bounded_read(stream, allowance)
+            remaining -= len(data)
+            return data
+
+        def xml(path, limit=4 * 1024 * 1024):
+            data = read(path, limit)
+            if b"<!ENTITY" in data.replace(b"\x00", b""):
+                raise ValueError("unsupported XML entities")
+            return ET.fromstring(data)
+
+        container = xml("META-INF/container.xml", 64 * 1024)
+        roots = container.findall(f"{OCF}rootfiles/{OCF}rootfile")
+        package_path = local_path("", roots[0].get("full-path", "")) if len(roots) == 1 else None
+        if package_path is None:
+            raise ValueError("expected one local package")
+        package = xml(package_path)
+        items, by_id, covers = {}, {}, []
+        for item in package.findall(f"{OPF}manifest/{OPF}item"):
+            path = local_path(package_path, item.get("href", ""))
+            key, media = item.get("id"), item.get("media-type", "")
+            if path is None or not key or path in items or key in by_id:
+                raise ValueError("unresolved or duplicate manifest declaration")
+            items[path] = media
+            by_id[key] = path
+            if "cover-image" in item.get("properties", "").split():
+                covers.append(path)
+        refs = defaultdict(set)
+        for path, media in items.items():
+            if media.startswith("image/"):
+                refs[path].add("opf-image")
+        if len(covers) > 1:
+            findings.add("ambiguous-opf-cover-image")
+
+        def track(base, url, kind):
+            try:
+                path = local_path(base, url)
+            except ValueError:
+                path = None
+            if path is None:
+                findings.add("unsupported-image-or-style-reference")
+            elif kind == "linked-css" and (items.get(path, "").startswith("font/") or items.get(path) in FONT_TYPES):
+                return
+            else:
+                refs[path].add(kind)
+
+        sheets = set()
+        spine = package.findall(f"{OPF}spine/{OPF}itemref")
+        if not spine:
+            raise ValueError("expected a local spine")
+        for index, entry in enumerate(spine):
+            path = by_id.get(entry.get("idref"))
+            if items.get(path) != "application/xhtml+xml":
+                findings.add("unsupported-spine-document")
+                continue
+            root = xml(path)
+            if root.tag != HTML + "html":
+                raise ValueError("invalid spine XHTML")
+            if any(key == "{http://www.w3.org/XML/1998/namespace}base" for node in root.iter() for key in node.attrib):
+                findings.add("unsupported-xml-base")
+            for node in root.iter():
+                if node.tag == HTML + "link" and "stylesheet" in node.get("rel", "").lower().split():
+                    sheet = local_path(path, node.get("href", ""))
+                    if items.get(sheet) != "text/css":
+                        findings.add("unresolved-linked-css")
+                    else:
+                        sheets.add(sheet)
+                if node.tag in {HTML + "img", SVG + "image", HTML + "image"}:
+                    cover_page = index == 0 and PurePosixPath(path).name == "cover.xhtml"
+                    track(path, node.get("src") or node.get("href") or node.get(XLINK + "href") or "",
+                          "cover-xhtml" if cover_page else "spine-xhtml")
+                if ("srcset" in node.attrib or node.tag in {HTML + "base", HTML + "object", HTML + "script",
+                        HTML + "iframe", HTML + "source", SVG + "use", HTML + "style"}
+                        or re.search(r"url\s*\(|image-set\s*\(", node.get("style", ""), re.I)):
+                    findings.add("unsupported-embedded-image-or-style-source")
+        for sheet in sorted(sheets):
+            text = read(sheet, 1024 * 1024).decode("utf8")
+            text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+            # Generated chapter ornaments use simple hexadecimal glyph escapes in content strings.
+            syntax = re.sub(r'content\s*:\s*"(?:\\[a-fA-F0-9]{1,6})+"', "", text, flags=re.I)
+            if re.search(r"@import\b|image-set\s*\(|\\", syntax, re.I):
+                findings.add("unsupported-linked-css-syntax")
+            for match in CSS_URL.finditer(text):
+                track(sheet, next(value for value in match.groups() if value is not None), "linked-css")
+            if re.search(r"url\s*\(", CSS_URL.sub("", text), re.I):
+                findings.add("unsupported-linked-css-url")
+        if len(refs) > 128:
+            raise ValueError("image inventory exceeds scope")
+        for path, kinds in sorted(refs.items()):
+            media = items.get(path)
+            row = {"member": path, "references": sorted(kinds), "media_type": media, "sha256": None}
+            if not media or not media.startswith("image/"):
+                row["finding"] = "missing-opf-image-declaration"
+            else:
+                try:
+                    row["sha256"] = sha256(read(path, IMAGE_LIMIT)).hexdigest()
+                except (ValueError, OSError, BadZipFile):
+                    row["finding"] = "unreadable-or-oversized-image-member"
+            yield row, covers == [path] and kinds <= {"opf-image", "cover-xhtml"} and "cover-xhtml" in kinds
+
+
+def inventory(epub, registry, *, epub_sha256, scope, cover_sha256=None):
+    if not line(scope, 512) or not isinstance(epub_sha256, str) or not DIGEST.fullmatch(epub_sha256):
+        raise ValueError("provide the exact EPUB SHA-256 and human-recorded intended use")
+    if cover_sha256 is not None and (not isinstance(cover_sha256, str) or not DIGEST.fullmatch(cover_sha256)):
+        raise ValueError("separate cover pin must be exact lowercase SHA-256")
+    epub = Path(epub)
+    if str(epub).startswith(("\\\\", "//")) or epub.suffix.lower() != ".epub":
+        raise ValueError("choose an explicit local EPUB")
+    if any(parent.is_symlink() or (getattr(parent.lstat(), "st_file_attributes", 0) &
+                                   stat.FILE_ATTRIBUTE_REPARSE_POINT) for parent in epub.absolute().parents):
+        raise ValueError("EPUB folder must not use a symbolic link or reparse point")
+    snapshot = read_regular(epub, EPUB_LIMIT)
+    actual = sha256(snapshot).hexdigest()
+    if actual != epub_sha256:
+        raise ValueError("EPUB does not match its artifact SHA-256")
+    folder, assets = load_registry(registry)
+    pins = defaultdict(list)
+    for key, entry in assets.items():
+        value = entry.get("png_sha256") if isinstance(entry, dict) else None
+        if isinstance(value, str) and DIGEST.fullmatch(value):
+            pins[value].append((key, entry))
+
+    findings, reports, checked = set(), [], {}
+    budget = _Budget()
+    cover_seen = False
+    try:
+        for row, cover_candidate in _scan(snapshot, findings):
+            digest = row["sha256"]
+            row["status"] = "HOLD"
+            if cover_candidate and cover_sha256 is not None and digest == cover_sha256:
+                row["status"] = "SEPARATE-COVER-PIN"
+                cover_seen = True
+            elif "finding" not in row:
+                matches = pins[digest]
+                if len(matches) != 1:
+                    row["finding"] = "ambiguous-registry-pin" if matches else "unregistered-image"
+                elif row["media_type"] != "image/png":
+                    row["finding"] = "registered-image-is-not-declared-png"
+                else:
+                    key, entry = matches[0]
+                    if key not in checked:
+                        checked[key] = _inspect(key, entry, folder, budget, scope)
+                    proof = checked[key]
+                    row.update(asset_id=key, evidence_sha256=proof.get("evidence_sha256"), credit=proof["credit"],
+                               recorded_scope=proof["human_use_scope"])
+                    if proof["eligible_for_manifest"]:
+                        row["status"] = "CHECKED"
+                    else:
+                        row["finding"] = "invalid-registry-evidence" if proof["findings"] else "recorded-scope-mismatch"
+                        row["registry_findings"] = proof["findings"]
+            reports.append(row)
+    except (ValueError, OSError, RuntimeError, BadZipFile, ET.ParseError, NotImplementedError):
+        findings.add("archive-outside-inventory-scope-or-unreadable")
+    if cover_sha256 is not None and not cover_seen:
+        findings.add("separately-pinned-cover-missing-or-used-outside-cover-page")
+    ok = not findings and all(row["status"] != "HOLD" for row in reports)
+    return {"schema": "autobookforge.epub-asset-inventory.v1", "epub_sha256": actual,
+            "scope": scope, "status": "CHECKED" if ok else "HOLD", "images": reports,
+            "findings": sorted(findings), "publication_approved": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("epub")
+    parser.add_argument("registry")
+    parser.add_argument("--epub-sha256", required=True)
+    parser.add_argument("--use", dest="scope", required=True)
+    parser.add_argument("--cover-sha256")
+    try:
+        report = inventory(**vars(parser.parse_args()))
+        print(json.dumps(report))
+    except (ValueError, OSError, RecursionError) as exc:
+        parser.error(str(exc))
+    return 0 if report["status"] == "CHECKED" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

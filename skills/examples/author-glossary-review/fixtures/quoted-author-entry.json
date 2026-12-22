@@ -1,0 +1,13 @@
+{
+  "schema": "autobookforge.author-glossary-proposal.v1",
+  "source_sha256": "a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2",
+  "entries": [
+    {
+      "term": "潮线",
+      "definition": "此处指观察时水位在岸边留下的边界。",
+      "references": [
+        {"chapter_index": 0, "paragraph": "我们在台阶上标记了潮线。"}
+      ]
+    }
+  ]
+}
