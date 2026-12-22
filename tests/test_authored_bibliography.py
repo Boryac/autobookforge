@@ -73,9 +73,13 @@ class AuthoredBibliographyTest(unittest.TestCase):
             prepare_bibliography(altered, chosen)
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             parse_authored_bibliography(b'{"schema":"x","schema":"y"}')
-        data["entries"][1]["citations"] = data["entries"][0]["citations"][:1]
-        with self.assertRaisesRegex(ValueError, "one cited marker per"):
-            parse_authored_bibliography(json.dumps(data).encode())
+        _, missing, original_book = self.fixture()
+        missing["entries"][1]["citations"] = missing["entries"][0]["citations"][:1]
+        with self.assertRaisesRegex(ValueError, "marker must occur exactly once"):
+            prepare_bibliography(original_book, parse_authored_bibliography(json.dumps(missing).encode()))
+        missing["entries"][0]["citations"].append(missing["entries"][0]["citations"][0])
+        with self.assertRaisesRegex(ValueError, "Duplicate bibliography citation"):
+            parse_authored_bibliography(json.dumps(missing).encode())
         with self.assertRaisesRegex(ValueError, "limit"):
             parse_authored_bibliography(b" " * (48 * 1024 + 1))
 
@@ -156,3 +160,72 @@ class AuthoredBibliographyTest(unittest.TestCase):
             self.assertEqual(path.read_bytes(), accepted)
             self.assertFalse(export("held", vertical=True).success)
             self.assertFalse((root / "held").exists())
+
+    def test_real_epub_groups_distinct_citations_in_one_explicit_paragraph(self):
+        paragraph = "Study <quoted> [A] meets [B] & limits."
+        unselected = "Unselected [A] plus [B]."
+
+        def plan(second_marker):
+            # Reverse declaration order: prose order must still be [A], then [B].
+            entries = [
+                {"marker": second_marker, "reference": "Second authored record & detail."},
+                {"marker": "[A]", "reference": "First authored record <exact>."},
+            ]
+            for entry in entries:
+                entry["citations"] = [{"chapter_index": 0, "paragraph": paragraph}]
+            return parse_authored_bibliography(json.dumps({
+                "schema": "autobookforge.authored-bibliography.v1", "entries": entries,
+            }).encode())
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "citations.txt"
+            raw = ("\u7b2c\u4e00\u7ae0 Field\r\n\r\n" + paragraph + "\r\n\r\n" + unselected).encode()
+            source.write_bytes(raw)
+            pipeline = AutoBookPipeline(cache_dir=str(root / "cache"))
+
+            def export(selection):
+                return pipeline.run(str(source), PipelineOptions(
+                    output_dir=str(root / "output"), style="referencefolio", cover=False, llm=False,
+                    correct_level=0, font_embed="none", use_cache=False, authored_bibliography=selection,
+                ))
+
+            result = export(plan("[B]"))
+            self.assertTrue(result.success, result.message)
+            self.assertTrue(result.epub_check["ok"])
+            path = Path(result.output_files["epub"])
+            accepted = path.read_bytes()
+            with ZipFile(path) as package:
+                chapter = ET.fromstring(package.read("EPUB/chap_0000.xhtml"))
+                bibliography = ET.fromstring(package.read("EPUB/abf-bibliography.xhtml"))
+            rows = chapter.find(".//{*}div[@class='chapter-body']").findall("{*}p")
+            selected = next(row for row in rows if "".join(row.itertext()) == paragraph)
+            anchors = selected.findall("{*}a")
+            self.assertEqual([anchor.text for anchor in anchors], ["[A]", "[B]"])
+            self.assertEqual([anchor.get("id") for anchor in anchors], ["abf-bib-ref-2-1", "abf-bib-ref-1-1"])
+            self.assertEqual([anchor.get("role") for anchor in anchors], ["doc-biblioref"] * 2)
+            lookalike = next(row for row in rows if "".join(row.itertext()) == unselected)
+            self.assertIsNone(lookalike.find("{*}a"))
+            for anchor, exact_reference in zip(anchors, (
+                "First authored record <exact>.", "Second authored record & detail.",
+            ), strict=True):
+                page, fragment = anchor.get("href").split("#", 1)
+                self.assertEqual(page, "abf-bibliography.xhtml")
+                entry = bibliography.find(f".//*[@id='{fragment}']")
+                self.assertEqual(entry.findtext("{*}p/{*}span[@class='abf-bibliography-text']"), exact_reference)
+                self.assertEqual(
+                    [link.get("href") for link in entry.findall("{*}ul/{*}li/{*}a")],
+                    ["chap_0000.xhtml#" + anchor.get("id")],
+                )
+
+            # "A]" is individually unique but overlaps the full [A] marker: hold it.
+            try:
+                overlapping = plan("A]")
+            except ValueError as error:
+                self.assertIn("overlap", str(error).lower())
+            else:
+                rejected = export(overlapping)
+                self.assertFalse(rejected.success)
+                self.assertIn("overlap", rejected.message.lower())
+            self.assertEqual(path.read_bytes(), accepted)
+            self.assertEqual(source.read_bytes(), raw)

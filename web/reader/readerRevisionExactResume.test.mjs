@@ -16,13 +16,13 @@ const rawRelease=(id,chapters)=>({version:1,authors:[{id:'author',name:'Author'}
   editions:[{id,label:id,format:'web',sample:false,...(id==='v2'?{supersedes:'v1'}:{}),chapters}]}]});
 const base=rawRelease('v1',baseChapters);
 
-async function harness(t,tag,nextChapters,{stage=true}={}){
+async function harness(t,tag,nextChapters,{stage=true,startingCatalog=base,withDelta=true}={}){
   const {JSDOM}=requireStudio(jsdom);
   const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{url:'http://localhost/#read/book/v1/main'});
   const {document}=window;
   t.after(()=>window.close());
-  const patch=await generateRevisionDelta(base,rawRelease('v2',nextChapters),'full');
-  for(const [key,value] of Object.entries({window,document,localStorage:window.localStorage,fetch:async()=>new Response(JSON.stringify(base))})){
+  const patch=withDelta?await generateRevisionDelta(startingCatalog,rawRelease('v2',nextChapters),'full'):null;
+  for(const [key,value] of Object.entries({window,document,localStorage:window.localStorage,fetch:async()=>new Response(JSON.stringify(startingCatalog))})){
     const descriptor=Object.getOwnPropertyDescriptor(globalThis,key);
     Object.defineProperty(globalThis,key,{configurable:true,value});
     t.after(()=>{if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];});
@@ -132,4 +132,49 @@ test('revision import rejects malformed UTF-8 in both full catalogs and digest-b
   await switched;
   assert.equal(window.location.hash,'#read/book/v2/main');
   assert.ok(query('.prose').textContent.includes(authored));
+});
+
+test('staged full successor exposes public translation continuity before explicit switching',options,async t=>{
+  const publicText='APPROVED_PUBLISHED_TRANSLATION';
+  const privateText='PRIVATE_ALTERNATE_TRANSLATION';
+  const currentChapter={...baseChapters[0],
+    public_translation:{paragraph:2,language:'fr',direction:'ltr',text:publicText}};
+  const nextChapter={...baseChapters[0],title:'New chapter',paragraphs:[header,alpha,beta,'Candidate-only ending.'],
+    private_translation:{paragraph:2,language:'fr',direction:'ltr',text:privateText}};
+  const {window,query,wait,input,select}=await harness(t,'staged-public-translation',[nextChapter],{
+    stage:false,startingCatalog:rawRelease('v1',[currentChapter]),withDelta:false,
+  });
+  const oldProse=query('.prose');
+  const oldText=oldProse.textContent;
+  const status=input.nextElementSibling;
+  const choices=status.nextElementSibling;
+  const candidate=()=>rawRelease('v2',[nextChapter]);
+  const wrongAuthor=candidate();
+  wrongAuthor.authors=[{id:'other',name:'Other Author'}];
+  wrongAuthor.works[0].author='other';
+  const wrongScope=candidate();
+  wrongScope.works[0].editions[0].sample=true;
+  for(const data of [wrongAuthor,wrongScope]){
+    select(new Blob([JSON.stringify(data)]));
+    await wait(()=>status.textContent.length>0);
+    assert.equal(choices.children.length,0,'wrong author or trial/full scope must not be offered');
+  }
+  select(new Blob([JSON.stringify(candidate())]));
+  await wait(()=>choices.children.length===1);
+  const panel=choices.querySelector('[data-revision-translation-review]');
+  assert.ok(panel,'continuity review must be available before applying the candidate');
+  panel.open=true;
+  panel.dispatchEvent(new window.Event('toggle'));
+  assert.equal(panel.querySelector('[data-revision-translation-state]').dataset.revisionTranslationState,'missing');
+  assert.ok(!choices.textContent.includes(publicText),'continuity does not quote translation text');
+  assert.ok(!choices.textContent.includes(privateText),'staging must not render an undeclared alternate translation');
+  assert.equal(window.location.hash,'#read/book/v1/main');
+  assert.equal(query('.prose'),oldProse);
+  assert.equal(oldProse.textContent,oldText);
+  const switched=wait(()=>!oldProse.isConnected);
+  choices.querySelector('button').click();
+  await switched;
+  assert.equal(window.location.hash,'#read/book/v2/main');
+  assert.ok(query('.prose').textContent.includes('Candidate-only ending.'));
+  assert.ok(!query('#view').textContent.includes(privateText));
 });

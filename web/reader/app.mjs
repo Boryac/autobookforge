@@ -1557,6 +1557,8 @@ function revisionPanel(view,currentResumeAnchor) {
         }
         const textComparison=revisionTextPanel(view,offer,isCurrent);
         if(textComparison)item.append(textComparison);
+        const translations=revisionTranslationPanel(view,offer,isCurrent);
+        if(translations)item.append(translations);
         choices.append(item);
       }
     } catch(error){ if(isCurrent())status.textContent='未切换版本：'+error.message; }

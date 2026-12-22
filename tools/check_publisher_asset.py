@@ -90,11 +90,11 @@ def check(epub, evidence, manifest):
         body = doc.find(XHTML + "body") if doc.tag == XHTML + "html" else None
         placements = []
         if body is not None:
-            parents = {child: parent for parent in body.iter() for child in parent} if opener else {}
+            parents = {child: parent for parent in doc.iter() for child in parent}
 
             def visible(node):
                 while node is not None:
-                    if "hidden" in node.attrib or node.get("aria-hidden", "").lower() == "true":
+                    if "hidden" in node.attrib or node.get("aria-hidden", "").strip().lower() == "true":
                         return False
                     node = parents.get(node)
                 return True
@@ -125,16 +125,17 @@ def check(epub, evidence, manifest):
                             candidate = None
                         placements.append(candidate)
                     elif node.tag == XHTML + "p" and not list(node) and (node.text or "").strip() == manifest["after_paragraph"]:
-                        placements.append(children[idx + 1] if idx + 1 < len(children) else None)
+                        placements.append(children[idx + 1] if idx + 1 < len(children) and visible(node) else None)
         figure = placements[0] if len(placements) == 1 else None
-        if figure is None or figure.tag != XHTML + "figure":
+        if figure is None or figure.tag != XHTML + "figure" or not visible(figure):
             findings.append("figure-placement-mismatch")
         else:
             imgs, captions = figure.findall(XHTML + "img"), figure.findall(XHTML + "figcaption")
-            if len(imgs) != 1 or imgs[0].get("src") != src or imgs[0].get("alt") != manifest["alt"]:
+            if (len(imgs) != 1 or not visible(imgs[0])
+                    or imgs[0].get("src") != src or imgs[0].get("alt") != manifest["alt"]):
                 findings.append("figure-source-or-alt-mismatch")
-            if (len(captions) != 1 or list(captions[0]) or "hidden" in figure.attrib or
-                    "hidden" in captions[0].attrib or (captions[0].text or "").strip() != manifest["credit"]):
+            if (len(captions) != 1 or list(captions[0]) or not visible(captions[0])
+                    or (captions[0].text or "").strip() != manifest["credit"]):
                 findings.append("authored-credit-mismatch")
     except (OSError, ValueError, ET.ParseError, BadZipFile, RuntimeError, NotImplementedError):
         findings.append("unreadable-archive")

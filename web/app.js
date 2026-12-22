@@ -122,6 +122,7 @@ const CLEANER_PREVIEW_FIELDS = Object.freeze([
 ]);
 let cleanerPreviewRevision = 0;
 let cleanerDraftReceipt = null;
+let cleanerExcerptController = null;
 let cleanerExportRevision = 0;
 let generatedCleanerScope = null;
 
@@ -302,6 +303,8 @@ function bindReviewedCleanerExport(formFor, valuesNow) {
 function resetCleanerPreview() {
   cleanerPreviewRevision++;
   cleanerDraftReceipt = null;
+  cleanerExcerptController?.abort();
+  cleanerExcerptController = null;
   cleanerExportRevision++;
   $('#cleanerReviewedExport').hidden = true;
   $('#cleanerExportScope').value = '';
@@ -320,6 +323,7 @@ function resetCleanerPreview() {
   $('#cleanerPreviewSource').textContent = '';
   $('#cleanerPreviewDraft').textContent = '';
   $('#cleanerPreviewChanges').replaceChildren();
+  $('#cleanerPreviewExcerpt').replaceChildren();
 }
 
 function bindCleanerPreview() {
@@ -337,6 +341,80 @@ function bindCleanerPreview() {
     CLEANER_PREVIEW_FIELDS.forEach((key,i) => form.append(key,String(values[i])));
     return form;
   };
+  async function showExcerpt(group,selected) {
+    const active = () => selected === cleanerDraftReceipt && selected.file === state.file
+      && selected.revision === cleanerPreviewRevision;
+    if (!active()) return;
+    cleanerExcerptController?.abort();
+    const controller = new AbortController();
+    cleanerExcerptController = controller;
+    const current = () => !controller.signal.aborted && cleanerExcerptController === controller && active();
+    const excerpt = $('#cleanerPreviewExcerpt');
+    excerpt.textContent = '正在核对所选片段。';
+    const form = formFor(selected.file,selected.values);
+    form.append('source_sha256',selected.sourceSha);
+    form.append('draft_utf8_sha256',selected.draftSha);
+    form.append('download_receipt',selected.tag);
+    const readCaption = (text,range) => {
+      const rows = text.split(/\r\n|\r|\n/);
+      if (rows.at(-1) === '') rows.pop();
+      if (range.end_line_exclusive > rows.length + 1) throw new Error('invalid line range');
+      if (range.first_line === range.end_line_exclusive) return '（无文本）';
+      const stop = Math.min(range.end_line_exclusive - 1, range.first_line - 1 + 8);
+      const limit = 1024;
+      const encoder = new TextEncoder();
+      let count = 0, result = '', truncated = stop < range.end_line_exclusive - 1;
+      for (const char of rows.slice(range.first_line - 1,stop).join('\n')) {
+        count += encoder.encode(char).byteLength;
+        if (count > limit) { truncated = true; break; }
+        result += char;
+      }
+      return result + (truncated ? '\n（片段已截断）' : '');
+    };
+    try {
+      const response = await fetch('/api/cleaner-preview/draft',{method:'POST',body:form,cache:'no-store',signal:controller.signal});
+      if (!current() || !response.ok || response.headers?.get('X-Cleaner-Draft-State') !== 'unapproved'
+          || response.headers.get('X-Source-SHA256') !== selected.sourceSha
+          || response.headers.get('X-Draft-SHA256') !== selected.draftSha
+          || !/^text\/plain(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error('invalid draft response');
+      }
+      const reader = response.body.getReader();
+      const draft = new Uint8Array(selected.bytes);
+      let offset = 0, done = false;
+      try {
+        while (current()) {
+          const chunk = await reader.read();
+          if (chunk.done) { done = true; break; }
+          if (chunk.value.byteLength > draft.length - offset) throw new Error('draft exceeds receipt');
+          draft.set(chunk.value,offset);
+          offset += chunk.value.byteLength;
+        }
+      } finally {
+        if (!done) void reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+      if (!current()) return;
+      const source = await selected.file.arrayBuffer();
+      if (offset !== draft.length || source.byteLength !== selected.file.size
+          || await cleanerFingerprint(source) !== selected.sourceSha
+          || await cleanerFingerprint(draft) !== selected.draftSha) throw new Error('receipt mismatch');
+      if (!current()) return;
+      const sourceText = new TextDecoder('utf-8',{fatal:true}).decode(source);
+      const draftText = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(draft);
+      const snippets = [['原文',sourceText,group.source],['预览草稿',draftText,group.draft]].map(([label,text,range]) => {
+        const block = document.createElement('pre');
+        block.textContent = label + '：\n' + readCaption(text,range);
+        return block;
+      });
+      excerpt.replaceChildren(...snippets);
+    } catch {
+      if (current()) excerpt.textContent = '未能核对所选片段，未显示内容。';
+    } finally {
+      if (cleanerExcerptController === controller) cleanerExcerptController = null;
+    }
+  }
   bindReviewedCleanerExport(formFor, valuesNow);
   button.addEventListener('click',async () => {
     const file = state.file;
@@ -405,6 +483,16 @@ function bindCleanerPreview() {
         cleanerDraftReceipt = {file,revision,values,sourceSha:report.source_sha256,
           draftSha:report.draft_utf8_sha256,bytes:data.draft_bytes,tag:data.draft_download_receipt,
           truncated:report.truncated};
+        const selected = cleanerDraftReceipt;
+        groups.forEach((group,index) => {
+          const open = document.createElement('button');
+          open.type = 'button';
+          open.className = 'chip';
+          open.textContent = '查看这处差异';
+          open.setAttribute('aria-controls','cleanerPreviewExcerpt');
+          open.addEventListener('click',() => showExcerpt(group,selected));
+          rows.children[index].append(' ',open);
+        });
         download.hidden = false;
         download.disabled = false;
         $('#cleanerReviewedExport').hidden = report.truncated || report.source_sha256 === report.draft_utf8_sha256;

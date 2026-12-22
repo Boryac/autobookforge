@@ -283,3 +283,75 @@ it('only downloads a hash-bound EPUB after explicit review and refuses stale or 
     vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';
   }
 });
+
+it('shows only a user-selected exact excerpt and rejects corrupted or stale draft bytes', async () => {
+  document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+  vi.useFakeTimers();
+  const pin=await shaFixture();
+  const sourceText='\ufeffPRIVATE ABOVE\r\n<img src=x> old\r\nPRIVATE BELOW';
+  const draftText='PRIVATE ABOVE\n<em> new\nPRIVATE BELOW';
+  const source=sourceFixture(sourceText,'book.txt');
+  const before=pin(toBytes(sourceText)), after=pin(toBytes(draftText));
+  const pending:Array<(r:unknown)=>void>=[];
+  const posted:FormData[]=[];
+  const signals:AbortSignal[]=[];
+  const token='b'.repeat(64);
+  vi.stubGlobal('fetch',vi.fn(async (url:string, options?:RequestInit)=>{
+    const form=options?.body as FormData;
+    if(url==='/api/cleaner-preview/draft'){
+      posted.push(form);
+      signals.push(options!.signal!);
+      return new Promise(resolve=>pending.push(resolve));
+    }
+    const enabled=form?.get('remove_ads')==='true';
+    return {ok:true,json:async()=>({
+      schema:'autobookforge.web-cleaner-preview.v1',source_bytes:source.size,draft_bytes:toBytes(draftText).byteLength,
+      export_created:false,llm_used:false,draft_download_receipt:token,
+      report:{kind:'cleaner-fidelity-review-v1',source_sha256:before,draft_utf8_sha256:after,
+        disposition:'human_review_required_no_source_changes_or_approved_deletions',
+        options:{remove_ads:enabled,normalize_spaces:false,smart_linebreak:false,paragraph_indent:false},
+        changed_span_count:1,truncated:false,changed_spans:[{alignment:'replace',
+          source:{first_line:2,end_line_exclusive:3},draft:{first_line:2,end_line_exclusive:3}}]},
+    })};
+  }));
+  const response=(text=draftText)=>({ok:true,headers:new Headers({
+    'Content-Type':'text/plain; charset=utf-8','X-Cleaner-Draft-State':'unapproved',
+    'X-Source-SHA256':before,'X-Draft-SHA256':after,
+  }),body:new ReadableStream<Uint8Array>({start(controller){
+    controller.enqueue(new Uint8Array(toBytes(text)));controller.close();
+  }})});
+  try{
+    new Function('document',script+'\nbind();')(document);
+    const upload=document.querySelector<HTMLInputElement>('#fileInput')!;
+    const preview=document.querySelector<HTMLButtonElement>('#btnCleanerPreview')!;
+    const toggle=document.querySelector<HTMLInputElement>('#cleanerPreview [name="remove_ads"]')!;
+    const excerpt=()=>document.querySelector<HTMLElement>('#cleanerPreviewExcerpt')!;
+    const open=()=>document.querySelector<HTMLButtonElement>('#cleanerPreviewChanges button')!.click();
+    const flush=()=>vi.advanceTimersByTimeAsync(0);
+    Object.defineProperty(upload,'files',{value:[source],configurable:true});
+    upload.dispatchEvent(new Event('change',{bubbles:true}));
+    preview.click();await flush();
+    expect(posted).toHaveLength(0);
+    open();
+    expect(posted[0].get('download_receipt')).toBe(token);
+    expect(signals[0].aborted).toBe(false);
+    open();
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+    pending[1](response(draftText.replace('new','BAD')));await flush();
+    pending[0](response());await flush();
+    expect(excerpt().textContent).not.toContain('BAD');
+    expect(excerpt().textContent).not.toContain('<img src=x> old');
+    open();toggle.click();
+    expect(signals[2].aborted).toBe(true);
+    pending[2](response());await flush();
+    expect(excerpt().textContent).not.toContain('<em> new');
+    preview.click();await flush();open();
+    pending[3](response());await flush();
+    expect(excerpt().textContent).toContain('<img src=x> old');
+    expect(excerpt().textContent).toContain('<em> new');
+    expect(excerpt().textContent).not.toContain('PRIVATE ABOVE');
+    expect(excerpt().textContent).not.toContain('PRIVATE BELOW');
+    expect(excerpt().querySelector('img,em')).toBeNull();
+  }finally{vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
+});

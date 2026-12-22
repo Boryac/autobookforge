@@ -1,15 +1,13 @@
 """Export one explicitly accepted local cover to a new EPUB, without a model."""
 import argparse
 from hashlib import sha256
-from io import BytesIO
 import json
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
-from xml.etree import ElementTree as ET
-from zipfile import ZipFile
 
 from archive_epub_delivery import _write_new, verify_epub
+from autobookforge.api.artifact_spine import _OPF, _XHTML, _open_epub_package, _read_xml
 from autobookforge.core.reviewed_cover import ReviewedCover, MAX_REVIEWED_COVER_BYTES
 from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
 from check_asset_print_quality import _safe_local
@@ -40,6 +38,65 @@ def load_accepted_cover(brief, decision, receipt, intended_use, *, expected_book
     payload = read_regular(folder / selected[0]["png"], MAX_REVIEWED_COVER_BYTES)
     return ReviewedCover(payload, pin), sha256(receipt_raw).hexdigest()
 
+
+
+def _displayed_in_markup(node, document):
+    parents = {child: parent for parent in document.iter() for child in parent}
+    while node is not None:
+        if "hidden" in node.attrib or node.get("aria-hidden", "").strip().lower() == "true":
+            return False
+        node = parents.get(node)
+    return True
+
+
+def _check_cover_delivery(epub, digest, cover, *, title, author, language):
+    epub_type = "{http://www.idpf.org/2007/ops}type"
+    dc = "{http://purl.org/dc/elements/1.1/}"
+    with _open_epub_package(epub, digest) as (archive, members, package, opf):
+        base, _, _ = package.rpartition("/")
+        base = base + "/" if base else ""
+        items = opf.findall(f"{_OPF}manifest/{_OPF}item")
+        images = [item for item in items if "cover-image" in item.get("properties", "").split()]
+        png = members.get(base + "cover.png")
+        metadata = opf.find(_OPF + "metadata")
+        if (len(images) != 1 or sum(item.get("href") == "cover.png" for item in items) != 1
+                or (images[0].get("href"), images[0].get("media-type")) != ("cover.png", "image/png")
+                or png is None or png.file_size != len(cover.png) or archive.read(png) != cover.png
+                or metadata is None or metadata.findtext(dc + "title") != title
+                or metadata.findtext(dc + "creator") != author or metadata.findtext(dc + "language") != language):
+            raise ValueError("The approved cover or explicit metadata is absent from the real package.")
+
+        pages = [item for item in items if item.get("href") == "cover.xhtml"]
+        spine = opf.findall(f"{_OPF}spine/{_OPF}itemref")
+        if (len(pages) != 1 or pages[0].get("media-type") != "application/xhtml+xml" or not spine
+                or (spine[0].get("idref"), spine[0].get("linear")) != (pages[0].get("id"), "no")):
+            raise ValueError("The approved cover page is not the exact front spine entry.")
+
+        def xhtml(name, kind):
+            document, _ = _read_xml(archive, members, base + name, allow_html_doctype=True)
+            main = document.find(_XHTML + "body")
+            if (document.tag != _XHTML + "html" or main is None
+                    or document.find(f".//{_XHTML}base") is not None):
+                raise ValueError(f"The {kind} must be local XHTML with no base override.")
+            return document, main
+
+        page, body = xhtml("cover.xhtml", "cover page")
+        pictures = body.findall(f".//{_XHTML}img")
+        if (len(pictures) != 1 or pictures[0].get("src") != "cover.png"
+                or not _displayed_in_markup(pictures[0], page)):
+            raise ValueError("The approved cover page does not show the exact local PNG in its markup.")
+
+        nav_items = [item for item in items if "nav" in item.get("properties", "").split()]
+        if (len(nav_items) != 1 or sum(item.get("href") == "nav.xhtml" for item in items) != 1
+                or (nav_items[0].get("href"), nav_items[0].get("media-type")) != ("nav.xhtml", "application/xhtml+xml")):
+            raise ValueError("The approved cover landmark has no unique local navigation page.")
+        nav, nav_body = xhtml("nav.xhtml", "cover landmark")
+        landmarks = [el for el in nav_body.iter(_XHTML + "nav")
+                     if "landmarks" in el.get(epub_type, "").split()]
+        refs = [a for el in landmarks for a in el.iter(_XHTML + "a")
+                if "cover" in a.get(epub_type, "").split()]
+        if len(landmarks) != 1 or len(refs) != 1 or refs[0].get("href") != "cover.xhtml":
+            raise ValueError("The approved cover landmark must point once to its own cover page.")
 
 def export(source, source_sha256, brief, decision, receipt, intended_use, destination, *, title, author, language):
     source, destination = Path(source), Path(destination)
@@ -78,19 +135,7 @@ def export(source, source_sha256, brief, decision, receipt, intended_use, destin
         verified = verify_epub(artifact, digest)
         if verified != body:
             raise ValueError("The prepared EPUB changed during verification.")
-        with ZipFile(BytesIO(verified)) as archive:
-            if archive.namelist().count("EPUB/cover.png") != 1 or archive.read("EPUB/cover.png") != cover.png:
-                raise ValueError("The actual EPUB does not contain the exact approved cover.")
-            package = ET.fromstring(archive.read("EPUB/content.opf"))
-            opf = "{http://www.idpf.org/2007/opf}"
-            dc = "{http://purl.org/dc/elements/1.1/}"
-            items = [i for i in package.findall(f"{opf}manifest/{opf}item") if
-                     "cover-image" in i.get("properties", "").split()]
-            metadata = package.find(opf+"metadata")
-            if (len(items) != 1 or items[0].get("href") != "cover.png" or items[0].get("media-type") != "image/png"
-                    or metadata is None or metadata.findtext(dc+"title") != title
-                    or metadata.findtext(dc+"creator") != author or metadata.findtext(dc+"language") != language):
-                raise ValueError("The approved cover or explicit metadata is absent from the real package.")
+        _check_cover_delivery(verified, digest, cover, title=title, author=author, language=language)
         _write_new(destination, ".epub", lambda path: path.write_bytes(verified))
     return {"schema": "autobookforge.reviewed-cover-export.v1", "source_sha256": source_sha256,
             "cover_sha256": cover.sha256, "review_receipt_sha256": receipt_sha, "epub_sha256": digest,

@@ -56,7 +56,6 @@ def _validate(selection: AuthoredBibliography) -> None:
         raise ValueError("Bibliography requires 1–12 explicit entries.")
     markers = set()
     references = set()
-    citation_keys = set()
     for entry in selection.entries:
         if (type(entry) is not BibliographyEntry or not _text(entry.marker, 48) or not _text(entry.reference, 1200)
                 or entry.marker in markers or entry.reference in references or type(entry.citations) is not tuple
@@ -64,13 +63,14 @@ def _validate(selection: AuthoredBibliography) -> None:
             raise ValueError("Each bibliography entry needs a distinct marker, literal reference and 1–4 citations.")
         markers.add(entry.marker)
         references.add(entry.reference)
+        citation_keys = set()
         for citation in entry.citations:
             if (type(citation) is not BibliographyCitation or type(citation.chapter_index) is not int
                     or citation.chapter_index < 0 or not _text(citation.paragraph, 1800)):
                 raise ValueError("Every citation needs an exact chapter index and literal paragraph.")
             key = (citation.chapter_index, citation.paragraph)
             if key in citation_keys:
-                raise ValueError("Bibliography supports one cited marker per selected paragraph.")
+                raise ValueError("Duplicate bibliography citation for the same marker and paragraph.")
             citation_keys.add(key)
 
 
@@ -152,19 +152,23 @@ def prepare_bibliography(book: BookSplit, selection: AuthoredBibliography) -> tu
     if any(position is None for rows in targets.values() for position in rows.values()):
         raise ValueError("Missing exact authored bibliography citation paragraph.")
 
-    affected = {}
+    replacements = {}
     entries = []
     for entry_no, entry in enumerate(selection.entries, 1):
         entry_id = f"abf-bib-entry-{entry_no}"
         backlinks = []
         for cite_no, cite in enumerate(entry.citations, 1):
-            left, hit, right = cite.paragraph.partition(entry.marker)
+            left, hit, _ = cite.paragraph.partition(entry.marker)
             if not hit or entry.marker in cite.paragraph[len(left) + 1:]:
                 raise ValueError("Bibliography marker must occur exactly once in the selected paragraph.")
             cite_id = f"abf-bib-ref-{entry_no}-{cite_no}"
-            affected.setdefault(cite.chapter_index, {})[targets[cite.chapter_index][cite.paragraph]] = (
-                f'<p>{escape(left)}<a {_EPUB_NS} class="abf-bibliography-ref" id="{cite_id}" epub:type="biblioref"'
-                f' role="doc-biblioref" href="{BIBLIOGRAPHY_PATH}#{entry_id}">{escape(hit)}</a>{escape(right)}</p>'
+            row = targets[cite.chapter_index][cite.paragraph]
+            anchor = (
+                f'<a {_EPUB_NS} class="abf-bibliography-ref" id="{cite_id}" epub:type="biblioref"'
+                f' role="doc-biblioref" href="{BIBLIOGRAPHY_PATH}#{entry_id}">{escape(hit)}</a>'
+            )
+            replacements.setdefault((cite.chapter_index, row, cite.paragraph), []).append(
+                (len(left), len(left) + len(hit), anchor)
             )
             backlinks.append(f'<li><a href="chap_{cite.chapter_index:04d}.xhtml#{cite_id}">'
                              f'返回第 {cite.chapter_index + 1} 章引文 {cite_no}</a></li>')
@@ -172,6 +176,17 @@ def prepare_bibliography(book: BookSplit, selection: AuthoredBibliography) -> tu
                        f'<p><span class="abf-bibliography-marker">{escape(entry.marker)}</span> '
                        f'<span class="abf-bibliography-text">{escape(entry.reference)}</span></p>'
                        f'<ul>{"".join(backlinks)}</ul></li>')
+    affected = {}
+    for (chapter_index, row, paragraph), spans in replacements.items():
+        pieces = ["<p>"]
+        cursor = 0
+        for start, end, anchor in sorted(spans):
+            if start < cursor:
+                raise ValueError("Bibliography marker ranges overlap in the selected paragraph.")
+            pieces.extend((escape(paragraph[cursor:start]), anchor))
+            cursor = end
+        pieces.extend((escape(paragraph[cursor:]), "</p>"))
+        affected.setdefault(chapter_index, {})[row] = "".join(pieces)
     page = (f'<section {_EPUB_NS} class="abf-bibliography" epub:type="bibliography" role="doc-bibliography"'
             f' aria-labelledby="abf-bibliography-title"><h1 id="abf-bibliography-title">{BIBLIOGRAPHY_TITLE}</h1>'
             f'<ul>{"".join(entries)}</ul></section>')

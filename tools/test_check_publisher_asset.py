@@ -84,6 +84,7 @@ class PublisherAssetTest(unittest.TestCase):
 
     def test_actual_opener_delivery_binds_archive_title_location_and_evidence(self):
         import re
+        from dataclasses import replace
 
         from autobookforge.core.chapter_figure import load_inline_figure
         from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
@@ -109,6 +110,14 @@ class PublisherAssetTest(unittest.TestCase):
                                             inline_figure=spec))
             self.assertTrue(result.success, result.message)
             original = Path(result.output_files["epub"]).read_bytes()
+
+            inline_spec = replace(spec, chapter_title=None, after_paragraph=source_text.splitlines()[4])
+            inline_result = AutoBookPipeline(cache_dir=str(root / "cache")).run(
+                str(source), PipelineOptions(output_dir=str(root / "inline"), correct_level=0,
+                                            cover=False, font_embed="none", use_cache=False,
+                                            inline_figure=inline_spec))
+            self.assertTrue(inline_result.success, inline_result.message)
+            inline_original = Path(inline_result.output_files["epub"]).read_bytes()
         chapter_path = "EPUB/chap_0000.xhtml"
         declaration = {
             "chapter": chapter_path, "asset": "EPUB/images/figure-001.png",
@@ -144,3 +153,31 @@ class PublisherAssetTest(unittest.TestCase):
         self.assertFalse(rejected["ok"])
         self.assertNotIn("receipt", rejected)
         self.assertIn("figure-placement-mismatch", rejected["preflight"]["findings"])
+
+        inline_declaration = {k: v for k, v in declaration.items() if k not in {"placement", "chapter_title"}}
+        inline_declaration["after_paragraph"] = inline_spec.after_paragraph
+        for role, epub, expected in (("opener", original, declaration),
+                                     ("inline", inline_original, inline_declaration)):
+            manifest = json.dumps(expected, ensure_ascii=False).encode("utf8")
+            self.assertTrue(assess(epub, manifest, evidence)["ok"])
+            for target, tag, attribute in (("ancestor", b"body", b' hidden="hidden"'),
+                                            ("figure", b"figure", b' aria-hidden="true"'),
+                                            ("image", b"img", b' aria-hidden="true"'),
+                                            ("caption", b"figcaption", b' aria-hidden="true"')):
+                with self.subTest(role=role, target=target):
+                    mutated = BytesIO()
+                    with ZipFile(BytesIO(epub)) as src, ZipFile(mutated, "w") as out:
+                        for member in src.infolist():
+                            data = src.read(member)
+                            if member.filename == chapter_path:
+                                data, hits = re.subn(rb"<" + tag + rb"(?=[\s>])", b"<" + tag + attribute,
+                                                      data, count=1)
+                                self.assertEqual(hits, 1)
+                            out.writestr(member.filename, data)
+                    rejected = assess(mutated.getvalue(), manifest, evidence)
+                    self.assertFalse(rejected["ok"], rejected)
+                    self.assertFalse(rejected["publication_approved"])
+                    self.assertNotIn("receipt", rejected)
+                    self.assertTrue(set(rejected["preflight"]["findings"]) & {
+                        "figure-placement-mismatch", "figure-source-or-alt-mismatch", "authored-credit-mismatch",
+                    })

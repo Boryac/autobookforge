@@ -87,6 +87,47 @@ class ReviewedCoverExportTest(unittest.TestCase):
             self.assertFalse(out.exists())
             self.assertFalse(list(root.glob(".abf-reviewed-cover-*")))
 
+
+    def test_reviewed_cover_requires_visible_front_page_and_exact_landmark(self):
+        import re
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, brief, _ = self.fixture(root)
+            for fault in ("wrong-image", "hidden-image", "missing-landmark"):
+                with self.subTest(fault=fault):
+                    def mutate_staged(*args, **kwargs):
+                        staged = Path(build_epub(*args, **kwargs))
+                        sink = BytesIO()
+                        mutations = 0
+                        with ZipFile(staged) as original, ZipFile(sink, "w") as altered:
+                            for entry in original.infolist():
+                                content = original.read(entry)
+                                if entry.filename == "EPUB/cover.xhtml":
+                                    if fault == "wrong-image":
+                                        content, mutations = re.subn(rb'src="cover\.png"', b'src="style/main.css"', content)
+                                    elif fault == "hidden-image":
+                                        content, mutations = re.subn(rb"<img(?=[\s>])", b'<img aria-hidden="true"', content)
+                                elif entry.filename == "EPUB/nav.xhtml" and fault == "missing-landmark":
+                                    content, mutations = re.subn(rb'<nav[^>]+epub:type="landmarks"[^>]*>.*?</nav>',
+                                                                 b"", content, flags=re.S)
+                                altered.writestr(entry, content)
+                        data = sink.getvalue()
+                        self.assertEqual(mutations, 1)
+                        self.assertTrue(inspect_epub_spine(data, sha256(data).hexdigest())["spine"])
+                        with ZipFile(sink) as altered:
+                            self.assertEqual(altered.read("EPUB/cover.png"), (root / "ink.png").read_bytes())
+                        staged.write_bytes(data)
+                        return str(staged)
+
+                    out = root / (fault + ".epub")
+                    with patch("autobookforge.pipeline.orchestrator.build_epub", side_effect=mutate_staged):
+                        with self.assertRaisesRegex(ValueError, "cover page|cover landmark"):
+                            export(source, sha256(source.read_bytes()).hexdigest(), brief, "decision.json", "receipt.json",
+                                   "Local EPUB proof", out, title="Paper", author="Author", language="zh-Hans")
+                    self.assertFalse(out.exists())
+                    self.assertFalse(list(root.glob(".abf-reviewed-cover-*")))
+
     def test_actual_epub_and_no_clobber(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
