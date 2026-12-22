@@ -278,3 +278,70 @@ it('inspects repeated occurrences independently in the exact two snapshots, with
     testWindow.IS_REACT_ACT_ENVIRONMENT = false;
   }
 });
+
+
+it('lets a reviewer check a late exact rewrite hidden by identical excerpts, one anchored block at a time', async () => {
+  testWindow.IS_REACT_ACT_ENVIRONMENT = true;
+  const prefix = 'x'.repeat(2047);
+  const oldText = prefix + '😀 original ending';
+  const newText = prefix + '😀 revised ending';
+  const book = (first: string, added: boolean): BookAst => ({ ...sample, total_blocks: added ? 3 : 2, chapters: [{
+    ...sample.chapters[0], blocks: [first, 'Fixed adjacent anchor', ...(added ? ['New extra paragraph'] : [])]
+      .map(text => ({ kind: 'paragraph', text })),
+  }] });
+  const before = book(oldText, false), after = book(newText, true);
+  const excerpt = 'x'.repeat(120) + '…';
+  const where = { index: 0, title: before.chapters[0].title };
+  const run = vi.fn(async (): Promise<SemanticDiffReport> => ({ metadata: [], ambiguous_chapters: [],
+    chapters: [{ id: 'stable', kind: 'modified', before: where, after: where, renamed: false, reordered: false,
+      ambiguous_blocks: [], blocks: [
+        { kind: 'modified', before: { index: 0, excerpt }, after: { index: 0, excerpt }, changed_fields: ['text'], reordered: false },
+        { kind: 'added', before: null, after: { index: 2, excerpt: 'New extra paragraph' }, changed_fields: [], reordered: false },
+      ],
+    }],
+  }));
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  function Harness({ next }: { next: BookAst }) {
+    const { setLang } = useStudio();
+    useEffect(() => { setLang('en'); }, [setLang]);
+    return <SemanticVersionCompare run={run} versions={[
+      { id: 'imported', input: { sourceId: 'same', label: 'Original', ast: before, options: DEFAULT_OPTIONS } },
+      { id: 'current', input: { sourceId: 'same', label: 'Revised', ast: next, options: DEFAULT_OPTIONS } },
+    ]} />;
+  }
+  const render = (next: BookAst) => act(async () => root.render(<StudioProvider><Harness next={next} /></StudioProvider>));
+  const buttons = (label: string) => [...host.querySelectorAll('button')].filter(node => node.textContent?.trim() === label);
+  const click = (button: HTMLButtonElement) => act(async () => { button.click(); });
+  const panels = () => host.querySelectorAll('[aria-label="Verified full block"]');
+  const evidence = () => [...host.querySelectorAll('[data-semantic-text-page]')].map(view => view.textContent);
+  try {
+    await render(after);
+    await click(buttons('Analyze changes')[0]);
+    expect(host.textContent).not.toContain('revised ending');
+    expect(run.mock.calls).toHaveLength(1);
+    await click(buttons('Inspect full block')[0]);
+    expect(evidence()).toEqual([prefix, prefix]);
+    await click(buttons('Next section')[0]);
+    expect(evidence()).toEqual(['😀 original ending', prefix]);
+    await click(buttons('Next section')[1]);
+    expect(evidence()).toEqual(['😀 original ending', '😀 revised ending']);
+    expect(panels()).toHaveLength(1);
+    await click(buttons('Inspect full block')[0]);
+    expect(panels()).toHaveLength(1);
+    expect(evidence()).toEqual(['New extra paragraph']);
+    expect(panels()[0].textContent).toContain('This version has no block here.');
+    expect(before.chapters[0].blocks[0].text).toBe(oldText);
+    expect(after.chapters[0].blocks[0].text).toBe(newText);
+    await render({ ...after, chapters: [...after.chapters, after.chapters[0]] });
+    expect(panels()).toHaveLength(0);
+    await click(buttons('Analyze changes')[0]);
+    await click(buttons('Inspect full block')[0]);
+    expect(panels()).toHaveLength(0);
+    expect(host.textContent).toContain('The source anchors could not be verified.');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    testWindow.IS_REACT_ACT_ENVIRONMENT = false;
+  }
+});

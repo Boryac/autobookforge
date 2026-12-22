@@ -1,0 +1,5 @@
+# Exact controls in a failed batch replay report
+
+The batch retry command reads only a previously selected local report whose raw bytes match the retained BLAKE3. It rejects ambiguous JSON if a retry control is repeated at the report level or an identity or outcome is repeated in a job. These controls include the retry root and selected IDs, the report schema and stage flags, the jobs collection, and each row's exact project ID and outcome. This applies even if the last copy looks valid or both copies have the same value. Regenerate ambiguous JSON from the native command rather than repairing it by hand.
+
+Unrelated metadata can still be present. Previously recorded paths, notices, and artifact data are not used to choose or open projects. The existing exact, currently selected project and reviewed input-digest checks still have to pass before any build. This is integrity and validation of a local record, not authentication or publication approval. See [Retry local EPUB batch jobs](RETRY-LOCAL-EPUB-BATCH.md) for the command sequence.

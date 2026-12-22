@@ -492,7 +492,7 @@ fn structure_findings(
 pub(crate) fn marketing(book: &Book) -> MarketingDraft {
     let meta = &book.meta;
     let mut draft = MarketingDraft {
-        basis: "基于书稿现有元数据与正文的本地编辑草稿；不是市场调查或平台审核结论。".into(),
+        basis: "仅根据已有书目信息与章数起草，不自动摘录正文。读者与投稿方向仅供编辑参考，不代表市场调查、平台审核或授权公开。".into(),
         ..Default::default()
     };
     let title = meta.title.trim();
@@ -517,22 +517,6 @@ pub(crate) fn marketing(book: &Book) -> MarketingDraft {
             .description_candidates
             .push(super::truncate_chars(description, 220));
     }
-    let opening = book
-        .chapters
-        .iter()
-        .flat_map(|c| c.blocks.iter())
-        .find(|b| {
-            b.kind == BlockKind::Paragraph
-                && !b.text.trim().is_empty()
-                && !b.text.trim().starts_with('【')
-        });
-    if let Some(block) = opening {
-        let excerpt = format!(
-            "开篇节选：{}",
-            super::truncate_chars(block.text.trim(), 140)
-        );
-        draft.description_candidates.push(excerpt);
-    }
     if !book.chapters.is_empty() {
         draft
             .selling_points
@@ -542,20 +526,15 @@ pub(crate) fn marketing(book: &Book) -> MarketingDraft {
     if !subject.is_empty() {
         draft.selling_points.push(format!("内容主题：{subject}。"));
     }
-    let (audience, channel) = if ["小说", "文学", "fiction"]
-        .iter()
-        .any(|k| subject.contains(k))
-    {
-        ("喜欢人物与情节叙事的读者", "小说征稿栏目或电子书内容平台")
-    } else if ["教材", "教辅", "教育"].iter().any(|k| subject.contains(k)) {
-        ("希望系统学习相关主题的读者", "教育类出版机构或课程配套渠道")
-    } else if ["学术", "研究", "专著"].iter().any(|k| subject.contains(k)) {
-        ("相关领域的研究与专业读者", "学术出版社或专业书系")
-    } else {
-        (
+    // An absent, unrecognized or compound subject is not evidence of audience.
+    let (audience, channel) = match subject.to_ascii_lowercase().as_str() {
+        "小说" | "文学" | "fiction" => ("喜欢人物与情节叙事的读者", "小说征稿栏目或电子书内容平台"),
+        "教材" | "教辅" | "教育" => ("希望系统学习相关主题的读者", "教育类出版机构或课程配套渠道"),
+        "学术" | "研究" | "专著" => ("相关领域的研究与专业读者", "学术出版社或专业书系"),
+        _ => (
             "根据主题和样章再确认目标读者",
             "先核对对应体裁的出版社投稿须知",
-        )
+        ),
     };
     draft.audience_profile = audience.into();
     draft.channel_suggestions.push(channel.into());

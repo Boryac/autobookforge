@@ -25,6 +25,8 @@ import { byteOffset, charIndex } from '../core/text';
 import type { EntityFocus } from '../core/entities';
 import { applyMetadata, metadataRevision, METADATA_HISTORY_LIMIT, type MetadataDraft, type MetadataRevision } from '../core/metadata';
 
+import { validProofTerms } from '../core/proofTerms';
+
 export type ViewName = 'overview' | 'layout' | 'cover' | 'proofread' | 'preflight' | 'assets' | 'settings';
 
 export type Vars = Record<string, string | number>;
@@ -229,6 +231,7 @@ export interface StudioState {
   /** 校对引擎设置（层级 / 保护区域），由「项目配置」编辑。 */
   proofOpts: ProofreadOptions;
   setProofOpts: (patch: Partial<ProofreadOptions>) => void;
+  setProofTerms: (source: BookAst, expected: readonly string[], terms: string[]) => boolean;
   decidePatch: (item: ProofItem, status: 'Approved' | 'Rejected') => Promise<boolean>;
   acceptL12: () => Promise<void>;
   /** 出版前体检报告（画布运行，上下文栏与导航徽标消费）。 */
@@ -317,6 +320,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [proofScanned, setProofScanned] = useState<{ scanned: number; protected: number } | null>(null);
   const [proofSelectedId, setProofSelectedId] = useState<number | null>(null);
   const [proofOpts, setProofOptsState] = useState<ProofreadOptions>(DEFAULT_PROOF);
+  const currentProofOpts = useRef(proofOpts);
   const [pfReport, setPfReport] = useState<PreflightReport | null>(null);
   const [statusNote, setStatusNote] = useState<StatusNote | null>(null);
   const viewRef = useRef<ViewName>('overview');
@@ -428,6 +432,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setMetadataHistory([]);
     const n = recompute(next);
     currentAst.current = n;
+    if (currentProofOpts.current.terms.length) {
+      const reset = { ...currentProofOpts.current, terms: [] };
+      currentProofOpts.current = reset;
+      setProofOptsState(reset);
+    }
     invalidatePreflight();
     ++proofGeneration.current;
     setProof([]);
@@ -599,22 +608,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [lang, setAst, snapshotIsCurrent, stalePreflight, t, toast]);
 
   const setProofOpts = useCallback((patch: Partial<ProofreadOptions>) => {
-    setProofOptsState((o) => ({ ...o, ...patch }));
+    const next = { ...currentProofOpts.current, ...patch };
+    currentProofOpts.current = next;
+    setProofOptsState(next);
   }, []);
 
+  const setProofTerms = useCallback((source: BookAst, expected: readonly string[], terms: string[]) => {
+    if (currentAst.current !== source || currentProofOpts.current.terms !== expected || busyNow.current || !validProofTerms(terms)) return false;
+    setProofOpts({ terms: terms.slice() });
+    return true;
+  }, [setProofOpts]);
+
   const runProofread = useCallback(async () => {
-    if (!ast) return;
+    if (!ast || currentAst.current !== ast || currentProofOpts.current !== proofOpts) return;
+    const generation = ++proofGeneration.current;
+    const isCurrent = () => currentAst.current === ast && currentProofOpts.current === proofOpts && proofGeneration.current === generation;
     try {
-      const generation = ++proofGeneration.current;
       const dto = await api.proofreadText(ast, proofOpts);
-      if (currentAst.current !== ast || proofGeneration.current !== generation) return;
+      if (!isCurrent()) return;
       const mapped = dto.patches.map((p) => toItem(p, ast));
       ++proofGeneration.current;
       setProof(mapped);
       setProofScanned({ scanned: dto.scanned_bytes, protected: dto.protected_bytes });
       setProofSelectedId(mapped[0]?.id ?? null);
     } catch (e) {
-      toast(t('toast_proof_fail', { msg: (e as Error).message }), '#F04438');
+      if (isCurrent()) toast(t('toast_proof_fail', { msg: (e as Error).message }), '#F04438');
     }
   }, [ast, proofOpts, t, toast]);
 
@@ -749,6 +767,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     runProofread,
     proofOpts,
     setProofOpts,
+    setProofTerms,
     decidePatch,
     acceptL12,
     pfReport,

@@ -83,3 +83,51 @@ fn suggestions_point_to_blocks_and_boundaries_without_altering_manuscript() {
     assert!(cut.rationale.contains("平衡"));
     assert_eq!(book, original);
 }
+
+
+#[test]
+fn marketing_draft_uses_metadata_without_promoting_private_opening() {
+    let mut book = Book::new(BookMeta {
+        title: "归海".into(),
+        subtitle: Some("航线笔记".into()),
+        description: Some("从已记录的航线整理成册。".into()),
+        subject: Some("nonfiction".into()),
+        ..Default::default()
+    });
+    let mut ch = Chapter::new("opening", "开端");
+    ch.push(Block::paragraph("仅供编辑审阅的开篇原文。"));
+    book.push(ch);
+    let original = book.clone();
+
+    let report = analyze(&book);
+    assert_eq!(report.marketing.title_candidates, ["归海", "归海：航线笔记"]);
+    assert_eq!(report.marketing.description_candidates, ["从已记录的航线整理成册。"]);
+    assert_eq!(report.marketing.audience_profile, "根据主题和样章再确认目标读者");
+    assert_eq!(report.marketing.channel_suggestions, ["先核对对应体裁的出版社投稿须知"]);
+    let rendered = render_markdown(&report);
+    let (_, marketing) = rendered.split_once("## 宣发草稿与投稿方向").unwrap();
+    assert!(marketing.contains("从已记录的航线整理成册。"));
+    assert!(!marketing.contains("仅供编辑审阅的开篇原文。"));
+    assert_eq!(book, original);
+}
+
+#[test]
+fn marketing_subject_guidance_is_exact_and_neutral_for_ambiguous_values() {
+    let cases = [
+        ("小说", "喜欢人物与情节叙事的读者"),
+        (" Fiction ", "喜欢人物与情节叙事的读者"),
+        ("教材", "希望系统学习相关主题的读者"),
+        ("学术", "相关领域的研究与专业读者"),
+        ("小说与学术研究", "根据主题和样章再确认目标读者"),
+        ("非小说", "根据主题和样章再确认目标读者"),
+        ("non-fiction", "根据主题和样章再确认目标读者"),
+        ("", "根据主题和样章再确认目标读者"),
+    ];
+    for (subject, expected) in cases {
+        let book = Book::new(BookMeta {
+            subject: Some(subject.into()),
+            ..Default::default()
+        });
+        assert_eq!(analyze(&book).marketing.audience_profile, expected, "{subject:?}");
+    }
+}

@@ -2213,19 +2213,40 @@ function render(focus=false) {
     const author = catalog.authors.find(item=>item.id===work.author);
     const series = catalog.series.find(item=>item.id===work.series);
     const versions = node('ul',null,{class:'edition-list'});
+    const originCatalog=catalog, originHash=window.location.hash;
+    const hasPosition=work.editions.some(edition=>lastReadChapters.has(work.id+'/'+edition.id));
+    const privacyHint=hasPosition?node('p','忘记位置只清除当前标签页中本版的续读位置，不会清除批注、统计或浏览器历史。',{id:'reader-session-position-hint'}):null;
     for (const edition of work.editions) {
       const item = node('li');
-      item.append(node('strong',edition.label),node('span',edition.sample ? '试读' : '完整正文',{class:'badge'}),
-        link(edition.sample ? '开始试读' : '开始阅读',readLink(work,edition,edition.chapters[0].id),'button'));
-      const lastRead=lastReadChapters.get(work.id+'/'+edition.id);
-      if(lastRead && lastRead.id!==edition.chapters[0].id){
-        item.append(link('\u7ee7\u7eed\u9605\u8bfb\uff1a'+lastRead.title,readLink(work,edition,lastRead.id),'button'));
+      const start=link(edition.sample ? '开始试读' : '开始阅读',readLink(work,edition,edition.chapters[0].id),'button');
+      item.append(node('strong',edition.label),node('span',edition.sample ? '试读' : '完整正文',{class:'badge'}),start);
+      const scope=work.id+'/'+edition.id;
+      const lastRead=lastReadChapters.get(scope);
+      if(lastRead){
+        const resume=lastRead.id===edition.chapters[0].id?null:
+          link('继续阅读：'+lastRead.title,readLink(work,edition,lastRead.id),'button');
+        if(resume)item.append(resume);
+        const forget=node('button','忘记本版阅读位置',{
+          type:'button',class:'button','data-reader-forget-position':'',
+          'aria-label':'忘记本版阅读位置：'+edition.label,'aria-describedby':privacyHint.id,
+        });
+        const notice=node('span',null,{role:'status','aria-atomic':'true'});
+        forget.addEventListener('click',()=>{
+          if(!forget.isConnected||catalog!==originCatalog||window.location.hash!==originHash)return;
+          lastReadChapters.delete(scope);
+          for(const chapter of edition.chapters)pagePositions.delete(scope+'/'+chapter.id);
+          resume?.remove();
+          forget.remove();
+          notice.textContent='已忘记本版阅读位置。';
+          start.focus({preventScroll:true});
+        });
+        item.append(forget,notice);
       }
       versions.append(item);
     }
     setNavigation([link('返回书库','#catalog','back'),heading(work.title,work.description),
       nav('作品归属',[link(author.name,'#author/'+author.id),...(series?[link(series.title,'#series/'+series.id)]:[])]),
-      node('h2','选择版本'),versions,editionBibliographyPanel(work),...[editionLineagePanel(work),relatedSeriesPanel(work,series)].filter(Boolean)],focus);
+      node('h2','选择版本'),...[privacyHint].filter(Boolean),versions,editionBibliographyPanel(work),...[editionLineagePanel(work),relatedSeriesPanel(work,series)].filter(Boolean)],focus);
     return;
   }
   const view = readView(catalog,route);
@@ -2233,6 +2254,9 @@ function render(focus=false) {
   const isSearchReturn=searchReturn?.catalog===catalog&&searchReturn.hash===window.location.hash;
   if(focus&&!isSearchReturn)recordReading('chapter_opens',view);
   const {work,edition,chapter,index,previous,next} = view;
+  const exactBinding=isIssueCatalogBinding(bundledIssueBinding,catalog)?bundledIssueBinding:null;
+  const hasExactAudio=exactBinding?.edition===edition;
+  const audioLabel='含作者音频';
   lastReadChapters.set(work.id+'/'+edition.id,chapter);
   const hasProse=chapter.paragraphs.length>0;
   const article = node('article',null,{class:'reader','aria-labelledby':'chapter-heading'});
@@ -2250,18 +2274,21 @@ function render(focus=false) {
   for (const [ordinal,item] of edition.chapters.entries()) {
     const listItem=node('li',null,{value:String(ordinal+1)});
     const anchor=link(item.title,readLink(work,edition,item.id));
-    anchor.setAttribute('aria-label','\u7b2c '+(ordinal+1)+' \u7ae0 '+item.title);
+    const audio=hasExactAudio&&!!item.public_audio;
+    anchor.setAttribute('aria-label','\u7b2c '+(ordinal+1)+' \u7ae0 '+item.title+(audio?' · '+audioLabel:''));
+    if(audio)anchor.append(' ',node('span',audioLabel,{class:'badge','aria-hidden':'true'}));
     if (item.id === chapter.id) {
       anchor.setAttribute('aria-current','page');
       currentChapterLink=anchor;
     }
     listItem.append(anchor); chapterItems.append(listItem);
-    chapterEntries.push({row:listItem,picture:item.picture_pages.length>0,
+    chapterEntries.push({row:listItem,picture:item.picture_pages.length>0,audio,
       translation:!!(item.public_translation||item.public_translations?.length)});
   }
   const pictureChapters=chapterEntries.some(entry=>entry.picture);
   const translatedChapters=chapterEntries.some(entry=>entry.translation);
-  const chapterFilter=pictureChapters||translatedChapters?node('select',null,{id:'reader-chapter-filter'}):null;
+  const audioChapters=chapterEntries.some(entry=>entry.audio);
+  const chapterFilter=pictureChapters||translatedChapters||audioChapters?node('select',null,{id:'reader-chapter-filter'}):null;
   const chapterFilterStatus=chapterFilter?node('p',null,{role:'status'}):null;
   function filterChapters(){
     const kind=chapterFilter.value;
@@ -2277,6 +2304,7 @@ function render(focus=false) {
     chapterFilter.append(node('option','\u5168\u90e8\u7ae0\u8282',{value:''}));
     if(pictureChapters)chapterFilter.append(node('option','\u542b\u7ed8\u672c\u9875',{value:'picture'}));
     if(translatedChapters)chapterFilter.append(node('option','\u542b\u516c\u5f00\u8bd1\u6587',{value:'translation'}));
+    if(audioChapters)chapterFilter.append(node('option',audioLabel,{value:'audio'}));
     chapterFilter.addEventListener('change',filterChapters);
     contents.append(node('label','\u7b5b\u9009\u672c\u7248\u7ae0\u8282',{for:chapterFilter.id}),chapterFilter,chapterFilterStatus);
   }
@@ -2483,8 +2511,7 @@ function render(focus=false) {
     panels.push(editionEnd);
   }
   if(chapter.quizzes?.length)panels.push(readerQuizPanel(chapter));
-  const exactBinding=isIssueCatalogBinding(bundledIssueBinding,catalog)?bundledIssueBinding:null;
-  if(exactBinding&&chapter.public_audio){
+  if(hasExactAudio&&chapter.public_audio){
     const audio=node('section',null,{class:'contents','aria-labelledby':'reader-chapter-audio-heading'});
     const player=node('audio',null,{controls:'',preload:'none',src:'./chapter-audio.wav','aria-labelledby':'reader-chapter-audio-heading'});
     const state=node('p',null,{role:'status'});

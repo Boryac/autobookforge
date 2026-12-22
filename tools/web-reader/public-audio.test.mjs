@@ -68,6 +68,7 @@ test('actual packager honors only the pinned whole WAV in the declared full chap
   const {document}=window;
   t.after(()=>window.close());
   for(const [key,value] of Object.entries({window,document,localStorage:window.localStorage,
+    FileReader:window.FileReader,history:window.history,
     fetch:async()=>new Response(await fs.readFile(path.join(output,'catalog.json')))})){
     const saved=Object.getOwnPropertyDescriptor(globalThis,key);
     Object.defineProperty(globalThis,key,{configurable:true,value});
@@ -95,6 +96,49 @@ test('actual packager honors only the pinned whole WAV in the declared full chap
   window.location.hash='#read/'+work.id+'/'+edition.id+'/'+edition.chapters[0].id;
   await left;
   assert.equal(document.querySelector('audio'),null);
+  const filter=document.querySelector('#reader-chapter-filter');
+  assert.ok(filter,'a verified audio chapter can be found from the other chapter');
+  const directory=filter.closest('details');
+  directory.open=true;
+  const directoryRows=()=>[...directory.querySelectorAll('ol > li')];
+  assert.equal(filter.value,'');
+  assert.equal(directoryRows().filter(row=>!row.hidden).length,2);
+  const audioLink=directoryRows()[1].querySelector('a');
+  assert.match(audioLink.textContent,/含作者音频/);
+  assert.match(audioLink.getAttribute('aria-label'),/含作者音频/);
+  assert.doesNotMatch(directoryRows()[0].textContent,/音频/);
+  filter.value='audio';
+  filter.dispatchEvent(new window.Event('change'));
+  assert.deepEqual(directoryRows().filter(row=>!row.hidden),[audioLink.parentElement]);
+  assert.match(directory.querySelector('[role=status]').textContent,/1 \/ 2/);
+  document.querySelector('#reader-locate-contents').click();
+  assert.equal(filter.value,'');
+  assert.equal(document.activeElement.getAttribute('aria-current'),'page');
+  assert.equal(directoryRows().filter(row=>!row.hidden).length,2);
+  filter.value='audio';
+  filter.dispatchEvent(new window.Event('change'));
+  const enteredAudio=new Promise(resolve=>window.addEventListener('hashchange',resolve,{once:true}));
+  audioLink.click();
+  await enteredAudio;
+  assert.ok(document.querySelector('audio'));
+
+  // An explicit local import has the same claims but no packaged edition binding.
+  const imported=new Promise(resolve=>{
+    const observer=new window.MutationObserver(()=>{
+      if(window.location.hash==='#catalog'){observer.disconnect();resolve();}
+    });
+    observer.observe(document.querySelector('#view'),{childList:true,subtree:true});
+  });
+  const importer=document.querySelector('#import');
+  Object.defineProperty(importer,'files',{value:[new window.File([catalogBytes],'catalog.json',{type:'application/json'})]});
+  importer.dispatchEvent(new window.Event('change'));
+  await imported;
+  const reopened=new Promise(resolve=>window.addEventListener('hashchange',resolve,{once:true}));
+  window.location.hash='#read/'+work.id+'/'+edition.id+'/'+edition.chapters[1].id;
+  await reopened;
+  assert.equal(document.querySelector('audio'),null);
+  assert.equal(document.querySelector('#reader-chapter-filter'),null);
+  assert.doesNotMatch(document.querySelector('#view').textContent,/含作者音频/);
   const trial=run('trial',['--trial-chapters','1']);assert.equal(trial.status,1);
   await assert.rejects(fs.stat(path.join(dir,'trial')),{code:'ENOENT'});
   const defaults=run('default',['--full'],false);assert.equal(defaults.status,0,defaults.stderr);

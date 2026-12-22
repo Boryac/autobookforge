@@ -6,6 +6,7 @@
 //! - [`cache`]：Blake3 章节级增量编译缓存。
 //! - [`history`]：导出历史与不可变快照（记录 / 回滚）。
 
+pub mod batch_report;
 pub mod bookfile;
 pub mod bookfile_diff;
 pub mod cache;

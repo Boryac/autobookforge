@@ -70,6 +70,10 @@ def proof(root):
         marker = b"grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)"
         assert marker in css["openfolio"] and marker not in css["literary"]
         assert b"grid-column: 1 / -1;" in css["openfolio"]
+        for guard in (b"@container abf-open-chapter (min-width: 42em)",
+                      b"align-items: start;", b":not(.abf-chapter-opener)",
+                      b"padding-inline: clamp(.85rem, 3vw, 1.5rem)"):
+            assert guard in css["openfolio"], guard
     evidence = {"source_sha256": sha256(original).hexdigest(), "original_art_sha256": ART,
         "figure_manifest_sha256": sha256(fig_path.read_bytes()).hexdigest(),
         "authored_figure_order": ["title","art","caption","prose"], "active_chapter": 0,

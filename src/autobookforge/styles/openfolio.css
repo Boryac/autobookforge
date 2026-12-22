@@ -32,6 +32,11 @@ h1.chapter-title::before, h1.chapter-title::after { content: none; }
 div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body {
   margin-block-start: 1.25em;
 }
+div[class^="abf-indent-"]:not(.abf-vertical):not(.abf-chapter-opener) {
+  box-sizing: border-box;
+  padding-inline: .85rem;
+  padding-inline: clamp(.85rem, 3vw, 1.5rem);
+}
 div[class^="abf-indent-"]:not(.abf-vertical) > figure {
   margin-inline: auto;
   max-width: 100%;
@@ -43,40 +48,43 @@ div[class^="abf-indent-"] > figure figcaption {
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
-@media screen and (min-width: 48em) {
-  @supports selector(div:has(> h1.chapter-title)) {
-    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical):has(> h1.chapter-title):has(> figure) {
-      display: grid;
-      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-      gap: 2em clamp(1.1rem, 3vw, 2.5rem);
-      align-items: center;
-      margin-inline: auto;
-      max-width: 58rem;
-      padding-block-start: .75em;
-    }
-    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > h1.chapter-title {
-      grid-column: 1;
-      grid-row: 1;
-      font-size: 1.9em;
-      margin: 0;
-      padding: .5em .15em .65em;
-      text-align: center;
-      border-block-end: thin solid currentColor;
-    }
-    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > figure {
-      grid-column: 2;
-      grid-row: 1;
-      margin: 0;
-      min-width: 0;
-      max-width: 100%;
-    }
-    div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > .chapter-body {
-      grid-column: 1 / -1;
-      grid-row: 2;
-      margin-inline: auto;
-      margin-block-start: 0;
-      width: 100%;
-      max-width: 32em;
+@media screen {
+  @supports (container-type: inline-size) and selector(div:has(> h1.chapter-title)) {
+    body { container: abf-open-chapter / inline-size; }
+    @container abf-open-chapter (min-width: 42em) {
+      div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical):has(> h1.chapter-title):has(> figure) {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        gap: 2em clamp(1.1rem, 3vw, 2.5rem);
+        align-items: start;
+        margin-inline: auto;
+        max-width: 58rem;
+        padding-block-start: .75em;
+      }
+      div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > h1.chapter-title {
+        grid-column: 1;
+        grid-row: 1;
+        font-size: 1.9em;
+        margin: 0;
+        padding: .5em .15em .65em;
+        text-align: center;
+        border-block-end: thin solid currentColor;
+      }
+      div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > figure {
+        grid-column: 2;
+        grid-row: 1;
+        margin: 0;
+        min-width: 0;
+        max-width: 100%;
+      }
+      div[class^="abf-indent-"].abf-chapter-opener:not(.abf-vertical) > .chapter-body {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin-inline: auto;
+        margin-block-start: 0;
+        width: 100%;
+        max-width: 32em;
+      }
     }
   }
 }

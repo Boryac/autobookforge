@@ -1895,6 +1895,102 @@ function inertEpubFrame(page) {
   return frame;
 }
 
+function metadataReviewControls(job, current, readReceipt) {
+  const row = document.createElement('li');
+  row.dataset.epubReceipt = '';
+  row.dataset.metadataReview = '';
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = '核对交付书目信息';
+  const guide = document.createElement('p');
+  guide.textContent = '填你希望成书包含的字段。区分大小写，保留首尾空格；留空不查。核对只发送摘要，不判断出版或版权状态。';
+  const labels = {title:'书名',creator:'署名',publisher:'出版方',rights:'权利声明'};
+  const fields = new Map();
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '核对所填字段';
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  const results = document.createElement('ul');
+  let generation = 0;
+  const clear = () => {
+    generation++;
+    button.disabled = false;
+    status.textContent = '';
+    results.replaceChildren();
+  };
+  details.append(summary,guide);
+  for (const field of Object.keys(labels)) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 1024;
+    input.dataset.metadataField = field;
+    input.addEventListener('input',clear);
+    const label = document.createElement('label');
+    label.append(labels[field] + '（可选）', input);
+    fields.set(field,input);
+    details.append(label);
+  }
+  details.append(button,status,results);
+  row.append(details);
+  const reset = () => {
+    row.hidden = true;
+    row.style.display = 'none';
+    details.open = false;
+    for (const input of fields.values()) input.value = '';
+    clear();
+  };
+  reset();
+  button.addEventListener('click',async () => {
+    const receipt = readReceipt();
+    if (!current() || !receipt || row.hidden || button.disabled) return;
+    clear();
+    const issued = generation;
+    const fresh = () => current() && readReceipt() === receipt && generation === issued;
+    const encoder = new TextEncoder();
+    const selected = [...fields].filter(([,input])=>input.value.length)
+      .map(([field,input])=>[field,encoder.encode(input.value)]);
+    if (!selected.length || selected.some(([,bytes])=>bytes.length > 1024) || !globalThis.crypto?.subtle) {
+      status.textContent = '请填写至少一项，每项不超过 1 KiB，并确认浏览器可计算 SHA-256。';
+      return;
+    }
+    button.disabled = true;
+    status.textContent = '正在核对当前 EPUB 的已选书目信息…';
+    try {
+      const form = new FormData();
+      form.set('sha256',receipt.sha256);
+      for (const [field,data] of selected) {
+        const bytes = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',data));
+        if (!fresh()) return;
+        form.set(field + '_sha256',Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join(''));
+      }
+      const response = await fetch('/api/jobs/' + encodeURIComponent(job) + '/artifact-metadata-review',
+        {method:'POST',body:form,cache:'no-store'});
+      const report = await response.json();
+      if (!fresh()) return;
+      const states = {match:'一致',mismatch:'不一致',missing:'包内缺少此字段',ambiguous:'包内有多个声明，未判定',
+        unsupported:'包内不是可核对的单行文字'};
+      if (!response.ok || report?.schema !== 'autobookforge.epub-metadata-review.v1'
+          || report.job_id !== job || report.sha256 !== receipt.sha256 || report.bytes !== receipt.bytes
+          || report.publication_approved !== false || !Array.isArray(report.checks)
+          || report.checks.length !== selected.length
+          || !selected.every(([field],i)=>report.checks[i]?.field===field && Object.hasOwn(states,report.checks[i].state))
+          || report.state !== (report.checks.every(check=>check.state==='match')?'match':'hold')) {
+        status.textContent = '无法核对这份 EPUB 的书目信息。请重新核对文件指纹。';
+        return;
+      }
+      status.textContent = (report.state==='match'?'所填字段一致。':'所填字段需复核。') + '未填写的字段没有检查。';
+      for (const check of report.checks) {
+        const line = document.createElement('li');
+        line.textContent = labels[check.field] + '：' + states[check.state];
+        results.append(line);
+      }
+    } catch { if (fresh()) status.textContent = '无法核对书目信息。'; }
+    finally { if (fresh()) button.disabled = false; }
+  });
+  return {node:row,reset,show:()=>{row.hidden=false;row.style.display='block';}};
+}
+
 function renderFiles(result, emptyMessage = '无产出文件') {
   const ul = $('#fileList');
   const files = result.output_files || {};
@@ -1946,6 +2042,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     const authorReview = authorReviewControls(artifactJob,current,() => activeReceipt);
     const roleReview = roleReviewControls(artifactJob,current,() => activeReceipt);
     const delivery = deliveryPreflightControls(artifactJob,current,() => activeReceipt);
+    const metadataReview = metadataReviewControls(artifactJob,current,() => activeReceipt);
     const channel = document.createElement('li');
     channel.dataset.epubReceipt = '';
     channel.hidden = true;
@@ -2836,6 +2933,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       roleReview.node.hidden = true;
       roleReview.node.style.display = 'none';
       delivery.reset();
+      metadataReview.reset();
       channel.hidden = true;
       channel.style.display = 'none';
       channelButton.disabled = false;
@@ -2892,6 +2990,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
         authorReview.show();
         roleReview.show();
         delivery.show();
+        metadataReview.show();
         channel.hidden = false;
         channel.style.display = 'block';
         accessibility.hidden = false;
@@ -2907,7 +3006,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       finally { if (current()) button.disabled = false; }
     });
     row.append(button, status, inspect);
-    ul.append(details, channel, comparison, isbn, accessibility, authorReview.node, roleReview.node, delivery.node);
+    ul.append(details, channel, comparison, isbn, accessibility, authorReview.node, roleReview.node, delivery.node, metadataReview.node);
   }
 }
 

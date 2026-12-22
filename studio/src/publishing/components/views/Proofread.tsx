@@ -6,7 +6,9 @@ import { StudioEditorialReview } from './StudioEditorialReview';
 import { ProofReviewPackageButton } from './ProofReviewPackageButton';
 import { byteLength, byteOffset } from '../../core/text';
 import { replayClass } from '../fx';
-import { Book, Check, Skip, X } from '../icons';
+import { Check, Skip, X } from '../icons';
+import { isTauri } from '../../ipc';
+import { MAX_PROOF_TERMS, normalizeProofTerm } from '../../core/proofTerms';
 import { stagger } from '../stagger';
 import type { I18nKey } from '../../i18n';
 import type { BookAst, ProofLevelName } from '../../types';
@@ -179,16 +181,65 @@ export function ProofreadContext() {
   );
 }
 
+function ProofTermsPanel({ suggestion }: { suggestion?: string }) {
+  const { ast, original, busy, lang, proofOpts, setProofTerms, runProofread } = useStudio();
+  const [entry, setEntry] = useState<{ origin: BookAst | null; value: string }>();
+  const [scanning, setScanning] = useState(false);
+  const scan = useRef(false);
+  const label = useId();
+  const copy = (zh: string, en: string) => lang === 'en' ? en : zh;
+  const value = entry?.origin === original ? entry?.value ?? '' : '';
+  const literal = normalizeProofTerm(value);
+  const candidate = suggestion ? normalizeProofTerm(suggestion) : null;
+  const { terms } = proofOpts;
+  const desktop = isTauri();
+  const editable = desktop && !!ast && !busy;
+  const canAdd = editable && !!literal && terms.length < MAX_PROOF_TERMS && !terms.includes(literal);
+  return <details className="glass-card" style={{ padding: 12, marginBottom: 12 }}>
+    <summary>{copy('本书标准术语', 'Canonical terms for this manuscript')} ({terms.length})</summary>
+    <p>{copy(
+      '术语只在本次导入期间保留。桌面 L2 会据此提出建议，不会改正文；重新扫描才会更新当前审校队列。',
+      'Terms last for this import only. Desktop L2 uses them to suggest changes without editing text. Rescan to update the current review queue.',
+    )}</p>
+    {!desktop && <p>{copy('浏览器预览不运行术语检查。', 'Term review is unavailable in the browser preview.')}</p>}
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (canAdd && ast && literal && setProofTerms(ast, terms, [...terms, literal])) setEntry({ origin: original, value: '' });
+    }}>
+      <label htmlFor={label}>{copy('标准拼写（2–48 字符）', 'Canonical spelling (2–48 characters)')}</label>{' '}
+      <input id={label} className="field-input" maxLength={96} value={value} disabled={!editable}
+        onChange={event => setEntry({ origin: original, value: event.currentTarget.value })} />{' '}
+      <button type="submit" className="btn-secondary" disabled={!canAdd}>{copy('添加术语', 'Add term')}</button>{' '}
+      {candidate && <button type="button" className="btn-secondary" disabled={!editable}
+        onClick={() => setEntry({ origin: original, value: candidate })}>{copy('填入当前建议', 'Use selected suggestion')}</button>}
+    </form>
+    {terms.length > 0 && <ul>{terms.map(term => <li key={term}><span>{term}</span>{' '}
+      <button type="button" className="btn-secondary" disabled={!editable}
+        aria-label={copy(`移除 ${term}`, `Remove ${term}`)}
+        onClick={() => { if (ast) setProofTerms(ast, terms, terms.filter(entry => entry !== term)); }}>
+        {copy('移除', 'Remove')}
+      </button></li>)}</ul>}
+    <button type="button" className="btn-secondary" disabled={!editable || scanning} onClick={async () => {
+      if ((scan.current) || !editable) return;
+      scan.current = true;
+      setScanning(true);
+      try { await runProofread(); }
+      finally { scan.current = false; setScanning(false); }
+    }}>{copy('重新扫描校对建议', 'Rescan proofreading suggestions')}</button>
+  </details>;
+}
+
 export function ProofreadCanvas() {
   return <><StudioEditorialReview /><ProofreadCanvasBody /></>;
 }
 
 function ProofreadCanvasBody() {
-  const { t, lang, ast, proof, proofSelectedId, setProofSelectedId, decidePatch, toast } = useStudio();
+  const { t, lang, ast, proof, proofSelectedId, setProofSelectedId, decidePatch } = useStudio();
   const activeItem = proof.find((x) => x.id === proofSelectedId) ?? proof[0] ?? null;
   const proposed = activeItem?.status === 'Proposed';
   const start = activeItem ? (proposed ? currentProofStart(ast, activeItem) : exactStart(activeItem)) : null;
   const canApprove = proposed && start !== null;
+  const terms = <ProofTermsPanel suggestion={canApprove ? activeItem?.to : undefined} />;
 
   const [stamp, setStamp] = useState<{ status: Exclude<ProofStatus, 'Proposed'>; key: number } | null>(null);
   const stampRef = useRef<HTMLDivElement>(null);
@@ -206,6 +257,7 @@ function ProofreadCanvasBody() {
   if (!activeItem) {
     return (
       <>
+        {terms}
         <div className="glass-card stagger-item" style={stagger(0, { padding: 26, textAlign: 'center', color: 'var(--emerald)', fontWeight: 700 })}>
           {t('prf_zero')}
         </div>
@@ -225,6 +277,7 @@ function ProofreadCanvasBody() {
 
   return (
     <>
+      {terms}
       <div className="stagger-item" style={stagger(0, { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 })}>
         <div style={{ fontSize: 17, fontWeight: 700, overflowWrap: 'anywhere' }}>
           {t('prf_diff_review', { ch: activeItem.ch })}<span style={{ color: 'var(--vermilion)' }}>{start !== null ? activeItem.to ?? t('prf_strip') : null}</span>
@@ -319,9 +372,7 @@ function ProofreadCanvasBody() {
           <Skip size={13} /> {t('prf_skip')}
         </button>
         <ProofBatchButton />
-        <button className="btn-secondary" onClick={() => toast(t('toast_glossary', { to: activeItem.to ?? t('prf_strip') }), '#12B76A')}>
-          <Book size={13} /> {t('prf_add_glossary')}
-        </button>
+
       </div>
 
       <div className="mono stagger-item" style={stagger(3, { display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 10.5, color: 'var(--slate-light)', marginTop: 12 })}>

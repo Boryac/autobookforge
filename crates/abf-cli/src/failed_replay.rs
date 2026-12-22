@@ -3,13 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use abf_ir::content_fingerprint;
+use abf_project::batch_report::{parse_retry_controls, MAX_RETRY_REPORT_BYTES};
 use abf_pipeline::batch_release::{self, ExpectedInputDigest, PreparedBatchContent};
 use serde_json::{Value, json};
 
 use super::{Args, approved_retry_root, select_project, valid_project_id};
 use crate::authoring_io::{self as io, Result};
 
-const MAX_REPORT_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_PREVIOUS_JOBS: usize = 64;
 const MAX_REPLAY_JOBS: usize = 16;
 const MAX_REPLAY_SOURCE_BYTES: usize = 32 * 1024 * 1024;
@@ -25,17 +25,17 @@ fn safe_id(id: &str) -> bool {
 }
 
 fn failed_ids(bytes: &[u8], root: &str) -> Result<BTreeSet<String>> {
-    let prior: Value = serde_json::from_slice(bytes)?;
-    let jobs = prior.get("jobs").and_then(Value::as_array).ok_or("expected previous batch jobs")?;
-    let listed = prior.get("retry_projects").and_then(Value::as_array).ok_or("expected prior single-root retry_projects")?;
-    let dry_run = prior.get("dry_run").and_then(Value::as_bool).ok_or("expected previous batch dry_run")?;
-    let replay_report = match prior.get("operation") {
+    let prior = parse_retry_controls(bytes)?;
+    let jobs = &prior.jobs;
+    let listed = &prior.retry_projects;
+    let dry_run = prior.dry_run;
+    let replay_report = match prior.operation.as_deref() {
         None => false,
-        Some(Value::String(operation)) if operation == "failed_batch_replay" => {
-            let parent = prior.get("prior_report_blake3").and_then(Value::as_str)
+        Some("failed_batch_replay") => {
+            let parent = prior.prior_report_blake3.as_ref().and_then(Value::as_str)
                 .ok_or("chained replay report is missing its prior exact digest")?;
             let _: ExpectedInputDigest = parent.parse().map_err(|_| "invalid prior exact digest in chained replay report")?;
-            if prior.get("build_review_required").and_then(Value::as_bool) != Some(dry_run) {
+            if prior.build_review_required.as_ref().and_then(Value::as_bool) != Some(dry_run) {
                 return Err("invalid build review state in chained replay report".into());
             }
             true
@@ -43,29 +43,27 @@ fn failed_ids(bytes: &[u8], root: &str) -> Result<BTreeSet<String>> {
         _ => return Err("unknown offline retry report operation".into()),
     };
     let max_jobs = if replay_report { MAX_REPLAY_JOBS } else { MAX_PREVIOUS_JOBS };
-    if prior.get("schema_version").and_then(Value::as_u64) != Some(1)
-        || prior.get("content_gate").and_then(Value::as_bool) != Some(true)
-        || prior.get("publication_approved").and_then(Value::as_bool) != Some(false)
+    if prior.schema_version != 1 || !prior.content_gate || prior.publication_approved
         || jobs.is_empty() || jobs.len() > max_jobs || listed.len() > max_jobs
     {
         return Err("expected a bounded version-1 offline content-gate batch report".into());
     }
-    if prior.get("retry_root_blake3").and_then(Value::as_str) != Some(root) {
+    if prior.retry_root_blake3 != root {
         return Err("retry report is not bound to this exact local root; regenerate its single-root content-gate JSON".into());
     }
     let mut folded_names = BTreeSet::new();
     let mut observed = BTreeSet::new();
     for job in jobs {
-        let outcome = job.get("outcome").and_then(Value::as_str).ok_or("expected native prior outcome")?;
+        let outcome = job.outcome.as_str();
         if !matches!(outcome, "ready" | "built" | "failed")
             || (dry_run && outcome == "built")
             || (replay_report && !dry_run && outcome == "ready")
         {
             return Err("invalid outcome in prior batch report".into());
         }
-        let id = match job.get("project_id") {
-            Some(Value::Null) if !replay_report => continue,
-            Some(Value::String(id)) => id.as_str(),
+        let id = match &job.project_id {
+            Value::Null if !replay_report => continue,
+            Value::String(id) => id.as_str(),
             _ => return Err("prior project identity must be a string or null".into()),
         };
         if !safe_id(id) || !folded_names.insert(id.to_lowercase()) {
@@ -77,8 +75,7 @@ fn failed_ids(bytes: &[u8], root: &str) -> Result<BTreeSet<String>> {
     }
     let mut declared = BTreeSet::new();
     for id in listed {
-        let id = id.as_str().ok_or("retry_projects contains a non-string identity")?;
-        if !safe_id(id) || !declared.insert(id.to_owned()) {
+        if !safe_id(id) || !declared.insert(id.clone()) {
             return Err("unsafe or duplicate failed retry identity".into());
         }
     }
@@ -132,7 +129,7 @@ pub(super) fn run(args: Args) -> Result<bool> {
     let _: ExpectedInputDigest = retained.parse().map_err(|_| "report BLAKE3 must be exactly 64 lowercase hex digits")?;
     let local = batch_release::check_local_selection(prior_path)?;
     let source = io::input(&local)?;
-    let bytes = io::bounded(&source, MAX_REPORT_BYTES)?;
+    let bytes = io::bounded(&source, MAX_RETRY_REPORT_BYTES)?;
     if content_fingerprint(&bytes) != retained {
         return Err("prior retry report BLAKE3 mismatch; choose the exact reviewed report".into());
     }

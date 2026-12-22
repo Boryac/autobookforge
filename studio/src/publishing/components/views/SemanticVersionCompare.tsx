@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { BookAst } from '../../types';
 import type { SnapshotInput } from '../../core/snapshotCompare';
-import { ambiguousOccurrences, clipSemanticEvidence, filterSemanticDiff, translationEvidence, type SemanticDiffFilter, type SemanticDiffReport, type BlockAmbiguity, type ChapterChange } from '../../core/semanticDiff';
+import { ambiguousOccurrences, clipSemanticEvidence, filterSemanticDiff, translationEvidence, type SemanticDiffFilter, type SemanticDiffReport, type BlockAmbiguity, type ChapterChange, type BlockChange, semanticTextEvidence } from '../../core/semanticDiff';
 import { useStudio } from '../../state/store';
+
+import { replacementTextSection } from '../../core/replacementPreview';
 
 interface Version { id: string; input: SnapshotInput }
 interface Choice { id: string; sourceId: string; snapshot?: BookAst }
@@ -52,6 +54,23 @@ function RepeatedOccurrenceReview({ pair, chapter, item, t }: {
   </>;
 }
 
+function FullTextSide({ title, text, t }: { title: string; text: string | null; t: (zh: string, en: string) => string }) {
+  const [page, setPage] = useState(0);
+  if (text === null) return <section aria-label={title}><strong>{title}</strong><p>{t('此版本没有这一段。', 'This version has no block here.')}</p></section>;
+  const part = replacementTextSection(text, page);
+  return <section aria-label={title} style={{ flex: '1 1 16rem', minWidth: 0 }}>
+    <strong>{title}</strong>
+    <pre data-semantic-text-page style={{ maxHeight: 186, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {part.text || t('（空文本）', '(empty text)')}
+    </pre>
+    {part.total > 1 && <div>
+      <button type="button" className="btn-secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>{t('上一片段', 'Previous section')}</button>{' '}
+      <span role="status">{page + 1}/{part.total}</span>{' '}
+      <button type="button" className="btn-secondary" disabled={page + 1 >= part.total} onClick={() => setPage(page + 1)}>{t('下一片段', 'Next section')}</button>
+    </div>}
+  </section>;
+}
+
 export function SemanticVersionCompare({ versions, run }: { versions: Version[]; run: Runner }) {
   const { lang } = useStudio();
   const t = (zh: string, en: string) => lang === 'en' ? en : zh;
@@ -61,6 +80,7 @@ export function SemanticVersionCompare({ versions, run }: { versions: Version[];
   const [pending, setPending] = useState<Pair | null>(null);
   const [visible, setVisible] = useState(20);
   const [filter, setFilter] = useState<SemanticDiffFilter>('all');
+  const [opened, setOpened] = useState<{ result: Result; chapter: string; block: BlockChange } | null>(null);
   const generation = useRef(0);
   const first = compareVersion(versions, beforeChoice, 'imported');
   const second = compareVersion(versions, afterChoice, 'current');
@@ -76,6 +96,7 @@ export function SemanticVersionCompare({ versions, run }: { versions: Version[];
   useEffect(() => {
     setPending(null);
     setResult(null);
+    setOpened(null);
     // Retire work for a changed/removed pair even if the same labels are reused.
     return () => { generation.current++; };
   }, [first?.id, second?.id, before?.ast, after?.ast, before?.sourceId, after?.sourceId]);
@@ -85,6 +106,7 @@ export function SemanticVersionCompare({ versions, run }: { versions: Version[];
     generation.current++;
     setPending(null);
     setResult(null);
+    setOpened(null);
     const choice = {
       id, sourceId: version.input.sourceId,
       snapshot: id === 'current' ? undefined : version.input.ast,
@@ -110,6 +132,7 @@ export function SemanticVersionCompare({ versions, run }: { versions: Version[];
     const pair = { before, after, beforeKey: first.id, afterKey: second.id };
     setPending(pair);
     setResult(null);
+    setOpened(null);
     setVisible(20);
     setFilter('all');
     try {
@@ -144,6 +167,7 @@ export function SemanticVersionCompare({ versions, run }: { versions: Version[];
       <select id="semantic-diff-filter" value={filter} onChange={event => {
         setFilter(event.target.value as SemanticDiffFilter);
         setVisible(20);
+        setOpened(null);
       }}>
         <option value="all">{t('全部变更', 'All changes')}</option>
         <option value="text">{t('文字变更', 'Text edits')}</option>
@@ -172,6 +196,10 @@ export function SemanticVersionCompare({ versions, run }: { versions: Version[];
           const moveOnly = block.reordered && block.changed_fields.length === 0;
           const hasTranslation = block.changed_fields.includes('translation');
           const translated = active && hasTranslation ? translationEvidence(active.before.ast, active.after.ast, chapter, block) : null;
+          const showWhole = !!active && opened?.result === active && opened.chapter === chapter.id && opened.block === block;
+          const wholeText = active && showWhole
+            && !active.report?.ambiguous_chapters.some(item => item.chapter_id === chapter.id)
+            ? semanticTextEvidence(active.before.ast, active.after.ast, chapter, block) : null;
           const absent = t('未填写译文', 'No translation');
           return <div key={index} style={{ paddingBlock: 6, overflowWrap: 'anywhere' }}>
             <strong>{moveOnly ? t('移动', 'Moved') : kinds[block.kind]} {' / '}
@@ -181,6 +209,16 @@ export function SemanticVersionCompare({ versions, run }: { versions: Version[];
               {block.before && <div><del>{block.before.excerpt}</del></div>}
               {block.after && <div><ins>{block.after.excerpt}</ins></div>}
             </> : <div>{block.after?.excerpt ?? block.before?.excerpt}</div>}
+            {textChanged && active && <button type="button" className="btn-secondary" aria-expanded={showWhole}
+              onClick={() => setOpened(showWhole ? null : { result: active, chapter: chapter.id, block })}>
+              {showWhole ? t('收起完整段落', 'Hide full block') : t('查看完整段落', 'Inspect full block')}
+            </button>}
+            {showWhole && (wholeText
+              ? <div aria-label={t('已核对的完整段落', 'Verified full block')} role="group" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <FullTextSide title={t('修改前', 'Before edit')} text={wholeText.before} t={t} />
+                <FullTextSide title={t('修改后', 'After edit')} text={wholeText.after} t={t} />
+              </div>
+              : <p role="status">{t('无法唯一核对原文位置，未显示完整段落。', 'The source anchors could not be verified. Full text is withheld.')}</p>)}
             {hasTranslation && (translated ? <div role="group" aria-label={t('译文变更', 'Translation changes')} style={{ whiteSpace: 'pre-wrap' }}>
               <strong>{t('译文', 'Translation')}</strong>
               <div>{translated.before ? <del>{clipSemanticEvidence(translated.before)}</del> : <span>{absent}</span>}</div>

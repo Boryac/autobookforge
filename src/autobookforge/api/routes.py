@@ -60,6 +60,7 @@ from .artifact_accessibility import advise_epub_accessibility, advise_epub_spine
 from .artifact_navigation import inspect_epub_toc
 from .artifact_delivery import preflight_epub_delivery
 from .artifact_isbn import isbn13, review_epub_isbn
+from .artifact_metadata_review import expected_metadata_pins, review_epub_metadata
 from .artifact_review import REVIEW_CARD_LIMIT, ReviewCardError, make_review_request, validate_review_response
 from .artifact_text_preview import epub_text_preview
 from .artifact_review_excerpt import make_epub_review_excerpt, make_epub_review_selection
@@ -897,6 +898,20 @@ def get_epub_spine_language(job_id: str, sha256: str):
 @router.get("/jobs/{job_id}/artifact-accessibility")
 def get_epub_accessibility(job_id: str, sha256: str):
     return _read_current_epub_view(job_id, sha256, advise_epub_accessibility)
+
+
+@router.post("/jobs/{job_id}/artifact-metadata-review")
+def get_epub_metadata_review(
+    job_id: str, sha256: str = Form(...), title_sha256: str = Form(""), creator_sha256: str = Form(""),
+    publisher_sha256: str = Form(""), rights_sha256: str = Form(""),
+):
+    try:
+        expected = expected_metadata_pins({field:pin for field,pin in (
+            ("title", title_sha256), ("creator", creator_sha256), ("publisher", publisher_sha256), ("rights", rights_sha256),
+        ) if pin})
+    except ValueError:
+        raise HTTPException(status_code=400, detail="请提交明确选定书目信息的有效摘要。") from None
+    return _read_current_epub_view(job_id, sha256, lambda data, digest: review_epub_metadata(data, digest, expected))
 
 
 @router.post("/jobs/{job_id}/artifact-delivery-preflight")

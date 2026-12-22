@@ -88,6 +88,27 @@ function blockAt(
     ? candidate : undefined;
 }
 
+/**
+ * Each supplied anchor must resolve to the unique reported chapter and block.
+ * A missing side is allowed only for an actual added or removed block.
+ */
+export function semanticTextEvidence(
+  before: BookAst, after: BookAst, chapter: ChapterChange, block: BlockChange,
+): { before: string | null; after: string | null } | null {
+  const old = block.before;
+  const next = block.after;
+  if (block.kind === 'modified' && (!old || !next || !block.changed_fields.includes('text'))
+    || block.kind === 'added' && (old || !next)
+    || block.kind === 'removed' && (!old || next)
+    || chapter.ambiguous_blocks.some(item => Boolean(
+      old && item.before_indices.includes(old.index) || next && item.after_indices.includes(next.index)))) return null;
+  const left = old ? blockAt(before, chapter.id, chapter.before, old) : undefined;
+  const right = next ? blockAt(after, chapter.id, chapter.after, next) : undefined;
+  if (old && !left || next && !right || !left && !right) return null;
+  if (left && right && normalizedBlockText(left.text, left.kind) === normalizedBlockText(right.text, right.kind)) return null;
+  return { before: left?.text ?? null, after: right?.text ?? null };
+}
+
 /** Display the author's translation values from the exact pair, never from a guessed similar passage. */
 export function translationEvidence(
   before: BookAst, after: BookAst, chapter: ChapterChange, block: BlockChange,
