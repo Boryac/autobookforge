@@ -1,25 +1,48 @@
 import type { BookAst } from '../types';
 import type { ProofItem } from '../state/store';
 
-export interface DraftSample { chapter: number; block: number; before: string; after: string }
+export interface ReplacementLocation { chapter: number; block: number }
+const MAX_REPLACEMENT_BLOCKS = 500;
+const PART_LENGTH = 2048;
 
-export function replacementSamples(source: BookAst, proposed: BookAst, limit = 8): DraftSample[] {
-  const rows: DraftSample[] = [];
-  for (const [chapter, currentChapter] of source.chapters.entries()) {
-    for (const [block, current] of currentChapter.blocks.entries()) {
-      const next = proposed.chapters[chapter]?.blocks[block]?.text;
-      if (next === undefined || next === current.text) continue;
-      const before = Array.from(current.text);
-      const after = Array.from(next);
-      let left = 0;
-      while (left < before.length && left < after.length && before[left] === after[left]) left++;
-      const start = Math.max(0, left - 24);
-      const sample = (chars: string[]) => (start ? '…' : '') + chars.slice(start, start + 120).join('') + (chars.length > start + 120 ? '…' : '');
-      rows.push({ chapter, block, before: sample(before), after: sample(after) });
-      if (rows.length >= limit) return rows;
+/** Accept only a complete, position-matched text delta within the requested scope. */
+export function reviewReplacement(source: BookAst, proposed: BookAst, expected: number,
+  allowsChapter: (chapter: number, id: string) => boolean = () => true) {
+  if (!Number.isSafeInteger(expected) || expected < 1 || expected > MAX_REPLACEMENT_BLOCKS
+    || source.chapters.length !== proposed.chapters.length) return null;
+  const locations: ReplacementLocation[] = [];
+  const chapters = source.chapters.slice();
+  for (const [chapter, current] of source.chapters.entries()) {
+    const next = proposed.chapters[chapter];
+    if (current.id !== next?.id || current.title !== next.title || current.blocks.length !== next.blocks.length) return null;
+    let blocks: typeof current.blocks | undefined;
+    for (const [block, before] of current.blocks.entries()) {
+      const after = next.blocks[block];
+      if (!after || before.kind !== after.kind || before.level !== after.level || before.translation !== after.translation
+        || typeof after.text !== 'string') return null;
+      if (before.text === after.text) continue;
+      if (locations.length === expected || !allowsChapter(chapter, current.id)) return null;
+      locations.push({ chapter, block });
+      blocks ??= current.blocks.slice();
+      blocks[block] = { ...before, text: after.text };
     }
+    if (blocks) chapters[chapter] = { ...current, blocks };
   }
-  return rows;
+  return locations.length === expected ? { locations, revised: { ...source, chapters } } : null;
+}
+
+function sectionBoundary(text: string, index: number): number {
+  const at = Math.min(index * PART_LENGTH, text.length);
+  if (at === 0 || at === text.length) return at;
+  const before = text.charCodeAt(at - 1), after = text.charCodeAt(at);
+  return (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff)
+    || (before === 13 && after === 10) ? at - 1 : at;
+}
+
+export function replacementTextSection(text: string, index: number) {
+  const total = Math.max(1, Math.ceil(text.length / PART_LENGTH));
+  const page = Math.min(Math.max(0, index), total - 1);
+  return { total, text: text.slice(sectionBoundary(text, page), sectionBoundary(text, page + 1)) };
 }
 
 /** Temporary in-memory index; existing proposal IDs and source titles remain separate from the text index. */

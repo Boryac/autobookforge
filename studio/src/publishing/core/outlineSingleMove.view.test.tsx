@@ -108,3 +108,54 @@ it('refuses missing or ambiguous endpoint identity without changing the draft', 
   expect(outlineSingleMovePreview(sample, 'b', 'b')).toBeNull();
   expect(outlineSingleMovePreview({ ...sample, chapters: [sample.chapters[0], sample.chapters[0]] }, 'a', 'b')).toBeNull();
 });
+
+
+it('does not commit a deferred outline edit after navigating away from the owning Layout', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prior = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const actual = api.structureEdit;
+  let finish!: () => Promise<void>;
+  const edit = vi.spyOn(api, 'structureEdit').mockImplementationOnce((draft, choice) => new Promise(resolve => {
+    finish = async () => resolve(await actual(draft, choice));
+  }));
+  function Harness() {
+    const { ast, loadAst, setView, view, setLang } = useStudio();
+    useEffect(() => { setLang('en'); loadAst(sample); setView('layout'); }, [loadAst, setLang, setView]);
+    return <>
+      <button onClick={() => setView('overview')}>Leave layout</button>
+      <button onClick={() => setView('layout')}>Return layout</button>
+      {view === 'layout' && <LayoutContext />}
+      <output id="outline-order">{ast?.chapters.map(ch => ch.id).join('')}</output>
+    </>;
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label);
+  const move = () => host.querySelector<HTMLButtonElement>('.ir-chapter button[aria-label="Move Down"]')!;
+  const click = (element: HTMLButtonElement) => act(async () => element.click());
+  const order = () => host.querySelector('#outline-order')?.textContent;
+  try {
+    await act(async () => root.render(<StudioProvider><Harness /></StudioProvider>));
+    await click(move());
+    await click(button('Confirm move')!);
+    expect(edit.mock.calls[0][1]).toEqual({ kind: 'reorder', chapter_ids: ['b', 'a', 'c', 'd'] });
+    expect(order()).toBe('abcd');
+    await click(button('Leave layout')!);
+    await click(button('Return layout')!);
+    await act(finish);
+    expect(order()).toBe('abcd');
+    expect(button('Undo outline change')).toBeUndefined();
+
+    await click(move());
+    await click(button('Confirm move')!);
+    expect(order()).toBe('bacd');
+    await click(button('Undo outline change')!);
+    expect(order()).toBe('abcd');
+  } finally {
+    await act(async () => root.unmount());
+    edit.mockRestore();
+    host.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = prior;
+  }
+});

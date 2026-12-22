@@ -10,7 +10,7 @@ import { commandAvailability, describeCommand, queryRegisteredCommands, type Com
 import { useCommandShortcutBindings } from './views/Settings';
 import type { BookAst, SearchMatch } from '../types';
 import { MAX_SELECTED_SEARCH_CHAPTERS, selectableSearchChapters } from '../core/searchChapterScope';
-import { buildOverlayIndex, replacementSamples, undoReplacement, type DraftSample, type ReplacementUndo } from '../core/replacementPreview';
+import { buildOverlayIndex, replacementTextSection, reviewReplacement, undoReplacement, type ReplacementLocation, type ReplacementUndo } from '../core/replacementPreview';
 
 type Hit = SearchMatch & { chapterId: string; chapterTitle: string; suggestionId?: number };
 type Surface = 'draft' | 'original' | 'suggestions';
@@ -27,7 +27,7 @@ interface PendingReplacement {
   revised: BookAst;
   blocks: number;
   total: number;
-  samples: DraftSample[];
+  locations: ReplacementLocation[];
 }
 
 interface Cmd {
@@ -277,7 +277,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }
 
   async function previewReplacement() {
-    if (!ast || !needle || reviewing.current || regexInvalid || surface !== 'draft' || missingScopedChapter) return;
+    if (!ast || busy || !needle || reviewing.current || regexInvalid || surface !== 'draft' || missingScopedChapter) return;
     const source = ast;
     const key = requestKey;
     reviewing.current = true;
@@ -301,7 +301,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         toast(copy('没有需要替换的内容。', 'No text would change.'), '#F79009');
         return;
       }
-      setPending({ source, key, revised: r.ast, blocks: r.replaced_blocks, total: r.total, samples: replacementSamples(source, r.ast) });
+      const allowIds = scopeIds ? new Set(scopeIds) : undefined;
+      const reviewed = reviewReplacement(source, r.ast, r.replaced_blocks, (chapter, id) =>
+        allowIds ? allowIds.has(id) : scopeChapter === null || scopeChapter === chapter);
+      if (!reviewed) {
+        toast(copy('返回的替换结果与选定范围不一致，草稿未改。', 'Replacement results did not match the requested scope. Draft unchanged.'), '#F79009');
+        return;
+      }
+      setPending({ source, key, ...reviewed, blocks: r.replaced_blocks, total: r.total });
     } catch (e) {
       if (latest.current.ast === source && latest.current.requestKey === key) {
         toast(t('toast_search_fail', { msg: e instanceof Error ? e.message : String(e) }), '#F04438');
@@ -313,7 +320,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }
 
   function commitReplacement() {
-    if (!draft || latest.current.ast !== draft.source || latest.current.requestKey !== draft.key) return;
+    if (!draft || busy || latest.current.ast !== draft.source || latest.current.requestKey !== draft.key) return;
     if (original) setLastReplacement({ imported: original, before: draft.source.chapters, after: draft.revised.chapters });
     setAst(draft.revised);
     setPending(null);
@@ -329,7 +336,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     toast(copy('已撤销上次替换。', 'Last replacement undone.'), '#12B76A');
   }
 
-  const chTitle = (i: number) => ast?.chapters[i]?.title ?? `Ch.${i + 1}`;
 
   return (
     <div
@@ -447,7 +453,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void previewReplacement(); } }}
               style={{ flex: 1, minWidth: 120, height: 30, padding: '0 10px', borderRadius: 8, border: '1px solid var(--border-strong)', background: '#fff', fontSize: 13, color: 'var(--obsidian)', outline: 'none' }}
             />
-            <button className="btn-vermilion" style={{ padding: '6px 12px', fontSize: 12 }} disabled={!needle || regexInvalid || missingScopedChapter || replacing || total === 0 || searching} onClick={() => void previewReplacement()}>
+            <button className="btn-vermilion" style={{ padding: '6px 12px', fontSize: 12 }} disabled={busy || !needle || regexInvalid || missingScopedChapter || replacing || total === 0 || searching} onClick={() => void previewReplacement()}>
               {copy('预览替换', 'Preview replacement')}{searching ? '' : ` (${total})`}
             </button>
             </>}
@@ -461,16 +467,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         {draft && <section aria-label={copy('确认替换', 'Confirm replacement')} style={{ padding: 14, borderBottom: '1px solid var(--border)' }}>
           <p role="status">{copy(`将修改草稿中的 ${draft.blocks} 个段落或标题。原始文件不会改变。`, `This changes ${draft.blocks} text blocks in the draft. The source file stays unchanged.`)}</p>
           {scopeIds && <p>{copy(`仅限已选的 ${scopeIds.length} 章。`, `Limited to the ${scopeIds.length} selected chapters.`)}</p>}
-          <div style={{ maxHeight: 160, overflowY: 'auto' }}>
-            {draft.samples.map(row => <div key={`${row.chapter}:${row.block}`} style={{ marginBottom: 8, overflowWrap: 'anywhere' }}>
-              <strong>{chTitle(row.chapter)} · {row.block + 1}</strong>
-              <div><del>{row.before}</del></div>
-              <div><ins>{row.after || copy('（清空）', '(cleared)')}</ins></div>
-            </div>)}
-          </div>
-          {draft.blocks > draft.samples.length && <p>{copy('这里只显示部分改动。', 'Only a sample of changes is shown.')}</p>}
+          <ReplacementCompare key={draft.key} draft={draft} copy={copy} />
           <button className="btn-secondary" onClick={() => setPending(null)}>{copy('取消', 'Cancel')}</button>{' '}
-          <button className="btn-vermilion" onClick={commitReplacement}>{copy('确认替换', 'Confirm replacement')}</button>
+          <button className="btn-vermilion" disabled={busy} onClick={commitReplacement}>{copy('确认替换', 'Confirm replacement')}</button>
         </section>}
 
         <div id="cmd-results" role="listbox" style={{ maxHeight: 380, overflowY: 'auto', padding: 8 }}>
@@ -557,4 +556,49 @@ function validRegex(pattern: string): boolean {
   } catch {
     return false;
   }
+}
+
+function ReplacementCompare({ draft, copy }: {
+  draft: PendingReplacement; copy: (zh: string, en: string) => string;
+}) {
+  const [selected, setSelected] = useState(0);
+  const index = Math.min(selected, draft.locations.length - 1);
+  const { chapter, block } = draft.locations[index];
+  const subject = draft.source.chapters[chapter];
+  return <div>
+    <label>{copy('修改段落', 'Changed block')}{' '}
+      <select aria-label={copy('修改段落', 'Changed block')} value={index}
+        onChange={event => setSelected(Number(event.currentTarget.value))}>
+        {draft.locations.map((loc, i) => <option key={i} value={i}>
+          {i + 1}. {copy(`第 ${loc.chapter + 1} 章 · 第 ${loc.block + 1} 段`, `Chapter ${loc.chapter + 1} · Block ${loc.block + 1}`)}
+        </option>)}
+      </select>
+    </label>
+    <p>{subject.title.slice(0, 120)} · {block + 1}</p>
+    <div key={`${chapter}:${block}`} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <ReplacementSide kind="before" text={subject.blocks[block].text} copy={copy} />
+      <ReplacementSide kind="after" text={draft.revised.chapters[chapter].blocks[block].text} copy={copy} />
+    </div>
+  </div>;
+}
+
+function ReplacementSide({ kind, text, copy }: {
+  kind: 'before' | 'after'; text: string; copy: (zh: string, en: string) => string;
+}) {
+  const [part, setPart] = useState(0);
+  const section = replacementTextSection(text, part);
+  const label = kind === 'before' ? copy('替换前', 'Before replacement') : copy('替换后', 'After replacement');
+  return <section data-replacement-side={kind} aria-label={label} style={{ flex: '1 1 15rem', minWidth: 0 }}>
+    <strong>{label}</strong>
+    <div style={{ maxHeight: 160, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {kind === 'before' ? <del>{section.text}</del> : <ins>{section.text || copy('（已清空）', '(cleared)')}</ins>}
+    </div>
+    {section.total > 1 && <div>
+      <button type="button" className="btn-secondary" disabled={part === 0}
+        onClick={() => setPart(part - 1)}>{copy('上一片段', 'Previous section')}</button>{' '}
+      <span role="status">{part + 1}/{section.total}</span>{' '}
+      <button type="button" className="btn-secondary" disabled={part + 1 >= section.total}
+        onClick={() => setPart(part + 1)}>{copy('下一片段', 'Next section')}</button>
+    </div>}
+  </section>;
 }

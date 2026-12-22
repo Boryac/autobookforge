@@ -183,7 +183,7 @@ function renderBlocks(blocks: BlockDto[], dropCap: boolean, indent: number, ment
 
 /** 拆分位置：优先在第二个标题块前拆，否则取块数中点。 */
 export function LayoutContext() {
-  const { t, lang, ast, original, setAst, layout, setLayout, toast, options, setOptions, busy: studioBusy } = useStudio();
+  const { t, lang, ast, original, setAst, layout, setLayout, toast, options, setOptions, captureImportWorkspace, busy: studioBusy } = useStudio();
   const copy = (zh: string, en: string) => lang === 'en' ? en : zh;
   const chapters = ast?.chapters ?? [];
   const chIdx = Math.min(layout.chapterIdx, Math.max(0, chapters.length - 1));
@@ -235,6 +235,11 @@ export function LayoutContext() {
   const [undo, setUndo] = useState<{ before: BookAst; after: BookAst } | null>(null);
   const canUndo = undo && undo.after.chapters === ast?.chapters && undo.after.studio_volumes === ast?.studio_volumes;
   const lock = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const latest = useRef({ ast, chIdx });
   latest.current = { ast, chIdx };
   const ids = chapters.map(chapter => chapter.id);
@@ -386,13 +391,16 @@ export function LayoutContext() {
   }
 
   async function applyStructure(op: StructureOp, okKey: I18nKey, vars?: Vars) {
-    if (!ast || lock.current) return;
+    if (!ast || lock.current || studioBusy) return;
+    const workspaceIsCurrent = captureImportWorkspace(ast, options);
+    const mayApply = () => mounted.current && workspaceIsCurrent();
+    if (!mayApply()) return;
     lock.current = true;
     setStructBusy(true);
     try {
       const result = await api.structureEdit(ast, op);
+      if (!mayApply()) return;
       const next = { ...result, studio_volumes: volumesAfterEdit(ast, result, op) };
-      if (latest.current.ast !== ast) return;
       const focus = latest.current.chIdx;
       const active = ast.chapters[focus]?.id;
       setAst(next);
@@ -400,15 +408,15 @@ export function LayoutContext() {
       keepChapter(next.chapters, active, op.kind === 'merge' && focus === op.index + 1 ? op.index : focus);
       toast(t(okKey, vars), '#12B76A');
     } catch (e) {
-      if (latest.current.ast === ast) toast(t('toast_struct_fail', { msg: e instanceof Error ? e.message : String(e) }), '#F04438');
+      if (mayApply()) toast(t('toast_struct_fail', { msg: e instanceof Error ? e.message : String(e) }), '#F04438');
     } finally {
       lock.current = false;
-      setStructBusy(false);
+      if (mounted.current) setStructBusy(false);
     }
   }
 
   function undoStructure() {
-    if (!ast || !undo || !canUndo || lock.current) return;
+    if (!ast || !undo || !canUndo || lock.current || studioBusy || !captureImportWorkspace(ast, options)()) return;
     setAst({ ...ast, chapters: undo.before.chapters, studio_volumes: undo.before.studio_volumes });
     keepChapter(undo.before.chapters, ast.chapters[chIdx]?.id, chIdx);
     setUndo(null);
@@ -452,7 +460,7 @@ export function LayoutContext() {
                 setMovePlan(null);
                 setSelecting(!selecting);
               }}>{copy('批量排序', 'Reorder selection')}</button>
-              {canUndo && <button className="btn-secondary" disabled={structBusy} onClick={undoStructure}>{copy('撤销大纲修改', 'Undo outline change')}</button>}
+              {canUndo && <button className="btn-secondary" disabled={structBusy || studioBusy} onClick={undoStructure}>{copy('撤销大纲修改', 'Undo outline change')}</button>}
             </div>
             {selecting && <div style={{ padding: '4px 8px' }}>
               <div role="status">{copy(`已选 ${selectedCount} 章`, `${selectedCount} selected`)}</div>

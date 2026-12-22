@@ -2448,8 +2448,147 @@ function renderFiles(result, emptyMessage = '无产出文件') {
 
     let excerptDraft = [];
     let selectionGeneration = 0;
+    const samplePanel = document.createElement('details');
+    samplePanel.dataset.publicSample = '';
+    const sampleTitle = document.createElement('summary');
+    sampleTitle.textContent = '从已选段落制作试读 EPUB';
+    const sampleHelp = document.createElement('p');
+    sampleHelp.textContent = '只用已选标题和正文，公开元数据由你填写。不复制整书、图片或私有信息，也不会发布。';
+    const fields = {};
+    function sampleInput(key, text, max) {
+      const label = document.createElement('label');
+      const field = document.createElement('input');
+      field.type = 'text';
+      field.maxLength = max;
+      label.append(text, field);
+      fields[key] = field;
+      return label;
+    }
+    const samplePreview = document.createElement('button');
+    samplePreview.type = 'button';
+    samplePreview.textContent = '核对试读范围';
+    const sampleStatus = document.createElement('p');
+    sampleStatus.setAttribute('role','status');
+    const sampleConsent = document.createElement('input');
+    sampleConsent.type = 'checkbox';
+    const sampleConsentLabel = document.createElement('label');
+    sampleConsentLabel.append(sampleConsent, ' 我确认这些选段、标题和上述元数据可作为试读。');
+    const sampleDownload = document.createElement('button');
+    sampleDownload.type = 'button';
+    sampleDownload.textContent = '生成并下载试读 EPUB';
+    samplePanel.append(sampleTitle,sampleHelp,
+      sampleInput('title','公开书名',160),sampleInput('author','公开署名',160),
+      sampleInput('language','语言（如 zh-Hans 或 en）',24),sampleInput('notice','试读说明',400),
+      sampleInput('sampleLabel','试读标记（可选）',64),sampleInput('ctaLabel','公开链接标签（可选）',160),
+      sampleInput('ctaUrl','公开 HTTPS 链接（可选）',512),
+      samplePreview,sampleStatus,sampleConsentLabel,sampleDownload);
+    selectionPanel.append(samplePanel);
+
+    let samplePlan = null;
+    let sampleGeneration = 0;
+    let sampleConsentGeneration = 0;
+    sampleConsent.addEventListener('change', () => { sampleConsentGeneration++; });
+    function resetSamplePlan() {
+      sampleGeneration++;
+      samplePlan = null;
+      sampleConsent.checked = false;
+      sampleConsentLabel.hidden = sampleDownload.hidden = true;
+      samplePreview.disabled = sampleDownload.disabled = false;
+      sampleStatus.textContent = '';
+    }
+    resetSamplePlan();
+    for (const field of Object.values(fields)) field.addEventListener('input', resetSamplePlan);
+
+    function sampleChoices(receipt) {
+      const chapters = [];
+      for (const item of excerptDraft) {
+        if (chapters.at(-1)?.ordinal !== item.ordinal) chapters.push({
+          ordinal:item.ordinal,title_sha256:item.titlePin,paragraph_sha256:[],
+        });
+        chapters.at(-1).paragraph_sha256.push(item.paragraphPin);
+      }
+      const info = {schema:'autobookforge.epub-public-sample.v1',title:fields.title.value,author:fields.author.value,
+        language:fields.language.value,notice:fields.notice.value};
+      if (fields.sampleLabel.value) info.presentation = {style:'editorial',sample_label:fields.sampleLabel.value};
+      if (fields.ctaLabel.value || fields.ctaUrl.value) info.cta = {label:fields.ctaLabel.value,url:fields.ctaUrl.value};
+      return {sha256:receipt.sha256,chapters,public:info};
+    }
+    const samplePath = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-public-sample';
+    samplePreview.addEventListener('click', async () => {
+      const receipt = activeReceipt;
+      if (!current() || !receipt || !excerptDraft.length) return;
+      resetSamplePlan();
+      const generation = sampleGeneration;
+      const fresh = () => current() && activeReceipt === receipt && generation === sampleGeneration;
+      const chosen = sampleChoices(receipt);
+      samplePreview.disabled = true;
+      sampleStatus.textContent = '正在核对试读的公开范围…';
+      try {
+        const response = await fetch(samplePath,{method:'POST',cache:'no-store',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify(chosen)});
+        const plan = await response.json();
+        if (!fresh()) return;
+        if (!response.ok || plan?.schema !== 'autobookforge.epub-public-sample-web.v1' || plan.job_id !== artifactJob
+            || plan.state !== 'preview' || plan.source_sha256 !== receipt.sha256 || plan.source_bytes !== receipt.bytes
+            || plan.chapters !== chosen.chapters.length || plan.paragraphs !== excerptDraft.length
+            || plan.publication_approved !== false || !/^[a-f0-9]{64}$/.test(plan.accept)) {
+          sampleStatus.textContent = '无法核对试读。请检查公开字段或重新核对 EPUB。';
+          return;
+        }
+        samplePlan = {accept:plan.accept, chosen};
+        sampleConsentLabel.hidden = sampleDownload.hidden = false;
+        sampleStatus.textContent = '已核对 ' + plan.chapters + ' 个阅读条目、' + plan.paragraphs + ' 段。请确认公开范围。';
+      } catch { if (fresh()) sampleStatus.textContent = '无法核对试读。'; }
+      finally { if (fresh()) samplePreview.disabled = false; }
+    });
+    sampleDownload.addEventListener('click', async () => {
+      const receipt = activeReceipt, plan = samplePlan;
+      if (!current() || !receipt || !plan || !sampleConsent.checked || sampleDownload.disabled) return;
+      const generation = sampleGeneration;
+      const consentGeneration = sampleConsentGeneration;
+      const fresh = () => current() && activeReceipt === receipt && samplePlan === plan
+        && generation === sampleGeneration && consentGeneration === sampleConsentGeneration && sampleConsent.checked;
+      sampleDownload.disabled = true;
+      sampleStatus.textContent = '正在生成独立试读 EPUB…';
+      try {
+        const response = await fetch(samplePath,{method:'POST',cache:'no-store',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({...plan.chosen,accept:plan.accept,consent:true})});
+        if (!fresh()) return;
+        const digest = response.headers.get('X-ABF-Output-SHA256');
+        const length = Number(response.headers.get('Content-Length'));
+        if (!response.ok || response.headers.get('Content-Type') !== 'application/epub+zip'
+            || response.headers.get('X-ABF-Source-SHA256') !== receipt.sha256
+            || response.headers.get('X-ABF-Sample-Plan') !== plan.accept || !/^[a-f0-9]{64}$/.test(digest || '')
+            || !Number.isSafeInteger(length) || length <= 0 || length > 1024*1024 || !globalThis.crypto?.subtle) {
+          resetSamplePlan();
+          sampleStatus.textContent = '未生成。请重新核对试读范围和 EPUB。';
+          return;
+        }
+        const bytes = await response.arrayBuffer();
+        const checked = Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',bytes)),
+          n => n.toString(16).padStart(2,'0')).join('');
+        if (!fresh()) return;
+        if (bytes.byteLength !== length || checked !== digest) {
+          resetSamplePlan();
+          sampleStatus.textContent = '下载未通过试读文件指纹检查。';
+          return;
+        }
+        const url = URL.createObjectURL(new Blob([bytes],{type:'application/epub+zip'}));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'public-sample.epub';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url),0);
+        sampleStatus.textContent = '已下载独立试读 EPUB，未发布。';
+      } catch { if (fresh()) sampleStatus.textContent = '未能生成试读 EPUB。'; }
+      finally {
+        if (current() && activeReceipt === receipt && samplePlan === plan && generation === sampleGeneration)
+          sampleDownload.disabled = false;
+      }
+    });
     const refreshSelection = () => {
       selectionGeneration++;
+      resetSamplePlan();
       selectionStatus.textContent = '';
       selectionDownload.disabled = false;
       selectionPanel.hidden = excerptDraft.length === 0;
@@ -2585,7 +2724,8 @@ function renderFiles(result, emptyMessage = '无产出文件') {
               feedback.textContent = '未能核对标题或该条目中唯一的普通正文段落。';
               return;
             }
-            feedback.textContent = addPublicSelection({ordinal,title,text:selected,paragraphOrdinal:review.paragraph_ordinal});
+            feedback.textContent = addPublicSelection({ordinal,title,text:selected,titlePin,paragraphPin:paragraph,
+              paragraphOrdinal:review.paragraph_ordinal});
             return;
           }
           if (!response.ok || review?.schema !== 'autobookforge.epub-review-excerpt-html.v1'

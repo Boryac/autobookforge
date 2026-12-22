@@ -19,7 +19,7 @@ def _eligible_container(node):
             and node.get("aria-hidden", "").strip().lower() != "true")
 
 
-def _one_document(payload, expected, ordinal):
+def _one_document(payload, expected, ordinal, *, with_pin=False):
     with _open_epub_package(payload, expected) as (archive, members, package, opf):
         manifests, spines = opf.findall(_OPF + "manifest"), opf.findall(_OPF + "spine")
         if len(manifests) != 1 or len(spines) != 1:
@@ -42,7 +42,10 @@ def _one_document(payload, expected, ordinal):
             raise ArtifactSpineError("Ambiguous review chapter member.")
         prefix = package.rpartition("/")[0]
         member = f"{prefix}/{relative}" if prefix else relative
-        return _read_xml(archive, members, member, allow_html_doctype=True)[0]
+        document, _ = _read_xml(archive, members, member, allow_html_doctype=True)
+        if with_pin:
+            return document, sha256(archive.read(members[member])).hexdigest()
+        return document
 
 
 def _select_text(doc, expected):

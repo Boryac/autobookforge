@@ -18,6 +18,9 @@ use thiserror::Error;
 pub const MAX_HANDOFF_BYTES: usize = 64 * 1024 * 1024;
 
 pub const PUBLISHER_WORKFLOW_FILE: &str = ".abf-publisher-workflow.json";
+const MAX_HANDOFF_HISTORY: usize = 256 * 1024;
+const MAX_HANDOFF_EVENTS: usize = 512;
+const MAX_HANDOFF_ROSTER: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -165,6 +168,27 @@ pub struct PublishingEvent {
     pub handoff: Option<EditionHandoff>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct PublishingHandoffStep {
+    pub revision: usize,
+    pub role: PublishingRole,
+    pub action: PublishingAction,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublisherHandoffReview {
+    pub schema: &'static str,
+    pub project_id: String,
+    pub history_blake3: String,
+    pub handoff: EditionHandoff,
+    pub recorded_stage: PublishingStage,
+    pub recorded_revision: usize,
+    pub current_package_events: Vec<PublishingHandoffStep>,
+    pub identity_verified: bool,
+    pub publication_approved: bool,
+    pub files_accessed: bool,
+}
+
 #[derive(Debug, Error)]
 pub enum PublishingError {
     #[error("publishing workflow I/O failed: {0}")]
@@ -232,13 +256,18 @@ impl PublisherWorkflow {
             Err(e) => return Err(e.into()),
         };
         let record: Record = serde_json::from_slice(&bytes)?;
-        if record.project_id != workflow.record.project_id {
+        workflow.replay(record)?;
+        Ok(workflow)
+    }
+
+    fn replay(&mut self, record: Record) -> Result<(), PublishingError> {
+        if record.project_id != self.record.project_id {
             return Err(PublishingError::Invalid(
                 "history belongs to a different project",
             ));
         }
         for event in record.events {
-            let replayed = workflow.next_event(
+            let replayed = self.next_event(
                 &event.actor_id,
                 event.action,
                 &event.note,
@@ -247,10 +276,77 @@ impl PublisherWorkflow {
             if replayed != event {
                 return Err(PublishingError::Invalid("inconsistent event history"));
             }
-            workflow.stage = event.to;
-            workflow.record.events.push(event);
+            self.stage = event.to;
+            self.record.events.push(event);
         }
-        Ok(workflow)
+        Ok(())
+    }
+
+    /// Replay independently pinned local workflow bytes and show only the exact
+    /// current package's latest review cycle. No files are accessed or changed.
+    pub fn review_pinned_handoff(
+        history_json: &[u8],
+        retained_history_blake3: &str,
+        project_id: &str,
+        roster: BTreeMap<String, PublishingRole>,
+        expected: &EditionHandoff,
+    ) -> Result<PublisherHandoffReview, PublishingError> {
+        if history_json.is_empty()
+            || history_json.len() > MAX_HANDOFF_HISTORY
+            || !EditionHandoff::valid_id(project_id)
+            || roster.len() > MAX_HANDOFF_ROSTER
+            || roster.keys().any(|id| !EditionHandoff::valid_id(id))
+            || !expected.is_valid()
+        {
+            return Err(PublishingError::Invalid(
+                "invalid bounded handoff review inputs",
+            ));
+        }
+        if blake3::hash(history_json).to_hex().as_str() != retained_history_blake3 {
+            return Err(PublishingError::Invalid(
+                "workflow history does not match the independently retained digest",
+            ));
+        }
+        let record: Record = serde_json::from_slice(history_json)?;
+        if record.events.len() > MAX_HANDOFF_EVENTS {
+            return Err(PublishingError::Invalid(
+                "workflow history exceeds the handoff review event limit",
+            ));
+        }
+        let mut workflow = Self::new(project_id.into(), roster)?;
+        workflow.replay(record)?;
+        if workflow.active_handoff() != Some(expected) {
+            return Err(PublishingError::HandoffMismatch);
+        }
+        let start = workflow
+            .record
+            .events
+            .iter()
+            .rposition(|event| event.action == PublishingAction::SubmitDraft)
+            .ok_or(PublishingError::HandoffMismatch)?;
+        let mut current_package_events = Vec::new();
+        for event in &workflow.record.events[start..] {
+            if event.handoff.as_ref() != Some(expected) {
+                return Err(PublishingError::HandoffMismatch);
+            }
+            current_package_events.push(PublishingHandoffStep {
+                revision: event.revision,
+                role: event.role,
+                action: event.action,
+            });
+        }
+        Ok(PublisherHandoffReview {
+            schema: "autobookforge.local-publisher-handoff-review.v1",
+            project_id: project_id.into(),
+            history_blake3: retained_history_blake3.into(),
+            handoff: expected.clone(),
+            recorded_stage: workflow.stage,
+            recorded_revision: workflow.revision(),
+            current_package_events,
+            identity_verified: false,
+            publication_approved: false,
+            files_accessed: false,
+        })
     }
 
     pub fn stage(&self) -> PublishingStage {
@@ -464,6 +560,95 @@ mod tests {
     }
 
     #[test]
+    fn pinned_local_handoff_proof_replays_roles_and_redacts_old_cycles_and_notes() {
+        use PublishingAction::*;
+        let project = "book-handoff";
+        let old = EditionHandoff::for_bytes("old", b"Private old package").unwrap();
+        let new = EditionHandoff::for_bytes("new", b"Private revised package").unwrap();
+        let mut workflow = PublisherWorkflow::new(project.into(), roster()).unwrap();
+        for (actor, action, handoff) in [
+            ("author", SubmitDraft, &old),
+            ("editor", RequestRevision, &old),
+            ("author", SubmitDraft, &new),
+            ("editor", ApproveEditorial, &new),
+            ("proof", ApproveProofreading, &new),
+        ] {
+            workflow
+                .apply_to_handoff(
+                    workflow.revision(),
+                    actor,
+                    action,
+                    "Private editorial note",
+                    handoff,
+                )
+                .unwrap();
+        }
+        let bytes = serde_json::to_vec(&workflow.record).unwrap();
+        let pin = blake3::hash(&bytes).to_hex();
+        let replay = |raw: &[u8], digest: &str, expected: &EditionHandoff| {
+            PublisherWorkflow::review_pinned_handoff(raw, digest, project, roster(), expected)
+        };
+        let result = replay(&bytes, pin.as_str(), &new).unwrap();
+        assert_eq!(result.recorded_stage, PublishingStage::Design);
+        assert_eq!(
+            result
+                .current_package_events
+                .iter()
+                .map(|event| event.revision)
+                .collect::<Vec<_>>(),
+            [3, 4, 5]
+        );
+        assert_eq!(
+            result.current_package_events[2].role,
+            PublishingRole::Proofreader
+        );
+        assert_eq!(result.handoff.digest(), new.digest());
+        assert!(
+            !result.identity_verified && !result.publication_approved && !result.files_accessed
+        );
+        let redacted = serde_json::to_string(&result).unwrap();
+        for value in ["Private", "actor_id", "note", old.digest()] {
+            assert!(!redacted.contains(value));
+        }
+
+        let mut changed = bytes.clone();
+        changed.push(b' ');
+        assert!(replay(&changed, pin.as_str(), &new).is_err());
+        assert!(replay(&bytes, pin.as_str(), &old).is_err());
+        let wrong_edition = EditionHandoff::for_bytes("other", b"Private revised package").unwrap();
+        assert!(replay(&bytes, pin.as_str(), &wrong_edition).is_err());
+        assert!(PublisherWorkflow::review_pinned_handoff(
+            &bytes,
+            pin.as_str(),
+            "other",
+            roster(),
+            &new
+        )
+        .is_err());
+        let mut wrong_roster = roster();
+        wrong_roster.insert("proof".into(), PublishingRole::Designer);
+        assert!(PublisherWorkflow::review_pinned_handoff(
+            &bytes,
+            pin.as_str(),
+            project,
+            wrong_roster,
+            &new
+        )
+        .is_err());
+
+        let mut forged: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        forged["events"][4]["actor_id"] = serde_json::json!("distribution");
+        let forged = serde_json::to_vec(&forged).unwrap();
+        assert!(replay(&forged, blake3::hash(&forged).to_hex().as_str(), &new).is_err());
+        let oversized = vec![b' '; 256 * 1024 + 1];
+        assert!(replay(&oversized, blake3::hash(&oversized).to_hex().as_str(), &new).is_err());
+        let mut legacy = PublisherWorkflow::new(project.into(), roster()).unwrap();
+        legacy.apply(0, "author", SubmitDraft, "").unwrap();
+        let unbound = serde_json::to_vec(&legacy.record).unwrap();
+        assert!(replay(&unbound, blake3::hash(&unbound).to_hex().as_str(), &new).is_err());
+    }
+
+    #[test]
     fn approvals_fail_closed_and_transitions_are_audited() {
         use PublishingAction::*;
         use PublishingStage::*;
@@ -618,11 +803,9 @@ mod tests {
         w.apply(0, "author", PublishingAction::SubmitDraft, "")
             .unwrap();
         w.save(&dir).unwrap();
-        assert!(
-            !fs::read_to_string(dir.join(PUBLISHER_WORKFLOW_FILE))
-                .unwrap()
-                .contains("handoff")
-        );
+        assert!(!fs::read_to_string(dir.join(PUBLISHER_WORKFLOW_FILE))
+            .unwrap()
+            .contains("handoff"));
         assert_eq!(
             PublisherWorkflow::load(&dir, "book".into(), roster())
                 .unwrap()
@@ -633,12 +816,10 @@ mod tests {
         let mut wrong = roster();
         wrong.insert("author".into(), PublishingRole::Editor);
         assert!(PublisherWorkflow::load(&dir, "book".into(), wrong).is_err());
-        assert!(
-            PublisherWorkflow::new("book".into(), roster())
-                .unwrap()
-                .save(&dir)
-                .is_err()
-        );
+        assert!(PublisherWorkflow::new("book".into(), roster())
+            .unwrap()
+            .save(&dir)
+            .is_err());
         fs::remove_file(dir.join(PUBLISHER_WORKFLOW_FILE)).unwrap();
         fs::remove_dir(&dir).unwrap();
     }

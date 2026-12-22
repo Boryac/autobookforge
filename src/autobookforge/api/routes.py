@@ -12,9 +12,10 @@ from threading import BoundedSemaphore
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from .. import __version__
 from ..core.scholarly_note_manifest import SCHOLARLY_NOTE_MAX_BYTES, parse_scholarly_note
@@ -50,6 +51,7 @@ from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub
 from .artifact_spine import ArtifactSpineError, inspect_epub_spine
 from .artifact_comparison import compare_uploaded_epub, view_epub_pair
 from .artifact_channel import LOCAL_REVIEW_PRESET, check_local_editorial_channel
+from .artifact_public_sample import PUBLIC_SAMPLE_REQUEST_LIMIT, decode_public_sample_request, process_public_sample
 from .cleaner_export_upload import export_uploaded_reviewed_cleaner
 from .cleaner_preview_upload import (
     CleanerDraftChanged, CleanerPreviewBusy, download_uploaded_cleaner, preview_uploaded_cleaner,
@@ -921,6 +923,32 @@ def get_epub_review_excerpt(job_id: str, sha256: str, ordinal: int, paragraph_sh
     return _read_current_epub_view(
         job_id, sha256, lambda data, digest: review(data, digest, ordinal, paragraph_sha256),
     )
+
+
+@router.post("/jobs/{job_id}/artifact-public-sample")
+async def post_epub_public_sample(job_id: str, request: Request):
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="请提交试读 JSON。")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(chunk) > PUBLIC_SAMPLE_REQUEST_LIMIT - len(raw):
+            raise HTTPException(status_code=413, detail="试读选择超过 12 KiB。")
+        raw.extend(chunk)
+    try:
+        selected = decode_public_sample_request(bytes(raw))
+    except (ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="试读的公开字段或选段无效。") from None
+    result = await run_in_threadpool(
+        _read_current_epub_view, job_id, selected["sha256"],
+        lambda data, digest: process_public_sample(data, digest, selected),
+    )
+    if "payload" not in result:
+        return result
+    return Response(result["payload"], media_type="application/epub+zip", headers={
+        "Cache-Control":"no-store", "Content-Disposition":'attachment; filename="public-sample.epub"',
+        "X-Content-Type-Options":"nosniff", "X-ABF-Source-SHA256":result["source_sha256"],
+        "X-ABF-Sample-Plan":result["accept"], "X-ABF-Output-SHA256":result["output_sha256"],
+    })
 
 
 def _read_current_epub_view(job_id, sha256, view):

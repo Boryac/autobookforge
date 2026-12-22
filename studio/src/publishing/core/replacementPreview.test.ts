@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildOverlayIndex, replacementSamples, undoReplacement } from './replacementPreview';
+import { buildOverlayIndex, replacementTextSection, reviewReplacement, undoReplacement } from './replacementPreview';
 import type { BookAst } from '../types';
 import type { ProofItem } from '../state/store';
 
@@ -11,9 +11,18 @@ const source: BookAst = { title: 'Sample', source_kind: 'txt', total_blocks: 1, 
 describe('replacement preview and suggestion index', () => {
   it('shows only changed blocks from the actual proposed AST without modifying source', () => {
     const next: BookAst = { ...source, chapters: [{ ...source.chapters[0], blocks: [{ kind: 'paragraph', text: '甲乙😀 新。后文。' }] }] };
-    expect(replacementSamples(source, next)).toEqual([{ chapter: 0, block: 0, before: text, after: '甲乙😀 新。后文。' }]);
-    expect(replacementSamples(source, source)).toEqual([]);
+    expect(reviewReplacement(source, next, 1)).toEqual({ locations: [{ chapter: 0, block: 0 }], revised: next });
+    expect(reviewReplacement(source, source, 1)).toBeNull();
+    expect(reviewReplacement(source, next, 2)).toBeNull();
+    expect(reviewReplacement(source, next, 1, () => false)).toBeNull();
     expect(source.chapters[0].blocks[0].text).toBe(text);
+  });
+  it('does not split either Unicode surrogate pairs or CRLF at a section boundary', () => {
+    const prefix = 'x'.repeat(2047);
+    for (const tail of ['😀 tail', '\r\n next']) {
+      expect(replacementTextSection(prefix + tail, 0)).toEqual({ total: 2, text: prefix });
+      expect(replacementTextSection(prefix + tail, 1)).toEqual({ total: 2, text: tail });
+    }
   });
   it('indexes only current pending suggestions and returns the existing source coordinates', () => {
     const item = {

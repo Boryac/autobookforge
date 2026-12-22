@@ -151,3 +151,56 @@ async function chosenScopeFixture() {
   }
 }
 it('targets an explicit non-active chapter and refuses a preview after its selected chapter is removed', chosenScopeFixture);
+
+
+it('reviews the ninth changed block and independently pages both exact sides safely before confirming', async () => {
+  const head = 'x'.repeat(2047);
+  const tail = head + '😀 old tail';
+  const fixture: BookAst = { ...sample, total_blocks: 9, chapters: [{
+    ...sample.chapters[0], blocks: [...Array.from({ length: 8 }, () => ({ kind: 'paragraph' as const, text: 'old' })),
+      { kind: 'paragraph', text: tail }],
+  }] };
+  function PagingHarness() {
+    const { loadAst, setLang, ast } = useStudio();
+    useEffect(() => { loadAst(fixture); setLang('en'); }, [loadAst, setLang]);
+    return <><CommandPalette open onClose={() => {}} /><output id="tail">{ast?.chapters[0].blocks[8].text.slice(-11)}</output></>;
+  }
+  testWindow.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label);
+  const input = (selector: string, value: string) => {
+    const node = host.querySelector<HTMLInputElement>(selector)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(node, value);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  try {
+    await act(() => root.render(<StudioProvider><PagingHarness /></StudioProvider>));
+    await act(() => button('Replace')!.click());
+    await act(() => input('#cmd-input', 'old'));
+    await act(() => input('input[aria-label]', 'new'));
+    for (let i = 0; i < 50 && button('Preview replacement (9)')?.disabled !== false; i++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    }
+    await act(() => button('Preview replacement (9)')!.click());
+    const location = host.querySelector<HTMLSelectElement>('select[aria-label="Changed block"]')!;
+    expect(location.options).toHaveLength(9);
+    await act(() => { location.value = '8'; location.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('del')?.textContent).toBe(head);
+    expect(host.querySelector('ins')?.textContent).toBe(head);
+    const sections = [...host.querySelectorAll<HTMLElement>('[data-replacement-side]')];
+    const next = (side: number) => [...sections[side].querySelectorAll('button')].find(node => node.textContent === 'Next section')!;
+    await act(() => next(0).click());
+    expect(host.querySelector('del')?.textContent).toBe('😀 old tail');
+    expect(host.querySelector('ins')?.textContent).toBe(head);
+    await act(() => next(1).click());
+    expect(host.querySelector('ins')?.textContent).toBe('😀 new tail');
+    expect(host.querySelector('#tail')?.textContent).toContain('old tail');
+    await act(() => button('Confirm replacement')!.click());
+    expect(host.querySelector('#tail')?.textContent).toContain('new tail');
+  } finally {
+    await act(() => root.unmount());
+    host.remove();
+    testWindow.IS_REACT_ACT_ENVIRONMENT = false;
+  }
+});
