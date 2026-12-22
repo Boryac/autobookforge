@@ -138,6 +138,9 @@ fn chained_replay_uses_only_its_exact_still_failed_rows_and_never_rebuilds_succe
     let original_digest = abf_ir::content_fingerprint(&original.stdout);
 
     fs::write(fixture.root.join("beta/draft.md"), "# Start\n\nReady in the first replay.").unwrap();
+    let gamma_config = fixture.root.join("gamma/Bookfile.toml");
+    let gamma_config_bytes = fs::read(&gamma_config).unwrap();
+    fs::remove_file(&gamma_config).unwrap();
     let replay = fixture.run(&["batch", ".", "--content-gate", "--json", "--retry-report", "initial.json",
         "--retry-report-blake3", &original_digest, "--retry-project", "beta", "--retry-project", "gamma", "--dry-run"]);
     let first: Value = serde_json::from_slice(&replay.stdout).unwrap();
@@ -147,6 +150,12 @@ fn chained_replay_uses_only_its_exact_still_failed_rows_and_never_rebuilds_succe
     assert_eq!(first["retry_projects"], serde_json::json!(["gamma"]));
     assert_eq!(first["jobs"][0]["outcome"], "ready");
     assert_eq!(first["jobs"][1]["outcome"], "failed");
+    assert_eq!(first["jobs"][1]["project_id"], "gamma");
+    assert_eq!(first["jobs"][1]["reason"], "project_resolution_failed");
+    assert!(first["jobs"][1]["attempt_receipt"].is_null());
+    assert_eq!(first["jobs"][1]["artifacts"], serde_json::json!([]));
+    assert!(!fixture.root.join("beta/output").exists());
+    assert!(!fixture.root.join("gamma/output").exists());
     let guidance = first["build_review_guidance"].as_str().expect("ready rows have handoff instructions");
     assert!(guidance.contains("reuse the exact prior report"));
     assert!(guidance.contains("prior_report_blake3"));
@@ -180,6 +189,7 @@ fn chained_replay_uses_only_its_exact_still_failed_rows_and_never_rebuilds_succe
     let denied = chained(".", "modified.json", &abf_ir::content_fingerprint(&modified), &["--dry-run"]);
     assert!(!denied.status.success() && String::from_utf8_lossy(&denied.stderr).contains("exactly match"));
 
+    fs::write(&gamma_config, gamma_config_bytes).unwrap();
     fs::write(fixture.root.join("gamma/draft.md"), "# Start\n\nReviewed content for the second attempt.").unwrap();
     let no_input_binding = chained(".", "replay.json", &replay_digest, &[]);
     assert!(!no_input_binding.status.success());

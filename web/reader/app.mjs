@@ -2775,13 +2775,17 @@ document.querySelector('#import').addEventListener('change',async event=>{
     if (file.size > maxInputBytes) throw new Error('书库文件大于 8 MB。');
     const reader=new FileReader();
     localCatalogReader=reader;
-    const raw=await new Promise((resolve,reject)=>{
+    const bytes=await new Promise((resolve,reject)=>{
       reader.onload=()=>resolve(reader.result);
       reader.onerror=()=>reject(reader.error??new Error('\u65e0\u6cd5\u8bfb\u53d6\u4e66\u5e93\u6587\u4ef6\u3002'));
       reader.onabort=()=>reject(new DOMException('Catalog read aborted.','AbortError'));
-      reader.readAsText(file,'UTF-8');
+      reader.readAsArrayBuffer(file);
     });
     if (generation!==latestCatalogImport) return;
+    if (!Number.isSafeInteger(bytes?.byteLength) || bytes.byteLength > maxInputBytes) throw new Error('\u65e0\u6cd5\u8bfb\u53d6\u4e66\u5e93\u6587\u4ef6\u6216\u6587\u4ef6\u8d85\u8fc7 8 MB\u3002');
+    let raw;
+    try { raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes); }
+    catch { throw new Error('\u5bfc\u5165\u6587\u4ef6\u4e0d\u662f\u6709\u6548 UTF-8\u3002'); }
     const incoming=parseReaderInput(JSON.parse(raw));
     if (notes.size) throw new Error('请先导出并清空当前书库的批注。');
     if (readerStats.size) throw new Error('换库前请清空当前阅读统计。如需保留，可先按版本导出。');

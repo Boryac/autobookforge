@@ -135,9 +135,14 @@ pub(super) fn run(args: Args) -> Result<bool> {
     }
     let selected = selected_ids(failed_ids(&bytes, &root_hash)?, args.retry_project)?;
     let expected = approved_inputs(&selected, args.retry_input, args.dry_run)?;
-    let resolved = selected.iter().map(|id| {
-        select_project(&root, id).map(|path| (id.clone(), path))
-            .map_err(|error| format!("selected failed project {id:?} is no longer an eligible exact local project: {error}"))
+    let resolved = selected.into_iter().map(|id| {
+        let path = select_project(&root, &id);
+        if !args.dry_run {
+            if let Err(error) = &path {
+                return Err(format!("selected failed project {id:?} is no longer an eligible exact local project: {error}"));
+            }
+        }
+        Ok((id, path))
     }).collect::<std::result::Result<Vec<_>, _>>()?;
 
     let mut rows: Vec<Value> = Vec::new();
@@ -145,6 +150,17 @@ pub(super) fn run(args: Args) -> Result<bool> {
     let mut source_bytes: usize = 0;
     let mut all_ready = true;
     for (id, path) in resolved {
+        let path = match path {
+            Ok(path) => path,
+            Err(_) => {
+                // In preview, keep this exact selected ID eligible for a later retry.
+                // Actual builds returned above before any capture if any selection failed.
+                all_ready = false;
+                rows.push(json!({"project_id":id,"outcome":"failed","reason":"project_resolution_failed",
+                    "inputs_blake3":null,"attempt_receipt":null,"artifacts":[]}));
+                continue;
+            }
+        };
         match batch_release::prepare_bookfile_with_remaining_input(&path, MAX_REPLAY_SOURCE_BYTES - source_bytes) {
             Err(batch_release::BatchContentError::CohortInputLimit) => {
                 return Err("failed replay exceeds 32 MiB of raw source input; use --retry-project to split the failed set".into());

@@ -30,6 +30,8 @@ pub mod patch;
 pub mod review;
 pub mod review_queue;
 mod thread_review;
+mod workbench_navigation;
+pub use workbench_navigation::{classify_workbench_navigation_row, WorkbenchNavigationRule};
 pub mod util;
 
 pub use editorial::{EditorialAuditEvent, EditorialError, EditorialPreview, EditorialSession};
