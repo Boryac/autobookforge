@@ -13,7 +13,7 @@ from autobookforge.core.authored_composition import load_authored_composition
 from autobookforge.core.chapter_figure import load_inline_figure
 from autobookforge.core.splitter import BookSplit,Chapter
 from autobookforge.pipeline.orchestrator import AutoBookPipeline,PipelineOptions
-from propose_explicit_layout import detect,propose
+from propose_explicit_layout import detect,propose,choose_auto_style
 
 
 class ExplicitLayoutProposalTest(unittest.TestCase):
@@ -24,6 +24,31 @@ class ExplicitLayoutProposalTest(unittest.TestCase):
         "第二章 纪事\n\n这里是一段普通的编者说明，后面的时间线由作者逐条写出，原文仍保留日期与事件。\n"
         "时间线：河岸记录\n日期：春日一\n事件：整理书册。\n日期：春日二\n事件：核对插图。\n"
         "这一段是时间线之外的普通正文。我们会逐项核对可见文字和顺序，这些合成日期并不用于实际出版。\n")
+    def test_auto_style_neutral_on_tie_and_actual_dominant_interview(self):
+        self.assertEqual(choose_auto_style(["interview","timeline"],[])[0],"marginal")
+        self.assertEqual(choose_auto_style(["interview","interview","timeline"],[1])[0],"marginal")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"book.txt"
+            raw=(self.sample+"\n第三章 回访\n\n这个合成回访由作者明确提供，保留所有原始问答。\n"
+              "问：昨天何时闭馆？\n答：傍晚五点。\n问：今天谁负责记录？\n答：第二位编辑。\n"
+              "这段正文说明访谈已完成，作为合成排版校样并非真实事件。").encode("utf8")
+            source.write_bytes(raw)
+            report=propose(source,sha256(raw).hexdigest(),"auto","candidate")
+            self.assertEqual(report["style"],"interviewdesk")
+            self.assertEqual(report["style_selection"]["matched_structure_counts"],{"interview":2,"timeline":1})
+            self.assertTrue(report["style_selection"]["author_approval_required"])
+            self.assertFalse(report["publication_approved"])
+            self.assertEqual(list(root.glob("**/*.epub")),[])
+            actual=AutoBookPipeline(cache_dir=str(root/"cache")).run(str(source),PipelineOptions(
+               output_dir=str(root/"out"),style=report["style"],cover=False,llm=False,correct_level=0,
+               font_embed="none",use_cache=False,authored_composition=load_authored_composition(root/"candidate/design.json")))
+            self.assertTrue(actual.success,actual.message)
+            with ZipFile(actual.output_files["epub"]) as z:
+                style_path=Path("src/autobookforge/styles/interviewdesk.css")
+                self.assertIn(style_path.read_text(encoding="utf8").strip(),z.read("EPUB/style/main.css").decode("utf8"))
+                self.assertIn("问：昨天何时闭馆？",z.read("EPUB/chap_0002.xhtml").decode("utf8"))
+            self.assertEqual(source.read_bytes(),raw)
+
     def test_explicit_pairs_only_and_hold_ambiguous(self):
         book=BookSplit("书",[
             Chapter(0,"访谈","问：一\n答：二\n问：三\n答：四"),

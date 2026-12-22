@@ -18,7 +18,7 @@ import datetime
 import os
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from ebooklib import epub
 
@@ -26,6 +26,7 @@ from . import ornaments as orn
 from .authored_system_panel import AuthoredSystemPanel, SYSTEM_PANEL_CSS, prepare_authored_system_panel
 from .authored_composition import AuthoredComposition, prepare_authored_composition
 from .reviewed_cover import ReviewedCover
+from .public_edition_history import PublicEditionHistory, HISTORY_PATH, HISTORY_TITLE, HISTORY_CSS, render_public_history
 from .authored_letter import AuthoredLetter, LETTER_CSS, prepare_authored_letter
 from .authored_external_link import AuthoredExternalLink, EXTERNAL_LINK_CSS, prepare_authored_external_link
 from .authored_sidenote import AuthoredSidenote, SIDENOTE_CSS, prepare_authored_sidenote
@@ -37,6 +38,8 @@ from .authored_procedure import AuthoredProcedure, PROCEDURE_CSS, prepare_author
 from .chapter_watermark import ChapterWatermarkCollection, ChapterWatermarkSpec, prepare_chapter_watermarks, watermark_styles
 from .reference_table import ReferenceTable, TABLE_CSS, prepare_reference_table
 from .illustrated_lesson import IllustratedLesson, LESSON_CSS, LESSON_IMAGE_PATH, prepare_illustrated_lesson
+from .authored_bibliography import (AuthoredBibliography, BIBLIOGRAPHY_CSS, BIBLIOGRAPHY_PATH,
+                                     BIBLIOGRAPHY_TITLE, prepare_bibliography)
 from .authored_glossary import AuthoredGlossary, GLOSSARY_CSS, GLOSSARY_PATH, GLOSSARY_TITLE, prepare_glossary
 from .authored_epigraph import AuthoredEpigraph, EPIGRAPH_CSS, prepare_epigraph
 from .scholarly_note import ScholarlyNote, prepare_scholarly_note
@@ -74,6 +77,13 @@ STYLE_ALIASES = {
     "columnleaf": "columnleaf.css",
     "lexiconfolio": "lexiconfolio.css",
     "practicefolio": "practicefolio.css",
+    "chronograph": "chronograph.css",
+    "interviewdesk": "interviewdesk.css",
+    "readalong": "readalong.css",
+    "thresholdfolio": "thresholdfolio.css",
+    "workbenchfolio": "workbenchfolio.css",
+    "gazetteer": "gazetteer.css",
+    "referencefolio": "referencefolio.css",
     "简约": "minimal.css",
     "文艺": "literary.css",
     "商务": "business.css",
@@ -98,6 +108,13 @@ STYLE_ALIASES = {
     "竖笺": "columnleaf.css",
     "词目": "lexiconfolio.css",
     "习读": "practicefolio.css",
+    "年谱": "chronograph.css",
+    "访谈": "interviewdesk.css",
+    "共读": "readalong.css",
+    "题辞": "thresholdfolio.css",
+    "作业台": "workbenchfolio.css",
+    "方志": "gazetteer.css",
+    "文献": "referencefolio.css",
 }
 
 STYLE_LABELS = {
@@ -125,7 +142,17 @@ STYLE_LABELS = {
     "columnleaf": "竖笺（候选）",
     "lexiconfolio": "词目（候选）",
     "practicefolio": "习读（候选）",
+    "chronograph": "年谱（候选）",
+    "interviewdesk": "访谈（候选）",
+    "readalong": "共读（候选）",
+    "thresholdfolio": "题辞（候选）",
+    "workbenchfolio": "作业台（候选）",
+    "gazetteer": "方志（候选）",
+    "referencefolio": "文献（候选）",
 }
+
+if TYPE_CHECKING:
+    from .exercise_edition import Exercise
 
 DEFAULT_STYLE = "literary"
 
@@ -281,9 +308,11 @@ def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str
                      _external_link: dict[int, str] | None = None,
                      _watermark_credit: str = "",
                      _watermark_class: str = "",
-                     _epigraph: dict[int, str] | None = None) -> str:
+                     _epigraph: dict[int, str] | None = None,
+                     _bibliography: dict[int, str] | None = None,
+                     _teacher_worksheet: dict[int, str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition or _system_panel
+    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition or _system_panel or _teacher_worksheet or _bibliography
     if _annal is not None:
         indices, markup = _annal
         blocks = dict.fromkeys(indices, "")
@@ -346,7 +375,7 @@ def build_epub(
     reviewed_cover: ReviewedCover | None = None,
     identifier: Optional[str] = None,
     language: str = "zh-Hans",
-    publisher: str = "AutoBookForge",
+    publisher: str = "",
     font_plan=None,
     title_page: bool = True,
     page_ornament: str = "chapter",
@@ -354,7 +383,7 @@ def build_epub(
     vertical: bool = False,
     subtitle: str = "",
     description: str = "",
-    imprint: str = "AutoBookForge 精排",
+    imprint: str = "",
     inline_figure: InlineFigureSpec | InlineFigureCollection | None = None,
     annal_record: AnnalRecord | None = None,
     parallel_text: ParallelSelection | None = None,
@@ -363,6 +392,7 @@ def build_epub(
     scholarly_note: ScholarlyNote | None = None,
     authored_epigraph: AuthoredEpigraph | None = None,
     authored_glossary: AuthoredGlossary | None = None,
+    authored_bibliography: AuthoredBibliography | None = None,
     illustrated_lesson: IllustratedLesson | None = None,
     reference_table: ReferenceTable | None = None,
     chapter_watermark: ChapterWatermarkSpec | ChapterWatermarkCollection | None = None,
@@ -377,8 +407,39 @@ def build_epub(
     authored_letter: AuthoredLetter | None = None,
     authored_composition: AuthoredComposition | None = None,
     authored_system_panel: AuthoredSystemPanel | None = None,
+    public_edition_history: PublicEditionHistory | None = None,
+    teacher_worksheets: tuple[Exercise, ...] | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
+    bibliography_blocks, bibliography_markup = {}, ""
+    if authored_bibliography is not None:
+        if vertical or page_ornament == "segment" or any(extra is not None for extra in (
+            inline_figure, annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check,
+            authored_sidenote, authored_external_link, authored_letter, authored_composition,
+            authored_system_panel, teacher_worksheets,
+        )):
+            raise ValueError("Bibliography requires horizontal EPUB without other chapter structures or segment ornaments.")
+        bibliography_blocks, bibliography_markup = prepare_bibliography(book, authored_bibliography)
+    teacher_blocks, teacher_css = {}, ""
+    if teacher_worksheets is not None:
+        if (vertical or stack_chapter_art or page_ornament != "none" or title_page or any(
+            extra is not None for extra in (
+                cover_path, reviewed_cover, inline_figure, annal_record, parallel_text, dramatic_script,
+                authored_verse, scholarly_note, authored_epigraph, authored_glossary, illustrated_lesson,
+                reference_table, chapter_watermark, authored_procedure, authored_timeline, authored_chat,
+                magazine_feature, authored_self_check, authored_sidenote, authored_external_link,
+                authored_letter, authored_composition, authored_system_panel, public_edition_history,
+            )
+        )):
+            raise ValueError("Teacher worksheets require a standalone horizontal exercise edition.")
+        from .exercise_edition import TEACHER_WORKSHEET_CSS, prepare_teacher_worksheets
+        teacher_blocks = prepare_teacher_worksheets(book, teacher_worksheets)
+        teacher_css = TEACHER_WORKSHEET_CSS
+    if public_edition_history is not None and vertical:
+        raise ValueError("Public edition history currently supports horizontal EPUB only.")
+    history_markup = render_public_history(public_edition_history) if public_edition_history is not None else ""
     if reviewed_cover is not None:
         if type(reviewed_cover) is not ReviewedCover:
             raise ValueError("Expected validated ReviewedCover bytes.")
@@ -554,6 +615,10 @@ def build_epub(
         reserved_paths.update(("cover.png", "cover.xhtml"))
     if glossary_markup:
         reserved_paths.add(GLOSSARY_PATH.casefold())
+    if bibliography_markup:
+        reserved_paths.add(BIBLIOGRAPHY_PATH.casefold())
+    if history_markup:
+        reserved_paths.add(HISTORY_PATH.casefold())
     if lesson_blocks is not None:
         reserved_paths.add(LESSON_IMAGE_PATH.casefold())
     if magazine_blocks is not None:
@@ -584,7 +649,8 @@ def build_epub(
     eb.set_title(title)
     eb.set_language(language)
     eb.add_author(author)
-    eb.add_metadata("DC", "publisher", publisher)
+    if publisher and publisher.strip():
+        eb.add_metadata("DC", "publisher", publisher)
     eb.add_metadata("DC", "description", description or f"由 AutoBookForge 生成，共 {len(book.chapters)} 章")
     if not _has_modified(eb):
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -605,6 +671,7 @@ def build_epub(
                     + (VERSE_CSS if prepared_verse is not None else "")
                     + (EPIGRAPH_CSS if prepared_epigraph is not None else "")
                     + (GLOSSARY_CSS if glossary_markup else "")
+                    + (BIBLIOGRAPHY_CSS if bibliography_markup else "")
                     + (LESSON_CSS if lesson_blocks is not None else "")
                     + (TABLE_CSS if table_blocks is not None else "")
                     + watermark_styles(prepared_watermarks)
@@ -617,7 +684,9 @@ def build_epub(
                     + (EXTERNAL_LINK_CSS if external_link_blocks is not None else "")
                     + (LETTER_CSS if letter_blocks is not None else "")
                     + composition_css
-                    + (SYSTEM_PANEL_CSS if system_panel_blocks is not None else ""),
+                    + (SYSTEM_PANEL_CSS if system_panel_blocks is not None else "")
+                    + (HISTORY_CSS if history_markup else "")
+                    + teacher_css,
         )
     )
 
@@ -714,6 +783,7 @@ def build_epub(
             _verse=prepared_verse if authored_verse is not None and ch.index == authored_verse.chapter_index else None,
             _epigraph=prepared_epigraph if authored_epigraph is not None and ch.index == authored_epigraph.chapter_index else None,
             _glossary=glossary_blocks.get(ch.index),
+            _bibliography=bibliography_blocks.get(ch.index),
             _lesson=lesson_blocks if illustrated_lesson is not None and ch.index == illustrated_lesson.figure.chapter_index else None,
             _table=table_blocks if reference_table is not None and ch.index == reference_table.chapter_index else None,
             _procedure=procedure_blocks if authored_procedure is not None and ch.index == authored_procedure.chapter_index else None,
@@ -723,6 +793,7 @@ def build_epub(
             _self_check=self_check_blocks if authored_self_check is not None and ch.index == authored_self_check.chapter_index else None,
             _sidenote=sidenote_blocks if authored_sidenote is not None and ch.index == authored_sidenote.chapter_index else None,
             _composition=composition_blocks.get(ch.index),
+            _teacher_worksheet=teacher_blocks.get(ch.index),
             _system_panel=(system_panel_blocks
                 if authored_system_panel is not None and ch.index == authored_system_panel.chapter_index else None),
             _letter=letter_blocks if authored_letter is not None and ch.index == authored_letter.chapter_index else None,
@@ -743,11 +814,26 @@ def build_epub(
         eb.add_item(glossary_page)
         eb.toc.append(glossary_page)
         items.append(glossary_page)
+    if bibliography_markup:
+        bibliography_page = epub.EpubHtml(uid="abf_bibliography", title=BIBLIOGRAPHY_TITLE,
+                                          file_name=BIBLIOGRAPHY_PATH, lang=language)
+        bibliography_page.content = bibliography_markup
+        _link_css(bibliography_page)
+        eb.add_item(bibliography_page)
+        eb.toc.append(bibliography_page)
+        items.append(bibliography_page)
+    if history_markup:
+        history_page = epub.EpubHtml(uid="abf_edition_history", title=HISTORY_TITLE, file_name=HISTORY_PATH, lang=language)
+        history_page.content = history_markup
+        _link_css(history_page)
+        eb.add_item(history_page)
+        eb.toc.append(history_page)
+        items.append(history_page)
     eb.spine = spine + front + items
     eb.add_item(epub.EpubNcx())
     eb.add_item(epub.EpubNav())
 
-    write_options = {"raise_exceptions": True} if reviewed_cover is not None else {}
+    write_options = {"raise_exceptions": True}
     if vertical:
         # Match the native right-to-left column traversal without rewriting
         # the language or bidi direction of any XHTML text node.

@@ -1,0 +1,63 @@
+/* Gazetteer: one dated record, with editorial matter beside it on wide screens. */
+body { line-height: 1.82; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 55rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+h1.chapter-title {
+  text-align: center;
+  text-indent: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > p {
+  max-width: 34em;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.abf-annals .chapter-body > .annal-entry {
+  display: block;
+  max-width: 47rem;
+  margin: 1.3em auto;
+  padding-block-end: .5em;
+  border-block-end: thin solid currentColor;
+  overflow-wrap: anywhere;
+}
+.abf-annals .annal-entry > .annal-date {
+  margin: 0 0 .85em;
+  padding-block: .45em;
+  border-block: thin solid currentColor;
+  line-height: 1.45;
+  text-align: center;
+  font-size: 1.24em;
+  break-after: avoid;
+}
+.abf-annals .annal-entry > .annal-record {
+  min-width: 0;
+  margin: 0 0 .82em;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+}
+.abf-annals .annal-entry > .annal-note {
+  min-width: 0;
+  margin: 0 0 .75em;
+  font-size: .92em;
+  line-height: 1.62;
+}
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    .abf-annals .chapter-body > .annal-entry {
+      display: grid;
+      grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);
+      column-gap: 1.25em;
+      align-items: start;
+    }
+    .abf-annals .annal-entry > .annal-date { grid-column: 1 / -1; }
+    .abf-annals .annal-entry > .annal-record { grid-column: 1; }
+    .abf-annals .annal-entry > .annal-note { grid-column: 2; }
+  }
+}

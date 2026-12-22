@@ -70,12 +70,18 @@ export async function verifyReaderIssueCard(raw,catalog,route){
 export function verifyReaderIssueCardInEdition(raw,catalog,route){
   return verifyIssueCard(raw,catalog,route,false);
 }
+function membersInJson(raw){
+  const strings=/"(?:[^"\\]|\\[\s\S])*"(\s*:)?/g;
+  let members=0;
+  for(const match of raw.matchAll(strings))if(match[1])members++;
+  return members;
+}
 async function verifyIssueCard(raw,catalog,route,requireChapter){
   if(typeof raw!=='string'||raw.length>MAX_READER_ISSUE_BYTES||encoder.encode(raw).length>MAX_READER_ISSUE_BYTES)throw invalid();
   let card;
   try{card=JSON.parse(raw);}catch{throw invalid();}
   if(!card||typeof card!=='object'||Array.isArray(card)||Object.keys(card).length!==keys.length||!keys.every(key=>Object.hasOwn(card,key))
-     ||card.type!==type||card.version!==1||typeof card.edition_sha256!=='string'||!hex.test(card.edition_sha256))throw invalid();
+     ||membersInJson(raw)!==keys.length||card.type!==type||card.version!==1||typeof card.edition_sha256!=='string'||!hex.test(card.edition_sha256))throw invalid();
   if(!route||card.work_id!==route.workId||card.edition_id!==route.editionId||(requireChapter&&card.chapter_id!==route.chapterId))throw mismatch();
   const targetRoute={...route,chapterId:card.chapter_id};
   const served=target(catalog,targetRoute,card.paragraph,card.issue);
@@ -186,10 +192,8 @@ export function verifyReaderIssueCardV2InEdition(raw,catalog,binding,route){
   if(typeof raw!=='string'||raw.length>MAX_READER_ISSUE_BYTES||encoder.encode(raw).length>MAX_READER_ISSUE_BYTES)throw invalid();
   let card;
   try{card=JSON.parse(raw);}catch{throw invalid();}
-  const tokens=/"(?:[^"\\]|\\[\s\S])*"(\s*:)?/g;
-  const assignments=Array.from(raw.matchAll(tokens)).filter(match=>match[1]).length;
   if(!card||typeof card!=='object'||Array.isArray(card)||Object.keys(card).length!==v2Keys.length||
-     assignments!==v2Keys.length||!v2Keys.every(key=>Object.hasOwn(card,key))||card.type!==type||card.version!==2||
+     membersInJson(raw)!==v2Keys.length||!v2Keys.every(key=>Object.hasOwn(card,key))||card.type!==type||card.version!==2||
      typeof card.edition_catalog_sha256!=='string'||!hex.test(card.edition_catalog_sha256))throw invalid();
   if(!route||card.work_id!==route.workId||card.edition_id!==route.editionId||
      card.edition_catalog_sha256!==binding?.sha256)throw mismatch();

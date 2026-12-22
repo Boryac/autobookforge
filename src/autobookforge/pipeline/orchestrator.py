@@ -9,11 +9,13 @@ from __future__ import annotations
 import os
 import re
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkstemp
 from typing import Callable, Optional, Sequence
 
 from ..core.reviewed_cover import ReviewedCover
+from ..core.public_edition_history import PublicEditionHistory, validate_public_history
 from ..core.authored_system_panel import AuthoredSystemPanel, locate_system_panel, prepare_authored_system_panel
 from ..core.authored_composition import AuthoredComposition, prepare_authored_composition, validate_composition_source
 from ..core.authored_chapter_scope import validate_explicit_chapter_numbering
@@ -28,6 +30,7 @@ from ..core.authored_procedure import AuthoredProcedure, prepare_authored_proced
 from ..core.chapter_watermark import ChapterWatermarkCollection, ChapterWatermarkSpec, prepare_chapter_watermarks
 from ..core.reference_table import ReferenceTable, prepare_reference_table
 from ..core.illustrated_lesson import IllustratedLesson, prepare_illustrated_lesson
+from ..core.authored_bibliography import AuthoredBibliography, prepare_bibliography, validate_bibliography_source
 from ..core.authored_glossary import AuthoredGlossary, prepare_glossary
 from ..core.authored_epigraph import AuthoredEpigraph, prepare_epigraph
 from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note
@@ -36,7 +39,7 @@ from ..core.annals import AnnalRecord, prepare_annal
 from ..core.boilerplate import AdConfig
 from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec, figures_are_openers, prepare_figures
 from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
-from ..core.encoding import detect_and_convert
+from ..core.encoding import SourceAdmissionError, detect_and_convert
 from ..core.dramatic_script import DramaticScript, prepare_script
 from ..core.epub_builder import (
     build_epub, check_epub_structure, normalize_style, prepare_verse_and_note, validate_chapter_art_stacking,
@@ -88,6 +91,25 @@ _AUTHOR_TAG_SUFFIX = re.compile(
 
 def _noop(stage: str, cur: int, total: int, msg: str) -> None:  # pragma: no cover
     return None
+
+
+def _remove_owned_stage(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _build_staged_epub(book: BookSplit, output_path: str, **options) -> None:
+    """Only replace the requested EPUB after the writer has fully closed it."""
+    fd, staged = mkstemp(prefix=".abf-writing-", suffix=".epub", dir=os.path.dirname(output_path))
+    try:
+        os.close(fd)
+        build_epub(book, staged, **options)
+        os.replace(staged, output_path)
+    except BaseException:
+        _remove_owned_stage(staged)
+        raise
 
 
 def clean_bookname(name: str) -> str:
@@ -155,6 +177,7 @@ class PipelineOptions:
     scholarly_note: ScholarlyNote | None = None
     authored_epigraph: AuthoredEpigraph | None = None
     authored_glossary: AuthoredGlossary | None = None
+    authored_bibliography: AuthoredBibliography | None = None
     illustrated_lesson: IllustratedLesson | None = None
     reference_table: ReferenceTable | None = None
     chapter_watermark: ChapterWatermarkSpec | ChapterWatermarkCollection | None = None
@@ -170,6 +193,8 @@ class PipelineOptions:
     reviewed_cover: ReviewedCover | None = None
     authored_composition: AuthoredComposition | None = None
     authored_system_panel: AuthoredSystemPanel | None = None
+    max_source_bytes: int | None = None  # Optional caller-owned input budget; legacy default is unlimited.
+    public_edition_history: PublicEditionHistory | None = None
 
 
 @dataclass
@@ -324,6 +349,16 @@ class AutoBookPipeline:
         options: Optional[PipelineOptions] = None,
         progress: Optional[ProgressCB] = None,
     ) -> PipelineResult:
+        with ExitStack() as output_cleanup:
+            return self._run_conversion(input_path, options, progress, output_cleanup)
+
+    def _run_conversion(
+        self,
+        input_path: str,
+        options: Optional[PipelineOptions],
+        progress: Optional[ProgressCB],
+        output_cleanup: ExitStack,
+    ) -> PipelineResult:
         opts = options or PipelineOptions()
         cb = progress or _noop
         timings: dict[str, float] = {}
@@ -337,6 +372,13 @@ class AutoBookPipeline:
             names = ", ".join(repr(fmt) for fmt in sorted(unsupported))
             return PipelineResult(False, input_path, "", "", message=f"不支持的格式: {names}")
 
+        if opts.public_edition_history is not None:
+            if [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical:
+                return PipelineResult(False, input_path, "", "", message="公开版本历史仅支持横排 EPUB。")
+            try:
+                validate_public_history(opts.public_edition_history)
+            except (ValueError, UnicodeError):
+                return PipelineResult(False, input_path, "", "", message="公开版本历史无效；请检查作者明确指定的公开字段。")
         if opts.reviewed_cover is not None and (
             type(opts.reviewed_cover) is not ReviewedCover or opts.cover is not True or opts.llm or opts.dry_run
             or [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
@@ -494,12 +536,26 @@ class AutoBookPipeline:
             or any(layout is not None for layout in attached_with_composition) or opts.page_ornament == "segment"
         ):
             return PipelineResult(False, input_path, "", "", message="系统面板仅支持离线单独导出横排 EPUB。")
-        explicit_layout = any(entry is not None for entry in (*attached_with_composition, opts.authored_system_panel))
+        if opts.authored_bibliography is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or any(layout is not None for layout in (*attached_with_composition, opts.authored_system_panel))
+            or opts.page_ornament == "segment" or opts.dry_run
+        ):
+            return PipelineResult(False, input_path, "", "", message="参考文献仅支持无其他章内结构声明的离线横排 EPUB 导出。")
+        explicit_layout = any(entry is not None for entry in (
+            *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography
+        ))
 
         # 1) 编码检测
         cb("encoding", 0, 1, "检测文件编码")
         t = time.perf_counter()
-        decoded = detect_and_convert(input_path)
+        try:
+            if opts.max_source_bytes is None:
+                decoded = detect_and_convert(input_path)
+            else:
+                decoded = detect_and_convert(input_path, max_source_bytes=opts.max_source_bytes)
+        except SourceAdmissionError as exc:
+            return PipelineResult(False, input_path, "", "", message=str(exc))
         timings["encoding"] = time.perf_counter() - t
         # Reject raw numbered boundaries that splitting would discard before any
         # LLM, cleaning, or output can quietly relocate an authored selection.
@@ -522,10 +578,16 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, "", "", message=f"系统面板无法导出：{exc}")
 
+        if opts.authored_bibliography is not None:
+            try:
+                validate_bibliography_source(decoded.text, opts.authored_bibliography)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"无法确认参考文献的原稿引用：{exc}")
+
         # 1.5) LLM 去广告兜底（规则前置：仅规则未判定的可疑行进入模型）
         offline = (opts.authored_external_link is not None or opts.authored_letter is not None
                    or chat_with_figures or opts.reviewed_cover is not None or opts.authored_composition is not None
-                   or opts.authored_system_panel is not None)
+                   or opts.authored_system_panel is not None or opts.authored_bibliography is not None)
         runner = None if offline else self._setup_runner(opts)
         clean_opts = self._clean_options(opts.indent_mode)
         raw_text = decoded.text
@@ -747,6 +809,11 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"题辞无法导出：{exc}")
 
+        if opts.authored_bibliography is not None:
+            try:
+                prepare_bibliography(book, opts.authored_bibliography)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"参考文献无法导出：{exc}")
         if opts.authored_glossary is not None:
             try:
                 prepare_glossary(book, opts.authored_glossary)
@@ -839,17 +906,18 @@ class AutoBookPipeline:
 
         # 输出目录
         out_dir = opts.output_dir or os.path.join(os.getcwd(), "output")
-        if not explicit_layout or not opts.dry_run:
+        if not opts.dry_run:
             os.makedirs(out_dir, exist_ok=True)
         base = re.sub(r'[\\/:*?"<>|]', "_", title)[:60] or "book"
 
         # 5) 封面生成
         cover_path = ""
+        staged_cover = ""
+        cover_destination = os.path.join(out_dir, f"{base}_cover.png")
         t = time.perf_counter()
         cover_design: dict = {}
         if opts.cover and not opts.dry_run and opts.reviewed_cover is None:
             cb("cover", 0, 1, "生成封面")
-            cover_path = os.path.join(out_dir, f"{base}_cover.png")
             if runner is not None and runner.task_on("cover_params"):
                 cover_design, _ = runner.cover_design(
                     title=title,
@@ -859,12 +927,17 @@ class AutoBookPipeline:
                     style_hint="" if opts.cover_style in ("", "auto") else opts.cover_style,
                 )
             try:
+                fd, staged_cover = mkstemp(prefix=".abf-cover-", suffix=".png", dir=out_dir)
+                output_cleanup.callback(_remove_owned_stage, staged_cover)
+                os.close(fd)
                 if cover_design:
-                    render_design_cover(title, author, cover_path, design=cover_design)
+                    render_design_cover(title, author, staged_cover, design=cover_design)
                 else:
-                    generate_cover(title, author, cover_path, style=opts.cover_style)
-            except Exception:  # pragma: no cover
-                cover_path = ""
+                    generate_cover(title, author, staged_cover, style=opts.cover_style)
+                if os.path.getsize(staged_cover) == 0:
+                    staged_cover = ""
+            except Exception:  # Cover generation remains optional.
+                staged_cover = ""
         timings["cover"] = time.perf_counter() - t
 
         # 5.5) 字体子集化（可选增强；失败不影响主链路）
@@ -888,12 +961,12 @@ class AutoBookPipeline:
         if not opts.dry_run:
             cb("epub", 0, 1, "生成 EPUB")
             epub_path = os.path.join(out_dir, f"{base}.epub")
-            build_epub(
+            _build_staged_epub(
                 book,
                 epub_path,
                 style=opts.style,
                 author=author,
-                cover_path=cover_path or None,
+                cover_path=staged_cover or None,
                 reviewed_cover=opts.reviewed_cover,
                 language=opts.language,
                 font_plan=font_plan,
@@ -910,6 +983,7 @@ class AutoBookPipeline:
                 scholarly_note=opts.scholarly_note,
                 authored_epigraph=opts.authored_epigraph,
                 authored_glossary=opts.authored_glossary,
+                authored_bibliography=opts.authored_bibliography,
                 illustrated_lesson=opts.illustrated_lesson,
                 reference_table=opts.reference_table,
                 chapter_watermark=opts.chapter_watermark,
@@ -924,9 +998,19 @@ class AutoBookPipeline:
                 authored_letter=opts.authored_letter,
                 authored_composition=opts.authored_composition,
                 authored_system_panel=opts.authored_system_panel,
+                public_edition_history=opts.public_edition_history,
             )
             output_files["epub"] = epub_path
             epub_check = check_epub_structure(epub_path)
+            if staged_cover:
+                try:
+                    os.replace(staged_cover, cover_destination)
+                except OSError:
+                    # A successful book can still contain the exact staged
+                    # cover; do not present an older sidecar as the new one.
+                    pass
+                else:
+                    cover_path = cover_destination
         timings["epub"] = time.perf_counter() - t
 
         # 7) 格式转换

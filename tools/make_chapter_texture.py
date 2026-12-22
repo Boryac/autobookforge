@@ -14,6 +14,10 @@ from _dusk_accent import DUSK_CREDIT, render_dusk
 from _lamplit_alley import ALLEY_CREDIT, ALLEY_SIZE, render_alley
 from _arch_alley import ARCH_CREDIT, render_arch_alley
 from _violet_bloom import BLOOM_CREDIT, BLOOM_SIZE, render_bloom
+from _maritime_plate import MARITIME_CREDIT, MARITIME_SIZE, render_maritime
+from _spectral_aperture import SPECTRAL_CREDIT, SPECTRAL_SIZE, render_spectral
+from _fox_story import FOX_CREDIT, FOX_SIZE, render_fox
+from _folding_plate import FOLD_CREDIT, FOLD_SIZE, render_folding_plate
 from _engraved_cloud import render_cloud
 from _deco_fan import render_deco
 from _river_landscape import LANDSCAPE_SIZE, render_landscape
@@ -26,7 +30,10 @@ PRESET_SIZES = {"tidal-contour": SIZE, "ledger-weave": SIZE,
                 "botanical-engraving": ENGRAVING_SIZE, "river-mist-landscape": LANDSCAPE_SIZE,
                 "signal-geometry": SIGNAL_SIZE, "stone-arch-engraving": STONE_ARCH_SIZE,
                 "lamplit-alley": ALLEY_SIZE, "alley-through-arch": ALLEY_SIZE,
-                "violet-bloom-study": BLOOM_SIZE}
+                "violet-bloom-study": BLOOM_SIZE, "maritime-contour-plate": MARITIME_SIZE,
+                "spectral-aperture-plate": SPECTRAL_SIZE,
+                "fox-meadow-lantern": FOX_SIZE, "fox-lantern-creek": FOX_SIZE,
+                "folded-note-plate": FOLD_SIZE}
 PRESETS = tuple(PRESET_SIZES)
 
 
@@ -87,6 +94,14 @@ def render_texture(preset: str) -> bytes:
         image = render_landscape()
     elif preset == "signal-geometry":
         image = render_signal_geometry()
+    elif preset == "folded-note-plate":
+        image = render_folding_plate()
+    elif preset in ("fox-meadow-lantern", "fox-lantern-creek"):
+        image = render_fox(preset)
+    elif preset == "spectral-aperture-plate":
+        image = render_spectral()
+    elif preset == "maritime-contour-plate":
+        image = render_maritime()
     elif preset == "violet-bloom-study":
         image = render_bloom()
     elif preset == "alley-through-arch":
@@ -221,6 +236,14 @@ def main():
         report.update(source="local-procedural-original", credit="AutoBookForge 程序山水")
     if args.preset == "signal-geometry":
         report.update(source="local-procedural-original", credit=SIGNAL_CREDIT)
+    if args.preset == "folded-note-plate":
+        report.update(source="local-procedural-original", credit=FOLD_CREDIT)
+    if args.preset in ("fox-meadow-lantern", "fox-lantern-creek"):
+        report.update(source="local-procedural-original", credit=FOX_CREDIT)
+    if args.preset == "spectral-aperture-plate":
+        report.update(source="local-procedural-original", credit=SPECTRAL_CREDIT)
+    if args.preset == "maritime-contour-plate":
+        report.update(source="local-procedural-original", credit=MARITIME_CREDIT)
     if args.preset == "violet-bloom-study":
         report.update(source="local-procedural-original", credit=BLOOM_CREDIT)
     if args.preset == "alley-through-arch":

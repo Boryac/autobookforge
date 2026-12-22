@@ -140,3 +140,25 @@ test('updates only an exact edition note and rejects bad or colliding edits atom
   assert.equal(notes.export().annotations[0].id,entry.id);
   assert.equal(notes.size,3);
 });
+
+test('new edition-bound note backups reject reused IDs across trial/full or author changes',async()=>{
+  const {makeVerifiedNoteBackup,verifyNoteBackup}=await import('./notes.mjs');
+  const loaded={authors:[{id:'author',name:'Original Author'}],works:[{
+    ...anchor.work,author:'author',editions:[{...anchor.edition,sample:true,chapters:[anchor.chapter]}],
+  }]};
+  const session=createNoteSession();session.activate();session.add(anchor,1,'A local annotation');
+  const backup=await makeVerifiedNoteBackup(session.export(),loaded,{bindEditionContext:true});
+  const full=structuredClone(loaded);full.works[0].editions[0].sample=false;
+  await assert.rejects(verifyNoteBackup(backup,full));
+  const authorChanged=structuredClone(loaded);authorChanged.authors[0].name='Different Author';
+  await assert.rejects(verifyNoteBackup(backup,authorChanged));
+  const localeChanged=structuredClone(loaded);localeChanged.works[0].editions[0].chapters[0].language='ar';
+  await assert.rejects(verifyNoteBackup(backup,localeChanged));
+  assert.equal(backup.version,4);
+  assert.match(backup.chapters[0].scope_sha256,/^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(backup),/Original Author|paragraphs|sample/);
+  assert.deepEqual(await verifyNoteBackup(backup,loaded),session.export());
+  const legacy=await makeVerifiedNoteBackup(session.export(),loaded);
+  assert.equal(legacy.version,2);
+  assert.deepEqual(await verifyNoteBackup(legacy,loaded),session.export());
+});

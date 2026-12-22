@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
@@ -21,6 +23,36 @@ MAX_DISK_ENTRY_BYTES = 8 * 1024 * 1024
 DISK_SLOT_COUNT = 512
 MAX_SLOT_ENTRY_BYTES = 512 * 1024
 DISK_SLOT_PROBES = 4
+
+
+def _read_snapshot(handle, limit: int) -> bytes | bytearray | None:
+    try:
+        info = os.fstat(handle.fileno())
+    except (OSError, TypeError, AttributeError):
+        return handle.read(limit + 1)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        return None
+
+    # For normal small snapshots, do not reserve the full allowed size.
+    raw = handle.read(info.st_size + 1)
+    if len(raw) > limit:
+        return None
+    extra = handle.read(1)
+    if not extra:
+        return raw
+    if len(raw) == limit:
+        return None
+
+    # If the file grew after fstat, keep the original hard byte boundary.
+    data = bytearray(raw)
+    del raw
+    data.extend(extra)
+    while len(data) <= limit:
+        piece = handle.read(min(64 * 1024, limit + 1 - len(data)))
+        if not piece:
+            return data
+        data.extend(piece)
+    return None
 
 
 class CorrectionCache:
@@ -58,9 +90,9 @@ class CorrectionCache:
     @staticmethod
     def _read(path: Path, limit: int) -> Optional[CorrectionResult]:
         try:
-            with path.open("rb") as handle:
-                raw = handle.read(limit + 1)
-            if len(raw) <= limit:
+            with path.open("rb", buffering=0) as handle:
+                raw = _read_snapshot(handle, limit)
+            if raw is not None and len(raw) <= limit:
                 data = json.loads(raw.decode("utf-8"))
                 if isinstance(data["text"], str) and isinstance(data["corrections"], list):
                     withheld = data.get("withheld_corrections", 0)

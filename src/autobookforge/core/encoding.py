@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import codecs
 import os
+import stat
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
@@ -24,6 +25,10 @@ DEFAULT_FALLBACKS: tuple[str, ...] = ("utf-8", "gbk", "gb18030", "big5", "utf-16
 
 class EncodingDetectionError(Exception):
     """无法检测或解码文件编码时抛出。"""
+
+
+class SourceAdmissionError(EncodingDetectionError):
+    """An explicit source-byte admission policy refused the input."""
 
 
 @dataclass
@@ -66,24 +71,61 @@ def _try_decode(raw: bytes, encoding: str) -> Optional[str]:
         return None
 
 
-def read_bytes(filepath: str) -> bytes:
+def read_bytes(filepath: str, *, max_source_bytes: int | None = None) -> bytes:
     if not os.path.exists(filepath):
         raise EncodingDetectionError(f"文件不存在: {filepath}")
     if os.path.isdir(filepath):
         raise EncodingDetectionError(f"路径是目录而非文件: {filepath}")
-    with open(filepath, "rb") as fh:
-        return fh.read()
+    if max_source_bytes is None:
+        with open(filepath, "rb") as fh:
+            return fh.read()
+    if type(max_source_bytes) is not int or max_source_bytes < 1:
+        raise SourceAdmissionError("原稿字节上限必须为正整数。")
+
+    def too_large():
+        return SourceAdmissionError(f"原稿超过指定的 {max_source_bytes} 字节上限，未执行解码。")
+
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(filepath, flags)
+    with os.fdopen(fd, "rb", buffering=0) as fh:
+        info = os.fstat(fh.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise SourceAdmissionError("设置字节上限时，原稿必须是普通文件。")
+        if info.st_size > max_source_bytes:
+            raise too_large()
+        # Size and contents come from the same open file. Avoid reserving
+        # the entire requested quota when the actual manuscript is small.
+        data = fh.read(info.st_size + 1)
+        if len(data) > max_source_bytes:
+            raise too_large()
+        extra = fh.read(1)
+        if not extra:
+            return data
+        if len(data) == max_source_bytes:
+            raise too_large()
+        # The file grew, or a read was short: continue only within limit+1.
+        buffer = bytearray(data)
+        del data
+        buffer.extend(extra)
+        while len(buffer) <= max_source_bytes:
+            piece = fh.read(min(64 * 1024, max_source_bytes + 1 - len(buffer)))
+            if not piece:
+                return bytes(buffer)
+            buffer.extend(piece)
+        raise too_large()
 
 
 def detect_and_convert(
     filepath: str,
     fallbacks: Sequence[str] = DEFAULT_FALLBACKS,
+    *,
+    max_source_bytes: int | None = None,
 ) -> DecodeResult:
     """读取文件并返回解码后的文本与所用编码。
 
     顺序：BOM 嗅探 -> charset-normalizer 最佳猜测 -> 逐级 fallback。
     """
-    return _detect_bytes(read_bytes(filepath), filepath, fallbacks)
+    return _detect_bytes(read_bytes(filepath, max_source_bytes=max_source_bytes), filepath, fallbacks)
 
 
 def _detect_bytes(raw: bytes, filepath: str, fallbacks: Sequence[str]) -> DecodeResult:
@@ -127,9 +169,9 @@ def _detect_bytes(raw: bytes, filepath: str, fallbacks: Sequence[str]) -> Decode
     )
 
 
-def decode_with_encoding(filepath: str, encoding: str) -> DecodeResult:
+def decode_with_encoding(filepath: str, encoding: str, *, max_source_bytes: int | None = None) -> DecodeResult:
     """按用户指定编码解码，失败时回退到自动检测。"""
-    raw = read_bytes(filepath)
+    raw = read_bytes(filepath, max_source_bytes=max_source_bytes)
     text = _try_decode(raw, encoding)
     if text is None:
         return _detect_bytes(raw, filepath, DEFAULT_FALLBACKS)

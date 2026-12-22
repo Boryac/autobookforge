@@ -77,7 +77,7 @@ pip install -e .
 
 第一次制书可先阅读[本地出版工作流](docs/LOCAL-PUBLISHING-WORKFLOW.md)：从整理原稿、选择版式、核对素材，到纠错、预检、交付和定稿归档。复杂结构和可选功能都有各自指南；样书未经独立验收不能称为正式出版级。
 
-- [真实 EPUB 版式校样](docs/PREPARE-LAYOUT-PREVIEW-BOARD.md)：可在本地检查不同结构、宽度和样式开关。
+- [真实 EPUB 版式校样](docs/PREPARE-LAYOUT-PREVIEW-BOARD.md)：可在本地检查不同结构、宽度和样式开关；[同一本实际 EPUB 整书静态复看](docs/PREPARE-BOOK-PREVIEW-BOARD.md)。
 - [无 LLM 金牌精校检查包](docs/PREPARE-GOLD-REVIEW.md)：一次收集七项确定性检查，Studio 可核对源稿，Web 可本地查看。另可[明确选择规则提案](docs/REVIEW-RULE-CORRECTIONS.md)。
 - [40 个 PRD 品类验收矩阵](docs/PRD-TEMPLATE-MATRIX.md)：独立结构及未完成的出版级验收，不按 CSS 数量计完成。
 - [整书组合](docs/AUTHORED-COMPOSITION.md)：明确章节可使用不同底纹、插图、书信、诗节、面板等；Web 可核对后明确批准当前清单。

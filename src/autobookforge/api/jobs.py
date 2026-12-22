@@ -16,6 +16,12 @@ from typing import Callable, Optional, TypeVar
 from ..core.authored_chat import AuthoredChat
 from ..core.authored_glossary import AuthoredGlossary
 from ..core.authored_self_check import AuthoredSelfCheck
+from ..core.authored_timeline import AuthoredTimeline
+from ..core.illustrated_lesson import IllustratedLesson
+from ..core.public_edition_history import PublicEditionHistory
+from ..core.annals import AnnalRecord
+from ..core.authored_letter import AuthoredLetter
+from ..core.authored_epigraph import AuthoredEpigraph
 from ..core.authored_composition import AuthoredComposition
 from ..core.authored_system_panel import AuthoredSystemPanel
 from ..core.authored_verse import AuthoredVerse
@@ -91,6 +97,12 @@ class Job:
     _authored_chat: AuthoredChat | None = field(default=None, repr=False)
     _authored_glossary: AuthoredGlossary | None = field(default=None, repr=False)
     _authored_self_check: AuthoredSelfCheck | None = field(default=None, repr=False)
+    _authored_timeline: AuthoredTimeline | None = field(default=None, repr=False)
+    _illustrated_lesson: IllustratedLesson | None = field(default=None, repr=False)
+    _public_edition_history: PublicEditionHistory | None = field(default=None, repr=False)
+    _annal_record: AnnalRecord | None = field(default=None, repr=False)
+    _authored_letter: AuthoredLetter | None = field(default=None, repr=False)
+    _authored_epigraph: AuthoredEpigraph | None = field(default=None, repr=False)
     _authored_verse: AuthoredVerse | None = field(default=None, repr=False)
     _dramatic_script: DramaticScript | None = field(default=None, repr=False)
 
@@ -134,6 +146,12 @@ class JobManager:
         authored_chat: AuthoredChat | None = None,
         authored_glossary: AuthoredGlossary | None = None,
         authored_self_check: AuthoredSelfCheck | None = None,
+        authored_timeline: AuthoredTimeline | None = None,
+        illustrated_lesson: IllustratedLesson | None = None,
+        public_edition_history: PublicEditionHistory | None = None,
+        annal_record: AnnalRecord | None = None,
+        authored_letter: AuthoredLetter | None = None,
+        authored_epigraph: AuthoredEpigraph | None = None,
     ) -> Job:
         job = Job(
             id=uuid.uuid4().hex[:12],
@@ -149,6 +167,12 @@ class JobManager:
             _authored_chat=authored_chat,
             _authored_glossary=authored_glossary,
             _authored_self_check=authored_self_check,
+            _authored_timeline=authored_timeline,
+            _illustrated_lesson=illustrated_lesson,
+            _public_edition_history=public_edition_history,
+            _annal_record=annal_record,
+            _authored_letter=authored_letter,
+            _authored_epigraph=authored_epigraph,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -212,6 +236,10 @@ class JobManager:
                         job.error = "暂时无法启动转换任务，请稍后重试。"
                         job.message = job.error
                         job.finished_at = time.time()
+                        job._illustrated_lesson = None
+                        job._public_edition_history = None
+                        job._authored_letter = None
+                        job._authored_epigraph = None
                         job.status = "error"
                         self._evict_locked(keep_id=job.id)
             else:
@@ -268,6 +296,13 @@ class JobManager:
                 authored_chat=job._authored_chat,
                 authored_glossary=job._authored_glossary,
                 authored_self_check=job._authored_self_check,
+                authored_timeline=job._authored_timeline,
+                illustrated_lesson=job._illustrated_lesson,
+                public_edition_history=job._public_edition_history,
+                annal_record=job._annal_record,
+                authored_letter=job._authored_letter,
+                authored_epigraph=job._authored_epigraph,
+                max_source_bytes=opts.get("max_source_bytes"),
             )
             result: PipelineResult = pipeline.run(job.input_path, options, self._update_progress(job))
             if result.success:
@@ -283,6 +318,10 @@ class JobManager:
             job.message = f"处理异常: {exc}"
         finally:
             with self._lock:
+                job._illustrated_lesson = None
+                job._public_edition_history = None
+                job._authored_letter = None
+                job._authored_epigraph = None
                 job.finished_at = time.time()
                 job.status = status
                 self._evict_locked(keep_id=job.id)

@@ -14,6 +14,8 @@ it('explicitly continues at the same exact original offset in a loaded declared 
     edition('old',[original]),edition('new',['Inserted short paragraph.',original],'old'),
     edition('ambiguous',[original,original],'old'),edition('edited',['Changed '+original],'old'),
     edition('trial',[original],'old',true),edition('unrelated',[original]),
+    edition('trial-origin',[original],undefined,true),
+    edition('bad-base',[original],'trial-origin'),edition('bad-next',[original],'bad-base'),
   ]}]};
   const fetcher=vi.fn(async()=>new Response(JSON.stringify(raw)));
   vi.stubGlobal('fetch',fetcher);
@@ -56,6 +58,14 @@ it('explicitly continues at the same exact original offset in a loaded declared 
     expect(location.hash).toBe('#read/book/old/ch');
     expect(prose()).toContain('RESUME THIS SECTION');
     expect(prose()).not.toContain('START OF PARAGRAPH');
+    history.replaceState(null,'','#read/book/bad-base/ch');
+    window.dispatchEvent(new Event('hashchange'));
+    expect(button('bad-next')).toBeNull();
+    expect(document.querySelector('[data-revision-text-compare]')).toBeNull();
+    history.replaceState(null,'','#read/book/bad-next/ch');
+    window.dispatchEvent(new Event('hashchange'));
+    expect(button('bad-base')).toBeNull();
+    expect(document.querySelector('[data-previous-edition]')).toBeNull();
     expect(fetcher).toHaveBeenCalledTimes(1);
   }finally{
     if(scroll)Object.defineProperty(HTMLElement.prototype,'scrollIntoView',scroll);

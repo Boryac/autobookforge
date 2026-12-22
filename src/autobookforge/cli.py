@@ -26,6 +26,7 @@ from .core.annals_manifest import load_annal_record
 from .core.chapter_figure import load_inline_figure
 from .core.authored_system_panel import load_authored_system_panel
 from .core.authored_composition import load_authored_composition
+from .core.public_edition_history import load_public_edition_history
 from .core.authored_letter import load_authored_letter
 from .core.authored_external_link import load_authored_external_link
 from .core.authored_sidenote import load_authored_sidenote
@@ -37,6 +38,7 @@ from .core.authored_procedure import load_authored_procedure
 from .core.chapter_watermark import load_chapter_watermark
 from .core.reference_table import load_reference_table
 from .core.illustrated_lesson import load_illustrated_lesson
+from .core.authored_bibliography import load_authored_bibliography
 from .core.authored_glossary import load_authored_glossary
 from .core.authored_epigraph import load_authored_epigraph
 from .core.scholarly_note_manifest import load_scholarly_note
@@ -52,7 +54,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选) / rehearsal(排演候选) / lightserial(轻文候选) / criticalfolio(笺注候选) / featuredesk(特写候选) / letterdesk(书札候选) / anthology(选集候选) / columnleaf(竖笺候选) / lexiconfolio(词目候选) / practicefolio(习读候选)"
+_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选) / rehearsal(排演候选) / lightserial(轻文候选) / criticalfolio(笺注候选) / featuredesk(特写候选) / letterdesk(书札候选) / anthology(选集候选) / columnleaf(竖笺候选) / lexiconfolio(词目候选) / practicefolio(习读候选) / chronograph(年谱候选) / interviewdesk(访谈候选) / readalong(共读候选) / thresholdfolio(题辞候选) / workbenchfolio(作业台候选) / gazetteer(方志候选) / referencefolio(文献候选)"
 
 
 def _parse_llm_tasks(spec: Optional[str]) -> Optional[dict]:
@@ -193,6 +195,12 @@ def convert(
     illustrated_lesson: Optional[Path] = typer.Option(
         None, "--illustrated-lesson", metavar="MANIFEST", help="亲子共读：图、儿童阅读段和家长指导段，仅输出横排 EPUB",
     ),
+    public_edition_history: Optional[Path] = typer.Option(
+        None, "--public-edition-history", metavar="MANIFEST", help="公开版本历史：作者明确指定日期、版本和修改事项，仅横排 EPUB",
+    ),
+    authored_bibliography: Optional[Path] = typer.Option(
+        None, "--authored-bibliography", metavar="MANIFEST", help="参考文献：本地 JSON 指定原稿引用标记、段落和文献原文",
+    ),
     authored_glossary: Optional[Path] = typer.Option(
         None, "--authored-glossary", metavar="MANIFEST", help="书末术语表：本地 JSON 选择术语、释义及原文段落",
     ),
@@ -217,9 +225,19 @@ def convert(
     inline_figure: Optional[Path] = typer.Option(
         None, "--inline-figure", metavar="MANIFEST", help="插图清单：单图或多章本地 JSON 与相邻 PNG，仅输出 EPUB",
     ),
+    max_source_bytes: Optional[int] = typer.Option(
+        None, "--max-source-bytes", min=1, metavar="BYTES", help="可选原稿字节上限（含 BOM；不设置则不限制）",
+    ),
 ) -> None:
     """将 TXT 文件转换为精排电子书。"""
     formats = [f.strip().lower() for f in format.split(",") if f.strip()]
+    edition_history = None
+    if public_edition_history is not None:
+        try:
+            edition_history = load_public_edition_history(public_edition_history)
+        except (OSError, ValueError):
+            typer.secho("公开版本历史清单无效。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1)
     system_panel = None
     if authored_system_panel is not None:
         try:
@@ -310,6 +328,13 @@ def convert(
             lesson = load_illustrated_lesson(illustrated_lesson)
         except (OSError, ValueError):
             typer.secho("亲子共读清单无效；请检查字段与相邻 PNG。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    bibliography = None
+    if authored_bibliography is not None:
+        try:
+            bibliography = load_authored_bibliography(authored_bibliography)
+        except (OSError, ValueError):
+            typer.secho("参考文献声明无效，请检查本地 JSON 文件。", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1) from None
     glossary = None
     if authored_glossary is not None:
@@ -418,6 +443,7 @@ def convert(
         scholarly_note=note,
         authored_epigraph=epigraph,
         authored_glossary=glossary,
+        authored_bibliography=bibliography,
         illustrated_lesson=lesson,
         reference_table=selected_table,
         chapter_watermark=watermark,
@@ -432,6 +458,8 @@ def convert(
         authored_letter=letter,
         authored_composition=composition,
         authored_system_panel=system_panel,
+        public_edition_history=edition_history,
+        max_source_bytes=max_source_bytes,
     )
     result = pipeline.run(str(input_file), opts, progress=None if quiet else _progress_printer)
 
@@ -709,7 +737,7 @@ def fonts(
         )
     typer.echo("")
     typer.echo("风格默认角色字体：")
-    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio", "rehearsal", "lightserial", "criticalfolio", "featuredesk", "letterdesk", "anthology", "columnleaf", "lexiconfolio", "practicefolio"):
+    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio", "rehearsal", "lightserial", "criticalfolio", "featuredesk", "letterdesk", "anthology", "columnleaf", "lexiconfolio", "practicefolio", "chronograph", "interviewdesk", "readalong", "thresholdfolio", "workbenchfolio", "gazetteer", "referencefolio"):
         mark = " <=" if style and style == sid else ""
         typer.echo("  %-9s %s%s" % (sid, reg.roles_for_style(sid), mark))
     typer.echo("")

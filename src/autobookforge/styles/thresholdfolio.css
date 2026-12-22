@@ -1,0 +1,56 @@
+/* A leading epigraph has its own opening rail; later epigraphs stay inline. */
+body { line-height: 1.82; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 53rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+h1.chapter-title {
+  max-width: 27em;
+  margin: 1.52em auto .85em;
+  font-size: 1.67em;
+  line-height: 1.4;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { min-width: 0; }
+.chapter-body > p {
+  max-width: 35em;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.chapter-body > figure.chapter-epigraph {
+  max-width: 31em;
+  margin: 1.2em auto 1.35em;
+  padding: .4em .7em;
+  border-inline-start: thin solid currentColor;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+.chapter-body > figure.chapter-epigraph blockquote { margin: 0; }
+.chapter-body > figure.chapter-epigraph p { text-indent: 0; }
+.chapter-body > figure.chapter-epigraph figcaption { font-size: .92em; line-height: 1.5; }
+.chapter-body > .authored-verse { max-width: 31em; margin-inline: auto; }
+@media screen and (min-width: 48em) {
+  @supports (display: grid) and selector(.chapter-body:has(> .chapter-epigraph:first-child + p)) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body:has(> .chapter-epigraph:first-child + p) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+      column-gap: 1.35em;
+      align-items: start;
+    }
+    .chapter-body:has(> .chapter-epigraph:first-child + p) > * { grid-column: 1 / -1; }
+    .chapter-body > .chapter-epigraph:first-child:has(+ p) {
+      grid-column: 1;
+      margin: .45em 0 1.28em;
+    }
+    .chapter-body > .chapter-epigraph:first-child + p {
+      grid-column: 2;
+      margin: .45em 0 1.05em;
+    }
+  }
+}

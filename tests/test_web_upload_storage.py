@@ -6,10 +6,30 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from autobookforge.api.upload_storage import stage_uploaded_manuscript
+from autobookforge.api.upload_storage import WEB_SOURCE_LIMIT_BYTES, UploadSourceTooLarge, stage_uploaded_manuscript
 
 
 class WebUploadStorageTests(unittest.TestCase):
+    def test_source_limit_rejects_before_copy_or_disk_admission(self):
+        class OversizedSpool(io.BytesIO):
+            def seek(self, offset, whence=0):
+                if whence == io.SEEK_END:
+                    return WEB_SOURCE_LIMIT_BYTES + 1
+                return super().seek(offset, whence)
+
+            def read(self, *_args):
+                raise AssertionError("over-budget spool must not be copied")
+
+        source = OversizedSpool()
+        with tempfile.TemporaryDirectory() as sandbox:
+            root = Path(sandbox)
+            with patch("autobookforge.api.upload_storage.disk_usage") as free:
+                with self.assertRaises(UploadSourceTooLarge):
+                    stage_uploaded_manuscript(root, root, "book.txt", source)
+                free.assert_not_called()
+            self.assertEqual(source.tell(), 0)
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_uploads_with_same_name_keep_separate_inputs_and_output_roots(self):
         with tempfile.TemporaryDirectory() as sandbox:
             root = Path(sandbox)

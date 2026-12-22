@@ -31,6 +31,7 @@ class CorrectionCacheReadTests(unittest.TestCase):
         with mock.patch.object(cache_module, "MAX_DISK_ENTRY_BYTES", len(sample), create=True), \
              mock.patch.object(Path, "mkdir"), mock.patch.object(Path, "exists", return_value=True), \
              mock.patch.object(Path, "open", mock.mock_open(read_data=sample)) as opened:
+            opened.return_value.__enter__.return_value.fileno.side_effect = OSError("virtual test stream")
             cache = cache_module.CorrectionCache("unused")
             result = cache.get("existing")
             self.assertEqual(result.text, "\u89c2\u6d4b")

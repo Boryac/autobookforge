@@ -61,6 +61,12 @@ from .authored_preflight import AuthoredPreflightInputError, preflight_authored_
 from .authored_chat_upload import read_uploaded_authored_chat
 from .authored_glossary_upload import read_uploaded_authored_glossary
 from .authored_self_check_upload import read_uploaded_authored_self_check
+from .authored_timeline_upload import read_uploaded_authored_timeline
+from .illustrated_lesson_upload import read_uploaded_illustrated_lesson
+from .public_history_upload import read_uploaded_public_history
+from .annal_upload import read_uploaded_annal
+from .authored_letter_upload import read_uploaded_authored_letter
+from .authored_epigraph_upload import read_uploaded_authored_epigraph
 from .composition_upload import (
     bind_composition_source, issue_composition_approval, matches_composition_approval, read_uploaded_composition,
 )
@@ -68,7 +74,7 @@ from .fixed_layout_preflight import FixedLayoutPreflightBusy, preflight_uploaded
 from .jobs import ConversionBusyError, OPTIONAL_STAGES, STAGE_ORDER, manager
 from .reference_table_upload import read_uploaded_reference_table
 from .system_panel_upload import read_uploaded_system_panel
-from .upload_storage import UploadCapacityError, stage_uploaded_manuscript
+from .upload_storage import WEB_SOURCE_LIMIT_BYTES, UploadCapacityError, UploadSourceTooLarge, stage_uploaded_manuscript
 
 router = APIRouter(prefix="/api")
 _CONVERSION_BUSY = "已有转书任务正在处理，请稍后重试。"
@@ -223,6 +229,14 @@ def upload(
     authored_chat_file: Optional[UploadFile] = File(None),
     authored_glossary_file: Optional[UploadFile] = File(None),
     authored_self_check_file: Optional[UploadFile] = File(None),
+    authored_timeline_file: Optional[UploadFile] = File(None),
+    illustrated_lesson_file: Optional[UploadFile] = File(None),
+    illustrated_lesson_png: Optional[UploadFile] = File(None),
+    public_history_file: Optional[UploadFile] = File(None),
+    annal_record_file: Optional[UploadFile] = File(None),
+    authored_letter_file: Optional[UploadFile] = File(None),
+    authored_epigraph_file: Optional[UploadFile] = File(None),
+    public_history_confirmed: bool = Form(False),
     authored_composition_file: Optional[UploadFile] = File(None),
     authored_composition_children: Optional[list[UploadFile]] = File(None),
     composition_approval: str = Form(""),
@@ -235,7 +249,93 @@ def upload(
         raise HTTPException(status_code=400, detail="仅支持 TXT 文件")
 
     requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
-    script = verse = note = table = panel = chat = glossary = self_check = None
+    script = verse = note = table = panel = chat = glossary = self_check = timeline = lesson = history = annal = letter = epigraph = None
+    if authored_epigraph_file is not None:
+        try:
+            epigraph = read_uploaded_authored_epigraph(
+                authored_epigraph_file.file, authored_epigraph_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file, annal_record_file, authored_letter_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_letter_file is not None:
+        try:
+            letter = read_uploaded_authored_letter(
+                authored_letter_file.file, authored_letter_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file, annal_record_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if annal_record_file is not None:
+        try:
+            annal = read_uploaded_annal(
+                annal_record_file.file, annal_record_file.filename,
+                formats=requested_formats, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if public_history_file is None and public_history_confirmed:
+        raise HTTPException(status_code=400, detail="请先选择公开版本历史清单。")
+    if public_history_file is not None:
+        if not authored_preflight and not public_history_confirmed:
+            raise HTTPException(status_code=400, detail="请确认将此公开版本历史附在 EPUB 书末。")
+        try:
+            history = read_uploaded_public_history(
+                public_history_file.file, public_history_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if illustrated_lesson_file is not None or illustrated_lesson_png is not None:
+        try:
+            lesson = read_uploaded_illustrated_lesson(
+                (illustrated_lesson_file.filename, illustrated_lesson_file.file) if illustrated_lesson_file is not None else None,
+                (illustrated_lesson_png.filename, illustrated_lesson_png.file) if illustrated_lesson_png is not None else None,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_timeline_file is not None:
+        try:
+            timeline = read_uploaded_authored_timeline(
+                authored_timeline_file.file, authored_timeline_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     if authored_self_check_file is not None:
         try:
             self_check = read_uploaded_authored_self_check(
@@ -368,7 +468,7 @@ def upload(
         try:
             result = preflight_authored_manuscript(
                 source_stream, file.filename, opts, script=script, verse=verse, note=note, table=table,
-                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check,
+                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check, timeline=timeline, lesson=lesson, history=history, annal=annal, letter=letter, epigraph=epigraph,
             )
             if composition_input_digest is not None and result["ready"]:
                 result["composition_approval"] = issue_composition_approval(composition_input_digest)
@@ -383,13 +483,18 @@ def upload(
         _ensure_runtime_dirs()
         try:
             saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, source_stream)
+        except UploadSourceTooLarge:
+            raise HTTPException(status_code=413, detail="网页上传的 TXT 不得超过 32 MiB。") from None
         except UploadCapacityError:
             raise HTTPException(status_code=507, detail="本机磁盘空间不足，无法接收新文件。") from None
-        prepared_opts = {**opts, "output_dir": str(output_dir)}
+        prepared_opts = {**opts, "output_dir": str(output_dir), "max_source_bytes": WEB_SOURCE_LIMIT_BYTES}
         job = manager.create(safe_name, str(saved), prepared_opts, dramatic_script=script,
                              authored_verse=verse, scholarly_note=note, reference_table=table,
                              authored_system_panel=panel, authored_composition=composition, authored_chat=chat,
-                             authored_glossary=glossary, authored_self_check=self_check)
+                             authored_glossary=glossary, authored_self_check=self_check,
+                             authored_timeline=timeline, illustrated_lesson=lesson,
+                             public_edition_history=history, annal_record=annal, authored_letter=letter,
+                             authored_epigraph=epigraph)
         return job, size
 
     try:

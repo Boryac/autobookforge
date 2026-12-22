@@ -71,6 +71,18 @@ export const publicTranslationAt=(chapter,paragraph)=>
   chapter.public_translation?.paragraph===paragraph?chapter.public_translation:
   chapter.public_translations?.find(pair=>pair.paragraph===paragraph);
 
+function chapterPublicTranslations(chapter){
+  return chapter.public_translations??(chapter.public_translation?[chapter.public_translation]:[]);
+}
+
+export function approvedTranslationLanguages(edition){
+  const languages=new Set();
+  for(const chapter of edition.chapters){
+    for(const pair of chapterPublicTranslations(chapter))languages.add(pair.language.toLowerCase());
+  }
+  return [...languages].sort();
+}
+
 export function validatedPublicTranslation(raw,paragraphs){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==4||
      !['paragraph','language','direction','text'].every(key=>Object.hasOwn(raw,key))||
@@ -273,30 +285,77 @@ const lowSurrogateAt=(value,index)=>{
   const code=value.charCodeAt(index);
   return code>=0xdc00 && code<=0xdfff;
 };
-export function findEditionText(edition, input, {headingsOnly=false}={}) {
-  if (typeof input!=='string' || input.length>80) throw Error('\u8bf7\u8f93\u5165 80 \u5b57\u7b26\u4ee5\u5185\u7684\u67e5\u627e\u6587\u5b57\u3002');
-  const needle=foldSearch(input.trim());
-  const matches=[];
-  if (!needle) return {matches,truncated:false};
-  // Intentionally accept one already loaded edition, not a whole work or
-  // catalogue. The stored trial manifest defines all text available here.
-  for (const [chapterIndex,chapter] of edition.chapters.entries()) {
-    for (const [index,text] of chapter.paragraphs.entries()) {
-      const headingLevel=chapter.heading_levels?.[index+1];
-      if(headingsOnly&&headingLevel!==2&&headingLevel!==3)continue;
-      const haystack=foldSearch(text);
-      let occurrence=0;
-      for (let offset=haystack.indexOf(needle);offset!==-1;
-        offset=haystack.indexOf(needle,offset+needle.length)) {
-        if (matches.length===SEARCH_MATCHES) return {matches,truncated:true};
-        const end=offset+needle.length;
-        let from=Math.max(0,offset-30), to=Math.min(text.length,end+36);
-        if (lowSurrogateAt(text,from)) from--;
-        if (lowSurrogateAt(text,to)) to++;
-        matches.push({chapterId:chapter.id,chapterTitle:chapter.title,chapterNumber:chapterIndex+1,paragraph:index+1,occurrence:++occurrence,offset,end,
-          before:(from?'\u2026':'')+text.slice(from,offset),match:text.slice(offset,end),
-          after:text.slice(end,to)+(to<text.length?'\u2026':'')});
-        if(headingsOnly)break;
+const searchSegmenter=typeof Intl!=='undefined'&&typeof Intl.Segmenter==='function'
+  ?new Intl.Segmenter('und',{granularity:'grapheme'}):null;
+const SEARCH_EDGE_ALLOWANCE=16;
+
+function searchNeedle(input){
+  if(typeof input!=='string'||input.length>80||/[\ud800-\udfff]/u.test(input))throw Error('\u8bf7\u8f93\u5165 80 \u5b57\u7b26\u4ee5\u5185\u7684\u67e5\u627e\u6587\u5b57\u3002');
+  return foldSearch(input.trim());
+}
+function* literalSearchHits(text,needle){
+  const haystack=foldSearch(text);
+  let occurrence=0,segments;
+  for(let offset=haystack.indexOf(needle);offset!==-1;offset=haystack.indexOf(needle,offset+needle.length)){
+    const end=offset+needle.length;
+    let from=Math.max(0,offset-30),to=Math.min(text.length,end+36);
+    segments??=searchSegmenter?.segment(text);
+    if(segments?.containing){
+      const left=from?segments.containing(from):null;
+      const right=to<text.length?segments.containing(to):null;
+      // Include a small whole neighboring grapheme, or omit its partial
+      // context if malformed/huge combining sequences would exceed the cap.
+      if(left&&from>left.index)
+        from=from-left.index<=SEARCH_EDGE_ALLOWANCE?left.index:Math.min(offset,left.index+left.segment.length);
+      if(right&&to>right.index){
+        const edge=right.index+right.segment.length;
+        to=edge-to<=SEARCH_EDGE_ALLOWANCE?edge:Math.max(end,right.index);
+      }
+    }else{
+      if(lowSurrogateAt(text,from))from--;
+      if(lowSurrogateAt(text,to))to++;
+    }
+    yield {occurrence:++occurrence,offset,end,before:(from?'\u2026':'')+text.slice(from,offset),
+      match:text.slice(offset,end),after:text.slice(end,to)+(to<text.length?'\u2026':'')};
+  }
+}
+
+export function findEditionText(edition,input,{headingsOnly=false,translationsOnly=false,translationLanguage=''}={}){
+  const needle=searchNeedle(input),matches=[];
+  const targetLanguage=typeof translationLanguage==='string'?translationLanguage.toLowerCase():null;
+  if(!needle||(translationsOnly&&targetLanguage===null))return {matches,truncated:false};
+  // Only the current already-loaded edition, never the complete work/catalog.
+  for(const [chapterIndex,chapter] of edition.chapters.entries()){
+    const source=translationsOnly?chapterPublicTranslations(chapter):chapter.paragraphs;
+    for(const [index,item] of source.entries()){
+      if(translationsOnly&&targetLanguage&&item.language.toLowerCase()!==targetLanguage)continue;
+      const paragraph=translationsOnly?item.paragraph:index+1;
+      const text=translationsOnly?item.text:item;
+      const headingLevel=chapter.heading_levels?.[paragraph];
+      if(headingsOnly&&!translationsOnly&&headingLevel!==2&&headingLevel!==3)continue;
+      for(const hit of literalSearchHits(text,needle)){
+        if(matches.length===SEARCH_MATCHES)return {matches,truncated:true};
+        matches.push({chapterId:chapter.id,chapterTitle:chapter.title,chapterNumber:chapterIndex+1,paragraph,...hit,
+          ...(translationsOnly?{language:item.language,direction:item.direction}:{})});
+        if(headingsOnly&&!translationsOnly)break;
+      }
+    }
+  }
+  return {matches,truncated:false};
+}
+
+export function findEditionPictureText(edition,input){
+  const needle=searchNeedle(input),matches=[];
+  if(!needle)return {matches,truncated:false};
+  for(const [chapterIndex,chapter] of edition.chapters.entries()){
+    for(const [pageIndex,page] of chapter.picture_pages.entries()){
+      const fields=[['title',page.title],['illustration',page.illustration.alt],...page.panels.map(panel=>[panel.role,panel.text])];
+      for(const [field,text] of fields){
+        for(const hit of literalSearchHits(text,needle)){
+          if(matches.length===SEARCH_MATCHES)return {matches,truncated:true};
+          matches.push({chapterId:chapter.id,chapterTitle:chapter.title,chapterNumber:chapterIndex+1,
+            picturePage:pageIndex+1,field,language:page.language,direction:'auto',...hit});
+        }
       }
     }
   }
@@ -306,7 +365,7 @@ export function findEditionText(edition, input, {headingsOnly=false}={}) {
 const printEscape = value => value.replace(/[&<>]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[char]);
 
 // Use the already-authorized loaded chapter, never the catalog or private session.
-export function printableChapter({work,edition,chapter}, {paper}={}){
+export function printableChapter({work,edition,chapter}, {paper,translationMode}={}){
   // Reuse the closed schema: attribute values cannot contain HTML syntax.
   const {language,direction}=chapterLocale(chapter);
   const locale=(language?' lang="'+language+'"':'')+(direction?' dir="'+direction+'"':'');
@@ -327,7 +386,7 @@ export function printableChapter({work,edition,chapter}, {paper}={}){
     const figure=chapter.inline_figure?.paragraph===i+1?chapter.inline_figure:null;
     const image=figure?'<figure><img src="'+inlineFigureSource(figure)+'" alt="'+esc(figure.alt).replace(/"/g,'&quot;')+'">'+
       '<figcaption>'+esc(figure.caption)+' <small>'+esc(figure.credit)+'</small></figcaption></figure>':'';
-    const translation=publicTranslationAt(chapter,i+1);
+    const translation=translationMode==='source-only'?null:publicTranslationAt(chapter,i+1);
     const translated=translation?'<aside lang="zh-CN" aria-label="公开译文"><strong>译文</strong><p lang="'+translation.language+'" dir="'+translation.direction+'">'+esc(translation.text)+'</p></aside>':'';
     return '<'+tag+'>'+esc(p)+'</'+tag+'>'+translated+image+(annotations.get(i+1)??[]).join('');
   }).join('\n');
@@ -338,6 +397,9 @@ export function printableChapter({work,edition,chapter}, {paper}={}){
       page.panels.map(panel=>'<p dir="auto">'+esc(panel.text)+'</p>').join('')+'</section>';
   }).join('\n');
   const sample=edition.sample?'<p class="sample" lang="zh-CN">\u8bd5\u8bfb\u00b7\u5f53\u524d\u7ae0\u8282</p>':'';
+  const scopeLabel=translationMode==='source-only'?'\u539f\u6587\u7248\uff1a\u4e0d\u542b\u672c\u7ae0\u516c\u5f00\u8bd1\u6587\u3002'
+    :translationMode==='with-approved'?'\u539f\u6587\u4e0e\u672c\u7ae0\u5df2\u6709\u516c\u5f00\u8bd1\u6587\uff1b\u672a\u914d\u5bf9\u6bb5\u843d\u4ecd\u4e3a\u539f\u6587\u3002':'';
+  const scope=scopeLabel?'<p class="translation-scope" lang="zh-CN">'+scopeLabel+'</p>':'';
   return '<!doctype html>\n<html lang="und"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">' +
     '<title>'+esc(chapter.title)+'</title><style>' +
@@ -345,7 +407,7 @@ export function printableChapter({work,edition,chapter}, {paper}={}){
     'p,main>h2,main>h3{white-space:pre-wrap}p{overflow-wrap:anywhere;orphans:2;widows:2}h1,h2,h3{overflow-wrap:anywhere;break-after:avoid-page}' +
     'figure{margin:1em 0;break-inside:avoid}figure img{max-width:100%;height:auto}aside{border-inline-start:2px solid;padding-inline-start:.8em}aside h2{font-size:1em}' +
     '@media print{body{max-width:none;margin:0;padding:0}}'+pageStyle+'</style>' +
-    '<main'+locale+'><header'+headerLocale+'><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+'</header>' +
+    '<main'+locale+'><header'+headerLocale+'><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+scope+'</header>' +
     body+pictureText+'</main></html>';
 }
 

@@ -100,8 +100,8 @@ export async function verifyStudioWatermarkPool(receipt: ArrayBuffer, receiptPin
   } catch { return null; }
 }
 
-export function studioStaticPngPixels(buffer: ArrayBuffer, maxSide = 4096, maxPixels = 8_000_000): number | null {
-  if (buffer.byteLength < 45 || buffer.byteLength > WATERMARK_PNG_MAX) return null;
+export function studioStaticPngPixels(buffer: ArrayBuffer, maxSide = 4096, maxPixels = 8_000_000, maxBytes = WATERMARK_PNG_MAX): number | null {
+  if (buffer.byteLength < 45 || buffer.byteLength > maxBytes) return null;
   const bytes = new Uint8Array(buffer), data = new DataView(buffer);
   if (![137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => bytes[i] === value) ||
       data.getUint32(8) !== 13 || data.getUint32(12) !== 0x49484452) return null; // IHDR

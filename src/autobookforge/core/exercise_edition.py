@@ -1,5 +1,6 @@
 """Create one classroom EPUB role from a fully matched authored workbook."""
 from dataclasses import dataclass
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -22,11 +23,60 @@ class Exercise:
     teacher: str | None = None
 
 
+TEACHER_WORKSHEET_CSS = """
+.teacher-worksheet { min-width: 0; overflow-wrap: anywhere; margin-block: 1.15em; }
+.teacher-worksheet > section, .teacher-worksheet > aside { min-width: 0; }
+.teacher-worksheet h2 { text-align: start; break-after: avoid; }
+.teacher-worksheet p { text-align: start; text-indent: 0; }
+.teacher-worksheet-prompt { border-block-end: thin solid currentColor; }
+.teacher-worksheet-guidance { border-inline-start: thin solid currentColor; padding-inline-start: .72em; }
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    .teacher-worksheet.has-guidance {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+      gap: .85em 1.3em;
+      align-items: start;
+    }
+    .teacher-worksheet-prompt { grid-column: 1 / -1; }
+    .teacher-worksheet-solution { grid-column: 1; }
+    .teacher-worksheet-guidance { grid-column: 2; }
+  }
+}
+"""
+
+
+def render_teacher_worksheet(item: Exercise) -> str:
+    """Only fixed section labels and escaped authored role text enter XHTML."""
+    guidance = item.teacher is not None
+    class_name = "teacher-worksheet has-guidance" if guidance else "teacher-worksheet"
+    parts = [
+        f'<div class="{class_name}">',
+        '<section class="teacher-worksheet-prompt" aria-labelledby="worksheet-prompt">',
+        f'<h2 id="worksheet-prompt">题目</h2><p>{escape(item.question)}</p></section>',
+        '<section class="teacher-worksheet-solution" aria-labelledby="worksheet-solution">',
+        f'<h2 id="worksheet-solution">解答</h2><p>{escape(item.answer)}</p></section>',
+    ]
+    if guidance:
+        parts.extend((
+            '<aside class="teacher-worksheet-guidance" aria-labelledby="worksheet-guidance">',
+            f'<h2 id="worksheet-guidance">教学说明</h2><p>{escape(item.teacher)}</p></aside>',
+        ))
+    return "".join((*parts, "</div>"))
+
+
 def _local(path: str | Path, suffix: str) -> Path:
     path = Path(path)
     if path.as_posix().startswith("//") or path.suffix.lower() != suffix:
         raise ValueError(f"Exercise edition requires a local {suffix} path.")
     return path
+
+
+def _valid_field(field: str) -> bool:
+    return (isinstance(field, str) and bool(field) and field == field.strip() and len(field) <= 1400
+            and len(field.splitlines()) == 1
+            and all(" " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c >= "\U00010000"
+                    for c in field))
 
 
 def _select(source: Path, manifest: Path) -> list[Exercise]:
@@ -49,11 +99,8 @@ def _select(source: Path, manifest: Path) -> list[Exercise]:
     for entry in data["items"]:
         if not isinstance(entry, dict) or entry.keys() not in ({"question", "answer"}, {"question", "answer", "teacher"}):
             raise ValueError("Each item needs a question and answer, with an optional teacher line.")
-        for field in entry.values():
-            if (not isinstance(field, str) or not field or field != field.strip() or len(field) > 1400
-                    or len(field.splitlines()) != 1
-                    or any(not (" " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c >= "\U00010000") for c in field)):
-                raise ValueError("Exercise fields must be bounded nonempty single-line text.")
+        if not all(_valid_field(field) for field in entry.values()):
+            raise ValueError("Exercise fields must be bounded nonempty single-line text.")
         items.append(Exercise(**entry))
     groups = [[item.question, item.answer] + ([item.teacher] if item.teacher is not None else []) for item in items]
     expected = [field for fields in groups for field in fields]
@@ -78,6 +125,23 @@ def _content(item: Exercise, edition: str) -> str:
     return "\n".join(lines)
 
 
+def prepare_teacher_worksheets(book: BookSplit, items: tuple[Exercise, ...]) -> dict[int, dict[int, str]]:
+    """Render exact teacher chapters only, consuming every original role row."""
+    if type(items) is not tuple or not 1 <= len(items) <= 24 or len(items) != len(book.chapters):
+        raise ValueError("Teacher worksheet count must match the exercise edition.")
+    blocks = {}
+    for index, (chapter, item) in enumerate(zip(book.chapters, items)):
+        if (type(item) is not Exercise or chapter.index != index
+                or chapter.title != f"{_SECTION['teacher']} {index + 1}"):
+            raise ValueError("Teacher worksheet needs the exact ordered exercise chapter.")
+        fields = (item.question, item.answer) if item.teacher is None else (item.question, item.answer, item.teacher)
+        if not all(_valid_field(field) for field in fields) or chapter.content != _content(item, "teacher"):
+            raise ValueError("Teacher worksheet needs the exact original role text.")
+        blocks[index] = dict.fromkeys(range(len(chapter.content.split("\n"))), "")
+        blocks[index][0] = render_teacher_worksheet(item)
+    return blocks
+
+
 def build_exercise_edition(source: str | Path, manifest: str | Path, output: str | Path, edition: str) -> Path:
     """Publish exactly one approved local compartment; no original book metadata or reports."""
     if edition not in _TITLES:
@@ -93,7 +157,8 @@ def build_exercise_edition(source: str | Path, manifest: str | Path, output: str
     with TemporaryDirectory(dir=target.parent, prefix=".abf-exercise-") as temp:
         staged = Path(temp) / "edition.epub"
         build_epub(BookSplit(_TITLES[edition], chapters), str(staged), title_page=False,
-                   page_ornament="none", indent_mode="spacing")
+                   page_ornament="none", indent_mode="spacing",
+                   teacher_worksheets=tuple(items) if edition == "teacher" else None)
         result = check_epub_structure(str(staged))
         if not result.get("ok"):
             raise ValueError("Exercise EPUB failed its structure check.")

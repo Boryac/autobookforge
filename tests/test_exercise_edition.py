@@ -5,7 +5,9 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from autobookforge.core.exercise_edition import build_exercise_edition
+from autobookforge.core.epub_builder import build_epub
+from autobookforge.core.exercise_edition import Exercise, build_exercise_edition
+from autobookforge.core.splitter import BookSplit, Chapter
 
 
 class ExerciseEditionTest(unittest.TestCase):
@@ -55,7 +57,7 @@ class ExerciseEditionTest(unittest.TestCase):
             src, man = d / 'source.txt', d / 'roles.json'
             items = [
                 dict(question='Find the longest shadow.', answer='The eastern shadow is longest.',
-                     teacher='Ask each group to explain their method.'),
+                     teacher='Compare <method A> & <method B>.'),
                 dict(question='Record the temperature.', answer='The reading is twelve degrees.'),
             ]
             src.write_text('\n\n'.join(field for item in items for field in item.values()), encoding='utf-8')
@@ -68,14 +70,42 @@ class ExerciseEditionTest(unittest.TestCase):
                 for i, item in enumerate(items):
                     chapter = ET.fromstring(z.read(f'EPUB/chap_{i:04d}.xhtml'))
                     heading = chapter.find('.//{*}h1')
-                    prose = chapter.findall('.//{*}div[@class="chapter-body"]/{*}p')
-                    expected = ['题目', item['question'], '答案', item['answer']]
-                    if 'teacher' in item:
-                        expected.extend(('教学说明', item['teacher']))
-                    self.assertEqual(heading.text, f'教学 {i + 1}')
-                    self.assertEqual([el.text for el in prose], expected)
+                    head = chapter.find("{*}head")
+                    for link in head.findall("{*}link[@rel='stylesheet']"):
+                        head.remove(link)
+                    class_name = "teacher-worksheet has-guidance" if "teacher" in item else "teacher-worksheet"
+                    worksheet = chapter.find(f".//*[@class='{class_name}']")
+                    self.assertIsNotNone(worksheet)
+                    self.assertEqual(heading.text, f"教学 {i + 1}")
+                    expected = [("section", "题目", item["question"]), ("section", "解答", item["answer"])]
+                    if "teacher" in item:
+                        expected.append(("aside", "教学说明", item["teacher"]))
+                    self.assertEqual([(role.tag.rsplit("}", 1)[-1], role.findtext("{*}h2"), role.findtext("{*}p"))
+                                      for role in worksheet], expected)
+                    ids = []
+                    for role in worksheet:
+                        semantic_heading = role.find("{*}h2")
+                        ids.append(semantic_heading.get("id"))
+                        self.assertEqual(role.get("aria-labelledby"), ids[-1])
+                    self.assertEqual(len(set(ids)), len(expected))
+                css = z.read("EPUB/style/main.css")
+                self.assertIn(b"@media screen and (min-width: 48em)", css)
+                self.assertIn(b".teacher-worksheet.has-guidance", css)
                 self.assertNotIn(b'Find the longest shadow.', z.read('EPUB/nav.xhtml'))
             for path, contents in zip((student, answer), frozen):
                 self.assertEqual(path.read_bytes(), contents)
                 with ZipFile(path) as z:
-                    self.assertNotIn(items[0]['teacher'].encode(), b'\n'.join(z.read(m) for m in z.namelist()))
+                    members = b'\n'.join(z.read(m) for m in z.namelist())
+                    self.assertNotIn(b'Compare', members)
+                    self.assertNotIn(b'teacher-worksheet', members)
+
+
+    def test_typed_teacher_builder_does_not_replace_existing_on_stale_input(self):
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch) / "existing.epub"
+            path.write_bytes(b"original output")
+            book = BookSplit("教师用册", [Chapter(0, "教学 1", "题目\n题目正文\n解答\n未经匹配。")])
+            with self.assertRaisesRegex(ValueError, "exact original role text"):
+                build_epub(book, str(path), title_page=False, page_ornament="none",
+                           teacher_worksheets=(Exercise("题目正文", "原文答案。"),))
+            self.assertEqual(path.read_bytes(), b"original output")

@@ -1,0 +1,239 @@
+{
+  "schema": "autobookforge.procedural-coverage-snapshot.v1",
+  "renderer": "Pillow 13.0.0",
+  "rights_verified": false,
+  "publication_approved": false,
+  "items": [
+    {
+      "preset": "tidal-contour",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 11806,
+      "pixels": [
+        900,
+        420
+      ],
+      "png_sha256": "cc8b652b51c6ccc1593d6686d098351fa60939bccc84d7d98cbeb750385237d7"
+    },
+    {
+      "preset": "ledger-weave",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 3246,
+      "pixels": [
+        900,
+        420
+      ],
+      "png_sha256": "dfd5b8cbb49c422d8a49a42e463b830582954474d327c1c681c9e060a0083cb4"
+    },
+    {
+      "preset": "moon-gate",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 3809,
+      "pixels": [
+        900,
+        360
+      ],
+      "png_sha256": "c9106f03da2fd66f079ebf1d9639012efdb3a1791591ea7e9cf2b1489960fb25"
+    },
+    {
+      "preset": "field-specimen",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 5622,
+      "pixels": [
+        900,
+        480
+      ],
+      "png_sha256": "be4e039d2691905e5c49b60472b0fee7dbab12eed776f1a9b1cc9615211d8dd0"
+    },
+    {
+      "preset": "botanical-engraving",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 101200,
+      "pixels": [
+        900,
+        420
+      ],
+      "png_sha256": "d3b6e801b6fc8f4eb4a4b2b148cff367a6e06195f18002a3845de41f05974c80"
+    },
+    {
+      "preset": "river-mist-landscape",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 192121,
+      "pixels": [
+        900,
+        420
+      ],
+      "png_sha256": "cb6e941e0f81200d474296ea216b3708d3905a9eedff315942bf2d7a0cd8f59b"
+    },
+    {
+      "preset": "signal-geometry",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 32002,
+      "pixels": [
+        900,
+        420
+      ],
+      "png_sha256": "e5058052d103523d435f133eb4f0f62911356dddb767fdd093823e81c73458c5"
+    },
+    {
+      "preset": "stone-arch-engraving",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 54824,
+      "pixels": [
+        900,
+        420
+      ],
+      "png_sha256": "c76f1ee0db791cf791edfa50345b7e83ec25a0221b3d4f7359d8921c6610e846"
+    },
+    {
+      "preset": "lamplit-alley",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 34861,
+      "pixels": [
+        900,
+        480
+      ],
+      "png_sha256": "6dd6721464a4252cc8014582b1a23cdd06385e6767c9869ee03724296ef01578"
+    },
+    {
+      "preset": "alley-through-arch",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 38331,
+      "pixels": [
+        900,
+        480
+      ],
+      "png_sha256": "11fcd4c696e720536f6d685c1eefc74fc7061fcf4c3cfc81b87261c961ecdd91"
+    },
+    {
+      "preset": "violet-bloom-study",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 45388,
+      "pixels": [
+        900,
+        560
+      ],
+      "png_sha256": "56607801890f4a1b64ebdf74db7331f34fe6d69e187d0410083aa803da8d838d"
+    },
+    {
+      "preset": "maritime-contour-plate",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 35845,
+      "pixels": [
+        900,
+        510
+      ],
+      "png_sha256": "bee4b0c230ceb2a7c2789e4402de1d854eb6506367c494971c4014b674c7f678"
+    },
+    {
+      "preset": "spectral-aperture-plate",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 15069,
+      "pixels": [
+        900,
+        470
+      ],
+      "png_sha256": "821591a1f138c9d83e29a36a1e1af5f4c5f0b2b6fe2a23368d5c89985400b98a"
+    },
+    {
+      "preset": "linen-swatch",
+      "source": "local-procedural-original",
+      "role": "decorative-chapter-watermark",
+      "bytes": 9090,
+      "pixels": [
+        720,
+        360
+      ],
+      "png_sha256": "9311335c7f3d3a94d79328d3b43c5a98e086bb7956a801c9c8eb4fb5072df81c"
+    },
+    {
+      "preset": "ink-edge",
+      "source": "local-procedural-original",
+      "role": "decorative-chapter-watermark",
+      "bytes": 22650,
+      "pixels": [
+        720,
+        360
+      ],
+      "png_sha256": "43540cd45401b4acc01ffa64629ea55aa8944b7cde27a86dfb1bcb39fd4338d5"
+    },
+    {
+      "preset": "dusk-flight",
+      "source": "local-procedural-original",
+      "role": "decorative-chapter-watermark",
+      "bytes": 16485,
+      "pixels": [
+        720,
+        360
+      ],
+      "png_sha256": "a2f7c8d741702cb864d76e50e529cbd0596cd16163ea0b4742a856d6e371dee4"
+    },
+    {
+      "preset": "engraved-cloud",
+      "source": "local-procedural-original",
+      "role": "decorative-chapter-watermark",
+      "bytes": 20723,
+      "pixels": [
+        720,
+        360
+      ],
+      "png_sha256": "b529a07d563d486eb867080f3d54e67b30b1dd40447e5b6658edbe88761a3c3f"
+    },
+    {
+      "preset": "deco-fan",
+      "source": "local-procedural-original",
+      "role": "decorative-chapter-watermark",
+      "bytes": 15335,
+      "pixels": [
+        720,
+        360
+      ],
+      "png_sha256": "9cfccbb0fea2c86024454ac281a88da54cf4f4d19d580d7ca50ad890e26fa4f3"
+    },
+    {
+      "preset": "fox-meadow-lantern",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 16759,
+      "pixels": [
+        900,
+        520
+      ],
+      "png_sha256": "18dde3ce369eaad46285d6c19ac847caac21e3b7e743ae900aa59a7784df91eb"
+    },
+    {
+      "preset": "fox-lantern-creek",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 18402,
+      "pixels": [
+        900,
+        520
+      ],
+      "png_sha256": "9b542155061fbb76836966a36e9a49268727baaf1845bb59e0b88d9134a3aa64"
+    },
+    {
+      "preset": "folded-note-plate",
+      "source": "local-procedural-original",
+      "role": "chapter-illustration",
+      "bytes": 11693,
+      "pixels": [
+        900,
+        435
+      ],
+      "png_sha256": "6d6143503c0c95413ed7032bca2ab609a8c78130f50c53439fcb1087931b0900"
+    }
+  ]
+}

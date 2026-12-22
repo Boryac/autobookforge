@@ -1,0 +1,93 @@
+/* Chronograph / 年谱. Each authored event remains one ordered list item
+ * and takes a complete row. Wide layouts alternate placements without
+ * changing time labels, numbering, or DOM order.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.8;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 53rem;
+  margin-inline: auto;
+  padding-inline: .85rem;
+  padding-inline: clamp(.85rem, 2.65vw, 1.5rem);
+}
+h1.chapter-title {
+  margin: 1.48em auto 1.03em;
+  max-width: 28em;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.58em;
+  font-weight: 610;
+  line-height: 1.4;
+  text-align: center;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { min-width: 0; }
+.chapter-body > p {
+  max-width: 35em;
+  margin-block: .54em .65em;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-timeline { min-width: 0; max-width: 45rem; margin: 1.4em auto 1.6em; }
+.chapter-body > .abf-timeline > h2 {
+  margin: 0 0 .78em;
+  padding-block-end: .48em;
+  border-block-end: thin solid currentColor;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.26em;
+  font-weight: 620;
+  line-height: 1.45;
+  text-align: left;
+  text-align: start;
+}
+.chapter-body > .abf-timeline > ol {
+  margin-block: .55em .4em;
+  padding-inline-start: 1.65em;
+  border-inline-start: 0;
+  list-style-type: decimal;
+  list-style-position: outside;
+}
+.chapter-body > .abf-timeline > ol > li {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  margin-block: .34em .62em;
+  padding-block: .39em .52em;
+  border-block-start: thin solid currentColor;
+  border-block-start-color: color-mix(in srgb, currentColor 43%, transparent);
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-timeline > ol > li::marker { font-variant-numeric: tabular-nums; }
+.chapter-body .abf-timeline .abf-timeline-pair { display: block; min-width: 0; }
+.chapter-body .abf-timeline .abf-timeline-date { font-size: .98em; line-height: 1.5; }
+.chapter-body .abf-timeline .abf-timeline-event {
+  margin: .3em 0 0;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+}
+@media screen and (min-width: 49em) {
+  @supports (inline-size: 50%) and (margin-inline-start: auto) and (inset-inline-start: 50%) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-timeline > ol { position: relative; }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-timeline > ol::before {
+      content: "";
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: calc(50% + .825em);
+      border-inline-start: thin solid currentColor;
+      border-inline-start-color: color-mix(in srgb, currentColor 40%, transparent);
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-timeline > ol > li {
+      inline-size: calc(50% - 1.35em);
+      margin-inline-end: auto;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-timeline > ol > li:nth-child(even) {
+      margin-inline-start: auto;
+      margin-inline-end: 0;
+    }
+  }
+}

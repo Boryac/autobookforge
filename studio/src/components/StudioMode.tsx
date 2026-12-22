@@ -7,6 +7,7 @@ import { StudioSamplePracticeDownload } from './StudioSamplePracticeDownload';
 import { StudioChapterBatchMove } from './StudioChapterBatchMove';
 import { StudioFixedLayoutPlan } from './StudioFixedLayoutPlan';
 import { StudioLocalEpubSeries } from './StudioLocalEpubSeries';
+import { StudioExplicitLayoutCandidate } from './StudioExplicitLayoutCandidate';
 import { StudioEditorialDesignGate } from './StudioEditorialDesignGate';
 import { StudioAuthorStructureSkills } from './StudioAuthorStructureSkills';
 import { StudioCorrectionEvidence } from './StudioCorrectionEvidence';
@@ -14,11 +15,16 @@ import { StudioGoldReviewPacket } from './StudioGoldReviewPacket';
 import { StudioOfflineRuleReview } from './StudioOfflineRuleReview';
 import { StudioChapterWatermarks } from './StudioChapterWatermarks';
 import { StudioAuthoredComposition } from './StudioAuthoredComposition';
+import { StudioChapterArtStack } from './StudioChapterArtStack';
+import { StudioChapterOpeners } from './StudioChapterOpeners';
+import { StudioIllustratedLesson } from './StudioIllustratedLesson';
+import { StudioAuthoredBibliography } from './StudioAuthoredBibliography';
 import { StudioAuthoredGlossary } from './StudioAuthoredGlossary';
 import { StudioAuthoredSidenote } from './StudioAuthoredSidenote';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { PortableStudioDraft } from './PortableStudioDraft';
+import { StudioPublicEditionHistory } from './StudioPublicEditionHistory';
 import { BookMetadataEditor } from './BookMetadataEditor';
 import { StudioImportProvenance } from './StudioImportProvenance';
 import { EpubImportDetails } from './EpubImportDetails';
@@ -385,6 +391,7 @@ export function StudioMode() {
         <StudioGoldReviewPacket />
         <StudioAuthorStructureSkills />
         <StudioEditorialDesignGate />
+        <StudioExplicitLayoutCandidate />
         <StudioLocalEpubSeries />
         <StudioFixedLayoutPlan />
         <PortableStudioDraft apply={book => acceptImportedBook(book, 'portable')} />
@@ -490,11 +497,13 @@ export function StudioMode() {
       <StudioCommandPalette commands={commands} />
       <StudioImportProvenance />
       <BookMetadataEditor source={ast} />
+      <StudioPublicEditionHistory />
       <StudioOfflineRuleReview />
       <StudioCorrectionEvidence />
       <StudioGoldReviewPacket />
       <StudioAuthorStructureSkills />
       <StudioEditorialDesignGate />
+      <StudioExplicitLayoutCandidate />
       <StudioLocalEpubSeries />
       <StudioFixedLayoutPlan />
       <StudioDraftStarter apply={book => acceptImportedBook(book, 'authored')} />
@@ -521,6 +530,10 @@ export function StudioMode() {
           <StudioParagraphAppender source={ast} chapter={chapter} />
           <StudioAuthoredSidenote source={ast} chapter={chapter} />
           <StudioAuthoredGlossary ast={ast} />
+          <StudioAuthoredBibliography ast={ast} />
+          <StudioIllustratedLesson ast={ast} chapter={chapter} />
+          <StudioChapterOpeners ast={ast} />
+          <StudioChapterArtStack ast={ast} />
           <StudioAuthoredComposition source={ast} />
           <StudioChapterWatermarks source={ast} />
           <StudioChapterBatchMove source={ast} />

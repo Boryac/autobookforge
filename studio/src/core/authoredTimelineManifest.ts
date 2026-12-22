@@ -1,10 +1,10 @@
 import { validAuthoredManifestLine } from './authoredSidenoteManifest';
 
 export const MAX_TIMELINE_MANIFEST_BYTES = 16 * 1024;
-export type StudioTimelineManifest = { chapter_index: 0; title: string; events: { date_label: string; event: string }[] };
+export type StudioTimelineManifest = { chapter_index: number; title: string; events: { date_label: string; event: string }[] };
 
-export function prepareTimelineManifest(lines: readonly string[], start: number, count: number): StudioTimelineManifest | null {
-  if (!Number.isInteger(start) || !Number.isInteger(count) || count < 2 || count > 8 ||
+export function prepareTimelineManifest(lines: readonly string[], start: number, count: number, chapterIndex = 0): StudioTimelineManifest | null {
+  if (!Number.isSafeInteger(chapterIndex) || chapterIndex < 0 || !Number.isInteger(start) || !Number.isInteger(count) || count < 2 || count > 8 ||
       start < 0 || start + count * 2 + 1 > lines.length) return null;
   const expected = lines.slice(start, start + count * 2 + 1), title = expected[0];
   if (!validAuthoredManifestLine(title, 120)) return null;
@@ -18,5 +18,5 @@ export function prepareTimelineManifest(lines: readonly string[], start: number,
   for (let index = 0; index <= lines.length - expected.length; index++) {
     if (expected.every((word, offset) => lines[index + offset] === word) && ++matches > 1) return null;
   }
-  return matches === 1 ? { chapter_index: 0, title, events } : null;
+  return matches === 1 ? { chapter_index: chapterIndex, title, events } : null;
 }

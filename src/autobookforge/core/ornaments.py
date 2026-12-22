@@ -66,7 +66,7 @@ def title_page_xhtml(
     *,
     author: str = "",
     subtitle: str = "",
-    imprint: str = "AutoBookForge 精排",
+    imprint: str = "",
     ornament: str = DEFAULT_ORNAMENT,
 ) -> str:
     """生成扉页 XHTML 片段。"""
@@ -81,8 +81,9 @@ def title_page_xhtml(
         rows.append('    <p class="tp-sub">%s</p>' % html.escape(subtitle.strip()))
     if author:
         rows.append('    <p class="tp-author">%s</p>' % html.escape(author.strip()))
-    if imprint:
-        rows.append('    <p class="tp-imprint">%s</p>' % html.escape(imprint.strip()))
+    imprint_text = imprint.strip() if imprint else ""
+    if imprint_text:
+        rows.append('    <p class="tp-imprint">%s</p>' % html.escape(imprint_text))
     rows.append("  </div>")
     rows.append("</section>")
     return "\n".join(rows)

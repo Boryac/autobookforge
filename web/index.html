@@ -250,12 +250,20 @@
                 <button type="button" data-value="columnleaf" data-layout-candidate aria-pressed="false"><span>竖笺</span><small>需开启竖排；短篇和诗歌使用较窄的纵向阅读栏，版式仅在 EPUB 中核验。</small></button>
                 <button type="button" data-value="lexiconfolio" data-layout-candidate aria-pressed="false"><span>词目</span><small>明确选中的词条链接至书末；宽屏词目与释义并排，窄屏顺序堆叠。</small></button>
                 <button type="button" data-value="practicefolio" data-layout-candidate aria-pressed="false"><span>习读</span><small>明确指定的自测题横跨阅读栏；宽屏并排选项与答案解析。答案随 EPUB 提供。</small></button>
+                <button type="button" data-value="chronograph" data-layout-candidate aria-pressed="false"><span>年谱</span><small>明确指定的时间线在宽屏沿轴逐条交错排版，窄屏保持原稿的日期与事件顺序。</small></button>
+                <button type="button" data-value="interviewdesk" data-layout-candidate aria-pressed="false"><span>访谈</span><small>作者指定的问题占整行，多段回答收窄后独立成栏；窄屏按问答顺序排列。</small></button>
+                <button type="button" data-value="readalong" data-layout-candidate aria-pressed="false"><span>共读</span><small>独立插图在上，儿童读文与家长导读宽屏并列、窄屏依次排列。</small></button>
+                <button type="button" data-value="thresholdfolio" data-layout-candidate aria-pressed="false"><span>题辞</span><small>已选章首题辞与紧随正文在宽屏并排，后续诗节和正文仍按原顺序阅读。</small></button>
+                <button type="button" data-value="workbenchfolio" data-layout-candidate aria-pressed="false"><span>作业台</span><small>相邻的已选步骤和参考表在宽屏并排，窄屏按原稿顺序显示，表头随表保留。</small></button>
+                <button type="button" data-value="gazetteer" data-layout-candidate aria-pressed="false"><span>方志</span><small>明确选定的日期横条带出正文与编按，宽屏分栏，窄屏保持顺读。</small></button>
               </div>
             </details>
             <p id="layoutSelection" class="layout-selection" role="status">当前版式：文艺</p>
             <div id="layoutStructure" hidden>
               <p class="layout-selection" id="layoutStructureHint" role="status"></p>
               <button type="button" class="chip" id="layoutPickManifest" hidden>选择对应清单</button>
+              <button type="button" class="chip" id="layoutPickComposition" aria-controls="compositionUpload" hidden>打开整书结构清单</button>
+              <button type="button" class="chip" id="layoutPickAsset" aria-controls="illustratedLessonPng" hidden>选择清单中的 PNG</button>
               <button type="button" class="chip" id="layoutCheckManifest" aria-controls="authoredPreflightStatus" hidden>检查选段（不导出）</button>
             </div>
           </div>
@@ -292,6 +300,27 @@
           <label for="systemPanelFile">系统面板清单（可选，不能与其他清单合用）</label>
           <input type="file" id="systemPanelFile" accept=".json,application/json" aria-describedby="systemPanelHint">
           <small id="systemPanelHint">UTF-8 JSON 不超过 12 KiB，核对原稿中的准确章名、面板标题和 1–8 行，不自动识别或生成。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredEpigraphFile">章首题辞清单（可选，单独使用）</label>
+          <input type="file" id="authoredEpigraphFile" accept=".json,application/json" aria-describedby="authoredEpigraphHint">
+          <small id="authoredEpigraphHint">UTF-8 JSON 不超过 8 KiB。所选章的前两条非空原稿须唯一匹配引文和署名，之后有正文。仅单独横排 EPUB，关闭 LLM 和分节页饰。同章题辞与诗节使用整书 v2 清单。</small>
+          <label for="authoredLetterFile">书信清单（可选，单独使用）</label>
+          <input type="file" id="authoredLetterFile" accept=".json,application/json" aria-describedby="authoredLetterHint">
+          <small id="authoredLetterHint">UTF-8 JSON 不超过 16 KiB；原稿中连续的日期、称呼、1–4 段正文和落款须准确且唯一。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="annalRecordFile">纪事选段清单（可选，单独使用）</label>
+          <input type="file" id="annalRecordFile" accept=".json,application/json" aria-describedby="annalRecordHint">
+          <small id="annalRecordHint">UTF-8 JSON 不超过 16 KiB。填写章号和原稿中连续且唯一的日期、正文、编者按三段；不从原稿猜测日期或编按。仅 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="publicHistoryFile">公开版本历史清单（可选，单独使用）</label>
+          <input type="file" id="publicHistoryFile" accept=".json,application/json" aria-describedby="publicHistoryHint">
+          <small id="publicHistoryHint">UTF-8 JSON 不超过 16 KiB；须声明 public: true，并按时间顺序列出 2–8 个版本。内容会随 EPUB 交付；不要提供内部记录、私人校对或读者数据。可先检查，不会读取 Git 或推断版本历史。</small>
+          <label id="publicHistoryConfirmLabel" hidden><input type="checkbox" id="publicHistoryConfirm"> 将所选公开版本历史附在 EPUB 书末。</label>
+          <label for="illustratedLessonFile">亲子阅读清单（可选，不能与其他清单合用）</label>
+          <input type="file" id="illustratedLessonFile" accept=".json,application/json" aria-describedby="illustratedLessonHint">
+          <label for="illustratedLessonPng">清单中的一张 PNG</label>
+          <input type="file" id="illustratedLessonPng" accept=".png,image/png" aria-describedby="illustratedLessonHint">
+          <small id="illustratedLessonHint">UTF-8 JSON 不超过 16 KiB，需选清单中名称与 SHA-256 完全相符的 PNG（不超过 2 MiB、400 万像素）。匹配原稿相邻的儿童读文和家长导读；仅用于横排 EPUB，不是固定版式检查。</small>
+          <label for="authoredTimelineFile">时间线清单（可选，不能与其他清单合用）</label>
+          <input type="file" id="authoredTimelineFile" accept=".json,application/json" aria-describedby="authoredTimelineHint">
+          <small id="authoredTimelineHint">UTF-8 JSON 不超过 16 KiB；声明同一章中的标题及 2–8 组原稿日期和事件，不推断日期或重排。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
           <label for="authoredSelfCheckFile">自测清单（可选，不能与其他清单合用）</label>
           <input type="file" id="authoredSelfCheckFile" accept=".json,application/json" aria-describedby="authoredSelfCheckHint">
           <small id="authoredSelfCheckHint">UTF-8 JSON 不超过 16 KiB；声明一道题、2–6 个选项、答案及解析，并匹配原稿。答案随 EPUB 提供，不适用于保密考试。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>

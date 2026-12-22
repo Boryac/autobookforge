@@ -8,7 +8,12 @@ from tempfile import mkdtemp
 from typing import BinaryIO
 
 
+WEB_SOURCE_LIMIT_BYTES = 32 * 1024 * 1024
 _COPY_CHUNK_BYTES = 64 * 1024
+
+
+class UploadSourceTooLarge(ValueError):
+    """The multipart spool declares more bytes than this Web source budget."""
 
 
 class UploadCapacityError(OSError):
@@ -25,6 +30,8 @@ def stage_uploaded_manuscript(
         remaining = max(0, source.seek(0, SEEK_END) - position)
     finally:
         source.seek(position)
+    if remaining > WEB_SOURCE_LIMIT_BYTES:
+        raise UploadSourceTooLarge("Web manuscript exceeds its source limit.")
     # Leave one copy chunk of slack on both destinations. This check reserves
     # nothing and does not estimate the eventual export size.
     if (disk_usage(upload_root).free < remaining + _COPY_CHUNK_BYTES

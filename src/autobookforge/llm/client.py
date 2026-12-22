@@ -27,10 +27,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections import deque
+from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import islice
+from sys import getsizeof
 from typing import Any, Callable, Iterator, Optional, Sequence
 
 from .prompts import system_prompt
@@ -39,6 +40,7 @@ from .settings import LLMSettings
 
 USER_AGENT = "AutoBookForge/1.0 (+local)"
 MAX_RESULT_CACHE_BYTES = 32 * 1024 * 1024
+MAX_RESULT_CACHE_MEMORY_BYTES = 16 * 1024 * 1024
 MAX_PROVIDER_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_PROVIDER_ERROR_BYTES = 16 * 1024
 
@@ -131,8 +133,9 @@ class ResultCache:
 
     def __init__(self, path: Optional[str] = None, *, max_entries: int = 4000) -> None:
         self.path = path
-        self.max_entries = max_entries
-        self._data: dict[str, str] = {}
+        self.max_entries = max(0, max_entries)
+        self._data: OrderedDict[str, str] = OrderedDict()
+        self._retained_bytes = 0
         self._lock = threading.Lock()
         self.hits = 0
         self._oversized_snapshot = False
@@ -158,9 +161,15 @@ class ResultCache:
                     return
                 raw = json.loads(snapshot)
                 if isinstance(raw, dict):
-                    self._data = {str(k): str(v) for k, v in raw.items()}
+                    for key, value in raw.items():
+                        self._admit(str(key), str(value))
+                    # A reduced in-memory view must not replace the
+                    # complete snapshot that was already on disk.
+                    if len(self._data) != len(raw):
+                        self._oversized_snapshot = True
             except Exception:
-                self._data = {}
+                self._data.clear()
+                self._retained_bytes = 0
 
     @staticmethod
     def make_key(model: str, task: str, user: str) -> str:
@@ -174,12 +183,22 @@ class ResultCache:
                 self.hits += 1
             return v
 
+    def _admit(self, key: str, value: str) -> None:
+        size = getsizeof(key) + getsizeof(value)
+        if not self.max_entries or size > MAX_RESULT_CACHE_MEMORY_BYTES:
+            return
+        if key in self._data:
+            self._retained_bytes -= getsizeof(key) + getsizeof(self._data.pop(key))
+        while self._data and (len(self._data) >= self.max_entries
+                              or self._retained_bytes + size > MAX_RESULT_CACHE_MEMORY_BYTES):
+            previous, discarded = self._data.popitem(last=False)
+            self._retained_bytes -= getsizeof(previous) + getsizeof(discarded)
+        self._data[key] = value
+        self._retained_bytes += size
+
     def set(self, key: str, value: str) -> None:
         with self._lock:
-            if len(self._data) >= self.max_entries:
-                for k in list(self._data.keys())[: self.max_entries // 10]:
-                    self._data.pop(k, None)
-            self._data[key] = value
+            self._admit(key, value)
 
     def flush(self) -> None:
         if not self.path or self._oversized_snapshot:

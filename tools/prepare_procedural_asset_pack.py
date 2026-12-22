@@ -9,6 +9,10 @@ from PIL import __version__ as PILLOW_VERSION
 from _arch_alley import ARCH_CREDIT
 from _lamplit_alley import ALLEY_CREDIT
 from _violet_bloom import BLOOM_CREDIT
+from _maritime_plate import MARITIME_CREDIT
+from _spectral_aperture import SPECTRAL_CREDIT
+from _fox_story import FOX_CREDIT
+from _folding_plate import FOLD_CREDIT
 from check_asset_print_quality import _safe_local
 from check_publisher_asset import unique_fields
 from make_chapter_texture import (BACKGROUND_CREDIT, BACKGROUND_PRESETS, BACKGROUND_SIZE,
@@ -71,7 +75,10 @@ def prepare(manifest, output):
         else:
             hint = "chapter-illustration"
             credit = {"lamplit-alley": ALLEY_CREDIT, "alley-through-arch": ARCH_CREDIT,
-                      "violet-bloom-study": BLOOM_CREDIT,
+                      "violet-bloom-study": BLOOM_CREDIT, "maritime-contour-plate": MARITIME_CREDIT,
+                      "spectral-aperture-plate": SPECTRAL_CREDIT,
+                      "fox-meadow-lantern": FOX_CREDIT, "fox-lantern-creek": FOX_CREDIT,
+                      "folded-note-plate": FOLD_CREDIT,
                       "botanical-engraving": "AutoBookForge 程序植物版画",
                       "river-mist-landscape": "AutoBookForge 程序山水"}.get(preset, "AutoBookForge 程序插图")
         image = render_texture(preset)

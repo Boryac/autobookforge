@@ -1,0 +1,102 @@
+{
+  "title": "小狐和灯",
+  "language": "zh-Hans",
+  "pages": [
+    {
+      "label": "一 · 林边拾灯",
+      "width": 720,
+      "height": 660,
+      "image_box": {
+        "x": 24,
+        "y": 24,
+        "width": 672,
+        "height": 388
+      },
+      "caption_box": {
+        "x": 24,
+        "y": 424,
+        "width": 672,
+        "height": 64
+      },
+      "png": "fox-meadow-lantern.png",
+      "sha256": "18dde3ce369eaad46285d6c19ac847caac21e3b7e743ae900aa59a7784df91eb",
+      "alt": "白天，围青绿色围巾的橙色小狐在树下找到一盏灯笼。",
+      "caption": "林边拾灯｜AutoBookForge 原创连续童书小狐图",
+      "reading_zones": {
+        "child": {
+          "box": {
+            "x": 24,
+            "y": 500,
+            "width": 318,
+            "height": 132
+          },
+          "text": "小狐捡起一盏灯笼。",
+          "ruby": [
+            {
+              "start": 6,
+              "base": "灯笼",
+              "reading": "dēng long"
+            }
+          ]
+        },
+        "parent": {
+          "box": {
+            "x": 362,
+            "y": 500,
+            "width": 334,
+            "height": 132
+          },
+          "text": "请一起找找树下的灯笼。它现在亮了吗？"
+        }
+      }
+    },
+    {
+      "label": "二 · 提灯过桥",
+      "width": 720,
+      "height": 660,
+      "image_box": {
+        "x": 24,
+        "y": 24,
+        "width": 672,
+        "height": 388
+      },
+      "caption_box": {
+        "x": 24,
+        "y": 424,
+        "width": 672,
+        "height": 64
+      },
+      "png": "fox-lantern-creek.png",
+      "sha256": "9b542155061fbb76836966a36e9a49268727baaf1845bb59e0b88d9134a3aa64",
+      "alt": "黄昏，同一只围青绿色围巾的小狐提着发亮的灯笼走上溪边木桥。",
+      "caption": "提灯过桥｜AutoBookForge 原创连续童书小狐图",
+      "reading_zones": {
+        "child": {
+          "box": {
+            "x": 24,
+            "y": 500,
+            "width": 318,
+            "height": 132
+          },
+          "text": "小狐提着灯笼走过小桥。",
+          "ruby": [
+            {
+              "start": 4,
+              "base": "灯笼",
+              "reading": "dēng long"
+            }
+          ]
+        },
+        "parent": {
+          "box": {
+            "x": 362,
+            "y": 500,
+            "width": 334,
+            "height": 132
+          },
+          "text": "灯笼在傍晚亮起来了。两幅图里，小狐身上有什么没变？"
+        }
+      }
+    }
+  ]
+}

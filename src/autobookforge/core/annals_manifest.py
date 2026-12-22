@@ -6,10 +6,20 @@ from .annals import AnnalRecord
 from .chapter_figure import _read_local_file
 
 
+ANNAL_MANIFEST_LIMIT = 16 * 1024
+
+
 def load_annal_record(path: str | Path) -> AnnalRecord:
     path = Path(path)
     if path.suffix.lower() != ".json" or str(path).replace(chr(92), "/").startswith("//"):
         raise ValueError("Annal manifest must be a local JSON file.")
+
+    return parse_annal_record(_read_local_file(path, ANNAL_MANIFEST_LIMIT))
+
+
+def parse_annal_record(raw: bytes) -> AnnalRecord:
+    if type(raw) is not bytes or not 0 < len(raw) <= ANNAL_MANIFEST_LIMIT:
+        raise ValueError("Annal manifest outside local byte bounds.")
 
     def unique(pairs):
         fields = {}
@@ -20,7 +30,7 @@ def load_annal_record(path: str | Path) -> AnnalRecord:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 16 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 annal manifest.") from exc
     fields = {"date", "record", "editorial_note"}

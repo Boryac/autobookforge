@@ -35,11 +35,16 @@ def local_member(root, path):
     return path
 
 
-def gallery(rows):
+def gallery(rows, *, whole_book=False):
     nonce = secrets.token_hex(16)
-    payload = json.dumps(rows, ensure_ascii=True, separators=(",", ":")).replace("<", "\u003c")
+    payload = json.dumps(rows, ensure_ascii=True, separators=(",", ":")).replace("<", r"\u003c")
     options = "".join(f'<option value="{i}">{escape(row["label"])} · {escape(row["style"])}</option>'
                       for i,row in enumerate(rows))
+    heading="AutoBookForge · 整书静态校样" if whole_book else "AutoBookForge · 版式校样"
+    description=("从同一确切 EPUB 按 spine 顺序逐页查看；仅静态文档视图，不代表实际分页、视觉或出版验收。"
+                 if whole_book else "这些是从精确候选 EPUB 提取的静态章节预览，不是截图、真实读器或出版验收。当前一页仅加载一节。")
+    chooser="书内文档" if whole_book else "样式"
+    status="确切整书归档 · 尚未人工验收" if whole_book else "当前样式 CSS 已核对 · 尚未人工验收"
     # Only one inert document is loaded at a time; there is no automatic font,
     # image, network, script, publication, or print verification.
     doc = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -47,12 +52,12 @@ def gallery(rows):
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; frame-src about: 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>AutoBookForge · EPUB 候选校样</title>
 <style>body{{margin:0;background:#f3f3f1;color:#202523;font:16px/1.65 system-ui,sans-serif}} header{{max-width:900px;margin:auto;padding:24px 18px 12px}} h1{{font-size:24px;margin:0}} p{{margin:.45em 0}} label{{display:inline-flex;align-items:center;gap:.4em;margin:.5em .8em .5em 0}} select{{font:inherit;padding:.3em .5em;border:1px solid #aab3ad;border-radius:6px;background:white;color:#202523}} iframe{{display:block;width:min(100%,778px);height:70vh;border:1px solid #aab3ad;background:white;margin:0 auto 24px}} code{{font-size:12px;overflow-wrap:anywhere}} #evidence{{font-size:14px}}</style>
-<header><h1>AutoBookForge · 版式校样</h1><p>这些是从精确本地 EPUB 抽取的静态章节预览，不是截屏、不代表真实读器或出版质量验收。当前一页只加载一个样张。</p>
+<header><h1>{heading}</h1><p>{description}</p>
 <label>版式 <select id="style">{options}</select></label><label>宽度 <select id="width"><option>778</option><option>320</option></select> px</label><label><input id="css" type="checkbox" checked> 样式开启</label>
 <p id="evidence"></p><code id="digest"></code></header><iframe title="选定 EPUB 章节静态校样" id="frame" sandbox></iframe>
 <script id="rows" type="application/json">{payload}</script>
 <script nonce="{nonce}">const rows=JSON.parse(document.getElementById('rows').textContent);
-const get=id=>document.getElementById(id);function show(){{const row=rows[Number(get('style').value)];get('frame').srcdoc=row[get('css').checked?'css_on':'css_off'];get('frame').style.width='min(100%,'+get('width').value+'px)';get('evidence').textContent='Spine '+row.spine_ordinal+' · 当前版式 CSS 已核对 · 尚未人工验收';get('digest').textContent='EPUB SHA-256 '+row.sha256;}}for(const id of ['style','css','width'])get(id).addEventListener('change',show);show();</script>
+const get=id=>document.getElementById(id);function show(){{const row=rows[Number(get('style').value)];get('frame').srcdoc=row[get('css').checked?'css_on':'css_off'];get('frame').style.width='min(100%,'+get('width').value+'px)';get('evidence').textContent='Spine '+row.spine_ordinal+' · {status}';get('digest').textContent='EPUB SHA-256 '+row.sha256;}}for(const id of ['style','css','width'])get(id).addEventListener('change',show);show();</script>
 </html>"""
     return doc.encode("utf8")
 

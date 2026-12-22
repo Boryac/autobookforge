@@ -1,0 +1,69 @@
+/* Shared reading: picture and caption first, companion zones below. */
+body { line-height: 1.76; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 54rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+h1.chapter-title {
+  max-width: 26em;
+  margin: 1.4em auto 1em;
+  text-align: center;
+  line-height: 1.4;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > p {
+  max-width: 34em;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.chapter-body > div.abf-illustrated-lesson { display: block; max-width: 46rem; margin-inline: auto; }
+.chapter-body > div.abf-illustrated-lesson > figure {
+  margin: 0;
+  break-inside: avoid;
+}
+.chapter-body > div.abf-illustrated-lesson > figure > img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.chapter-body > div.abf-illustrated-lesson > figure > figcaption {
+  max-width: 38em;
+  margin: .6em auto 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.chapter-body .abf-lesson-zones > section { margin: 0; overflow-wrap: anywhere; }
+.chapter-body .abf-lesson-zones > .abf-lesson-child {
+  padding: 1em 0;
+  font-size: 1.22em;
+  line-height: 1.65;
+}
+.chapter-body .abf-lesson-zones > .abf-lesson-parent { padding-block: .5em; }
+.chapter-body .abf-lesson-zones > section > h2 { break-after: avoid; }
+.chapter-body .abf-lesson-zones > section > p {
+  text-align: left;
+  text-align: start;
+}
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-lesson-zones {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+      align-items: start;
+      gap: 1.55em;
+      margin-block-start: 1em;
+      padding-block-start: .7em;
+      border-block-start: thin solid currentColor;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-lesson-zones > .abf-lesson-child {
+      padding-block: 0;
+    }
+  }
+}

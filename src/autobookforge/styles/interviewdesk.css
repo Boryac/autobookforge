@@ -1,0 +1,53 @@
+/* Interview Desk: separate full-width prompt and inset continuous response. */
+body { line-height: 1.8; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 50rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+  padding-inline: clamp(1rem, 3vw, 1.6rem);
+}
+h1.chapter-title {
+  font-size: 1.72em;
+  line-height: 1.38;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > p { max-width: 38em; overflow-wrap: anywhere; }
+.chapter-body > section.abf-interview { min-width: 0; max-width: 44rem; margin: 1.55em auto; }
+.chapter-body > section.abf-interview > dl { display: block; }
+.chapter-body > section.abf-interview > dl > dt {
+  margin: 1.45em 0 .55em;
+  padding: .44em 0 .12em;
+  border-block-start: thin solid currentColor;
+  text-align: left;
+  text-align: start;
+  font-size: 1.13em;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  break-after: avoid;
+}
+.chapter-body > section.abf-interview > dl > dd {
+  margin: 0 0 .9em;
+  padding: 0;
+  padding-inline-start: .75em;
+  border: 0;
+  border-inline-start: thin solid currentColor;
+  overflow-wrap: anywhere;
+}
+.chapter-body > section.abf-interview > dl > dd > p {
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+@media screen and (min-width: 48em) {
+  div[class^="abf-indent-"]:not(.abf-vertical) section.abf-interview > dl > dd {
+    max-inline-size: 34em;
+    margin-inline-start: 15%;
+  }
+}

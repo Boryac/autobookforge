@@ -24,7 +24,8 @@ def _check(condition, message):
         raise ValueError(message)
 
 
-def _prepare(source, selection, source_sha, font_file, font_sha, width, height, margin, bleed, font_size, illustration):
+def _prepare(source, selection, source_sha, font_file, font_sha, width, height, margin, bleed, font_size, illustration, profile):
+    _check(profile in ('plain','editorial'), 'Unknown proof profile.')
     raw = verify_epub(source, source_sha)
     rows = read_selection(selection)
     selected = _select(raw, source_sha, rows)
@@ -64,20 +65,24 @@ def _prepare(source, selection, source_sha, font_file, font_sha, width, height, 
            "The explicitly selected font does not contain every authored glyph.")
     leading = s * max(1.5, float(font.ascender - font.descender) * 1.15)
     _check(0 < leading <= 3*s, "Unsupported font metrics.")
-    pages = [[]]
-    baseline = m + s * max(1, font.ascender)
-    initial = baseline
-    for text in blocks:
-        for line in _wrap(text, font, s, w-2*m):
-            baseline = _line(pages, line, baseline, initial, leading, h - m - leading)
-        baseline += 0.3*leading
+    if profile == "editorial":
+        pages, initial = _editorial_pages(rows, font, s, leading, w-2*m, m, h-m-leading)
+    else:
+        pages = [[]]
+        baseline = m + s * max(1, font.ascender)
+        initial = baseline
+        for text in blocks:
+            for line in _wrap(text, font, s, w-2*m):
+                baseline = _line(pages, line, baseline, initial, leading, h - m - leading)
+            baseline += 0.3*leading
+        pages=[[(y,line,s) for y,line in page] for page in pages]
     art_plan = None
     if art is not None:
         from print_proof_registered_art import image_rect
         _check(len(pages) < _PAGES, "No page remains for the optional illustration.")
         proof_lines = [line for text in art_lines for line in _wrap(text, font, s, w-2*m)]
         _check(len(proof_lines) <= 8, "The illustration caption and recorded credit exceed eight lines.")
-        art_page = [(initial + n*leading,line) for n,line in enumerate(proof_lines)]
+        art_page = [(initial + n*leading,line,s) for n,line in enumerate(proof_lines)]
         bottom = art_page[-1][0] - s*font.descender
         rect = image_rect(art[0],w,h,m,b,bottom,s)
         pages.append(art_page)
@@ -85,7 +90,7 @@ def _prepare(source, selection, source_sha, font_file, font_sha, width, height, 
         art = art[1],rect
     footer_y = h - m + s
     _check(footer_y - s*font.descender < h and footer_y - s*font.ascender >
-           max(y + -s*font.descender for page in pages for y,_ in page),
+           max(y - size*font.descender for page in pages for y,_,size in page),
            "Page number exceeds its safe area.")
     proof = {"schema": "autobookforge.epub-public-print-proof.v1", "source_sha256": source_sha,
              "font_sha256": font_sha, "selection": selected, "page_count": len(pages),
@@ -93,6 +98,8 @@ def _prepare(source, selection, source_sha, font_file, font_sha, width, height, 
              "box_bleed_mm": bleed, "font_size_mm": font_size, "print_certified": False}
     if art_plan is not None:
         proof["illustration"] = art_plan
+    if profile != "plain":
+        proof["profile"]=profile
     canonical = json.dumps(proof, ensure_ascii=False, sort_keys=True, separators=(",",":")).encode("utf-8")
     return {**proof,"accept":sha256(canonical).hexdigest()}, pages, font_data, dimensions, footer_y, pymupdf, art
 
@@ -124,10 +131,63 @@ def _line(pages, line, baseline, initial, leading, end):
     return baseline + leading
 
 
+def _editorial_pages(rows,font,size,leading,width,margin,end):
+    """Larger chapter headings with kept next lines and simple paragraph widow control."""
+    heading_size=size*1.2
+    initial=margin+heading_size*max(1,font.ascender)
+    pages=[[]]
+    baseline=initial
+
+    def new_page():
+        nonlocal baseline
+        _check(pages[-1] and len(pages)<_PAGES,"Editorial proof page limit or geometry.")
+        pages.append([])
+        baseline=initial
+
+    def put(lines,fontsize,step):
+        nonlocal baseline
+        for line in lines:
+            _check(baseline<=end+1e-6,"Editorial proof line exceeds page geometry.")
+            pages[-1].append((baseline,line,fontsize))
+            baseline+=step
+
+    notice=list(_wrap(_NOTICE,font,size*.9,width))
+    put(notice,size*.9,leading)
+    baseline+=.4*leading
+    for row in rows:
+        headings=list(_wrap(row["title"],font,heading_size,width))
+        body_lines=[list(_wrap(p,font,size,width)) for p in row["paragraphs"]]
+        gap=.25*leading
+        heading_step=1.2*leading
+        keep=len(headings)*heading_step+gap+(min(2,len(body_lines[0]))-1)*leading
+        _check(initial+keep<=end+1e-6,"Title plus first authored lines cannot fit a page.")
+        if baseline+keep>end:
+            new_page()
+        put(headings,heading_size,heading_step)
+        baseline+=gap
+        for words in body_lines:
+            remaining=list(words)
+            while remaining:
+                fit=max(0,int((end-baseline)//leading)+1)
+                if fit==0 or (fit==1 and len(remaining)>1):
+                    new_page()
+                    continue
+                count=min(fit,len(remaining))
+                if len(remaining)-count==1 and count>2:
+                    count-=1
+                put(remaining[:count],size,leading)
+                remaining=remaining[count:]
+                if remaining:
+                    new_page()
+            baseline+=.35*leading
+        baseline+=.4*leading
+    return pages,initial
+
+
 def print_proof(source, selection, source_sha, font, font_sha, width, height, margin, bleed, size,
-                *, output=None, accept=None, illustration=None):
+                *, output=None, accept=None, illustration=None, profile="plain"):
     proof,pages,font_data,dimensions,footer_y,pdf,art = _prepare(
-        source,selection,source_sha,font,font_sha,width,height,margin,bleed,size,illustration)
+        source,selection,source_sha,font,font_sha,width,height,margin,bleed,size,illustration,profile)
     if output is None:
         return {**proof,"state":"preview"}
     _check(accept == proof["accept"], "Public scope, font or proof settings changed; preview again.")
@@ -142,8 +202,8 @@ def print_proof(source, selection, source_sha, font, font_sha, width, height, ma
                 doc.xref_set_key(page.xref,"BleedBox",f"[0 0 {w+2*b:.5f} {h+2*b:.5f}]")
                 doc.xref_set_key(page.xref,"TrimBox",f"[{b:.5f} {b:.5f} {w+b:.5f} {h+b:.5f}]")
                 page.insert_font(fontname=_FONT,fontbuffer=font_data)
-                for y,line in lines:
-                    page.insert_text((b+m,b+y),line,fontname=_FONT,fontsize=s)
+                for y,line,line_size in lines:
+                    page.insert_text((b+m,b+y),line,fontname=_FONT,fontsize=line_size)
                 if art is not None and i == len(pages):
                     sample,rect = art
                     info = proof["illustration"]
@@ -160,7 +220,7 @@ def print_proof(source, selection, source_sha, font, font_sha, width, height, ma
             _check(checked.page_count == len(pages), "Generated page count changed.")
             for i,lines in enumerate(pages,1):
                 page = checked[i-1]
-                expected = [line for _,line in lines] + [f"Page {i}"]
+                expected = [line for _,line,_ in lines] + [f"Page {i}"]
                 _check(page.get_text("text",flags=pdf.TEXTFLAGS_TEXT|pdf.TEXT_INHIBIT_SPACES).splitlines() == expected,
                        "Extracted public text does not exactly match the approved proof lines.")
                 _check(not page.get_links(), "Unexpected linked content.")
@@ -188,6 +248,7 @@ def main():
     parser.add_argument("font",type=Path)
     for name in ("sha256","font-sha256","trim-width-mm","trim-height-mm","inside-margin-mm","box-bleed-mm","font-size-mm"):
         parser.add_argument("--"+name,required=True)
+    parser.add_argument("--profile",choices=("plain","editorial"),default="plain")
     parser.add_argument("--accept")
     parser.add_argument("--output",type=Path)
     parser.add_argument("--art-registry",type=Path)
@@ -205,7 +266,7 @@ def main():
     try:
         report = print_proof(args.source,args.selection,args.sha256,args.font,args.font_sha256,
                              args.trim_width_mm,args.trim_height_mm,args.inside_margin_mm,args.box_bleed_mm,
-                             args.font_size_mm,output=args.output,accept=args.accept,illustration=illustration)
+                             args.font_size_mm,output=args.output,accept=args.accept,illustration=illustration,profile=args.profile)
     except (OSError,ValueError) as error:
         parser.exit(2,f"Not generated: {getattr(error,'strerror',None) or str(error)}\n")
     print(json.dumps(report,ensure_ascii=False))

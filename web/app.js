@@ -131,14 +131,22 @@ function acceptFile(file) {
 
 /* ---------------- 开始处理 ---------------- */
 const LAYOUT_STRUCTURES = Object.freeze({
+  gazetteer: {input:'#annalRecordFile', label:'纪事选段', restriction:'在原稿同一章直接选定连续且唯一的日期、正文与编者按。允许显式选择横排或竖排 EPUB，但不保证实际阅读器版式。'},
+  workbenchfolio: {composition:true,
+    hint:'并排布局需要 v2 主清单在同一章分别指定互不重叠的 procedure（步骤）和 reference-table（参考表），原稿中参考表要紧跟步骤。先检查选段，再确认同一稿件、清单和设置；不会自动配表。只有参考表可用本页参考表清单，单独的步骤请用 CLI 的 --authored-procedure。'},
+  thresholdfolio: {input:'#authoredEpigraphFile', alsoComposition:true, label:'章首题辞',
+    restriction:'只匹配原稿章首的引文及署名，随后必须有正文。同章题辞与诗节另用 v2 主清单引用 epigraph 和 verse 子清单，不能与独立清单混用。不会从正文猜测题辞。'},
+  readalong: {input:'#illustratedLessonFile', asset:'#illustratedLessonPng', label:'亲子阅读', restriction:'需同时选择 JSON 及其声明的 PNG，核对原稿两段亲子读文、图片指纹和文本顺序。此流程不是固定版式，不检查视觉效果或版权。'},
+  interviewdesk: {composition:true,
+    hint:'访谈只通过组合清单导入：主清单引用 kind: interview 子清单与稿件章名。子清单需精确匹配 2–4 组原稿问答；同时提供主清单内的其他真实选段，例如另一章的书信。可在 Studio 整理访谈子清单。先检查，再确认同一稿件、清单和设置，不会自动把对话转成访谈。'},
+  chronograph: {input:'#authoredTimelineFile', label:'时间线', restriction:'只使用作者声明且与原稿顺序一致的日期和事件，不推断日期或重排。'},
   practicefolio: {input:'#authoredSelfCheckFile', label:'自测', restriction:'只使用作者声明的题目、选项、答案和解析。答案随 EPUB 提供，不适用于保密考试。'},
   lexiconfolio: {input:'#authoredGlossaryFile', label:'词汇表', restriction:'只为清单中明确选中的术语添加双向链接，不提取普通术语或生成释义。'},
   rehearsal: {input:'#dramaticScriptFile', label:'剧本'},
   lightserial: {input:'#systemPanelFile', label:'系统面板', restriction:'系统面板需横排且不能与其他清单合用；普通对白不会自动变成面板。'},
   criticalfolio: {input:'#scholarlyNoteFile', label:'章节尾注', restriction:'原文和尾注由作者明确写出，不自动补引文或来源。'},
   featuredesk: {label:'完整的特写标题、导语、署名、配图与图注', flow:'包含作者特写图文清单的 CLI 流程'},
-  letterdesk: {composition:true,
-    hint:'作者书信或时间线可作为整书结构的子清单进入 Web；遵守主清单的章节和搭配规则。若只处理一份书信或时间线清单，请使用 CLI。'},
+  letterdesk: {input:'#authoredLetterFile', label:'书信', restriction:'只匹配原稿中连续且唯一的日期、称呼、正文及落款，不推断人物或日期。单独的时间线用时间线清单；如需多个作者结构，使用整书组合清单。'},
   versefolio: {input:'#authoredVerseFile', label:'诗行'},
   openfolio: {label:'章首图与章题组合', flow:'带章首图清单的 CLI 流程'},
   atlasfolio: {label:'插图与原图注', flow:'带作者插图清单的 CLI 流程'},
@@ -154,6 +162,8 @@ function refreshLayoutStructure() {
   const hint = $('#layoutStructureHint');
   const choose = $('#layoutPickManifest');
   const check = $('#layoutCheckManifest');
+  $('#layoutPickAsset').hidden = !setup?.asset;
+  $('#layoutPickComposition').hidden = !setup?.alsoComposition;
   panel.hidden = !setup;
   check.hidden = !setup?.input;
   choose.hidden = !setup?.input && !setup?.composition;
@@ -175,13 +185,13 @@ function refreshLayoutStructure() {
     return;
   }
   const input = $(setup.input);
-  const selected = !!input.files[0];
+  const selected = !!input.files[0] && (!setup.asset || !!$(setup.asset).files[0]);
   choose.textContent = '选择' + setup.label + ' JSON';
   choose.setAttribute('aria-controls', input.id);
   check.disabled = !selected;
   hint.textContent = (selected ? '已选择' + setup.label + '清单，尚需核对原文。'
-    : '没有' + setup.label + '清单也可转书，但不会生成对应结构。')
-    + '选段检查只核对原文，不导出、不验证视觉效果；格式仅选 EPUB、关闭 LLM，TXT 不超过 1 MiB。'
+    : (setup.asset ? '请同时选择清单和对应图片。' : '没有' + setup.label + '清单也可转书，但不会生成对应结构。'))
+    + '选段检查不导出、不验证视觉效果；格式仅选 EPUB、关闭 LLM，TXT 不超过 1 MiB。'
     + (setup.restriction || '');
 }
 
@@ -201,6 +211,7 @@ function invalidateAuthoredPreflight() {
 async function startConvert(preflight = false) {
   if (!state.file) { toast('请先选择 TXT 文件'); return; }
   const s = getSettings();
+  if (!preflight && state.file.size > 32 * 1024 * 1024) { toast('网页上传的 TXT 不得超过 32 MiB。'); return; }
   if (s.style === 'columnleaf' && !s.vertical) {
     toast('竖笺需要开启竖排；若要横排，请改选其他版式。');
     $('#chkVertical').focus();
@@ -214,8 +225,78 @@ async function startConvert(preflight = false) {
   const authoredChat = $('#authoredChatFile').files[0];
   const authoredGlossary = $('#authoredGlossaryFile').files[0];
   const authoredSelfCheck = $('#authoredSelfCheckFile').files[0];
+  const authoredTimeline = $('#authoredTimelineFile').files[0];
+  const lesson = $('#illustratedLessonFile').files[0];
+  const lessonPng = $('#illustratedLessonPng').files[0];
+  const publicHistory = $('#publicHistoryFile').files[0];
+  const annal = $('#annalRecordFile').files[0];
+  const letter = $('#authoredLetterFile').files[0];
+  const epigraph = $('#authoredEpigraphFile').files[0];
+  const publicHistoryConfirmed = publicHistory && $('#publicHistoryConfirm').checked;
   const composition = $('#authoredCompositionFile').files[0];
   const children = [...$('#authoredCompositionChildren').files];
+  if (epigraph && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory || annal || letter
+    || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('章首题辞仅支持单独横排 EPUB。题辞与诗节同章时使用整书 v2 组合清单。');
+    return;
+  }
+  if (letter && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory || annal
+    || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('书信仅支持单独横排 EPUB，请关闭 LLM 和分节页饰，不与其他清单合用。');
+    return;
+  }
+  if (annal && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
+    || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('纪事选段仅支持单独 EPUB，请关闭 LLM 和分节页饰，不与其他清单合用。');
+    return;
+  }
+  if (publicHistory && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length
+    || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('公开版本历史仅支持单独横排 EPUB，请关闭 LLM 和分节页饰，不与其他清单合用。');
+    return;
+  }
+  if (publicHistory && !preflight && !publicHistoryConfirmed) {
+    toast('请确认将所选公开版本历史附在 EPUB 书末。');
+    $('#publicHistoryConfirm').focus();
+    return;
+  }
+  if (lesson || lessonPng) {
+    if (!lesson || !lessonPng || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png$/i.test(lessonPng.name)
+        || !lessonPng.size || lessonPng.size > 2 * 1024 * 1024) {
+      toast('请同时选择亲子阅读 JSON 和其中声明的一张 PNG（PNG 不超过 2 MiB）。');
+      return;
+    }
+    if (dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat
+        || authoredGlossary || authoredSelfCheck || authoredTimeline || composition || children.length
+        || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.vertical || s.llm || s.page_ornament === 'segment') {
+      toast('亲子阅读仅支持单独横排 EPUB，请关闭 LLM 及分节页饰，不与其他清单合用。');
+      return;
+    }
+  }
+  if (authoredTimeline && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || composition || children.length || s.formats.length !== 1 || s.formats[0] !== 'epub'
+    || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('时间线仅支持单独横排 EPUB。请关闭 LLM 和分节页饰，且不要与其他清单合用。');
+    return;
+  }
+  if (authoredTimeline && (!authoredTimeline.size || authoredTimeline.size > 16 * 1024)) {
+    toast('请选择 16 KiB 以内的非空时间线 JSON。');
+    return;
+  }
   if (authoredSelfCheck && (
     dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
     || composition || children.length || s.formats.length !== 1 || s.formats[0] !== 'epub'
@@ -286,10 +367,10 @@ async function startConvert(preflight = false) {
     return;
   }
   if (dramaticScript && (authoredVerse || scholarlyNote)) { toast('剧本清单不能与诗行或章末注释清单并用'); return; }
-  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, composition].filter(Boolean);
+  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, authoredTimeline, lesson, publicHistory, annal, letter, epigraph, composition].filter(Boolean);
   if (manifests.length) {
-    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > 16 * 1024)) {
-      toast('选段清单须为非空 .json 文件，且不超过 16 KiB');
+    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > (manifest === authoredGlossary ? 32 : manifest === epigraph ? 8 : 16) * 1024)) {
+      toast('选段清单须为非空 .json 文件，且不超过各清单标注的限制');
       return;
     }
     if (s.formats.length !== 1 || s.formats[0] !== 'epub' || s.page_ornament === 'segment') {
@@ -314,6 +395,18 @@ async function startConvert(preflight = false) {
   if (authoredChat) fd.append('authored_chat_file', authoredChat);
   if (authoredGlossary) fd.append('authored_glossary_file', authoredGlossary);
   if (authoredSelfCheck) fd.append('authored_self_check_file', authoredSelfCheck);
+  if (authoredTimeline) fd.append('authored_timeline_file', authoredTimeline);
+  if (annal) fd.append('annal_record_file',annal);
+  if (letter) fd.append('authored_letter_file',letter);
+  if (epigraph) fd.append('authored_epigraph_file',epigraph);
+  if (publicHistory) {
+    fd.append('public_history_file',publicHistory);
+    if (!preflight && publicHistoryConfirmed) fd.append('public_history_confirmed','true');
+  }
+  if (lesson) {
+    fd.append('illustrated_lesson_file',lesson);
+    fd.append('illustrated_lesson_png',lessonPng);
+  }
   if (composition) {
     fd.append('authored_composition_file', composition);
     for (const child of children) fd.append('authored_composition_children', child);
@@ -354,6 +447,12 @@ async function startConvert(preflight = false) {
       && $('#authoredChatFile').files[0] === authoredChat
       && $('#authoredGlossaryFile').files[0] === authoredGlossary
       && $('#authoredSelfCheckFile').files[0] === authoredSelfCheck
+      && $('#authoredTimelineFile').files[0] === authoredTimeline
+      && $('#illustratedLessonFile').files[0] === lesson && $('#illustratedLessonPng').files[0] === lessonPng
+      && $('#publicHistoryFile').files[0] === publicHistory
+      && $('#annalRecordFile').files[0] === annal
+      && $('#authoredLetterFile').files[0] === letter
+      && $('#authoredEpigraphFile').files[0] === epigraph
       && $('#authoredCompositionFile').files[0] === composition && sameChildren();
     status.textContent = "正在检查选段…";
     fd.append("authored_preflight", "true");
@@ -363,6 +462,15 @@ async function startConvert(preflight = false) {
       if (current()) {
         status.textContent = response.ok && typeof result.message === "string"
           ? result.message : (typeof result.detail === "string" ? result.detail : "选段检查失败。");
+        if (publicHistory && response.ok && result.ready === true
+            && Number.isInteger(result.checked_public_history_entries)
+            && result.checked_public_history_entries >= 2 && result.checked_public_history_entries <= 8) {
+          status.textContent += ' 已检查 ' + result.checked_public_history_entries + ' 条公开版本。';
+        }
+        if (lesson && response.ok && result.ready === true
+            && typeof result.checked_lesson_png_sha256 === 'string' && /^[a-f0-9]{64}$/.test(result.checked_lesson_png_sha256)) {
+          status.textContent += ' 已核对的 PNG SHA-256：' + result.checked_lesson_png_sha256;
+        }
         if (composition && response.ok && result.ready === true && typeof result.composition_approval === 'string' && /^[a-f0-9]{64}$/.test(result.composition_approval)) {
           approvedComposition = {file,plan:composition,children,settings:compositionOptions,approval:result.composition_approval};
           $('#compositionApprovalLabel').hidden = false;
@@ -2133,16 +2241,30 @@ function bind() {
       $('#authoredCompositionFile').focus();
     }
   });
+  $('#layoutPickComposition').addEventListener('click', () => {
+    if (!LAYOUT_STRUCTURES[segValue('#segStyle')]?.alsoComposition) return;
+    $('#compositionUpload').open = true;
+    $('#authoredCompositionFile').focus();
+  });
+  $('#layoutPickAsset').addEventListener('click', () => {
+    const asset = LAYOUT_STRUCTURES[segValue('#segStyle')]?.asset;
+    if (asset) $(asset).click();
+  });
   $('#layoutCheckManifest').addEventListener('click', () => {
     const setup = LAYOUT_STRUCTURES[segValue('#segStyle')];
-    if (!setup?.input || !$(setup.input).files[0]) return;
+    if (!setup?.input || !$(setup.input).files[0] || (setup.asset && !$(setup.asset).files[0])) return;
     startConvert(true);
     if ($('#authoredPreflightStatus').textContent) $('#authoredPreflightStatus').focus();
   });
-  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile']) {
+  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile', '#authoredTimelineFile', '#illustratedLessonFile', '#illustratedLessonPng', '#annalRecordFile', '#authoredLetterFile', '#authoredEpigraphFile']) {
     $(id).addEventListener('change', refreshLayoutStructure);
   }
   refreshLayoutStructure();
+  $('#publicHistoryFile').addEventListener('change', () => {
+    $('#publicHistoryConfirm').checked = false;
+    $('#publicHistoryConfirmLabel').hidden = !$('#publicHistoryFile').files[0];
+    invalidateAuthoredPreflight();
+  });
   for (const event of ['input', 'change']) document.addEventListener(event, e => {
     if (e.target.id !== 'compositionApprovalCheck' && e.target.closest('.side, #viewUpload')) invalidateAuthoredPreflight();
   });
@@ -2166,6 +2288,15 @@ function bind() {
     $('#authoredChatFile').value = '';
     $('#authoredGlossaryFile').value = '';
     $('#authoredSelfCheckFile').value = '';
+    $('#authoredTimelineFile').value = '';
+    $('#illustratedLessonFile').value = '';
+    $('#illustratedLessonPng').value = '';
+    $('#authoredEpigraphFile').value = '';
+    $('#authoredLetterFile').value = '';
+    $('#annalRecordFile').value = '';
+    $('#publicHistoryFile').value = '';
+    $('#publicHistoryConfirm').checked = false;
+    $('#publicHistoryConfirmLabel').hidden = true;
     $('#authoredCompositionFile').value = '';
     $('#authoredCompositionChildren').value = '';
     refreshLayoutStructure();

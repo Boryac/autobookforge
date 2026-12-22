@@ -1,20 +1,20 @@
 import { useState } from 'react';
 import { prepareInterviewManifest, type StudioInterviewManifest } from '../core/authoredInterviewManifest';
 
-export function StudioAuthoredInterview({ lines, current, busy, chapterTitle, save }: {
-  lines: readonly string[]; current: () => boolean; busy: boolean; chapterTitle: string;
+export function StudioAuthoredInterview({ lines, current, busy, chapterTitle, chapterIndex = 0, save }: {
+  lines: readonly string[]; current: () => boolean; busy: boolean; chapterTitle: string; chapterIndex?: number;
   save: (manifest: StudioInterviewManifest) => void;
 }) {
   const [first, setFirst] = useState('');
   const [groups, setGroups] = useState('');
   const [counts, setCounts] = useState<string[]>([]);
   const chosen = first !== '' && counts.length === Number(groups) && counts.length >= 2 && counts.every(Boolean);
-  const preview = chosen && current() ? prepareInterviewManifest(lines, Number(first), counts.map(Number)) : null;
+  const preview = chosen && current() ? prepareInterviewManifest(lines, Number(first), counts.map(Number), chapterIndex) : null;
   if (lines.length < 4) return <p role="status">访谈至少需要两组问答，共 4 行非空原文。</p>;
 
   return <section aria-label="选择访谈原文" style={{ overflowWrap: 'anywhere' }}>
     <p>选择第一个问题、问答组数，再逐组指定回答占用的原文行数。不会识别问号、推断人物或补写文字。</p>
-    <p>这是组合版式的子清单，不是独立 CLI 参数。它只指向第 1 章；完整书稿的首章须精确匹配。父清单 design.json 还需在其他章节指定另一种版式。</p>
+    <p>这是组合版式的子清单，不是独立 CLI 参数。它只指向当前章；完整书稿中的对应章须精确匹配。父清单 design.json 还需在其他章节指定另一种版式。</p>
     <label>首个问题所在行 <select value={first} disabled={busy} onChange={event => {
       if (current()) { setFirst(event.currentTarget.value); setGroups(''); setCounts([]); }
     }}>

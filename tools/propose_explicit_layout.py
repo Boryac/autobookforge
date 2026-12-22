@@ -1,5 +1,6 @@
 """Propose exact authored layout selections only from explicit markers and author-chosen speaker rows."""
 import argparse
+from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -240,12 +241,38 @@ def _json(value):
     return (json.dumps(value,ensure_ascii=False,indent=2)+"\n").encode("utf8")
 
 
+_AUTO_STRUCTURE_STYLE = {
+    "interview": "interviewdesk", "timeline": "chronograph", "procedure": "stepmanual",
+    "system-panel": "lightserial", "chat": "taleschat",
+}
+
+
+def choose_auto_style(kinds, withheld):
+    """Use only verified, explicitly authored structure kinds; no genre or aesthetic inference."""
+    if not kinds or any(kind not in _AUTO_STRUCTURE_STYLE for kind in kinds):
+        raise ValueError("automatic style needs supported exact authored structure kinds")
+    counts = Counter(kinds)
+    total = len(kinds)
+    top, amount = counts.most_common(1)[0]
+    style = "marginal"
+    reason = "mixed_structures_neutral"
+    if withheld:
+        reason = "ambiguous_chapters_neutral"
+    elif amount >= 2 and 3*amount >= 2*total and _AUTO_STRUCTURE_STYLE[top] in STYLE_LABELS:
+        style = _AUTO_STRUCTURE_STYLE[top]
+        reason = "dominant_verified_structure"
+    if style not in STYLE_LABELS:
+        raise ValueError("candidate style is not registered")
+    return style, {"policy":"explicit-structure-style-v1","reason":reason,
+                   "matched_structure_counts":dict(sorted(counts.items())),"author_approval_required":True}
+
+
 def propose(source, source_sha256, style, output, *, left_speaker=None, right_speaker=None,
             opener_manifest=None, opener_sha256=None):
     source=Path(source)
     _safe_local(source)
     if (source.suffix.lower()!=".txt" or not re.fullmatch("[a-f0-9]{64}",source_sha256)
-            or style not in STYLE_LABELS or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,63}",output)):
+            or (style != "auto" and style not in STYLE_LABELS) or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,63}",output)):
         raise ValueError("Choose exact local TXT SHA, recognized explicit style, and fresh adjacent directory.")
     dest=source.absolute().parent/output
     if dest.exists() or dest.is_symlink():
@@ -267,6 +294,9 @@ def propose(source, source_sha256, style, output, *, left_speaker=None, right_sp
     offers,held=detect(book, speakers=speakers, raw_source=text)
     if len(offers)<2 or len({row[2] for row in offers})<2:
         raise ValueError("No bounded combination with at least two distinct explicitly marked structure kinds.")
+    style_selection=None
+    if style=="auto":
+        style,style_selection=choose_auto_style([row[2] for row in offers],held)
     children={}
     placements=[]
     for index,title,kind,data in offers:
@@ -301,6 +331,8 @@ def propose(source, source_sha256, style, output, *, left_speaker=None, right_sp
                    "selected_chapter_indices":[row[0] for row in offers],
                    "withheld_ambiguous_chapter_indices":held,
                    "dry_run_verified":True,"publication_approved":False}
+    if style_selection is not None:
+        result_record["style_selection"]=style_selection
     if speakers is not None:
         result_record["chat_speakers"] = {"left": left_speaker, "right": right_speaker}
     if opener_pin is not None:

@@ -255,3 +255,27 @@ test('moved revision continuation requires a unique exact public paragraph in a 
   const [inexact]=stageRevisions(base,catalog([changed]),active);
   assert.equal(movedRevisionPublicAnchor(base,inexact,active,{paragraph:1,offset:0}),null);
 });
+
+test('known indirect trial/full ancestry conflicts invalidate navigation and staged offers consistently',async()=>{
+  const {knownLocalPredecessor,knownLocalRevisions,loadedRevisionContinuation}=await import('./revisions.mjs');
+  const trial=edition('sample',['one'],{sample:true});
+  const origin=edition('origin',['one'],{supersedes:'sample'});
+  const next=edition('next',['one'],{supersedes:'origin'});
+  const candidate=catalog([edition('planned',['one'],{supersedes:'origin'})]);
+  const at=routeFor('#read/atlas/origin/one'),after=routeFor('#read/atlas/next/one');
+  const anchor={paragraph:1,offset:0};
+  const unknown=catalog([origin,next]);
+  const [offer]=stageRevisions(unknown,candidate,at);
+  assert.ok(offer);
+  assert.equal(knownLocalPredecessor(unknown,after)?.edition.id,'origin');
+  assert.equal(knownLocalRevisions(unknown,at)[0]?.edition.id,'next');
+  assert.deepEqual(loadedRevisionContinuation(unknown,at,'next',anchor),{chapterId:'one',paragraph:1,offset:0});
+  const conflict=catalog([origin,next,trial]);
+  assert.equal(localEditionLineage(conflict.works[0]).find(item=>item.id==='next').state,'cross-scope-ancestor');
+  assert.deepEqual(knownLocalRevisions(conflict,at),[]);
+  assert.equal(knownLocalPredecessor(conflict,after),null);
+  assert.equal(loadedRevisionContinuation(conflict,at,'next',anchor),null);
+  assert.equal(loadedRevisionContinuation(conflict,after,'origin',anchor),null);
+  assert.deepEqual(stageRevisions(conflict,candidate,at),[]);
+  assert.equal(applyRevision(conflict,offer,at),null);
+});

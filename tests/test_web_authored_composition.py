@@ -76,6 +76,7 @@ class WebCompositionTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
             for version in (1,2):
+                opts={**opts,'style':'thresholdfolio' if version==2 else 'literary'}
                 body,plan,children=self.fixture(version)
                 with patch("autobookforge.api.composition_upload.TemporaryDirectory",
                            side_effect=lambda **kw: TemporaryDirectory(dir=root,**kw)):
@@ -114,6 +115,17 @@ class WebCompositionTest(unittest.TestCase):
                     selected=ET.fromstring(artifact.read(f"EPUB/chap_{1 if version==1 else 0:04}.xhtml"))
                     self.assertIsNotNone(first.find(".//{*}figure[@class='chapter-epigraph']"))
                     self.assertIsNotNone(selected.find(".//{*}p[@class='verse-stanza']"))
+                    if version == 2:
+                        css=artifact.read("EPUB/style/main.css")
+                        self.assertIn(b".chapter-epigraph:first-child:has(+ p)",css)
+                        chapter_body=list(first.find(".//{*}div[@class='chapter-body']"))
+                        self.assertEqual(chapter_body[0].get("class"),"chapter-epigraph")
+                        self.assertTrue(chapter_body[1].tag.endswith("}p"))
+                        data=json.loads(children[0][1])
+                        self.assertEqual(chapter_body[0].findtext("{*}blockquote/{*}p"),data["quote"])
+                        self.assertEqual(chapter_body[0].findtext("{*}figcaption"),data["attribution"])
+                        self.assertEqual([span.text for span in selected.findall(".//{*}p[@class='verse-stanza']/{*}span")],
+                                         json.loads(children[1][1])["stanzas"][0])
                 self.assertEqual(source.read_bytes(),body)
 
     def test_native_system_panel_is_allowed_as_own_chapter_not_same_chapter_pair(self):
@@ -155,3 +167,102 @@ class WebCompositionTest(unittest.TestCase):
         bad={**plan,"placements":[plan["placements"][1],contender]}
         with self.assertRaises(ValueError):
             self.pick(bad,[children[1],("panel.json",parsed_panel)])
+
+    def test_interviewdesk_reviewed_exact_composition_and_actual_question_answer_semantics(self):
+        body, plan, children = self.fixture(1)
+        chapter = "第三章 访谈"
+        interview = {"chapter_index": 2, "exchanges": [
+            {"question": "第一次是在哪儿记录的？", "answer": ["在旧桥下面。", "第二段记录了水位。"]},
+            {"question": "后来怎么确认？", "answer": ["对照了第二份笔记。"]},
+        ]}
+        rows = [line for exchange in interview["exchanges"] for line in (exchange["question"], *exchange["answer"])]
+        body += ("\n\n" + "\n\n".join([chapter, "访谈按原样记录。", *rows, "问答结束。"])).encode()
+        plan["placements"].append({"kind": "interview", "chapter_title": chapter, "selection": "interview.json"})
+        children.append(("interview.json", encoded(interview)))
+        upload = self.pick(plan, children)
+        v2 = self.pick({**plan,"schema":"autobookforge.authored-composition.v2"}, children)
+        opts = {"formats":["epub"], "title":"Synthetic", "author":"Author", "llm":False,
+                "correct_level":0, "style":"interviewdesk", "indent_mode":"space",
+                "page_ornament":"chapter", "vertical":False}
+        approved, pin = bind_composition_source(BytesIO(body), "book.txt", upload, opts)
+        changed = body.replace(rows[0].encode(), b"Different question.")
+        _, changed_pin = bind_composition_source(BytesIO(changed), "book.txt", upload, opts)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("autobookforge.api.authored_preflight.TemporaryDirectory",
+                       side_effect=lambda **kw: TemporaryDirectory(dir=root, **kw)):
+                for selection in (upload.selection, v2.selection):
+                    self.assertTrue(preflight_authored_manuscript(BytesIO(approved), "book.txt", opts,
+                        composition=selection)["ready"])
+                self.assertFalse(preflight_authored_manuscript(BytesIO(changed), "book.txt", opts,
+                    composition=upload.selection)["ready"])
+            self.assertEqual(list(root.iterdir()), [])
+            token = issue_composition_approval(pin)
+            self.assertTrue(matches_composition_approval(True, token, pin))
+            self.assertFalse(matches_composition_approval(True, token, changed_pin))
+            source = root / "book.txt"
+            source.write_bytes(approved)
+            manager = JobManager()
+            job = manager.create(source.name, str(source), {**opts, "output_dir":str(root / "out"),
+                                 "cover":False,"font_embed":"none"}, authored_composition=upload.selection)
+            manager._run(job)
+            self.assertEqual(job.status, "done", job.error)
+            with ZipFile(job.result["output_files"]["epub"]) as epub:
+                doc = ET.fromstring(epub.read("EPUB/chap_0002.xhtml"))
+                self.assertIn(b"Interview Desk", epub.read("EPUB/style/main.css"))
+            terms = list(doc.find(".//{*}section[@class='abf-interview']/{*}dl"))
+            self.assertEqual([term.tag.rsplit("}",1)[-1] for term in terms], ["dt", "dd"] * 2)
+            self.assertEqual([(q.text,[p.text for p in a]) for q,a in zip(terms[::2],terms[1::2],strict=True)],
+                             [(row["question"],row["answer"]) for row in interview["exchanges"]])
+
+    def test_workbenchfolio_v2_technical_pair_exact_review_and_native_epub_order(self):
+        chapter = "第一章 核对账目"
+        task = {"chapter_index":0,"title":"核对两份清单","preparation":["准备现有资料。"],
+                "steps":["先查看标题。","再核对表格。"],"verification":"最后复查两处编号。"}
+        table = {"chapter_index":0,"caption":"编号查询","header":["记录","编号"],
+                 "rows":[["初版","甲一"],["再版","乙二"]]}
+        rows=[chapter,"先了解本次工作。",task["title"],*task["preparation"],*task["steps"],task["verification"],
+              table["caption"],*[" | ".join(row) for row in [table["header"],*table["rows"]]],
+              "核对完毕。","第二章 后续复查","下一次复核应使用另一册资料。"]
+        body="\n\n".join(rows).encode()
+        plan={"schema":"autobookforge.authored-composition.v2","placements":[
+            {"kind":"procedure","chapter_title":chapter,"selection":"procedure.json"},
+            {"kind":"reference-table","chapter_title":chapter,"selection":"table.json"},
+        ]}
+        children=[("procedure.json",encoded(task)),("table.json",encoded(table))]
+        with self.assertRaises(ValueError):
+            self.pick({**plan,"schema":"autobookforge.authored-composition.v1"},children)
+        selection=self.pick(plan,children)
+        opts={"formats":["epub"],"title":"Workbench","author":"Author","llm":False,"correct_level":0,
+              "style":"workbenchfolio","indent_mode":"space","page_ornament":"chapter","vertical":False}
+        source_bytes,pin=bind_composition_source(BytesIO(body),"manual.txt",selection,opts)
+        stale=body.replace(task["steps"][0].encode(),b"Changed step.")
+        _,old_pin=bind_composition_source(BytesIO(stale),"manual.txt",selection,opts)
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            with patch("autobookforge.api.authored_preflight.TemporaryDirectory",
+                       side_effect=lambda **kw: TemporaryDirectory(dir=root,**kw)):
+                self.assertTrue(preflight_authored_manuscript(BytesIO(source_bytes),"manual.txt",opts,
+                    composition=selection.selection)["ready"])
+                self.assertFalse(preflight_authored_manuscript(BytesIO(stale),"manual.txt",opts,
+                    composition=selection.selection)["ready"])
+            self.assertEqual(list(root.iterdir()),[])
+            approval=issue_composition_approval(pin)
+            self.assertTrue(matches_composition_approval(True,approval,pin))
+            self.assertFalse(matches_composition_approval(True,approval,old_pin))
+            src=root/"manual.txt"
+            src.write_bytes(source_bytes)
+            manager=JobManager()
+            job=manager.create(src.name,str(src),{**opts,"output_dir":str(root/"out"),"cover":False,"font_embed":"none"},
+                               authored_composition=selection.selection)
+            manager._run(job)
+            self.assertEqual(job.status,"done",job.error)
+            with ZipFile(job.result["output_files"]["epub"]) as epub:
+                self.assertIn(b"grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);",epub.read("EPUB/style/main.css"))
+                doc=ET.fromstring(epub.read("EPUB/chap_0000.xhtml"))
+            start,procedure,lookup,end=list(doc.find(".//{*}div[@class='chapter-body']"))
+            self.assertEqual((start.text,end.text),(rows[1],rows[-3]))
+            self.assertEqual([node.text for node in procedure.findall(".//{*}ol/{*}li")],task["steps"])
+            self.assertEqual(lookup.findtext("{*}caption"),table["caption"])
+            self.assertEqual([h.get("scope") for h in lookup.findall(".//{*}th")],["col","col","row","row"])
+            self.assertEqual(src.read_bytes(),body)

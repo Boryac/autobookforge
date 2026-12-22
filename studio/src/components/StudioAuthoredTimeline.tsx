@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { prepareTimelineManifest, type StudioTimelineManifest } from '../core/authoredTimelineManifest';
 
-export function StudioAuthoredTimeline({ lines, current, busy, chapterTitle, save }: {
-  lines: readonly string[]; current: () => boolean; busy: boolean; chapterTitle: string;
+export function StudioAuthoredTimeline({ lines, current, busy, chapterTitle, chapterIndex = 0, save }: {
+  lines: readonly string[]; current: () => boolean; busy: boolean; chapterTitle: string; chapterIndex?: number;
   save: (manifest: StudioTimelineManifest) => void;
 }) {
   const [first, setFirst] = useState('');
   const [count, setCount] = useState('');
-  const preview = first !== '' && count !== '' && current() ? prepareTimelineManifest(lines, Number(first), Number(count)) : null;
+  const preview = first !== '' && count !== '' && current() ? prepareTimelineManifest(lines, Number(first), Number(count), chapterIndex) : null;
   if (lines.length < 5) return <p role="status">时间线至少需要 5 行非空原文。</p>;
 
   return <section aria-label="选择时间线原文" style={{ overflowWrap: 'anywhere' }}>

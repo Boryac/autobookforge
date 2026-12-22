@@ -54,7 +54,6 @@ DEFAULT_AD_PATTERNS: tuple[str, ...] = (
 )
 
 _MULTI_SPACE = re.compile(r"[ \t\u00a0\u2000-\u200a]{2,}")
-_MULTI_BLANK = re.compile(r"\n{3,}")
 _SCENE_BAD_TAIL = re.compile(r"[。！？…；：，、]$")
 _SCENE_BAD_ANY = re.compile(r"[。！？…；]")
 
@@ -252,12 +251,16 @@ def prepare(
             out_lines.append(indent + s)
         else:
             out_lines.append(s)
+        stats.lines_out += 1
         prev_blank = False
         i += 1
 
-    result = _MULTI_BLANK.sub("\n\n", "\n".join(out_lines)).strip("\n")
-    stats.lines_out = len([x for x in result.split("\n") if x])
-    return PreparedText(result, stats, meta, heading_lines)
+    # The loop emits no leading/adjacent blank records. Drop at most one
+    # terminal blank, then release the source rows before the single join.
+    if out_lines and not out_lines[-1]:
+        out_lines.pop()
+    del kept, flags, verbatim
+    return PreparedText("\n".join(out_lines), stats, meta, heading_lines)
 
 
 def clean_text(

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass
+from tempfile import mkstemp
 
 CALIBRE_OUTPUT_FORMATS = frozenset({"mobi", "azw3"})
 
@@ -64,22 +66,37 @@ def convert_to_mobi(
         return ConvertResult(False, out_path, "未检测到 Calibre（ebook-convert），已跳过转换")
 
     out_dir = os.path.dirname(os.path.abspath(out_path))
-    os.makedirs(out_dir, exist_ok=True)
-
-    cmd = [exe, epub_path, out_path, "--no-inline-toc"]
-    if kindle_profile:
-        cmd += ["--output-profile", "kindle"]
-    if out_path.lower().endswith((".mobi", ".azw3")):
-        cmd += ["--mobi-file-type", mobi_file_type]
-
+    suffix = os.path.splitext(out_path)[1]  # Calibre selects its writer by suffix.
+    stage = None
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
-    except Exception as exc:  # pragma: no cover
-        return ConvertResult(False, out_path, f"转换异常: {exc}")
+        os.makedirs(out_dir, exist_ok=True)
+        fd, stage = mkstemp(prefix=".abf-convert-", suffix=suffix, dir=out_dir)
+        os.close(fd)
+        cmd = [exe, epub_path, stage, "--no-inline-toc"]
+        if kindle_profile:
+            cmd += ["--output-profile", "kindle"]
+        if suffix.lower() in (".mobi", ".azw3"):
+            cmd += ["--mobi-file-type", mobi_file_type]
 
-    if proc.returncode != 0:
-        return ConvertResult(False, out_path, f"Calibre 返回码 {proc.returncode}: {proc.stderr.strip()[:300]}")
-    return ConvertResult(True, out_path, "转换成功")
+        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              text=True, timeout=900)
+        if proc.returncode != 0:
+            return ConvertResult(False, out_path, f"Calibre 返回码 {proc.returncode}: {(proc.stderr or '').strip()[:300]}")
+        info = os.lstat(stage)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            return ConvertResult(False, out_path, "未生成有效的转换文件")
+        os.replace(stage, out_path)
+        stage = None
+        return ConvertResult(True, out_path, "转换成功")
+    except Exception as exc:
+        return ConvertResult(False, out_path, f"转换异常: {exc}")
+    finally:
+        if stage is not None:
+            try:
+                os.unlink(stage)
+            except OSError:
+                pass
+
 
 
 def convert_formats(epub_path: str, out_dir: str, base_name: str, formats: list[str]) -> dict[str, ConvertResult]:

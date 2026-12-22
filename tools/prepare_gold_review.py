@@ -86,20 +86,46 @@ def write_packet(source,output,*,scope=None,lexicon=None):
     return packet
 
 
+def write_selected_rules(source,review_packet,output,ids,*,scope=None,lexicon=None):
+    if (source.suffix.lower()!=".txt" or review_packet.suffix.lower()!=".json"
+            or output.suffix.lower()!=".json"):
+        raise ValueError("choose explicit local TXT, exact review JSON, and a new proposal JSON")
+    raw=read_bounded(source,MAX_SOURCE)
+    current=build_packet(raw,source.name,scope=scope,lexicon=lexicon)
+    if read_bounded(review_packet,MAX_PACKET)!=encode(current):
+        raise ValueError("exact gold review packet, local rule file, scope or source changed")
+    rule_check=current["checks"]["rule"]
+    if rule_check["state"]!="collected":
+        raise ValueError("no exact rule review available")
+    # Existing native proposal validator re-checks rule IDs, uniqueness and all exact source occurrences.
+    proposal=rules.select_proposal(raw,rules.encode(rule_check["report"]),ids)
+    if read_bounded(source,MAX_SOURCE)!=raw:
+        raise ValueError("source changed during selection; no proposal written")
+    write_new(output,proposal)
+    return proposal
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--repeat-scope",type=Path)
     parser.add_argument("--lexicon",type=Path)
+    parser.add_argument("--packet",type=Path,help="exact previously generated packet for rule proposal")
+    parser.add_argument("--rule-id",action="append",help="explicit rule ID to select; repeat 1 to 8 times")
     args=parser.parse_args()
     try:
         scope=read_bounded(args.repeat_scope,repetition.MAX_MANIFEST) if args.repeat_scope else None
         lexicon=read_bounded(args.lexicon,terminology.MAX_LEXICON) if args.lexicon else None
-        write_packet(args.source,args.output,scope=scope,lexicon=lexicon)
+        if bool(args.packet)!=bool(args.rule_id):
+            raise ValueError("rule proposal needs both exact packet and explicitly selected rule IDs")
+        if args.packet:
+            write_selected_rules(args.source,args.packet,args.output,args.rule_id,scope=scope,lexicon=lexicon)
+        else:
+            write_packet(args.source,args.output,scope=scope,lexicon=lexicon)
     except (OSError,ValueError,RecursionError) as error:
         parser.error(str(error))
-    print("Wrote a review-only packet; no source edits or publication approval.")
+    print("Wrote an unapproved proposal; no source edits." if args.packet else "Wrote a review-only packet; no source edits or publication approval.")
     return 0
 
 

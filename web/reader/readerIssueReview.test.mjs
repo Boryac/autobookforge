@@ -57,7 +57,20 @@ test('local author review verifies the active edition, then opens the linked cha
  assert.doesNotMatch(status.textContent,/Later chapter/);
  await load(raw);
  assert.equal(locate.disabled,false);
+ for(const ambiguous of ['{"paragraph":99,'+raw.slice(1),'{"par\\u0061graph":2,'+raw.slice(1),
+  '{"version":2,'+raw.slice(1),'{"scope":"trial",'+raw.slice(1)]){
+  await load(ambiguous);
+  assert.equal(locate.disabled,true);
+  assert.doesNotMatch(status.textContent,/Later chapter/);
+ }
+ await load(raw);
+ assert.equal(locate.disabled,false);
  assert.match(status.textContent,/Later chapter/);
+ assert.match(status.textContent,/\u672a\u6838\u5bf9\u4e66\u5e93\u539f\u59cb\u6587\u4ef6\u6458\u8981/);
+ await load('{"paragraph":PRIVATE_SECRET_INPUT}');
+ assert.equal(locate.disabled,true);
+ assert.doesNotMatch(status.textContent,/PRIVATE_SECRET_INPUT/);
+ await load(raw);
  assert.equal(window.location.hash,'#read/book/edition/chapter');
  const jumped=mutation(document.querySelector('#view'));
  locate.click();

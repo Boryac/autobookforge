@@ -54,9 +54,11 @@ function declaredAncestors(editions,current) {
   while (id != null) {
     if (prior.has(id)) return null;
     prior.add(id);
+    const ancestor=editions.get(id);
+    if(ancestor&&(ancestor.sample===true)!==(current.sample===true))return null;
     // Keep the first unloaded predecessor ID: importing that ID as a
     // successor would close a cycle even though it is not loaded yet.
-    id=editions.get(id)?.supersedes;
+    id=ancestor?.supersedes;
   }
   return prior;
 }

@@ -1,0 +1,57 @@
+/* Reference Folio: an explicit marker, literal record and return-link row. */
+body { line-height: 1.77; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 45rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+h1.chapter-title {
+  text-align: start;
+  text-indent: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > p { max-width: 36em; overflow-wrap: anywhere; }
+.chapter-body .abf-bibliography-ref {
+  text-decoration: underline;
+  text-underline-offset: .16em;
+  text-decoration-thickness: 1px;
+}
+section.abf-bibliography { max-width: 51rem; }
+.abf-bibliography > h1 {
+  margin-block: 1.4em .85em;
+  text-align: start;
+  text-indent: 0;
+}
+.abf-bibliography > ul > li.abf-bibliography-entry {
+  margin: 0;
+  padding-block: .9em 1em;
+  border-block-start: thin solid currentColor;
+}
+section.abf-bibliography > ul { padding-inline-start: 1.2em; }
+.abf-bibliography-entry > p {
+  margin: 0;
+  line-height: 1.62;
+  text-align: left;
+  text-align: start;
+}
+.abf-bibliography-entry > p > span { min-width: 0; overflow-wrap: anywhere; }
+.abf-bibliography-entry > ul {
+  margin-block: .52em 0;
+  padding-inline-start: 1.25em;
+}
+.abf-bibliography-entry > ul a { text-decoration: underline; }
+@media screen and (min-width: 44em) {
+  @supports (display: grid) {
+    .abf-bibliography-entry > p {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+      column-gap: 1em;
+    }
+    .abf-bibliography-entry > p > .abf-bibliography-marker { grid-column: 1; }
+    .abf-bibliography-entry > p > .abf-bibliography-text { grid-column: 2; }
+    .abf-bibliography-entry > ul { margin-inline-start: calc(25% + .75em); }
+  }
+}

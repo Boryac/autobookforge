@@ -319,3 +319,25 @@ test('chapter outline uses only exact authored heading ordinals and bounded Unic
   assert.equal(records.length,3);
   assert.deepEqual(readerChapterHeadings({paragraphs:['looks like heading']}),[]);
 });
+
+test('approved local search snippets do not show split emoji clusters or accept half-scalar needles',async()=>{
+  const {findEditionText}=await import('./catalog.mjs');
+  const family='\u{1f469}\u200d\u{1f469}\u200d\u{1f467}\u200d\u{1f466}';
+  const thumb='\u{1f44d}\u{1f3fd}';
+  const text=family+'x'.repeat(28)+'needle'+'y'.repeat(35)+thumb+' tail';
+  const translation={paragraph:1,language:'ar',direction:'rtl',text};
+  const edition={chapters:[{id:'one',title:'Approved',paragraphs:['Original'],public_translation:translation}]};
+  const result=findEditionText(edition,'needle',{translationsOnly:true}).matches[0];
+  assert.equal(result.offset,family.length+28);
+  assert.equal(result.end,result.offset+'needle'.length);
+  assert.equal(result.before,family+'x'.repeat(28));
+  assert.equal(result.after,'y'.repeat(35)+thumb+'\u2026');
+  assert.throws(()=>findEditionText(edition,'\ud83d',{translationsOnly:true}));
+  assert.throws(()=>findEditionText(edition,'\udc69',{translationsOnly:true}));
+  const combining='x'+'\u0301'.repeat(400);
+  translation.text=combining+'needle'+combining;
+  const bounded=findEditionText(edition,'needle',{translationsOnly:true}).matches[0];
+  assert.equal(bounded.before,'\u2026');
+  assert.equal(bounded.after,'\u2026');
+  assert.equal(bounded.offset,combining.length);
+});

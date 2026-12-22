@@ -51,7 +51,7 @@ it('brings the new page start into view after a keyboard turn from the prose', a
     expect(document.activeElement).toBe(prose);
     expect(intoView.mock.contexts).toEqual([prose]);
     expect(intoView).toHaveBeenCalledWith({ block: 'start' });
-    expect(announcement.textContent).toBe(output.value);
+    expect(announcement.textContent).toBe(output.value+' \u5df2\u5230\u5f53\u524d\u7248\u672b\u5c3e\u3002');
     expect(announcement.textContent).toContain('2 / 2');
     expect(observer.takeRecords()).toHaveLength(1);
 

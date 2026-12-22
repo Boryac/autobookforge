@@ -24,7 +24,13 @@ it('retains exact row sequence and rejects duplicate, malformed, over-limit, and
   expect(prepareTimelineManifest(rows, 1, 9)).toBeNull();
 });
 
-it('downloads only exact verified timeline rows without sorting or metadata inference and withholds the stale result', async () => {
+it.each([false, true])('downloads only exact timeline rows, preserves scope and rejects stale results (multi: %s)', async (multi) => {
+  const title = multi ? '第二章 时间线' : 'Current chapter';
+  const opening = ['第一章 观测', '先读这里。'];
+  const active: BookAst = !multi ? fixture : { ...fixture, chapters: [
+    { id: 'intro', title: opening[0], word_count: 0, blocks: [{ kind: 'heading', text: opening[0] }, { kind: 'paragraph', text: opening[1] }] },
+    { ...fixture.chapters[0], title, blocks: [{ kind: 'heading', text: title }, ...fixture.chapters[0].blocks] },
+  ] };
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT; env.IS_REACT_ACT_ENVIRONMENT = true;
   let captured: Blob | undefined;
@@ -41,7 +47,7 @@ it('downloads only exact verified timeline rows without sorting or metadata infe
   function Harness() {
     const store = useStudio();
     return h('div', null,
-      h('button', { id: 'seed', onClick: () => store.loadAst(fixture, 'desktop-local') }),
+      h('button', { id: 'seed', onClick: () => store.loadAst(active, 'desktop-local') }),
       h('button', { id: 'edit', onClick: () => store.updateBlockText('one', 2, 'New text') }),
       h('output', { id: 'current' }, JSON.stringify(store.ast)), h(StudioMode));
   }
@@ -56,18 +62,30 @@ it('downloads only exact verified timeline rows without sorting or metadata infe
     await act(() => root.render(h(StudioProvider, { children: h(Harness) })));
     await act(() => host.querySelector<HTMLButtonElement>('#seed')!.click());
     const original = host.querySelector('#current')!.textContent;
-    await act(() => button('制作作者旁注清单').click());
-    await act(() => panel().querySelector<HTMLInputElement>('input[type="radio"][value="timeline"]')!.click());
+    if (multi) {
+      await act(() => host.querySelectorAll<HTMLButtonElement>('.abf-tree-title')[1].click());
+      await act(() => button('制作时间线清单').click());
+    } else {
+      await act(() => button('制作作者旁注清单').click());
+      await act(() => panel().querySelector<HTMLInputElement>('input[type="radio"][value="timeline"]')!.click());
+    }
     expect(panel().querySelector('[aria-label="选择时间线原文"]')).toBeNull();
-    const raw = new TextEncoder().encode(rows.join('\r\n\r\n')).buffer;
-    const file = panel().querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(file, 'files', { configurable: true, value: [{ name: 'input.txt', size: 256, arrayBuffer: async () => raw }] });
-    await act(async () => { file.dispatchEvent(new Event('change', { bubbles: true })); });
+    async function verify(lines: string[]) {
+      const raw = new TextEncoder().encode(lines.join('\r\n\r\n')).buffer;
+      const file = panel().querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(file, 'files', { configurable: true, value: [{ name: 'input.txt', size: raw.byteLength, arrayBuffer: async () => raw }] });
+      await act(async () => { file.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    if (multi) {
+      await verify([title, ...rows]);
+      expect(panel().textContent).toContain('未生成时间线清单');
+    }
+    await verify(multi ? [...opening, title, ...rows] : rows);
     await act(() => select(0, '1'));
     await act(() => select(1, '2'));
     const preview = panel().querySelector('[aria-label="时间线清单预览"]')!;
     expect(preview.textContent).toContain(rows[1]);
-    expect(preview.textContent).toContain('Current chapter');
+    expect(preview.textContent).toContain(title);
     expect([...preview.querySelectorAll('li dd')].map(node => node.textContent)).toEqual(rows.slice(2, 6));
     expect(anchor).not.toHaveBeenCalled();
     const download = button('下载时间线清单 JSON');
@@ -76,7 +94,7 @@ it('downloads only exact verified timeline rows without sorting or metadata infe
       const reader = new FileReader(); reader.onload = () => resolve(String(reader.result));
       reader.onerror = reject; reader.readAsText(captured!);
     });
-    expect(JSON.parse(json)).toEqual({ chapter_index: 0, title: rows[1], events: [
+    expect(JSON.parse(json)).toEqual({ chapter_index: Number(multi), title: rows[1], events: [
       { date_label: rows[2], event: rows[3] }, { date_label: rows[4], event: rows[5] },
     ] });
     expect(host.querySelector('#current')!.textContent).toBe(original);

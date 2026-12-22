@@ -4,7 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from prepare_gold_review import build_packet, write_packet
+from prepare_gold_review import build_packet, write_packet, write_selected_rules
+from editorial_proposal import approve
 from review_repeated_paragraphs import SCHEMA
 
 
@@ -32,6 +33,22 @@ class GoldReviewTest(unittest.TestCase):
             self.assertEqual(doc,build_packet(raw,src.name,scope=scope,lexicon=lex))
             with self.assertRaises(FileExistsError):
                 write_packet(src,out,scope=scope,lexicon=lex)
+            candidate=doc["checks"]["rule"]["report"]["rule_candidates"][0]
+            proposal=root/"proposal.json"
+            write_selected_rules(src,out,proposal,[candidate["id"]],scope=scope,lexicon=lex)
+            revised=approve(raw,proposal.read_bytes())
+            self.assertNotEqual(raw,revised)
+            self.assertEqual(src.read_bytes(),raw)
+            self.assertIn(candidate["replacement"],revised.decode("utf-8-sig"))
+            stale=root/"stale.json"
+            changed=dict(doc,source_sha256="0"*64)
+            stale.write_text(json.dumps(changed),encoding="utf8")
+            with self.assertRaises(ValueError):
+                write_selected_rules(src,stale,root/"badproposal.json",[candidate["id"]],scope=scope,lexicon=lex)
+            self.assertFalse((root/"badproposal.json").exists())
+            with self.assertRaises(ValueError):
+                write_selected_rules(src,out,root/"badproposal.json",[candidate["id"]],lexicon=lex)
+            self.assertFalse((root/"badproposal.json").exists())
             bad_scope=json.dumps({"schema":SCHEMA,"source_sha256":"0"*64,"chapters":[1]}).encode()
             with self.assertRaises(ValueError):
                 write_packet(src,root/"bad.json",scope=bad_scope)
