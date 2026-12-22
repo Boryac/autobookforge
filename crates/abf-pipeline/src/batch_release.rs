@@ -75,6 +75,8 @@ pub enum BatchContentError {
     Unreadable,
     #[error("内容门超出配置、书稿、章节或参考文献的大小上限")]
     InputLimit,
+    #[error("batch capture exceeds its remaining raw input allowance; split the selected projects")]
+    CohortInputLimit,
     #[error("Bookfile 配置无效，请在本地检查配置（未复制任何原文）")]
     InvalidConfig,
     #[error(
@@ -413,12 +415,22 @@ fn bounded_read(path: &Path, cap: usize) -> Result<Vec<u8>, BatchContentError> {
 pub(super) struct EditionInputs {
     total: usize,
     limit: usize,
+    cohort_limited: bool,
     chapters: usize,
     blocks: usize,
     lines: usize,
     fingerprint: blake3::Hasher,
 }
 impl EditionInputs {
+    fn read_source(&self, path: &Path, member_cap: usize) -> Result<Vec<u8>, BatchContentError> {
+        let remaining = self.limit - self.total;
+        match bounded_read(path, member_cap.min(remaining)) {
+            Err(BatchContentError::InputLimit) if self.cohort_limited && remaining < member_cap =>
+                Err(BatchContentError::CohortInputLimit),
+            result => result,
+        }
+    }
+
     fn remember(&mut self, role: u8, bytes: &[u8]) {
         // Explicit framing preserves role, input order, length and exact bytes,
         // with no filenames, original text, or paths in the emitted receipt.
@@ -448,7 +460,7 @@ impl EditionInputs {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("未命名");
-        let bytes = bounded_read(&file, MAX_SOURCE.min(self.limit - self.total))?;
+        let bytes = self.read_source(&file, MAX_SOURCE)?;
         self.total += bytes.len();
         self.remember(b'T', &bytes);
         let (text, guess) = abf_ingest::decode(&bytes);
@@ -489,7 +501,7 @@ impl EditionInputs {
         path: &str,
     ) -> Result<String, BatchContentError> {
         let file = scoped_input(base, path)?;
-        let bytes = bounded_read(&file, MAX_BIB.min(self.limit - self.total))?;
+        let bytes = self.read_source(&file, MAX_BIB)?;
         self.total += bytes.len();
         self.remember(b'B', &bytes);
         String::from_utf8(bytes).map_err(|_| BatchContentError::UnsupportedRecipe)
@@ -497,9 +509,36 @@ impl EditionInputs {
 }
 
 pub fn prepare_bookfile(path: &Path) -> Result<PreparedBatchContent, BatchContentError> {
+    prepare_bookfile_with_remaining_input(path, MAX_TOTAL)
+}
+
+/// Capture a local project's raw sources without exceeding the caller's
+/// remaining batch allowance. The legacy per-project limits still apply.
+pub fn prepare_bookfile_with_remaining_input(
+    path: &Path,
+    remaining_bytes: usize,
+) -> Result<PreparedBatchContent, BatchContentError> {
+    if remaining_bytes == 0 {
+        return Err(BatchContentError::CohortInputLimit);
+    }
     let (base, bookfile, bytes) = load_bounded_project(path)?;
     check_output_scope(&base)?;
-    prepare_effective_member(&bookfile, &base, &bytes, MAX_TOTAL)
+    prepare_effective_member(&bookfile, &base, &bytes, InputCaptureBudget {
+        raw_bytes: remaining_bytes,
+        cohort_limited: remaining_bytes < MAX_TOTAL,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct InputCaptureBudget {
+    raw_bytes: usize,
+    cohort_limited: bool,
+}
+
+impl From<usize> for InputCaptureBudget {
+    fn from(raw_bytes: usize) -> Self {
+        Self { raw_bytes, cohort_limited: false }
+    }
 }
 
 fn load_bounded_project(path: &Path) -> Result<(PathBuf, Bookfile, Vec<u8>), BatchContentError> {
@@ -523,7 +562,7 @@ fn prepare_effective_member(
     bookfile: &Bookfile,
     base: &Path,
     config_identity: &[u8],
-    input_limit: usize,
+    input_limit: impl Into<InputCaptureBudget>,
 ) -> Result<PreparedBatchContent, BatchContentError> {
     if !ordinary_name(std::ffi::OsStr::new(&super::safe_name(
         &bookfile.book.title,
@@ -555,7 +594,7 @@ fn prepare_bounded_request(
     bookfile: &Bookfile,
     base: &Path,
     config_identity: &[u8],
-    input_limit: usize,
+    input_limit: impl Into<InputCaptureBudget>,
 ) -> Result<(BuildRequest, EditionInputs), BatchContentError> {
     if bookfile.chapters.len() > MAX_SOURCES
         || bookfile.book.title.len() > 256
@@ -564,9 +603,11 @@ fn prepare_bounded_request(
     {
         return Err(BatchContentError::InputLimit);
     }
+    let input_limit = input_limit.into();
     let mut inputs = EditionInputs {
         total: 0,
-        limit: input_limit.min(MAX_TOTAL),
+        limit: input_limit.raw_bytes.min(MAX_TOTAL),
+        cohort_limited: input_limit.cohort_limited,
         chapters: 0,
         blocks: 0,
         lines: 0,
@@ -656,6 +697,38 @@ fn fresh_attempt(base: &Path) -> Result<PathBuf, BatchContentError> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewed_capture_applies_remaining_source_budget_before_preparing() {
+        let parent = std::env::temp_dir().canonicalize().unwrap();
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = parent.join(format!("abf-capture-budget-{}-{nonce}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let config = root.join("Bookfile.toml");
+        let a = root.join("a.md");
+        let b = root.join("b.md");
+        fs::write(&config, "[book]\ntitle='Budget Review'\n[[chapters]]\nsource='a.md'\n[[chapters]]\nsource='b.md'\n[visual]\nemit_artwork=false\n").unwrap();
+        let part_a = b"# First\n\nAn original paragraph.";
+        let part_b = b"# Second\n\nAnother original paragraph.";
+        fs::write(&a, part_a).unwrap();
+        fs::write(&b, part_b).unwrap();
+        let total = part_a.len() + part_b.len();
+        let plain = prepare_bookfile(&config).unwrap();
+        let exact = prepare_bookfile_with_remaining_input(&config, total).unwrap();
+        assert_eq!(plain.retry_observation(), exact.retry_observation());
+        assert_eq!(exact.retry_observation().1, total);
+        assert!(matches!(prepare_bookfile_with_remaining_input(&config, total - 1),
+                         Err(BatchContentError::CohortInputLimit)));
+        assert!(matches!(prepare_bookfile_with_remaining_input(&config, 0),
+                         Err(BatchContentError::CohortInputLimit)));
+        assert!(!root.join("output").exists());
+        assert_eq!(fs::read(&a).unwrap(), part_a);
+        assert_eq!(fs::read(&b).unwrap(), part_b);
+        for file in [config, a, b] {
+            fs::remove_file(file).unwrap();
+        }
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn successful_gate_builds_the_owned_snapshot_not_a_second_source_read() {

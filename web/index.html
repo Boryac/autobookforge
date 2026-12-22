@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoBookForge — TXT 精排电子书生产引擎</title>
-<link rel="icon" href="logo.jpg">
+<link rel="icon" type="image/png" href="../assets/app-icon.png">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -16,7 +16,7 @@
       <i class="grain" aria-hidden="true"></i>
 
       <header class="brand">
-        <img class="logo" src="logo.jpg" alt="AutoBookForge">
+        <img class="logo" src="../assets/app-icon.png" alt="AutoBookForge">
         <div class="brand-text">
           <b>AutoBookForge</b>
           <span>TXT 精排电子书生产引擎</span>
@@ -409,6 +409,23 @@
           <label for="parallelTextFile">双语对照清单（可选，单独使用）</label>
           <input type="file" id="parallelTextFile" accept=".json,application/json" aria-describedby="parallelTextHint">
           <small id="parallelTextHint">UTF-8 JSON 不超过 16 KiB；1–16 对同章相邻且唯一的原文与译文，双方语言和阅读方向均由作者明确填写。</small>
+          <details id="registeredFigure" class="asset-prepare">
+            <summary>从本地素材登记准备插图</summary>
+            <p>此处只在浏览器里核对登记、PNG 和证据，生成单张插图清单。不会上传登记和证据，不核发使用权。</p>
+            <label>本地登记 JSON<input data-figure-input="registry" type="file" accept=".json,application/json"></label>
+            <label>已登记素材<select data-figure-input="asset" disabled><option value="">先选择登记 JSON</option></select></label>
+            <p data-figure-scope></p>
+            <label>原样的 PNG<input data-figure-input="image" type="file" accept=".png,image/png"></label>
+            <label>登记表指定的证据文件<input data-figure-input="evidence" type="file"></label>
+            <label>章序号（第一章为 0）<input data-figure-input="chapter" type="number" min="0" step="1" max="2147483647"></label>
+            <label>位置<select data-figure-input="placement"><option value="chapter">章首</option><option value="paragraph">原文段落之后</option></select></label>
+            <label>准确章名或纯正文段落<textarea data-figure-input="location" maxlength="16384" rows="2"></textarea></label>
+            <label>替代文字<input data-figure-input="alt" type="text" maxlength="512"></label>
+            <label>页内图注（登记署名另附）<input data-figure-input="caption" type="text" maxlength="512"></label>
+            <label><input data-figure-input="consent" type="checkbox">我确认仅按这项素材所登记的具体用途使用。</label>
+            <button data-figure-download type="button" class="chip">核对并下载插图清单</button>
+            <p data-figure-status role="status"></p>
+          </details>
           <label for="inlineFigureFile">章内插图清单与 PNG（可选，单独使用）</label>
           <input type="file" id="inlineFigureFile" accept=".json,application/json" aria-describedby="inlineFigureHint">
           <label for="inlineFigurePng">清单指定的 PNG</label>
@@ -711,5 +728,6 @@
 <script src="app.js"></script>
 <script src="/web/private-edition.js"></script>
 <script src="/web/print-link.js"></script>
+<script src="/web/registered-figure.js"></script>
 </body>
 </html>

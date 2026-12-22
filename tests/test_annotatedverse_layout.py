@@ -34,7 +34,7 @@ class AnnotatedVerseLayoutTest(unittest.TestCase):
                 for member in ("EPUB/chap_0000.xhtml", "EPUB/nav.xhtml"):
                     self.assertEqual(candidate.read(member), control.read(member))
                 css = candidate.read("EPUB/style/main.css").decode()
-                for text in ("min-width: 48em", "repeat(2, minmax(0, 1fr))",
+                for text in ("@container abf-annotated-verse (min-width: 42em)", "repeat(2, minmax(0, 1fr))",
                              ":last-child:nth-child(odd)", "grid-column: 1 / -1",
                              "aside.footnote[role=\"doc-footnote\"]", "break-inside: avoid"):
                     self.assertIn(text, css)

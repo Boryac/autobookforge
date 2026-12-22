@@ -218,14 +218,19 @@ function editionBibliographyPanel(work){
   const save=node('button','\u4fdd\u5b58\u672c\u5730\u4e66\u76ee JSON',{type:'button',class:'button',disabled:'',
     'data-reader-bibliography-save':'',
   });
+  const reference=node('textarea',null,{id:'reader-bibliography-reference',readonly:'',rows:'3',cols:'28'});
+  const copy=node('button','复制书目文字',{type:'button',class:'button',disabled:'','data-reader-bibliography-copy':''});
+  const referenceArea=node('div',null,{hidden:''});
+  referenceArea.append(node('label','可复制的书目文字',{for:reference.id}),node('br'),reference,node('br'),copy);
   const status=node('p',null,{role:'status'});
   panel.append(node('summary','\u5bfc\u51fa\u7248\u672c\u4e66\u76ee'),
     node('p','\u53ea\u4fdd\u5b58\u672c\u5730\u5df2\u52a0\u8f7d\u7248\u672c\u7684\u516c\u5f00\u4e66\u76ee\uff0c\u4e0d\u542b\u4e66\u7a3f\u6216\u5b9a\u4ef7\u3002'),
-    node('label','\u9009\u62e9\u4e66\u76ee\u7248\u672c',{for:select.id}),select,preview,save,status);
-  let selected=null;
+    node('label','\u9009\u62e9\u4e66\u76ee\u7248\u672c',{for:select.id}),select,preview,referenceArea,save,status);
+  let selected=null,copyVersion=0;
   const current=()=>panel.isConnected&&panel.open&&catalog===origin&&window.location.hash===hash;
   select.addEventListener('change',()=>{
-    selected=null;save.disabled=true;preview.hidden=true;preview.replaceChildren();status.textContent='';
+    copyVersion++;selected=null;save.disabled=true;preview.hidden=true;preview.replaceChildren();status.textContent='';
+    copy.disabled=true;reference.value='';referenceArea.hidden=true;
     if(!current())return;
     const record=readerEditionBibliography(origin,work.id,select.value,binding);
     if(!record)return;
@@ -236,10 +241,32 @@ function editionBibliographyPanel(work){
       ['\u58f0\u660e\u7684\u539f\u6587\u8bed\u8a00',record.declared_source_languages.join(', ')||'\u672a\u58f0\u660e'],
     ])preview.append(node('dt',term),node('dd',value));
     if(record.catalog_sha256)preview.append(node('dt','\u4e66\u5e93 SHA-256'),node('dd',record.catalog_sha256));
+    reference.value=record.author+'：《'+record.title+'》 · '+record.edition_label+'（'+label[record.scope]+'）';
+    referenceArea.hidden=false;copy.disabled=false;
     selected=record;preview.hidden=false;save.disabled=false;
   });
+  copy.addEventListener('click',async()=>{
+    if(!current()||!selected||selected.edition_id!==select.value)return;
+    const ticket=++copyVersion,entry=selected;
+    const active=()=>ticket===copyVersion&&current()&&selected===entry&&entry.edition_id===select.value;
+    status.textContent='';
+    const manual=()=>{
+      if(!active())return;
+      reference.focus({preventScroll:true});
+      reference.select();
+      status.textContent='已选中书目文字，请手动复制。';
+    };
+    try{
+      const clipboard=window.navigator.clipboard;
+      if(typeof clipboard?.writeText!=='function'){manual();return;}
+      await clipboard.writeText(reference.value);
+      if(active())status.textContent='已复制书目文字。';
+    }catch{manual();}
+  });
+  panel.addEventListener('toggle',()=>{if(!panel.open)copyVersion++;});
   save.addEventListener('click',()=>{
     if(!current()||!selected||selected.edition_id!==select.value)return;
+    copyVersion++;
     try{
       const url=URL.createObjectURL(new Blob([JSON.stringify(selected,null,2)+'\n'],{type:'application/json'}));
       const anchor=node('a',null,{href:url,download:selected.work_id+'-'+selected.edition_id+'-bibliography.json',hidden:''});

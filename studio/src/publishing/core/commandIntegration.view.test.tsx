@@ -6,6 +6,7 @@ import { App } from '../App';
 import { StudioProvider } from '../state/store';
 import { COMMAND_SHORTCUT_STORAGE_KEY } from './commandRegistry';
 import { api } from '../ipc';
+import officialAppIcon from '../../../src-tauri/icons/128x128.png';
 
 const testWindow = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
@@ -35,6 +36,8 @@ it('rejects collisions, saves a local shortcut, preserves protected keys/input a
   try {
     await act(async () => { root.render(<StudioProvider><App /></StudioProvider>); });
     await waitFor(() => Boolean(button('构建当前书稿') || element.textContent?.includes('Book IR 就绪')));
+    const brand = element.querySelector<HTMLButtonElement>('button.brand-logo[aria-label="AutoBookForge"]');
+    expect(brand?.querySelector('img')?.getAttribute('src')).toBe(officialAppIcon);
     const help = element.querySelector<HTMLButtonElement>('button[aria-label*="Shortcuts"]')!;
     await act(() => help.click());
     const field = element.querySelector<HTMLInputElement>('#shortcut-cmd_go_layout')!;
@@ -61,6 +64,8 @@ it('rejects collisions, saves a local shortcut, preserves protected keys/input a
     await act(async () => { output.click(); });
     expect(element.querySelector('[data-view="preflight"]')?.classList.contains('active')).toBe(true);
     expect(publish).not.toHaveBeenCalled();
+    await act(() => brand!.click());
+    expect(element.querySelector('[data-view="overview"]')?.classList.contains('active')).toBe(true);
   } finally {
     await act(() => root.unmount());
     publish.mockRestore();

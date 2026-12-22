@@ -1,4 +1,5 @@
 import { isTauri } from './ipc';
+import appIcon from '../src-tauri/icons/128x128.png';
 import { useStudio } from './state/store';
 import { QuickMode } from './components/QuickMode';
 import { StudioMode } from './components/StudioMode';
@@ -10,7 +11,7 @@ export function App({ onPublish }: { onPublish?: () => void } = {}) {
     <div className="abf-app">
       <header className="abf-topbar" data-tauri-drag-region>
         <div className="abf-brand">
-          <span className="abf-logo" aria-hidden>著</span>
+          <img className="abf-logo" src={appIcon} alt="" aria-hidden="true" />
           <div>
             <h1>AutoBookForge Studio</h1>
             <p className="abf-sub">M2 工作台 · 智能出版流水线</p>

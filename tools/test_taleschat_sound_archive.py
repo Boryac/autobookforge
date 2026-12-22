@@ -80,6 +80,8 @@ def proof(root):
         css = {style: archive.read(diff[0]) for style, archive in zip(STYLES, (candidate,control), strict=True)}
         marker = b".chapter-body .abf-chat .abf-chat-right .abf-chat-card"
         assert marker in css["taleschat"] and marker not in css["literary"]
+        assert b"@container abf-chat-measure (min-width:28em)" in css["taleschat"]
+        assert b"padding:min(.62em,12px) min(.78em,14px) min(.74em,14px);" in css["taleschat"]
     record = {"source_sha256": sha256(original).hexdigest(), "original_art_sha256": ARCH,
               "authored_chat_sha256": sha256(chat_path.read_bytes()).hexdigest(),
               "figure_manifest_sha256": sha256(figure_path.read_bytes()).hexdigest(),

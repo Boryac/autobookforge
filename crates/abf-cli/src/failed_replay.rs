@@ -145,7 +145,10 @@ pub(super) fn run(args: Args) -> Result<bool> {
     let mut source_bytes: usize = 0;
     let mut all_ready = true;
     for (id, path) in resolved {
-        match batch_release::prepare_bookfile(&path) {
+        match batch_release::prepare_bookfile_with_remaining_input(&path, MAX_REPLAY_SOURCE_BYTES - source_bytes) {
+            Err(batch_release::BatchContentError::CohortInputLimit) => {
+                return Err("failed replay exceeds 32 MiB of raw source input; use --retry-project to split the failed set".into());
+            }
             Ok(candidate) => {
                 let (observed, bytes) = candidate.retry_observation();
                 source_bytes = source_bytes.checked_add(bytes).ok_or("retry input byte count overflow")?;

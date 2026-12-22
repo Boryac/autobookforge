@@ -91,9 +91,12 @@ def logo():
 
 @app.get("/favicon.ico")
 def favicon():
-    fav = ASSETS_DIR / "logo.jpg"
+    fav = ASSETS_DIR / "app-icon.png"
     if fav.exists():
-        return FileResponse(str(fav))
+        return FileResponse(str(fav), media_type="image/png")
+    legacy = ASSETS_DIR / "logo.jpg"
+    if legacy.exists():
+        return FileResponse(str(legacy), media_type="image/jpeg")
     return JSONResponse({}, status_code=204)
 
 

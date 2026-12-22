@@ -16,6 +16,7 @@ import { Help, Search, Settings } from './components/icons';
 import { api } from './ipc';
 import { SAMPLES } from './samples';
 import { APP_VERSION } from './appInfo';
+import appIcon from '../../src-tauri/icons/128x128.png';
 import type { I18nKey } from './i18n';
 
 type NavBadge = 'proofread' | 'preflight';
@@ -192,16 +193,17 @@ export function App({ onPrepare }: { onPrepare?: () => void } = {}) {
 
           {/* LAYER 1: OBSIDIAN NAVIGATION RAIL */}
           <aside className="nav-rail" aria-label="Primary Navigation" data-tauri-drag-region>
-            <div
+            <button type="button"
               className="brand-logo"
-              title="autobookforge"
+              title="AutoBookForge"
+              aria-label="AutoBookForge"
               onClick={() => {
                 setView('overview');
                 toast(`autobookforge ${APP_VERSION} — Desktop Publishing Workstation`, '#F04438');
               }}
             >
-              <div className="brand-ring" />
-            </div>
+              <img src={appIcon} alt="" aria-hidden="true" />
+            </button>
 
             <nav className="nav-list" ref={navListRef}>
               <div className="nav-pill" id="nav-pill" style={{ top: pill.top, opacity: pill.hidden ? 0 : 1 }} />

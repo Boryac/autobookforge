@@ -27,7 +27,7 @@ pub use editorial::{
     TermRule, VariantCount,
 };
 
-pub use event_dates::{analyze_event_dates, EventDateConflict, EventDateReview, EventDayClaim};
+pub use event_dates::{analyze_event_dates, DatedEvent, EventDateConflict, EventDateReview, EventDayClaim};
 
 pub use entities::{
     build_entity_index, EntityDefinition, EntityEntry, EntityIndex, EntityIndexError,
@@ -62,7 +62,7 @@ pub struct ChapterBi {
     pub headings: usize,
 }
 
-/// 重复段落。
+/// Book IR 中字面完全相同的正文段落，仅供编辑复核。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RepeatedSegment {
     pub text: String,
@@ -105,14 +105,27 @@ fn is_sentence_end(c: char) -> bool {
     matches!(c, '。' | '！' | '？' | '!' | '?' | '；' | ';' | '…')
 }
 
-/// 统计一段文本的句数（无句末标点时按 1 句计）。
+/// BI 句长启发式：已有标点终止一段有效文字，末尾未断句的文字也计一句。
+/// 标点连写和收尾引号不单独计句（参照 UAX #29 SB8a–SB11，不是完整分句器）。
 fn sentence_count(text: &str) -> usize {
-    let n = text.chars().filter(|c| is_sentence_end(*c)).count();
-    if n == 0 && !text.trim().is_empty() {
-        1
-    } else {
-        n
+    let mut count = 0;
+    let mut has_content = false;
+    for c in text.chars() {
+        if is_sentence_end(c) {
+            count += usize::from(has_content);
+            has_content = false;
+        } else if !c.is_whitespace()
+            && !matches!(
+                c,
+                '「' | '」' | '『' | '』' | '“' | '”' | '‘' | '’' | '"' | '\''
+                    | '（' | '）' | '(' | ')' | '【' | '】' | '[' | ']' | '《' | '》'
+                    | '〈' | '〉' | '，' | '、' | '：' | ',' | ':' | '.' | '—' | '\u{feff}'
+            )
+        {
+            has_content = true;
+        }
     }
+    count + usize::from(has_content)
 }
 
 /// 引号内文字字符数（「」『』“”""）。
@@ -163,8 +176,8 @@ fn analyze_base(book: &Book) -> BookBiReport {
     let mut chapters = Vec::with_capacity(book.chapters.len());
     let mut total_sentence_chars = 0;
     let mut total_sentences = 0;
-    // 段落规范化文本 → (出现次数, 所在章节集合)
-    let mut para_seen: BTreeMap<String, (usize, Vec<usize>)> = BTreeMap::new();
+    // Borrow exact IR paragraph text: internal whitespace and line breaks are evidence.
+    let mut para_seen: BTreeMap<&str, (usize, Vec<usize>)> = BTreeMap::new();
 
     for (ci, ch) in book.chapters.iter().enumerate() {
         let mut chars = 0usize;
@@ -187,11 +200,10 @@ fn analyze_base(book: &Book) -> BookBiReport {
                 BlockKind::Paragraph => {
                     paragraphs += 1;
                     dialogue_chars += quoted_chars(&b.text);
-                    let norm: String = b.text.split_whitespace().collect();
-                    if norm.chars().count() >= 12 {
-                        let entry = para_seen.entry(norm).or_insert((0, Vec::new()));
+                    if b.text.chars().filter(|c| !c.is_whitespace()).nth(11).is_some() {
+                        let entry = para_seen.entry(&b.text).or_insert((0, Vec::new()));
                         entry.0 += 1;
-                        if !entry.1.contains(&ci) {
+                        if entry.1.last().copied() != Some(ci) {
                             entry.1.push(ci);
                         }
                     }
@@ -251,13 +263,22 @@ fn analyze_base(book: &Book) -> BookBiReport {
         .sum();
 
     // 重复段落（出现 ≥2 次）。
-    let mut repeated: Vec<RepeatedSegment> = para_seen
+    let mut repeated_groups: Vec<_> = para_seen
         .into_iter()
         .filter(|(_, (count, _))| *count >= 2)
-        .map(|(text, (count, chapters))| RepeatedSegment { text, count, chapters })
         .collect();
-    repeated.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.text.len().cmp(&b.text.len())));
-    repeated.truncate(10);
+    repeated_groups.sort_by(|(a_text, (a_count, _)), (b_text, (b_count, _))| {
+        b_count.cmp(a_count).then_with(|| a_text.len().cmp(&b_text.len()))
+    });
+    let repeated: Vec<_> = repeated_groups
+        .into_iter()
+        .take(10)
+        .map(|(text, (count, chapters))| RepeatedSegment {
+            text: text.to_owned(),
+            count,
+            chapters,
+        })
+        .collect();
 
     // 结构优化建议（非侵入：只提议）。
     let mut suggestions = Vec::new();
@@ -338,7 +359,7 @@ fn analyze_base(book: &Book) -> BookBiReport {
                 kind: "repeated".into(),
                 chapter_index: None,
                 message: format!(
-                    "检测到 {} 处重复段落，建议去重或改写（例：{}）",
+                    "检测到 {} 处完全相同的段落，请人工复核是否为刻意重复（例：{}）",
                     report.repeated_paragraphs.len(),
                     truncate_chars(&report.repeated_paragraphs[0].text, 24)
                 ),

@@ -22,11 +22,21 @@ pub struct EventDateConflict {
     pub claims: Vec<EventDayClaim>,
 }
 
+/// One event with exactly one recognized date; not a verified historical fact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatedEvent {
+    pub event_id: String,
+    pub claim: EventDayClaim,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventDateReview {
     pub valid_markers: usize,
     pub invalid_markers: Vec<SourceAnchor>,
     pub conflicts: Vec<EventDateConflict>,
+    /// Calendar-ordered; held when the marker scan was truncated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub single_date_events: Vec<DatedEvent>,
     pub truncated: bool,
 }
 
@@ -75,9 +85,24 @@ pub fn analyze_event_dates(book: &Book) -> Option<EventDateReview> {
             by_id.entry(id).or_default().entry(day).or_insert(EventDayClaim { day, anchor, date_span });
         }
     }
-    report.conflicts = by_id.into_iter().filter(|(_, claims)| claims.len() > 1)
-        .map(|(id,claims)| EventDateConflict { event_id:id.to_owned(), claims:claims.into_values().collect() })
-        .collect();
+    for (id, claims) in by_id {
+        if claims.len() > 1 {
+            report.conflicts.push(EventDateConflict {
+                event_id: id.to_owned(),
+                claims: claims.into_values().collect(),
+            });
+        } else if !report.truncated {
+            if let Some(claim) = claims.into_values().next() {
+                report.single_date_events.push(DatedEvent {
+                    event_id: id.to_owned(),
+                    claim,
+                });
+            }
+        }
+    }
+    report.single_date_events.sort_unstable_by(|a, b| {
+        a.claim.day.cmp(&b.claim.day).then_with(|| a.event_id.cmp(&b.event_id))
+    });
     (observed != 0).then_some(report)
 }
 
@@ -86,7 +111,24 @@ pub(crate) fn render(review: &EventDateReview, out: &mut String) {
     out.push_str(&format!("- 有效标记 {}，未识别或无效 {}，同一事件的日期冲突 {}。\n",
         review.valid_markers, review.invalid_markers.len(), review.conflicts.len()));
     if review.truncated {
-        out.push_str("- 已达到 1024 项标记上限；未检查后续标记。\n");
+        out.push_str("- 已达到 1024 项标记上限；未检查后续标记，暂不列出单一有效日期。\n");
+    }
+    if !review.single_date_events.is_empty() {
+        out.push_str("\n#### 单一有效日期的作者声明\n\n");
+        out.push_str("按所声明日期排序；同一天重复声明时保留首次位置。不代表事实核验。\n\n");
+        for item in &review.single_date_events {
+            let claim = &item.claim;
+            let a = &claim.anchor;
+            out.push_str(&format!(
+                "- {:04}-{:02}-{:02}：{}（第 {} 章 / 第 {} 块，块内 UTF-8 字节 {}–{}）\n",
+                claim.day.year, claim.day.month, claim.day.day, item.event_id,
+                a.chapter_index + 1, a.block_index.unwrap_or(0) + 1,
+                claim.date_span.start, claim.date_span.end,
+            ));
+        }
+    }
+    if !review.conflicts.is_empty() {
+        out.push_str("\n#### 同一事件的多日期冲突\n\n");
     }
     for item in &review.conflicts {
         out.push_str(&format!("- 日期冲突：{}\n", item.event_id));

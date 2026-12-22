@@ -36,6 +36,7 @@ div.abf-chapter-opener > .abf-chapter-figure > figcaption {
   max-width:31em;
   margin:1.55em auto;
   padding:.9em 0;
+  padding:min(.9em,16px) 0;
   border-block:thin solid currentColor;
   overflow-wrap:anywhere;
 }
@@ -46,6 +47,7 @@ div.abf-chapter-opener > .abf-chapter-figure > figcaption {
   min-width:0;
   max-width:92%;
   padding:.62em .78em .74em;
+  padding:min(.62em,12px) min(.78em,14px) min(.74em,14px);
   color-scheme:light dark;
   color:CanvasText;
   background:Canvas;
@@ -65,19 +67,28 @@ div.abf-chapter-opener > .abf-chapter-figure > figcaption {
   font-size:.82em;
   line-height:1.3;
   text-indent:0;
+  text-align:start;
   margin:0 0 .38em;
   padding-block-end:.25em;
   border-block-end:thin solid currentColor;
 }
 .chapter-body .abf-chat .abf-chat-card .abf-chat-message {
   text-indent:0;
+  text-align:start;
   margin:0;
   line-height:1.58;
   overflow-wrap:anywhere;
 }
 @media screen and (min-width:44em) {
   .chapter-body .abf-chat {padding-inline:1em;}
-  .chapter-body .abf-chat .abf-chat-card {max-width:76%;}
+}
+@media screen {
+  @supports (container-type:inline-size) {
+    .chapter-body .abf-chat {container:abf-chat-measure / inline-size;}
+    @container abf-chat-measure (min-width:28em) {
+      .chapter-body .abf-chat .abf-chat-card {max-width:76%;}
+    }
+  }
 }
 @media print {
   .chapter-body .abf-chat .abf-chat-card {color:#161616;background:#fff;}

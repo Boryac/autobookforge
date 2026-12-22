@@ -44,8 +44,11 @@ pub(super) fn run(args: Args) -> Result<bool> {
     let mut all_ready = true;
     for id in selected {
         let path = select_project(&root, id).map_err(|_| format!("selected project {id:?} is not an eligible direct local project"))?;
-        let prepared = match batch_release::prepare_bookfile(&path) {
+        let prepared = match batch_release::prepare_bookfile_with_remaining_input(&path, MAX_INPUT_BYTES - total) {
             Ok(prepared) => prepared,
+            Err(batch_release::BatchContentError::CohortInputLimit) => {
+                return Err("reviewed cohort exceeds 32 MiB of raw source input; split it into smaller explicit cohorts".into());
+            }
             Err(_) if args.dry_run => {
                 all_ready = false;
                 rows.push(json!({"project_id":id,"outcome":"failed","reason":"input_capture_failed"}));
