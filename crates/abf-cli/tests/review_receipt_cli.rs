@@ -6,6 +6,37 @@ use std::{
 };
 
 #[test]
+fn review_over_l1_capacity_leaves_no_output_or_receipt() {
+    let root = std::env::temp_dir().join(format!(
+        "abf-review-capacity-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("chapter.md");
+    let output = root.join("output");
+    fs::create_dir(&output).unwrap();
+    let source = format!("# Harbor\n\nSafe line {}.\n", "\u{200B}".repeat(4097));
+    fs::write(&input, &source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_abf"))
+        .current_dir(&root)
+        .args(["review", "chapter.md", "--levels", "L1", "--out", "output/review.html", "--json"])
+        .output()
+        .unwrap();
+    let input_after = fs::read(&input).unwrap();
+    let output_empty = fs::read_dir(&output).unwrap().next().is_none();
+    fs::remove_file(&input).unwrap();
+    fs::remove_dir(&output).unwrap();
+    fs::remove_dir(&root).unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(stderr.contains("review annotation output exceeds capacity"), "{stderr}");
+    assert!(result.stdout.is_empty());
+    assert!(output_empty);
+    assert_eq!(input_after, source.as_bytes());
+}
+
+#[test]
 fn review_is_no_clobber_and_its_exact_receipt_matches_real_publisher_handoff() {
     let root = std::env::temp_dir().join(format!(
         "abf-review-cli-{}-{}",

@@ -2054,7 +2054,7 @@ function prosePager(view,text,tocPosition,onEnd){
           const selected=paragraphNotes[0];
           const reference=node('button','\u9605\u8bfb\u672c\u6bb5\u4f5c\u8005\u6ce8\u91ca\uff08'+paragraphNotes.length+'\uff09',{
             type:'button',class:'button','data-reader-authored-note-reference':String(part.paragraph),
-            lang:'zh-CN','aria-label':'\u9605\u8bfb\u7b2c '+part.paragraph+' \u6bb5\u9996\u6761\u4f5c\u8005\u6ce8\u91ca\uff0c\u5171 '+paragraphNotes.length+' \u6761',
+            lang:'zh-CN',dir:'ltr','aria-label':'\u9605\u8bfb\u7b2c '+part.paragraph+' \u6bb5\u9996\u6761\u4f5c\u8005\u6ce8\u91ca\uff0c\u5171 '+paragraphNotes.length+' \u6761',
           });
           reference.addEventListener('click',()=>{
             if(!reference.isConnected||paragraph.parentElement!==text||!locateCompanionPage(part.paragraph))return;
@@ -2108,7 +2108,7 @@ function prosePager(view,text,tocPosition,onEnd){
       }
       for(const note of paragraphNotes){
         const details=node('details',null,{class:'authored-note'});
-        const jumpBack=node('button','返回对应原文',{type:'button',class:'button','data-authored-note-return':String(note.paragraph),
+        const jumpBack=node('button','返回对应原文',{type:'button',class:'button','data-authored-note-return':String(note.paragraph),lang:'zh-CN',dir:'ltr',
           'aria-label':'返回第 '+note.paragraph+' 段的原文'});
         jumpBack.addEventListener('click',()=>{
           if(!details.isConnected||!details.open||currentDisclosures.get(note.id)!==details||paragraph.parentElement!==text)return;
@@ -2123,7 +2123,7 @@ function prosePager(view,text,tocPosition,onEnd){
           focusOriginalFragment();
         });
         const returnToDirectory=node('button','返回注释目录',{
-          type:'button',class:'button','data-authored-note-directory-return':note.id,
+          type:'button',class:'button','data-authored-note-directory-return':note.id,lang:'zh-CN',dir:'ltr',
         });
         returnToDirectory.addEventListener('click',()=>{
           if(!details.isConnected||!details.open||currentDisclosures.get(note.id)!==details)return;

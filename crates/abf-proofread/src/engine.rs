@@ -73,6 +73,14 @@ impl ProofreadConfig {
 pub struct ProofreadEngine;
 
 impl ProofreadEngine {
+    /// Run without model providers, with a count and UTF-8 payload budget for L1 only.
+    /// A refusal returns no partial report. L2 still uses its ordinary proposal rules.
+    pub fn run_offline_with_l1_capacity(
+        source: &AuthorSource, cfg: &ProofreadConfig, max_count: usize, max_payload_bytes: usize,
+    ) -> Result<ProofreadReport, cleaning::L1CapacityError> {
+        Self::run_inner(source, cfg, None, None, Some((max_count, max_payload_bytes)))
+    }
+
     /// 运行精校。`l3` / `l4` 为可选的端侧模型与云端路由；为 `None` 时对应层自动跳过。
     pub fn run(
         source: &AuthorSource,
@@ -80,6 +88,16 @@ impl ProofreadEngine {
         l3: Option<&dyn LocalModel>,
         l4: Option<&LlmRouter>,
     ) -> ProofreadReport {
+        Self::run_inner(source, cfg, l3, l4, None).expect("unbounded proofread cannot reach L1 capacity")
+    }
+
+    fn run_inner(
+        source: &AuthorSource,
+        cfg: &ProofreadConfig,
+        l3: Option<&dyn LocalModel>,
+        l4: Option<&LlmRouter>,
+        l1_capacity: Option<(usize, usize)>,
+    ) -> Result<ProofreadReport, cleaning::L1CapacityError> {
         let text = source.as_str();
         let mut regions = detect_protect_regions(text);
         regions.extend(detect_category_regions(text, &cfg.protect_categories));
@@ -92,7 +110,10 @@ impl ProofreadEngine {
 
         // L1 确定性清洗（全文）。
         if cfg.has(ProofLevel::L1) {
-            let mut p = cleaning::run(text, &regions, &mut id);
+            let mut p = match l1_capacity {
+                Some((count, bytes)) => cleaning::run_with_capacity(text, &regions, &mut id, count, bytes)?,
+                None => cleaning::run(text, &regions, &mut id),
+            };
             taken.extend(p.iter().map(|x| x.span));
             patches.append(&mut p);
         }
@@ -170,7 +191,7 @@ impl ProofreadEngine {
             .map(|r| r.len())
             .sum::<usize>()
             .min(text.len());
-        report
+        Ok(report)
     }
 }
 
@@ -695,6 +716,32 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn offline_l1_capacity_rejects_overflow_without_changing_the_default_engine() {
+        let source = AuthorSource::new(format!("A{}\n\n~~~text\n{}\n~~~\n", "\u{200B}".repeat(4097), "\u{200B}".repeat(4097)));
+        let config = ProofreadConfig { levels: vec![ProofLevel::L1], ..Default::default() };
+        let ordinary = ProofreadEngine::run(&source, &config, None, None);
+        assert_eq!(ordinary.patches.len(), 4097);
+        assert!(matches!(
+            ProofreadEngine::run_offline_with_l1_capacity(&source, &config, 4096, usize::MAX),
+            Err(cleaning::L1CapacityError::Count)
+        ));
+        let bytes = ordinary.patches.iter().map(|patch| patch.original.len() + patch.reason.len()).sum();
+        let bounded = ProofreadEngine::run_offline_with_l1_capacity(&source, &config, 4097, bytes).unwrap();
+        assert_eq!(bounded.patches, ordinary.patches);
+        assert_eq!(bounded.stats.scanned_bytes, ordinary.stats.scanned_bytes);
+        assert_eq!(bounded.stats.protected_bytes, ordinary.stats.protected_bytes);
+        assert!(matches!(
+            ProofreadEngine::run_offline_with_l1_capacity(&source, &config, 4097, bytes - 1),
+            Err(cleaning::L1CapacityError::PayloadBytes)
+        ));
+
+        let source = AuthorSource::new("A\u{200B}B\n");
+        let l2_only = ProofreadConfig { levels: vec![ProofLevel::L2], ..Default::default() };
+        let bounded = ProofreadEngine::run_offline_with_l1_capacity(&source, &l2_only, 0, 0).unwrap();
+        assert_eq!(bounded.patches, ProofreadEngine::run(&source, &l2_only, None, None).patches);
     }
 
     #[test]

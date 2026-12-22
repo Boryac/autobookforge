@@ -18,5 +18,6 @@
 
 - 本文的严格 UTF-8 约束仅针对 Reader JSON。EPUB 3.3 允许 XML 出版资源使用 UTF-8 或 UTF-16，并推荐 UTF-8。不能据此拒绝符合规范的 UTF-16 EPUB XML。见 [EPUB 3.3 §3.9](https://www.w3.org/TR/epub-33/#sec-xml-conformance)。
 - EPUB 的 dc:language 是使用 BCP 47 标记的出版物语言，不会自动成为每个资源的语言。正文与局部文本应按其实际语言标记；中文界面操作文字应单独标注，不能为了按钮的朗读而重标作者正文。语言标记与从左到右、从右到左的方向也应分开处理。见 [EPUB 3.3 的 dc:language](https://www.w3.org/TR/epub-33/#sec-opf-dclanguage) 和 [W3C HTML 文内语言指南](https://www.w3.org/TR/i18n-html-tech-lang/#indoc)。
+- `ac917b7`：本机 JSDOM 注释导航测试 3/3。阿拉伯语章节和原作者注释保持原有 RTL 及文字；三个中文导航按钮明确标注 zh-CN / LTR。字号重排后仍能返回原段落与位置。未运行已安装阅读器或辅助技术测试。
 
 修订回归没有刻意让两次未完成的读取竞速；原有选择代次、当前目录和路由保护仍在读取后与校验后执行。以上均为本机 JSDOM 证据，不是 EPUB 合规、已安装阅读器或辅助技术认证。

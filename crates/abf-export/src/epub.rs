@@ -1779,6 +1779,47 @@ mod tests {
     }
 
     #[test]
+    fn english_epub_endnotes_name_each_reciprocal_link_in_the_publication_language() {
+        let mut book = sample_book();
+        book.meta.language = Some("en-US".into());
+        book.chapters[0].push(Block::paragraph("The first reference[^1], and the second[^1]."));
+        book.chapters[0].push(Block::paragraph("[^1]: Author's exact endnote."));
+        let exp = EpubExporter::new("", "abf", LayoutSettings::default(), "en-US");
+        let path = std::env::temp_dir().join(format!("abf_endnotes_en_{}.epub", std::process::id()));
+        exp.export_with_annotations(&book, None, AnnotationPlacement::BookEndnotes, &path)
+            .unwrap();
+        let (nav, chapter, notes) = {
+            let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut entry = |name: &str| {
+                let mut text = String::new();
+                zip.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+                text
+            };
+            (
+                entry("OEBPS/nav.xhtml"),
+                entry("OEBPS/text/chapter-000.xhtml"),
+                entry("OEBPS/text/endnotes.xhtml"),
+            )
+        };
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(nav.contains("href=\"text/endnotes.xhtml\">Endnotes</a>"));
+        assert!(notes.contains("lang=\"en-US\"") && notes.contains("<title>Endnotes</title>"));
+        assert!(notes.contains("role=\"doc-endnotes\""));
+        assert!(notes.contains("aria-labelledby=\"abf-endnotes-title\""));
+        assert!(notes.contains("id=\"abf-endnotes-title\">Endnotes</h2>"));
+        assert_eq!(chapter.matches("href=\"endnotes.xhtml#fn-ch0-1\"").count(), 2);
+        for (n, target) in [(1, "ref-ch0-1"), (2, "ref-ch0-1-2")] {
+            assert!(chapter.contains(&format!("id=\"{target}\"")));
+            assert!(notes.contains(&format!(
+                "aria-label=\"Return to note reference {n}\" href=\"chapter-000.xhtml#{target}\""
+            )));
+        }
+        assert!(notes.contains("Author&#39;s exact endnote."));
+        assert!(!notes.contains("返回正文") && !notes.contains("全书尾注"));
+    }
+
+    #[test]
     fn scholarly_epub_packages_index_and_resolves_every_generated_anchor() {
         let mut book = sample_book();
         book.chapters[0].push(Block::heading(2, "{#sec:start} 一节[[idx:泛称]]。见 [[ref:fig:plate]]。"));

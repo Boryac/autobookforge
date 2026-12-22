@@ -114,6 +114,8 @@ pub(crate) fn chapter_note_plan<'a>(chapter: &'a abf_ir::Chapter, settings: &Lay
     ChapterNotePlan { body_blocks, notes, assigned }
 }
 
+const ENGLISH_ENDNOTES_TITLE: &str = "Endnotes";
+
 fn chapter_parts(
     chapter: &abf_ir::Chapter,
     settings: &LayoutSettings,
@@ -128,6 +130,7 @@ fn chapter_parts(
     classical: Option<abf_layout::classical_plan::ResolvedClassicalChapter>,
     gallery: Option<(&gallery_index::GalleryIndex<'_>, &str)>,
     locale: Option<&BilingualSpanLocale<'_>>,
+    english_endnotes: bool,
 ) -> (String, String) {
     let ChapterNotePlan { body_blocks, notes, assigned } = chapter_note_plan(chapter, settings);
 
@@ -266,7 +269,12 @@ fn chapter_parts(
         let semantics = if placement == AnnotationPlacement::ChapterNotes { " epub:type=\"footnote\" role=\"doc-footnote\"" } else { "" };
         endnotes.push_str(&format!("<aside class=\"abf-footnote\" {semantics} id=\"fn-ch{index}-{n}\"><span class=\"abf-footnote-num\">[{n}]</span> {text}"));
         for (i, id) in backlinks.get(&n).into_iter().flatten().enumerate() {
-            endnotes.push_str(&format!(" <a class=\"abf-note-backlink\" role=\"doc-backlink\" aria-label=\"返回正文第 {} 处注释引用\" href=\"{return_file}#{id}\">↩{}</a>", i + 1, i + 1));
+            let label = if english_endnotes {
+                format!("Return to note reference {}", i + 1)
+            } else {
+                format!("返回正文第 {} 处注释引用", i + 1)
+            };
+            endnotes.push_str(&format!(" <a class=\"abf-note-backlink\" role=\"doc-backlink\" aria-label=\"{label}\" href=\"{return_file}#{id}\">↩{}</a>", i + 1));
         }
         endnotes.push_str("</aside>\n");
     }
@@ -286,7 +294,10 @@ fn append_book_notes(notes: &mut String, chapter: &abf_ir::Chapter, rendered: &s
     }
 }
 
-fn book_notes_fragment(notes: &str) -> String {
+fn book_notes_fragment(notes: &str, english_endnotes: bool) -> String {
+    if english_endnotes {
+        return format!("<section epub:type=\"endnotes\" role=\"doc-endnotes\" aria-labelledby=\"abf-endnotes-title\"><h2 id=\"abf-endnotes-title\">{ENGLISH_ENDNOTES_TITLE}</h2>\n{notes}</section>\n");
+    }
     format!("<section epub:type=\"endnotes\" role=\"doc-endnotes\"><h2>全书尾注</h2>\n{notes}</section>\n")
 }
 
@@ -555,7 +566,7 @@ pub(crate) fn render_chapter_fragment(
     settings: &LayoutSettings,
     index: usize,
 ) -> String {
-    let (mut body, notes) = chapter_parts(chapter, settings, index, AnnotationPlacement::ChapterNotes, false, BlockAnchors::None, None, None, None, None, None, None, None);
+    let (mut body, notes) = chapter_parts(chapter, settings, index, AnnotationPlacement::ChapterNotes, false, BlockAnchors::None, None, None, None, None, None, None, None, false);
     append_chapter_notes(&mut body, &notes);
     body
 }
@@ -744,6 +755,7 @@ fn render_chapters_internal(
     let mut docs = Vec::with_capacity(book.chapters.len());
     let mut notes_all = String::new();
     let end = placement == AnnotationPlacement::BookEndnotes;
+    let english_endnotes = end && lang.split('-').next().is_some_and(|primary| primary.eq_ignore_ascii_case("en"));
     let gallery = if whole_book && candidate.is_some_and(|plan| plan.gallery_index()) {
         gallery_index::GalleryIndex::new(figures, openers)
     } else { None };
@@ -753,7 +765,7 @@ fn render_chapters_internal(
     for (i, ch) in book.chapters.iter().enumerate() {
         let title = chapter_title(book, i);
         let chapter_role = classical.and_then(|slots| slots.get(i)).copied().flatten();
-        let (mut body, notes) = chapter_parts(ch, settings, i, placement, end, anchors, editorial, figures, candidate, openers, chapter_role, gallery.as_ref().map(|index| (index, lang)), locale);
+        let (mut body, notes) = chapter_parts(ch, settings, i, placement, end, anchors, editorial, figures, candidate, openers, chapter_role, gallery.as_ref().map(|index| (index, lang)), locale, english_endnotes);
         if end { append_book_notes(&mut notes_all, ch, &notes); }
         else { append_chapter_notes(&mut body, &notes); }
         if let Some(signed) = &signed_stops { body.push_str(&travel_neighbors(book, i, signed, lang)); }
@@ -772,10 +784,11 @@ fn render_chapters_internal(
         });
     }
     if !notes_all.is_empty() {
+        let title = if english_endnotes { ENGLISH_ENDNOTES_TITLE } else { "全书尾注" };
         docs.push(RenderedDoc {
             path: "text/endnotes.xhtml".into(),
-            title: "全书尾注".into(),
-            content: xhtml_document("全书尾注", body_class, lang, &book_notes_fragment(&notes_all)),
+            title: title.into(),
+            content: xhtml_document(title, body_class, lang, &book_notes_fragment(&notes_all, english_endnotes)),
             in_toc: true,
         });
     }
@@ -839,14 +852,14 @@ fn render_print_body(
     for (i, ch) in book.chapters.iter().enumerate() {
         if let Some(plan) = editorial { body.push_str(&plan.opening(ch)); }
         else { body.push_str("<section class=\"abf-chapter\">\n"); }
-        let (chapter, notes) = chapter_parts(ch, settings, i, placement, false, BlockAnchors::None, editorial, None, None, None, None, None, None);
+        let (chapter, notes) = chapter_parts(ch, settings, i, placement, false, BlockAnchors::None, editorial, None, None, None, None, None, None, false);
         body.push_str(&chapter);
         if placement == AnnotationPlacement::BookEndnotes { append_book_notes(&mut notes_all, ch, &notes); }
         else { append_chapter_notes(&mut body, &notes); }
         body.push_str("</section>\n");
     }
     if !notes_all.is_empty() {
-        body.push_str(&book_notes_fragment(&notes_all));
+        body.push_str(&book_notes_fragment(&notes_all, false));
     }
     format!(
         "<!DOCTYPE html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>{t}</title>\n<style>\n{css}\n</style>\n</head>\n<body class=\"{bc}\">\n{b}</body>\n</html>\n",

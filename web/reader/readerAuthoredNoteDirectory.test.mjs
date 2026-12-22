@@ -81,10 +81,11 @@ test('an open continuation note stays visible when font changes and returns to i
   const {document}=window;
   t.after(()=>window.close());
   const source=Array.from({length:110},(_,i)=>String(i).padStart(3,'0')+' unique reader text. ').join('');
+  const noteLabel='\u0645\u0644\u0627\u062d\u0638\u0629',noteText='\u0646\u0635 \u0627\u0644\u0645\u0624\u0644\u0641';
   const fixture={version:1,authors:[{id:'author',name:'Author'}],works:[{id:'book',title:'Book',author:'author',
     editions:[{id:'edition',label:'Edition',format:'web',chapters:[{
-      id:'chapter',title:'Chapter',paragraphs:[source],
-      annotations:[{id:'exact',paragraph:1,label:'Exact note',text:'AUTHOR NOTE TEXT'}],
+      id:'chapter',title:'Chapter',language:'ar',direction:'rtl',paragraphs:[source],
+      annotations:[{id:'exact',paragraph:1,label:noteLabel,text:noteText}],
     }]}]}]};
   for(const [key,value] of Object.entries({
     window,document,localStorage:window.localStorage,getComputedStyle:window.getComputedStyle.bind(window),fetch:async()=>new Response(JSON.stringify(fixture)),
@@ -110,16 +111,38 @@ test('an open continuation note stays visible when font changes and returns to i
   const previousFinal=initial.at(-1)[0].start;
   assert.ok(after.some(parts=>parts.some(part=>part.start<=previousFinal&&previousFinal<part.end&&!part.final)),
     'fixture turns old final anchor into a nonfinal fragment');
-  document.querySelector('.prose').focus();
+  const prose=document.querySelector('.prose');
+  assert.deepEqual([prose.lang,prose.dir],['ar','rtl']);
+  const assertChineseControl=control=>{
+    assert.ok(control,'expected an authored note navigation button');
+    assert.deepEqual([control.lang,control.dir],['zh-CN','ltr']);
+  };
+  const assertNoteLanguage=()=>{
+    const note=prose.querySelector('.authored-note[open]');
+    assert.ok(note);
+    const label=note.querySelector('summary'),body=note.querySelector('p');
+    assert.deepEqual([label.textContent,body.textContent],[noteLabel,noteText]);
+    for(const authored of [note,label,body]){
+      assert.equal(authored.closest('[lang]'),prose);
+      assert.equal(authored.closest('[dir]'),prose);
+    }
+    assertChineseControl(note.querySelector('[data-authored-note-return]'));
+    assertChineseControl(note.querySelector('[data-authored-note-directory-return]'));
+  };
+  prose.focus();
   document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown',{key:'PageDown',bubbles:true}));
   const origin=initial[1][0].start;
-  document.querySelector('[data-reader-authored-note-reference]').click();
+  const reference=prose.querySelector('[data-reader-authored-note-reference]');
+  assertChineseControl(reference);
+  reference.click();
   assert.equal(document.activeElement.tagName,'SUMMARY');
+  assertNoteLanguage();
   const font=document.querySelector('#font');
   font.value='28';
   font.dispatchEvent(new window.Event('input'));
   const button=document.querySelector('details[open] [data-authored-note-return]');
   assert.ok(button,'the exact active author note is still reachable');
+  assertNoteLanguage();
   assert.equal(document.activeElement,button.closest('details').querySelector('summary'));
   button.click();
   const expected=after.flat().find(part=>part.start<=origin&&origin<part.end);
