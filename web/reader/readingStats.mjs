@@ -12,6 +12,15 @@ export function createReadingStats(){
     start(){enabled=true;},
     stop(){enabled=false;},
     clear(){enabled=false;records.clear();},
+    clearEdition(workId,editionId){
+      let removed=0;
+      for(const [key,row] of records){
+        if(row.work_id===workId&&row.edition_id===editionId){
+          records.delete(key);removed++;
+        }
+      }
+      return removed;
+    },
     record(action,view){
       if(!enabled||!actions.has(action))return;
       const work_id=view?.work?.id,edition_id=view?.edition?.id,chapter_id=view?.chapter?.id;

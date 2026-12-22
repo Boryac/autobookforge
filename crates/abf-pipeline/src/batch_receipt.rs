@@ -94,6 +94,16 @@ fn measure_epub(
     copy: &mut impl Write,
     limit: u64,
 ) -> Result<ArtifactSeal, BatchContentError> {
+    measure_epub_bound(dir, name, copy, limit, None)
+}
+
+fn measure_epub_bound(
+    dir: &Path,
+    name: &str,
+    copy: &mut impl Write,
+    limit: u64,
+    expected_length: Option<u64>,
+) -> Result<ArtifactSeal, BatchContentError> {
     if !ordinary_name(name.as_ref())
         || !name
             .strip_suffix(".epub")
@@ -103,7 +113,7 @@ fn measure_epub(
     }
     let path = dir.join(name);
     let (mut file, length) = open_ordinary_read(&path, limit.min(MAX_EPUB))?;
-    if length < 4 {
+    if length < 4 || expected_length.is_some_and(|expected| length != expected) {
         return Err(BatchContentError::ArtifactChanged);
     }
     let mut signature = [0; 4];
@@ -118,22 +128,20 @@ fn measure_epub(
         .map_err(|_| BatchContentError::OutputUnavailable)?;
     let mut total = signature.len() as u64;
     let mut buffer = [0; 64 * 1024];
-    loop {
+    while total < length {
+        let allowance = (length - total).min(buffer.len() as u64) as usize;
         let read = file
-            .read(&mut buffer)
+            .read(&mut buffer[..allowance])
             .map_err(|_| BatchContentError::ArtifactChanged)?;
         if read == 0 {
-            break;
-        }
-        total += read as u64;
-        if total > length || total > MAX_EPUB {
             return Err(BatchContentError::ArtifactChanged);
         }
+        total += read as u64;
         hasher.update(&buffer[..read]);
         copy.write_all(&buffer[..read])
             .map_err(|_| BatchContentError::OutputUnavailable)?;
     }
-    if total != length
+    if file.read(&mut buffer[..1]).map_err(|_| BatchContentError::ArtifactChanged)? != 0
         || file
             .metadata()
             .map_err(|_| BatchContentError::ArtifactChanged)?
@@ -308,7 +316,8 @@ fn verify_selected_epub_bounded(
     directory: &Path, seal: &AttemptSeal, copy: &mut impl Write, limit: u64,
 ) -> Result<(), BatchContentError> {
     let artifact = &seal.receipt.artifact;
-    let measured = measure_epub(directory, &artifact.filename, copy, limit)?;
+    // Refuse a length mismatch before reading or staging any payload bytes.
+    let measured = measure_epub_bound(directory, &artifact.filename, copy, limit, Some(artifact.bytes))?;
     if measured.bytes != artifact.bytes || measured.blake3 != artifact.blake3 {
         return Err(BatchContentError::ArtifactChanged);
     }
@@ -365,5 +374,53 @@ pub fn recover_receipt_epub(
         verify_selected_epub(&directory, &seal, &mut stage.file)?;
         stage.commit(&target)?;
         Ok(seal)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sealed_artifact_size_mismatch_never_reaches_copy_sink() {
+        use std::sync::atomic::Ordering;
+        let seq = super::super::ATTEMPT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().canonicalize().unwrap()
+            .join(format!("abf-size-check-{}-{seq}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("sample.epub");
+        struct Cleanup(std::path::PathBuf, std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+                let _ = fs::remove_dir(&self.1);
+            }
+        }
+        let _cleanup = Cleanup(path.clone(), dir.clone());
+        let original = b"PK\x03\x04sealed";
+        fs::write(&path, original).unwrap();
+        let seal = AttemptSeal {
+            receipt: AttemptReceipt {
+                schema_version: 1,
+                run_id: "run-1-2-3".into(),
+                inputs_blake3: "0".repeat(64),
+                gate: ContentGate {
+                    ready: true, errors: Default::default(), warnings: Default::default(), infos: Default::default(),
+                },
+                artifact: validate_ordinary_epub(&dir, "sample.epub").unwrap(),
+                publication_approved: false,
+            },
+            receipt_blake3: "0".repeat(64),
+        };
+        let mut copied = Vec::new();
+        verify_selected_epub(&dir, &seal, &mut copied).unwrap();
+        assert_eq!(copied, original);
+        for substitute in [b"PK\x03\x04sealed-plus".as_slice(), b"PK\x03\x04short"] {
+            fs::write(&path, substitute).unwrap();
+            copied.clear();
+            assert!(matches!(verify_selected_epub(&dir, &seal, &mut copied),
+                Err(BatchContentError::ArtifactChanged)));
+            assert!(copied.is_empty(), "different-length file reached copy sink");
+        }
     }
 }

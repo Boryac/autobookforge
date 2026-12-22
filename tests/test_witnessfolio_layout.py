@@ -50,6 +50,8 @@ class WitnessfolioLayoutTest(unittest.TestCase):
             a, b = output
             self.assertEqual(a[:2], b[:2])
             self.assertIn(b"repeat(2, minmax(0, 1fr))", a[2])
+            self.assertIn(b"@container abf-witness-measure (min-width: 42em)", a[2])
+            self.assertIn(b"padding-inline: clamp(.85rem, 3vw, 1.5rem);", a[2])
             self.assertNotIn(b"repeat(2, minmax(0, 1fr))", b[2])
             page = ET.fromstring(a[0])
             witness = page.find(".//{*}section[@class='abf-witness-comparison']")

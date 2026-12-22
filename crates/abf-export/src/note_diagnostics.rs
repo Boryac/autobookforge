@@ -1,9 +1,9 @@
 //! Observations from the existing chapter note renderer, not a note rewrite.
-use super::{block_with_notes, chapter_note_plan, noteref_re};
+use super::{block_with_notes, chapter_note_plan, noteref_re, parse_note};
 use abf_ir::{Chapter, Span};
 use abf_layout::{classify, BlockClass, LayoutSettings};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_CHAPTER_BYTES: usize = 2 * 1024 * 1024;
 const MAX_BLOCK_BYTES: usize = 32 * 1024;
@@ -23,6 +23,10 @@ pub struct CanonicalNoteDiagnostics {
     pub coverage_limited: bool,
     pub ids_truncated: bool,
     pub locations_truncated: bool,
+    /// Nonempty explicitly numbered definitions after the first use of the same ID.
+    pub duplicate_explicit_definition_count: usize,
+    pub duplicate_explicit_definition_locations: Vec<DuplicateNoteDefinitionLocation>,
+    pub duplicate_definition_locations_truncated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +37,15 @@ pub struct UnresolvedNoteLocation {
     /// Literal UTF-8 token in the normalized block, never original EPUB XML coordinates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub normalized_block_utf8: Option<Span>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DuplicateNoteDefinitionLocation {
+    pub first_block_index: usize,
+    pub block_index: usize,
+    pub note_id: u32,
+    /// Literal author token in the normalized duplicate definition block.
+    pub normalized_block_utf8: Span,
 }
 
 fn tokens(s: &str) -> impl Iterator<Item = (u32, Span)> + '_ {
@@ -56,6 +69,37 @@ pub fn inspect_chapter_note_links(chapter: &Chapter, settings: &LayoutSettings) 
     {
         report.coverage_limited = true;
         return report;
+    }
+
+    let mut first_explicit = BTreeMap::new();
+    for (block_index, block) in chapter.blocks.iter().enumerate() {
+        if !block.text.starts_with("[^") {
+            continue;
+        }
+        let (Some(note_id), body) = parse_note(&block.text) else {
+            continue;
+        };
+        if body.trim().is_empty() {
+            continue;
+        }
+        if let Some(&first_block_index) = first_explicit.get(&note_id) {
+            report.duplicate_explicit_definition_count += 1;
+            if report.duplicate_explicit_definition_locations.len() < MAX_LOCATIONS {
+                let Some(marker) = noteref_re().find(&block.text) else {
+                    continue;
+                };
+                report.duplicate_explicit_definition_locations.push(DuplicateNoteDefinitionLocation {
+                    first_block_index,
+                    block_index,
+                    note_id,
+                    normalized_block_utf8: Span::new(marker.start(), marker.end()),
+                });
+            } else {
+                report.duplicate_definition_locations_truncated = true;
+            }
+        } else {
+            first_explicit.insert(note_id, block_index);
+        }
     }
 
     let plan = chapter_note_plan(chapter, settings);
@@ -154,5 +198,52 @@ mod tests {
         assert_eq!(report.unresolved_reference_count, MAX_LOCATIONS + 4);
         assert!(report.locations_truncated && report.coverage_limited);
         assert!(!report.unresolved_reference_ids.contains(&99));
+    }
+
+    #[test]
+    fn notes_reassigned_by_renderer_retain_the_duplicate_author_location() {
+        let settings = LayoutSettings::default();
+        let mut chapter = Chapter::new("demo", "Chapter");
+        chapter.push(Block::paragraph("Body reference [^4]."));
+        chapter.push(Block::paragraph("[^4]:"));
+        chapter.push(Block::paragraph("[^4]: First author definition."));
+        chapter.push(Block::paragraph("注：Implicit definition."));
+        chapter.push(Block::paragraph("[^04] Second author definition."));
+        chapter.push(Block::paragraph("[^4]：Third author definition."));
+        let original = chapter.clone();
+
+        let report = inspect_chapter_note_links(&chapter, &settings);
+        assert_eq!(report.duplicate_explicit_definition_count, 2);
+        let locations = &report.duplicate_explicit_definition_locations;
+        assert_eq!(locations.len(), 2);
+        assert_eq!((locations[0].first_block_index, locations[0].block_index, locations[0].note_id), (2, 4, 4));
+        assert_eq!((locations[1].first_block_index, locations[1].block_index, locations[1].note_id), (2, 5, 4));
+        for (location, token) in locations.iter().zip(["[^04]", "[^4]"]) {
+            assert_eq!(location.normalized_block_utf8.slice(&chapter.blocks[location.block_index].text), Some(token));
+        }
+        assert_eq!(report.unresolved_reference_count, 0);
+        assert!(!report.duplicate_definition_locations_truncated);
+        assert_eq!(chapter, original);
+        let mut book = Book::new(BookMeta::default());
+        book.push(chapter);
+        let html = &crate::html::render_chapters(&book, &settings, "fixture", "en")[0].content;
+        assert!(html.contains("href=\"#fn-ch0-4\""));
+        assert!(html.contains("id=\"fn-ch0-4\"><span class=\"abf-footnote-num\">[4]</span> First author definition."));
+        assert!(html.contains("id=\"fn-ch0-2\"><span class=\"abf-footnote-num\">[2]</span> Second author definition."));
+        assert_eq!(html.matches("id=\"fn-ch0-4\"").count(), 1);
+    }
+
+    #[test]
+    fn duplicate_definition_locations_cap_does_not_hide_the_full_count() {
+        let mut chapter = Chapter::new("bounded", "Chapter");
+        for _ in 0..MAX_LOCATIONS + 4 {
+            chapter.push(Block::paragraph("[^4]: Author definition."));
+        }
+        let report = inspect_chapter_note_links(&chapter, &LayoutSettings::default());
+        assert_eq!(report.duplicate_explicit_definition_count, MAX_LOCATIONS + 3);
+        assert_eq!(report.duplicate_explicit_definition_locations.len(), MAX_LOCATIONS);
+        assert!(report.duplicate_definition_locations_truncated);
+        assert!(!report.coverage_limited);
+        assert!(!report.locations_truncated);
     }
 }

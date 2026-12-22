@@ -53,7 +53,7 @@ class GazetteerLayoutTest(unittest.TestCase):
                 self.assertIsNone(non_annal.find(".//*[@class='annal-entry']"))
                 self.assertEqual(non_annal.find(".//*[@class='chapter-body']/{*}p").text, ordinary)
                 css = selected.read("EPUB/style/main.css")
-                for marker in (b"> .annal-entry {\n  display: block;", b"@media screen and (min-width: 48em)",
+                for marker in (b"> .annal-entry {\n  display: block;", b"@container abf-annal-measure (min-width: 42em)",
                                b"grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);",
                                b"> .annal-date { grid-column: 1 / -1; }",
                                b"> .annal-record { grid-column: 1; }"):

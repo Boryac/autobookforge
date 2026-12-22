@@ -78,5 +78,45 @@ test('explicit stats exports contain only the selected edition and retain other 
     }).chapters,[]); // Accepted, but one document is still below the existing threshold.
   }
   assert.equal(downloads.length,2);
+
+  const clearEdition=byId('stats-clear-edition');
+  assert.ok(clearEdition,'a reader must be able to erase one exact edition without clearing other counts');
+  const remaining=()=>[...selector.options].map(option=>option.value);
+  selector.value='';selector.dispatchEvent(new window.Event('change'));
+  assert.equal(clearEdition.disabled,true);
+  selector.value='book/original';selector.dispatchEvent(new window.Event('change'));
+  assert.equal(clearEdition.disabled,false);
+  let decision=false,changeWhileConfirming=false;
+  const confirmations=[];
+  t.mock.method(window,'confirm',message=>{
+    confirmations.push(message);
+    if(changeWhileConfirming)selector.value='book/revision';
+    return decision;
+  });
+  clearEdition.click();
+  assert.match(confirmations.at(-1),/book\s*\/\s*original/);
+  assert.deepEqual(remaining(),['','book/original','book/revision'],'cancel leaves both editions');
+  decision=true;changeWhileConfirming=true;
+  clearEdition.click();
+  assert.deepEqual(remaining(),['','book/original','book/revision'],'a changed confirmation scope cannot erase either edition');
+
+  changeWhileConfirming=false;
+  selector.value='book/original';selector.dispatchEvent(new window.Event('change'));
+  clearEdition.click();
+  assert.deepEqual(remaining(),['','book/revision']);
+  assert.equal(selector.value,'');
+  assert.equal(clearEdition.disabled,true);
+  assert.equal(exportButton.disabled,true);
+  assert.equal(document.activeElement,selector);
+  assert.match(byId('stats-clear-edition-status').textContent,/已清除.*book\s*\/\s*original/);
+  assert.match(byId('stats-toggle').textContent,/停止统计/);
+  exportButton.click();
+  assert.equal(downloads.length,2);
+  selector.value='book/revision';selector.dispatchEvent(new window.Event('change'));
+  exportButton.click();
+  assert.deepEqual(JSON.parse(await downloads.at(-1).text()),{version:1,chapters:[{
+    work_id:'book',edition_id:'revision',chapter_id:'opening',
+    chapter_opens:1,page_turns:0,authored_note_opens:0,
+  }]});
   assert.equal(window.localStorage.length,0);
 });

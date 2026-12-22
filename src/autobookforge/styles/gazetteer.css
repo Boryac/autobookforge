@@ -47,17 +47,21 @@ h1.chapter-title::before, h1.chapter-title::after { content: none; }
   margin: 0 0 .75em;
   font-size: .92em;
   line-height: 1.62;
+  text-align: start;
 }
-@media screen and (min-width: 48em) {
-  @supports (display: grid) {
-    .abf-annals .chapter-body > .annal-entry {
-      display: grid;
-      grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);
-      column-gap: 1.25em;
-      align-items: start;
+@media screen {
+  @supports (display: grid) and (container-type: inline-size) {
+    .abf-annals .chapter-body { container: abf-annal-measure / inline-size; }
+    @container abf-annal-measure (min-width: 42em) {
+      .abf-annals .chapter-body > .annal-entry {
+        display: grid;
+        grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);
+        column-gap: 1.25em;
+        align-items: start;
+      }
+      .abf-annals .annal-entry > .annal-date { grid-column: 1 / -1; }
+      .abf-annals .annal-entry > .annal-record { grid-column: 1; }
+      .abf-annals .annal-entry > .annal-note { grid-column: 2; }
     }
-    .abf-annals .annal-entry > .annal-date { grid-column: 1 / -1; }
-    .abf-annals .annal-entry > .annal-record { grid-column: 1; }
-    .abf-annals .annal-entry > .annal-note { grid-column: 2; }
   }
 }

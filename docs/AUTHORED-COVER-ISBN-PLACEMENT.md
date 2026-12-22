@@ -4,6 +4,13 @@ Use a publisher-assigned ISBN-13 that you have verified for this edition.
 The tool does not request, validate ownership of, or write ISBN metadata.
 It produces a separate local SVG proof, not a production barcode plate.
 
+## 从 Web 准备本地校样
+
+从工作台的「封面成品」打开「封底 ISBN 位置校样」。选同一张封底 PNG，填写已分配的 ISBN、成品尺寸、白框位置和安全内缩；
+网页只核对本地文件指纹并准备命令。在项目目录手动运行预览，把返回 JSON 另存为 UTF-8 文件；不要改动回执。
+核对纸面位置后，把回执选回网页。通过精确核对后再运行另存命令。本地工具重新校验 PNG 的实际白框与整份预览，
+只写此前不存在的新 SVG。网页不会上传封底、验证发行权、判断扫描质量或替代印厂验收。
+
 ## Choose a blank position
 
 Supply a local PNG sized to the back-cover trim ratio. Reserve an entirely

@@ -3,7 +3,7 @@ import { useStudio } from '../../state/store';
 import { api } from '../../ipc';
 import { SkillsPlayground } from './SkillsPlayground';
 import type { AssetsReportDto } from '../../types';
-import { Book, Copyright, Diamond, Plus } from '../icons';
+import { Book, Copyright, Diamond } from '../icons';
 import { anchorOf, replayClass, shootSightline } from '../fx';
 import { stagger } from '../stagger';
 import { useCachedResource } from '../useCachedResource';
@@ -28,18 +28,18 @@ const assetsStore = createLocalStore<AssetsUi>({
 });
 
 const PATTERNS = [
-  { name: 'Tang Lotus Lattice · 唐风宝相花纹', license: 'MIT - Commercial Use Approved', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><rect x="6" y="6" width="88" height="88" rx="4"/><circle cx="50" cy="50" r="24"/><circle cx="50" cy="50" r="10"/><path d="M50 6v88M6 50h88M19 19l62 62M81 19L19 81"/><circle cx="24" cy="24" r="9"/><circle cx="76" cy="24" r="9"/><circle cx="24" cy="76" r="9"/><circle cx="76" cy="76" r="9"/></svg>' },
-  { name: 'Ice-Crackle Window · 冰裂窗棂纹', license: 'MIT - Commercial Use Approved', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><rect x="6" y="6" width="88" height="88"/><path d="M6 34l32 12 24-28 32 10M38 46l-10 48M62 18l10 44 22 14M72 62L28 94M6 68l32-22 34 16"/></svg>' },
-  { name: 'Ruyi Cloud Knot · 如意云头纹', license: 'MIT - Commercial Use Approved', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.6"><rect x="8" y="8" width="84" height="84" rx="8"/><path d="M25 50c0-14 11-25 25-25s25 11 25 25-11 25-25 25-25-11-25-25z"/><path d="M50 12c10 0 14 10 8 18M88 50c0 10-10 14-18 8M50 88c-10 0-14-10-8-18M12 50c0-10 10-14 18-8"/></svg>' },
-  { name: 'Coin Brocade · 铜钱锦纹', license: 'MIT - Commercial Use Approved', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><circle cx="30" cy="30" r="22"/><circle cx="70" cy="30" r="22"/><circle cx="30" cy="70" r="22"/><circle cx="70" cy="70" r="22"/><rect x="43" y="43" width="14" height="14" transform="rotate(45 50 50)"/></svg>' },
-  { name: 'Octagon Palace Grid · 八角宫灯纹', license: 'MIT - Commercial Use Approved', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><polygon points="32,8 68,8 92,32 92,68 68,92 32,92 8,68 8,32"/><polygon points="50,18 82,50 50,82 18,50"/><circle cx="50" cy="50" r="14"/></svg>' },
-  { name: 'Huiwen Meander · 回纹边饰', license: 'MIT - Commercial Use Approved', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.7"><path d="M10 10h80v80H10V22h68v56H22V34h56v32H34V46h32v8H46"/></svg>' },
+  { name: 'Tang Lotus Lattice · 唐风宝相花纹', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><rect x="6" y="6" width="88" height="88" rx="4"/><circle cx="50" cy="50" r="24"/><circle cx="50" cy="50" r="10"/><path d="M50 6v88M6 50h88M19 19l62 62M81 19L19 81"/><circle cx="24" cy="24" r="9"/><circle cx="76" cy="24" r="9"/><circle cx="24" cy="76" r="9"/><circle cx="76" cy="76" r="9"/></svg>' },
+  { name: 'Ice-Crackle Window · 冰裂窗棂纹', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><rect x="6" y="6" width="88" height="88"/><path d="M6 34l32 12 24-28 32 10M38 46l-10 48M62 18l10 44 22 14M72 62L28 94M6 68l32-22 34 16"/></svg>' },
+  { name: 'Ruyi Cloud Knot · 如意云头纹', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.6"><rect x="8" y="8" width="84" height="84" rx="8"/><path d="M25 50c0-14 11-25 25-25s25 11 25 25-11 25-25 25-25-11-25-25z"/><path d="M50 12c10 0 14 10 8 18M88 50c0 10-10 14-18 8M50 88c-10 0-14-10-8-18M12 50c0-10 10-14 18-8"/></svg>' },
+  { name: 'Coin Brocade · 铜钱锦纹', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><circle cx="30" cy="30" r="22"/><circle cx="70" cy="30" r="22"/><circle cx="30" cy="70" r="22"/><circle cx="70" cy="70" r="22"/><rect x="43" y="43" width="14" height="14" transform="rotate(45 50 50)"/></svg>' },
+  { name: 'Octagon Palace Grid · 八角宫灯纹', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.5"><polygon points="32,8 68,8 92,32 92,68 68,92 32,92 8,68 8,32"/><polygon points="50,18 82,50 50,82 18,50"/><circle cx="50" cy="50" r="14"/></svg>' },
+  { name: 'Huiwen Meander · 回纹边饰', svg: '<svg viewBox="0 0 100 100" fill="none" stroke="#1F1F23" stroke-width="1.7"><path d="M10 10h80v80H10V22h68v56H22V34h56v32H34V46h32v8H46"/></svg>' },
 ];
 
-const FONTS: Array<{ key: I18nKey; sub: I18nKey; family: string; license: string; layout: 'serif' | 'kaiti' | 'sans' }> = [
-  { key: 'ast_font_songti', sub: 'ast_font_songti_sub', family: 'var(--font-serif)', license: 'OFL', layout: 'serif' },
-  { key: 'ast_font_kaiti', sub: 'ast_font_kaiti_sub', family: 'var(--font-kaiti)', license: 'OFL', layout: 'kaiti' },
-  { key: 'ast_font_heiti', sub: 'ast_font_heiti_sub', family: 'var(--font-sans)', license: 'Apache', layout: 'sans' },
+const FONTS: Array<{ key: I18nKey; sub: I18nKey; family: string; layout: 'serif' | 'kaiti' | 'sans' }> = [
+  { key: 'ast_font_songti', sub: 'ast_font_songti_sub', family: 'var(--font-serif)', layout: 'serif' },
+  { key: 'ast_font_kaiti', sub: 'ast_font_kaiti_sub', family: 'var(--font-kaiti)', layout: 'kaiti' },
+  { key: 'ast_font_heiti', sub: 'ast_font_heiti_sub', family: 'var(--font-sans)', layout: 'sans' },
 ];
 
 /** 引擎内置 Editorial Skills（abf-skills `builtin_skills`）。 */
@@ -58,11 +58,16 @@ const CATEGORY_ICON = {
 } as const;
 
 function useAssetsPlan(tier: string, chapters: number, commercial: boolean): AssetsReportDto | null {
-  return useCachedResource(`assets|${tier}|${chapters}|${commercial}`, () => api.planAssets(tier, chapters, commercial));
+  const scope = `assets|${tier}|${chapters}|${commercial}`;
+  const result = useCachedResource(scope, async () => ({
+    scope, report: await api.planAssets(tier, chapters, commercial),
+  }));
+  return result?.scope === scope ? result.report : null;
 }
 
 export function AssetsContext() {
-  const { t, ast, options } = useStudio();
+  const { t, lang, ast, options } = useStudio();
+  const copy = (zh: string, en: string) => lang === 'en' ? en : zh;
   const [ui, setUi] = assetsStore.use();
   const assets = useAssetsPlan(options.cost_tier, ast?.chapters.length ?? 12, options.commercial);
 
@@ -74,7 +79,6 @@ export function AssetsContext() {
     { key: 'skills', label: 'ast_cat_skills', count: SKILLS.length },
   ];
 
-  const tierShare = assets?.tier === 'L2' ? '62%' : assets?.tier === 'L1' ? '28%' : '8%';
   const cost = !assets || assets.total_cost_micros === 0 ? t('ast_free') : `${(assets.total_cost_micros / 1000).toFixed(0)}k µ`;
 
   return (
@@ -100,12 +104,21 @@ export function AssetsContext() {
             <span className="mono" style={{ fontSize: 11, color: '#F79009' }}>{assets.tier}</span>
           </div>
           <div className="mono" style={{ fontSize: 12, color: '#D4D4D8', marginTop: 6 }}>{assets.notes}</div>
-          <div style={{ height: 5, background: 'rgba(255,255,255,0.14)', borderRadius: 99, margin: '10px 0', overflow: 'hidden' }}>
-            <div style={{ width: tierShare, height: '100%', background: 'linear-gradient(90deg,#F04438,#F79009)', transition: 'width 0.6s var(--ease-expo)' }} />
+          <div style={{ fontSize: 11, marginBlock: 8, lineHeight: 1.5 }}>
+            {copy(`规划候选：纳入 ${assets.allowed} 项、隔离 ${assets.isolated} 项。预计成本：${cost}。`,
+              `Planning candidates: ${assets.allowed} included, ${assets.isolated} held. Estimated cost: ${cost}.`)}
           </div>
-          <div style={{ fontSize: 11, color: '#12B76A', lineHeight: 1.5 }}>
-            {t('ast_licensed', { allowed: assets.allowed, isolated: assets.isolated, cost })}
-          </div>
+          <details>
+            <summary>{copy('查看当前方案与隔离资产', 'Inspect current plan and held assets')}</summary>
+            <p>{copy('规划和目录记录不表示已嵌入文件或完成授权审核。', 'This plan and its catalog records do not verify embedding or publication rights.')}</p>
+            {assets.plans.length > 0 && <ul>{assets.plans.slice(0, 24).map((plan, index) => <li key={index}>{plan.slot} · {plan.mode}</li>)}</ul>}
+            {assets.plans.length > 24 && <small>{copy('仅显示前 24 个规划位置。', 'Showing the first 24 planned slots.')}</small>}
+            {assets.isolated_ids.length > 0 && <div>
+              <strong>{copy('按当前策略隔离的目录编号', 'Catalog IDs held by current policy')}</strong>
+              <ul>{assets.isolated_ids.slice(0, 24).map(id => <li key={id}><code>{id}</code></li>)}</ul>
+              {assets.isolated_ids.length > 24 && <small>{copy('仅显示前 24 个编号。', 'Showing the first 24 IDs.')}</small>}
+            </div>}
+          </details>
         </div>
       )}
 
@@ -135,6 +148,15 @@ export function AssetsCanvas() {
   const q = ui.query.trim().toLowerCase();
   const visible = (cat: AssetCategory, haystack: string) => (ui.category === 'all' || ui.category === cat) && (!q || haystack.toLowerCase().includes(q));
   const selPat = PATTERNS[ui.selectedIdx] ?? PATTERNS[0];
+  const copy = (zh: string, en: string) => lang === 'en' ? en : zh;
+  const museum = (assets?.museum ?? []).filter(item => visible('cc0',
+    `${item.id} ${item.title} ${item.provider} ${item.license} ${item.tags.join(' ')}`));
+  const fonts = (assets?.fonts ?? []).filter(font => visible('fonts',
+    `${font.id} ${font.family} ${font.chinese_name ?? ''} ${font.group} ${font.license ?? ''}`));
+  const sources = (assets?.official_sources ?? []).filter(source =>
+    (ui.category === 'all' || ui.category === 'patterns' || ui.category === 'cc0')
+      && (!q || `${source.id} ${source.name} ${source.description} ${source.license} ${source.group}`.toLowerCase().includes(q)));
+  const registryMatches = museum.length + fonts.length + sources.length;
 
   return (
     <>
@@ -146,10 +168,10 @@ export function AssetsCanvas() {
             <div className="stagger-item" style={stagger(1, { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10 })}>
               {FONTS.filter((f) => visible('fonts', t(f.key))).map((f) => (
                 <div className="glass-card" style={{ padding: 14, cursor: 'pointer' }} key={f.key}
-                  onClick={() => { setLayout({ fontFamily: f.layout }); toast(t('toast_font_applied', { name: t(f.key), lic: f.license }), '#F04438'); }}>
+                  onClick={() => { setLayout({ fontFamily: f.layout }); toast(copy('已切换排版预览字体，不会嵌入到导出文件。', 'Layout preview font changed. This does not embed a font in an export.'), '#F04438'); }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div style={{ fontFamily: f.family, fontSize: 22, fontWeight: 700 }}>{t(f.key)}</div>
-                    <span className="mono" style={{ fontSize: 9.5, padding: '2px 6px', borderRadius: 4, background: 'rgba(17,17,19,0.06)' }}>{f.license}</span>
+                    <span className="mono" style={{ fontSize: 9.5, padding: '2px 6px', borderRadius: 4, background: 'rgba(17,17,19,0.06)' }}>{copy('仅预览', 'Preview only')}</span>
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--slate-light)', marginTop: 4 }}>{t(f.sub)}</div>
                 </div>
@@ -161,7 +183,7 @@ export function AssetsCanvas() {
             <div className="glass-card stagger-item" style={stagger(2, { padding: 14 })}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700 }}>{t('ast_patterns_title')}</span>
-                <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 5, background: 'var(--stone)' }}>MIT License</span>
+                <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 5, background: 'var(--stone)' }}>{copy('内置示例', 'Built-in examples')}</span>
               </div>
               <div className="pattern-grid">
                 {PATTERNS.map((p, idx) => visible('patterns', p.name) && (
@@ -182,17 +204,17 @@ export function AssetsCanvas() {
             </div>
           )}
 
-          {visible('cc0', t('ast_cc0_title')) && (
+          {(museum.length > 0 || (!q && visible('cc0', t('ast_cc0_title')))) && (
             <div className="glass-card stagger-item" style={stagger(3, { padding: 14 })}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700 }}>{t('ast_cc0_title')}</span>
-                <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 5, background: 'var(--stone)' }}>CC0 Public Domain</span>
+                <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 5, background: 'var(--stone)' }}>{copy('目录记录', 'Catalog records')}</span>
               </div>
-              {(assets?.museum.length ?? 0) === 0 ? (
+              {museum.length === 0 ? (
                 <div style={{ fontSize: 12, color: 'var(--slate-light)' }}>{t('ast_cc0_offline')}</div>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  {assets!.museum.map((m) => (
+                  {museum.map((m) => (
                     <div key={m.id} className="mono" style={{ fontSize: 11, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}>
                       <div style={{ fontWeight: 700, color: 'var(--obsidian)' }}>{m.title}</div>
                       <div style={{ color: 'var(--slate-light)', marginTop: 2 }}>{m.provider} · {m.license}</div>
@@ -203,7 +225,7 @@ export function AssetsCanvas() {
             </div>
           )}
 
-          {(assets?.fonts?.length ?? 0) > 0 && (ui.category === 'all' || ui.category === 'fonts') && (
+          {fonts.length > 0 && (
             <div className="glass-card stagger-item" style={stagger(3, { padding: 14 })}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700 }}>{lang === 'en' ? 'Font Registry Matrix' : '35 字族登记矩阵'}</span>
@@ -212,8 +234,7 @@ export function AssetsCanvas() {
                 </span>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
-                {assets!.fonts!
-                  .filter((f) => !q || `${f.id} ${f.family} ${f.chinese_name ?? ''} ${f.group}`.toLowerCase().includes(q))
+                {fonts
                   .map((f) => (
                     <div key={f.id} className="mono" style={{ fontSize: 10.5, padding: '6px 9px', border: '1px solid var(--border)', borderRadius: 7, background: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                       <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -229,7 +250,7 @@ export function AssetsCanvas() {
             </div>
           )}
 
-          {(assets?.official_sources?.length ?? 0) > 0 && (ui.category === 'all' || ui.category === 'patterns' || ui.category === 'cc0') && (
+          {sources.length > 0 && (
             <div className="glass-card stagger-item" style={stagger(4, { padding: 14 })}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700 }}>{lang === 'en' ? 'Official Asset Sources' : '官方开源资产源矩阵'}</span>
@@ -238,8 +259,7 @@ export function AssetsCanvas() {
                 </span>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                {assets!.official_sources!
-                  .filter((s) => !q || `${s.id} ${s.name} ${s.description} ${s.license}`.toLowerCase().includes(q))
+                {sources
                   .map((s) => (
                     <div key={s.id} className="mono" style={{ fontSize: 10.5, padding: '7px 9px', border: '1px solid var(--border)', borderRadius: 7, background: '#fff' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
@@ -285,8 +305,8 @@ export function AssetsCanvas() {
             </div>
           )}
 
-          {q && !FONTS.some((f) => visible('fonts', t(f.key))) && !PATTERNS.some((p) => visible('patterns', p.name)) && !SKILLS.some((s) => visible('skills', t(s.key))) && (
-            <div className="glass-card" style={{ padding: 18, fontSize: 12.5, color: 'var(--slate-light)', textAlign: 'center' }}>{t('ast_empty')}</div>
+          {q && registryMatches === 0 && !FONTS.some((f) => visible('fonts', t(f.key))) && !PATTERNS.some((p) => visible('patterns', p.name)) && !SKILLS.some((s) => visible('skills', t(s.key))) && (
+            <div className="glass-card" style={{ padding: 18, fontSize: 12.5, color: 'var(--slate-light)', textAlign: 'center' }}>{assets ? t('ast_empty') : copy('未找到匹配的内置示例，当前范围的目录报告尚不可用。', 'No built-in examples match. The catalog report for this scope is not available yet.')}</div>
           )}
         </div>
 
@@ -295,12 +315,12 @@ export function AssetsCanvas() {
             <div style={{ fontSize: 13.5, fontWeight: 700, lineHeight: 1.35 }}>{selPat.name}</div>
             <div className="draw-svg redraw" id="inspector-svg" style={{ margin: '14px 0', padding: 18, borderRadius: 10, background: 'var(--stone)', border: '1px solid var(--border)' }} dangerouslySetInnerHTML={{ __html: selPat.svg }} />
             <div style={{ fontSize: 11.5, color: 'var(--slate)', lineHeight: 1.6 }}>
-              <div><strong>{t('ast_license')}</strong>{selPat.license}</div>
+              <div>{copy('仅供查看的内置纹样。不会应用到封面或导出文件。', 'Built-in pattern for inspection only. It is not applied to covers or exported files.')}</div>
               <div className="mono" style={{ fontSize: 11, marginTop: 4 }}>{t('ast_vectorized')}</div>
             </div>
             <button className="btn-vermilion" style={{ width: '100%', marginTop: 14, padding: 9, fontSize: 12 }}
-              onClick={(e) => { setView('cover', e.currentTarget); toast(t('toast_mount_asset', { name: selPat.name }), '#F04438'); }}>
-              <Plus /> {t('ast_insert')}
+              onClick={(e) => setView('cover', e.currentTarget)}>
+              {copy('打开封面工坊', 'Open Cover Forge')}
             </button>
           </div>
         )}

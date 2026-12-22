@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>封底 ISBN 位置校样 · AutoBookForge</title>
+<style>
+body{margin:0;background:#f7f7f4;color:#242620;font:16px/1.55 system-ui,sans-serif}
+main{max-width:42rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+section{padding:1rem 0;border-top:1px solid #ccc} label{display:block;margin:.5rem 0}
+input:not([type=checkbox]){display:block;box-sizing:border-box;max-width:100%}
+:focus-visible{outline:3px solid #466138;outline-offset:3px}
+textarea{display:block;width:100%;box-sizing:border-box} textarea[hidden]{display:none}
+button{padding:.4rem .8rem}a{color:#31412b}
+</style>
+<script defer src="cover-isbn.js"></script>
+</head>
+<body>
+<main id="coverIsbnPage">
+<a href="/">返回转换工作台</a>
+<h1>封底 ISBN 位置校样</h1>
+<p>把已分配给这版书的 ISBN 用于封底位置校样。不申请书号，不生成生产版条码，不判断实际扫描或印刷质量。</p>
+<section aria-labelledby="coverIsbnStart">
+<h2 id="coverIsbnStart">1. 核对原封底与位置</h2>
+<label>原封底 PNG<input id="coverIsbnSource" type="file" accept=".png,image/png"></label>
+<label>已分配的 ISBN-13<input id="coverIsbnDigits" type="text" inputmode="numeric" maxlength="36"></label>
+<label>成品封底宽（mm）<input id="coverIsbnWidth" type="text" inputmode="decimal" maxlength="7"></label>
+<label>成品封底高（mm）<input id="coverIsbnHeight" type="text" inputmode="decimal" maxlength="7"></label>
+<label>预留白框左边距（mm，从成品左上角量）<input id="coverIsbnX" type="text" inputmode="decimal" maxlength="7"></label>
+<label>预留白框上边距（mm，从成品左上角量）<input id="coverIsbnY" type="text" inputmode="decimal" maxlength="7"></label>
+<label>自己规定的安全内缩（mm）<input id="coverIsbnInset" type="text" inputmode="decimal" maxlength="7"></label>
+<label><input id="coverIsbnUse" type="checkbox">我确认填写的是这版书已分配的 ISBN。</label>
+<p>需预留 37.29 × 25.93 mm 不透明白框。本地工具会检查真实像素，Web 不替代这一步。</p>
+<button id="coverIsbnPreview" type="button">准备本地预览命令</button>
+<p id="coverIsbnPreviewStatus" role="status"></p>
+<textarea id="coverIsbnPreviewCommand" aria-label="在项目目录执行的预览命令" rows="4" readonly hidden></textarea>
+</section>
+<section aria-labelledby="coverIsbnFinish">
+<h2 id="coverIsbnFinish">2. 核对实际预览并准备新校样</h2>
+<p>运行上面的命令后，选择另存的 JSON。保留第一步原封底和同样的 ISBN、尺寸与位置。</p>
+<label>本地预览 JSON<input id="coverIsbnReceipt" type="file" accept=".json,application/json"></label>
+<label><input id="coverIsbnAccept" type="checkbox">我已核对预览中的 ISBN、白框像素区域和安全内缩。</label>
+<button id="coverIsbnApply" type="button">准备另存校样命令</button>
+<p id="coverIsbnApplyStatus" role="status"></p>
+<textarea id="coverIsbnApplyCommand" aria-label="在项目目录执行的另存校样命令" rows="4" readonly hidden></textarea>
+</section>
+</main>
+</body>
+</html>

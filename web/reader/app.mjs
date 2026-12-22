@@ -364,8 +364,15 @@ function statsIdentity(scope){
 }
 const boundStatsExport=node('button','导出绑定书库的 JSON（v2）',{type:'button',id:'stats-export-bound',class:'button',hidden:''});
 byStats('stats-export').after(boundStatsExport);
+const statsScopeSelector=byStats('stats-edition');
+if(statsScopeSelector.labels[0])statsScopeSelector.labels[0].textContent='统计范围（单一版本）';
+const clearEditionCounts=node('button','清除所选版本计数',{type:'button',id:'stats-clear-edition',class:'button',disabled:''});
+const clearEditionStatus=node('p',null,{id:'stats-clear-edition-status',role:'status','aria-atomic':'true'});
+byStats('stats-clear').before(clearEditionCounts);
+byStats('stats-preview').before(clearEditionStatus);
 function updateStatsExport(scope){
   byStats('stats-export').disabled=!scope;
+  clearEditionCounts.disabled=!scope;
   boundStatsExport.hidden=!statsIdentity(scope);
 }
 function recordReading(action,view){
@@ -373,17 +380,36 @@ function recordReading(action,view){
   readerStats.record(action,view);
   if(byStats('reading-stats').open)updateStatsPanel();
 }
-byStats('reading-stats').addEventListener('toggle',updateStatsPanel);
+byStats('reading-stats').addEventListener('toggle',()=>{
+  if(!byStats('reading-stats').open)clearEditionStatus.textContent='';
+  updateStatsPanel();
+});
 byStats('stats-toggle').addEventListener('click',()=>{
   if(readerStats.enabled)readerStats.stop();else readerStats.start();
   updateStatsPanel();
 });
 byStats('stats-clear').addEventListener('click',()=>{
   if(readerStats.size&&!window.confirm('清空本次统计？还没有导出的计数会消失。'))return;
-  readerStats.clear();updateStatsPanel();
+  readerStats.clear();clearEditionStatus.textContent='';updateStatsPanel();
   byStats('stats-toggle').focus();
 });
-byStats('stats-edition').addEventListener('change',()=>updateStatsExport(byStats('stats-edition').value));
+statsScopeSelector.addEventListener('change',()=>{
+  clearEditionStatus.textContent='';
+  updateStatsExport(statsScopeSelector.value);
+});
+clearEditionCounts.addEventListener('click',()=>{
+  const scope=statsScopeSelector.value,source=catalog;
+  const [workId,editionId,extra]=scope.split('/');
+  const report=readerStats.report();
+  const current=()=>byStats('reading-stats').open&&catalog===source&&statsScopeSelector.value===scope;
+  if(!current()||!workId||!editionId||extra!==undefined||!report.chapters.some(row=>statsEdition(row)===scope))return;
+  const label=workId+' / '+editionId;
+  if(!window.confirm('清除「'+label+'」的本次计数？不会关闭统计或清除其他版本。')||!current())return;
+  if(!readerStats.clearEdition(workId,editionId))return;
+  updateStatsPanel();
+  clearEditionStatus.textContent='已清除「'+label+'」的本次计数。';
+  (statsScopeSelector.disabled?byStats('stats-toggle'):statsScopeSelector).focus();
+});
 function exportStats(bound){
   const scope=byStats('stats-edition').value;
   if(!scope)return;
@@ -1845,10 +1871,16 @@ function prosePager(view,text,tocPosition,onEnd){
   select.value=pageProfile;
   const prev=node('button','上一页',{type:'button',class:'button'});
   const next=node('button','下一页',{type:'button',class:'button'});
-  const position=node('output',null,{'aria-live':'off'});
+  const position=node('output',null,{id:'reader-page-position','aria-live':'off'});
+  const jumpNumber=node('input',null,{id:'reader-page-jump',type:'number',inputmode:'numeric',min:'1',step:'1',
+    'aria-describedby':position.id});
+  const jumpForm=node('form',null,{class:'link-row',novalidate:'',hidden:''});
+  jumpForm.append(node('label','本章模拟页码',{for:jumpNumber.id}),jumpNumber,
+    node('button','跳到此页',{type:'submit',class:'button'}));
+  const pageJumpHash=window.location.hash;
   const announcement=node('span',null,{class:'reader-page-announcement',role:'status','aria-atomic':'true'});
   const navigation=node('div',null,{class:'link-row'});
-  navigation.append(prev,position,next,announcement);
+  navigation.append(prev,position,next,jumpForm,announcement);
   let showTranslations=true;
   let visibleTranslations=[];
   let translationToggle=null,translationMatch=null,translationReturnAnchor=null;
@@ -2110,6 +2142,8 @@ function prosePager(view,text,tocPosition,onEnd){
     text.replaceChildren(...content);
     const paged=select.value!=='continuous';
     navigation.hidden=!paged;
+    jumpForm.hidden=!paged||pages.length<2;
+    jumpNumber.max=String(pages.length);
     tocPosition.textContent=paged?'当前：第 '+(index+1)+' / '+pages.length+' 页':'当前：连续阅读';
     position.value='第 '+(index+1)+' / '+pages.length+' 页';
     prev.setAttribute('aria-disabled',String(index===0));
@@ -2117,6 +2151,9 @@ function prosePager(view,text,tocPosition,onEnd){
     onEnd(index===pages.length-1);
   }
   function recompute(){
+    const oldPageDraft=jumpNumber.value!=='';
+    jumpNumber.value='';
+    jumpNumber.removeAttribute('aria-invalid');
     const visit=noteReturnAnchor;
     const priorNote=visit?currentDisclosures.get(visit.noteId):null;
     const translatedVisit=translationReturnAnchor;
@@ -2135,6 +2172,7 @@ function prosePager(view,text,tocPosition,onEnd){
       pagePositions.set(key,companion.anchor);
     }else index=pageAtAnchor(pages,pagePositions.get(key));
     renderPage();
+    if(oldPageDraft)announcement.textContent=navigation.hidden?'':'页码已重新计算，请重新输入。';
     if(companion&&focusedControl){
       currentDisclosures.get(visit.noteId)?.querySelector(focusedControl)?.focus({preventScroll:true});
     }else if(companion&&priorTranslation?.contains(active)){
@@ -2160,6 +2198,23 @@ function prosePager(view,text,tocPosition,onEnd){
     announcement.replaceChildren(position.value+boundaryNotice);
     return true;
   }
+  jumpNumber.addEventListener('input',()=>jumpNumber.removeAttribute('aria-invalid'));
+  jumpForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(!jumpForm.isConnected||jumpForm.hidden||window.location.hash!==pageJumpHash)return;
+    const page=jumpNumber.valueAsNumber;
+    if(!/^[0-9]+$/.test(jumpNumber.value)||!Number.isSafeInteger(page)||page<1||page>pages.length){
+      jumpNumber.setAttribute('aria-invalid','true');
+      announcement.textContent='请输入 1 至 '+pages.length+' 范围内的正整数。';
+      jumpNumber.focus({preventScroll:true});
+      return;
+    }
+    jumpNumber.value='';
+    jumpNumber.removeAttribute('aria-invalid');
+    if(!move(page-1))announcement.textContent=position.value;
+    text.focus({preventScroll:true});
+    text.scrollIntoView({block:'start'});
+  });
   prev.addEventListener('click',()=>move(index-1));
   next.addEventListener('click',()=>move(index+1));
   select.addEventListener('change',()=>{
