@@ -94,6 +94,30 @@ it('isolates the file snapshot, separates decisions from applied edits, and rest
     ]);
     await act(async () => button('复制清洗报告').click());
     expect(clipboard).toHaveBeenLastCalledWith(reportField.value);
+    const consent = () => host.querySelector<HTMLInputElement>('[name=cleaning-export-consent]');
+    const visibleCandidate = () => Array.from(host.querySelectorAll<HTMLElement>('details'))
+      .find(row => row.querySelector('button[aria-pressed=true]'))!;
+    await act(async () => consent()!.click());
+    await act(async () => visibleCandidate().querySelector<HTMLButtonElement>('button[aria-pressed=true]')!.click());
+    expect(consent()?.checked).toBe(true);
+    await act(async () => button('忽略其余候选').click());
+    expect(consent()?.checked).toBe(true); // This filtered row is already reviewed.
+    await act(async () => { filter.value = 'all'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => button('忽略其余候选').click());
+    expect(result()).toBe(text.replace(/\r\n/g, '\n'));
+    expect(consent()).toBeNull();
+    expect(JSON.parse(reportField.value).changes.map(({decision, applied}: {decision: string; applied: boolean}) => [decision, applied]))
+      .toEqual([['ignore', false], ['accept', false]]);
+    await act(async () => button('应用已接受项到工作副本').click());
+    expect(result()).not.toContain(alternate);
+    expect(consent()?.checked).toBe(false);
+    await act(async () => consent()!.click());
+    const second = host.querySelectorAll<HTMLElement>('details')[1];
+    await act(async () => button('忽略此项', second).click());
+    expect(result()).toBe(text.replace(/\r\n/g, '\n'));
+    expect(consent()).toBeNull();
+    expect(JSON.parse(reportField.value).changes.map(({decision, applied}: {decision: string; applied: boolean}) => [decision, applied]))
+      .toEqual([['ignore', false], ['ignore', false]]);
     const white = host.querySelector<HTMLTextAreaElement>('[name=cleaning-protection]')!;
     const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     await act(async () => { set.call(white, '上一章'); white.dispatchEvent(new Event('input', { bubbles: true })); });

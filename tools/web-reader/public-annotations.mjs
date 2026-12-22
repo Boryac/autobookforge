@@ -1,5 +1,6 @@
 import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { parseUniqueJson as parseCatalogJson } from '../../web/reader/catalog.mjs';
 
 const MAX_BYTES = 256 * 1024;
 const MAX_NOTES = 100;
@@ -11,22 +12,7 @@ const shape = (value, keys) => value && typeof value === 'object' && !Array.isAr
 const text = (value,max) => typeof value === 'string' && value.length <= max && !!value.trim() && !CONTROL.test(value);
 
 export function parseUniqueJson(input) {
-  const value = JSON.parse(input);
-  // JSON.parse validates grammar first. A string immediately followed by a
-  // colon is then necessarily a key, and escaped spellings share one value.
-  const scopes = [];
-  const tokens = /("(?:[^"\\]|\\[\s\S])*")(\s*:)?|[{}\[\]]/g;
-  for (const match of input.matchAll(tokens)) {
-    if (match[2]) {
-      const key = JSON.parse(match[1]);
-      const keys = scopes.at(-1);
-      if (keys.has(key)) throw invalid();
-      keys.add(key);
-    } else if (match[0] === '{') scopes.push(new Set());
-    else if (match[0] === '[') scopes.push(null);
-    else if (match[0] === '}' || match[0] === ']') scopes.pop();
-  }
-  return value;
+  return parseCatalogJson(input,{duplicateError:invalid});
 }
 
 export async function loadPublicAnnotations(file, sourceBytes, chapters) {

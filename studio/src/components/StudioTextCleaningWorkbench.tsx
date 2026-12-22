@@ -69,14 +69,21 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
     }
   }
 
-  function decide(id: number, decision: Decision) {
-    setChoices(previous => ({ ...previous, [id]: decision }));
+  function withdrawAppliedCopy() {
+    if (applied.size > 0) setApplied(new Set());
+    setExportConfirmed(false);
     setStatus('');
   }
+  function decide(id: number, decision: Decision) {
+    if (choices[id] === decision) return;
+    setChoices({ ...choices, [id]: decision });
+    withdrawAppliedCopy();
+  }
   function decideRemaining(decision: Decision) {
-    if (!preview) return;
-    setChoices(previous => ({ ...Object.fromEntries(visible.map(edit => [edit.id, decision])), ...previous }));
-    setStatus('');
+    const undecided = visible.filter(edit => choices[edit.id] === undefined);
+    if (undecided.length === 0) return;
+    setChoices({ ...choices, ...Object.fromEntries(undecided.map(edit => [edit.id, decision])) });
+    withdrawAppliedCopy();
   }
   async function copyResult(value: string | null, field = resultRef, message = '已复制当前工作副本；未写入磁盘。') {
     if (value === null) return;

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>PDF 对页校样 · AutoBookForge</title>
+<style>
+body{margin:0;background:#f7f7f4;color:#242620;font:16px/1.55 system-ui,sans-serif}
+main{max-width:48rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+section{padding:1rem 0;border-top:1px solid #ccc}label{display:block;margin:.5rem 0}
+input,select{display:block;max-width:100%;box-sizing:border-box} button{padding:.4rem .8rem}
+:focus-visible{outline:3px solid #466138;outline-offset:2px} a{color:#31412b}
+textarea,img{display:block;width:100%;box-sizing:border-box} img{height:auto}
+[hidden]{display:none!important}
+</style>
+<script defer src="pdf-facing-proof.js"></script>
+</head>
+<body>
+<main id="pdfFacingProof">
+<a href="/">返回转换工作台</a>
+<h1>PDF 对页校样</h1>
+<p>使用本机的原 PDF 和官方工具生成的真实校样 PNG。纸面位置由你明确指定，不读取印在页上的编号，也不做拼版。</p>
+<section aria-labelledby="spreadOptions">
+<h2 id="spreadOptions">1. 选定原稿与对页</h2>
+<label>原 PDF（最多 16 MiB）<input data-proof="pdf" type="file" accept=".pdf,application/pdf"></label>
+<label>物理左页（从 PDF 文件第一页数起）<input data-proof="left" type="text" inputmode="numeric" maxlength="3"></label>
+<label>物理右页（从 PDF 文件第一页数起）<input data-proof="right" type="text" inputmode="numeric" maxlength="3"></label>
+<label>装订边<select data-proof="binding"><option value="">请选择</option><option value="left">左装订</option><option value="right">右装订</option></select></label>
+<label>PDF 第 1 页占据的纸面<select data-proof="first"><option value="">请选择</option><option value="recto">正面（recto）</option><option value="verso">背面（verso）</option></select></label>
+<label>需核对为正面的章首（可选，PDF 序号用逗号分开）<input data-proof="openings" type="text" maxlength="350"></label>
+<label>样张分辨率（70–110 dpi）<input data-proof="dpi" type="text" inputmode="numeric" value="90" maxlength="3"></label>
+<label>样张中缝宽（2–30 mm）<input data-proof="gap" type="text" inputmode="decimal" value="8" maxlength="8"></label>
+<button data-proof="prepare" type="button">准备本地校样命令</button>
+<p data-proof="prepare-status" role="status"></p>
+<textarea data-proof="command" rows="3" aria-label="在项目目录执行的 PowerShell 命令" readonly hidden></textarea>
+</section>
+<section aria-labelledby="spreadResult">
+<h2 id="spreadResult">2. 核对并查看真实校样</h2>
+<p>运行本地命令后，把返回的 JSON 另存为 UTF-8 文件。保留这份原 PDF 和相同选项，再选实际生成的 PNG 和回执。</p>
+<label>校样 PNG<input data-proof="png" type="file" accept=".png,image/png"></label>
+<label>本地回执 JSON<input data-proof="receipt" type="file" accept=".json,application/json"></label>
+<button data-proof="verify" type="button">核对并显示本地校样</button>
+<p data-proof="verify-status" role="status"></p>
+<div data-proof="preview" hidden>
+<p>回执约定：蓝色实线是裁切框，红色虚线是出血框，绿色虚线是样张的装订中轴。这里不显示注释，不改变原 PDF。</p>
+<img data-proof="image" alt="所选两页的本地 PDF 校样">
+</div>
+</section>
+</main>
+</body>
+</html>

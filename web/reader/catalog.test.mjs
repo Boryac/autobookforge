@@ -258,6 +258,61 @@ test('bundled identity accepts only matching exact bytes for a single plain edit
   }
 });
 
+test('exact catalog binding rejects duplicate decoded keys without rejecting repeated field names in distinct rows',async()=>{
+  const {readVerifiedBundledCatalog}=await import('./catalog.mjs');
+  const {createHash}=await import('node:crypto');
+  const publication=fixture();
+  const prose='Authored prose: {"version":1,"id":"literal"} and [a quoted "colon": value].';
+  publication.works[0].editions[0].chapters[0].paragraphs=[prose];
+  const raw=JSON.stringify(publication);
+  const load=async text=>{
+    const bytes=Buffer.from('\uFEFF'+text+'\n');
+    const digest=createHash('sha256').update(bytes).digest('hex');
+    return {digest,read:readVerifiedBundledCatalog(new Response(bytes),digest)};
+  };
+  const good=await load(raw);
+  const clean=await good.read;
+  assert.equal(clean.binding?.sha256,good.digest);
+  assert.ok(clean.issueBinding);
+  assert.deepEqual(clean.binding.edition.chapters[0].paragraphs,[prose]);
+  for(const conflicting of [
+    raw.replace('"version":1','"version":1,"version":1'),
+    raw.replace('"id":"a"','"id":"discarded","id":"a"'),
+    raw.replace('"title":"旧灯塔"','"tit\\u006ce":"discarded","title":"旧灯塔"'),
+  ]){
+    assert.notEqual(conflicting,raw);
+    const exact=await load(conflicting);
+    assert.notEqual(exact.digest,good.digest);
+    await assert.rejects(exact.read,/重复|duplicate/iu);
+  }
+  const extra=metadata=>raw.slice(0,-1)+',"extra":'+metadata+'}';
+  const nesting=levels=>'{"nested":'.repeat(levels)+'null'+'}'.repeat(levels);
+  const keys=count=>JSON.stringify(Object.fromEntries(Array.from({length:count},(_,i)=>['k'+i,null])));
+  // Count containers, including the catalog root; ordinary recognized maps are smaller.
+  for(const atLimit of [extra(nesting(31)),extra(keys(4096))]){
+    const permitted=await load(atLimit);
+    assert.equal((await permitted.read).binding?.sha256,permitted.digest);
+  }
+  for(const [tooMuch,error] of [[extra(nesting(32)),/层级|depth/iu],[extra(keys(4097)),/字段.*上限|too many.*keys/iu]]){
+    const limited=await load(tooMuch);
+    await assert.rejects(limited.read,error);
+  }
+  const recognized=fixture();
+  const chapter=recognized.works[0].editions[0].chapters[0];
+  chapter.paragraphs=Array.from({length:2000},(_,i)=>'Source paragraph '+(i+1));
+  chapter.heading_levels=Object.fromEntries(chapter.paragraphs.map((_,i)=>[String(i+1),2]));
+  const manyHeadings=await load(JSON.stringify(recognized));
+  const bound=await manyHeadings.read;
+  assert.equal(bound.binding?.sha256,manyHeadings.digest);
+  assert.equal(Object.keys(bound.binding.edition.chapters[0].heading_levels).length,2000);
+
+  const {parseUniqueJson:parseAuthorJson}=await import('../../tools/web-reader/public-annotations.mjs');
+  assert.deepEqual(parseAuthorJson('{"list":[{"key":1},{"key":2}]}'),{list:[{key:1},{key:2}]});
+  assert.throws(()=>parseAuthorJson('{"key":1,"k\\u0065y":2}'),/作者注释清单/);
+  assert.equal(Object.keys(parseAuthorJson(keys(4097))).length,4097);
+  assert.doesNotThrow(()=>parseAuthorJson(nesting(40)));
+});
+
 test('only explicit supported Studio and Rust language reaches Reader and print',()=>{
   const chapters=[{title:'Public chapter',blocks:[{kind:'paragraph',text:'Body'}]}];
   for(const meta of [{title:'Studio language',language:'ar'},{meta:{title:'Rust language',language:'ar'}}]){

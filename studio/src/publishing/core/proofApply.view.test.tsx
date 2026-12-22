@@ -3,6 +3,7 @@ import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ProofreadCanvas, ProofreadContext } from '../components/views/Proofread';
+import { PreflightCanvas } from '../components/views/Preflight';
 import { StudioProvider, useStudio } from '../state/store';
 import { api } from '../ipc';
 import { mockApplyPatches } from './editing';
@@ -227,5 +228,72 @@ it('holds conflicting or empty batch anchors in both controls and applies adjace
     host.remove();
     scan.mockRestore();
     apply.mockRestore();
+  }
+});
+
+
+it('holds export while the explicitly approved proof patch is in flight and exports only after retry on the corrected draft', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prior = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+  let release!: (result: ApplyPatchesResult) => void;
+  const scan = vi.spyOn(api, 'proofreadText').mockResolvedValue({ patches: [good], total: 1, scanned_bytes: 9, protected_bytes: 0 });
+  const apply = vi.spyOn(api, 'applyProofPatches').mockImplementation(() => new Promise(resolve => { release = resolve; }));
+  const preflight = vi.spyOn(api, 'preflight').mockResolvedValue({ ready: true, checks: [], summary: { ok: 0, errors: 0, warns: 0 } });
+  const build = vi.spyOn(api, 'buildFromAst').mockResolvedValue({
+    book_title: ast.title, chapters: 1, blocks: 1, changed_chapters: 1, cache_hit: false, artworks: [],
+    cost_tier: 'L0', estimated_cost_micros: 0, elapsed_ms: 2, epub: 'fixture.epub',
+  });
+  function Harness() {
+    const { loadAst, setLang, setOptions, view, setView, runProofread, ast: active, original, proof, toasts } = useStudio();
+    useEffect(() => { loadAst(ast); setLang('en'); setOptions({ formats: ['epub'] }); setView('proofread'); }, [loadAst, setLang, setOptions, setView]);
+    return <>
+      {view === 'proofread' ? <ProofreadCanvas /> : <PreflightCanvas />}
+      <button onClick={() => void runProofread()}>Scan export fixture</button>
+      <button onClick={() => setView('preflight')}>Go to export preflight</button>
+      <output id="export-proof-draft">{active?.chapters[0].blocks[0].text}</output>
+      <output id="export-proof-original">{original?.chapters[0].blocks[0].text}</output>
+      <output id="export-proof-status">{proof.map(item => item.status).join(',')}</output>
+      <output id="export-proof-toast">{toasts.map(item => item.msg).join(' ')}</output>
+    </>;
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const click = (label: string) => act(async () => {
+    const button = [...host.querySelectorAll('button')].find(node => node.textContent?.trim().startsWith(label));
+    expect(button).toBeDefined();
+    button!.click();
+  });
+  const value = (selector: string) => host.querySelector(selector)?.textContent;
+  try {
+    await act(async () => root.render(<StudioProvider><Harness /></StudioProvider>));
+    await click('Scan export fixture');
+    await click('Approve');
+    const [source, request] = apply.mock.calls[0];
+    await click('Go to export preflight');
+    const checks = preflight.mock.calls.length;
+    await click('Check and export locally');
+    expect(build).not.toHaveBeenCalled();
+    expect(preflight.mock.calls).toHaveLength(checks);
+    expect(value('#export-proof-toast')).toContain('Wait for the approved proofreading change');
+    expect(value('#export-proof-draft')).toBe('word word');
+
+    await act(async () => release(mockApplyPatches(source, request)));
+    expect(value('#export-proof-draft')).toBe('word fixed');
+    expect(value('#export-proof-original')).toBe('word word');
+    expect(value('#export-proof-status')).toBe('Approved');
+    expect(build).not.toHaveBeenCalled();
+    await click('Check and export locally');
+    expect(build).toHaveBeenCalledTimes(1);
+    const checked = preflight.mock.calls[preflight.mock.calls.length - 1][0];
+    expect(checked.chapters[0].blocks[0].text).toBe('word fixed');
+    expect(build.mock.calls[0][0]).toBe(checked);
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+    host.remove();
+    scan.mockRestore(); apply.mockRestore(); preflight.mockRestore(); build.mockRestore();
+    env.IS_REACT_ACT_ENVIRONMENT = prior;
   }
 });

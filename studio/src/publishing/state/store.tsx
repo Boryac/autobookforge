@@ -561,6 +561,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const opts = currentOptions.current;
     const epoch = preflightEpoch.current;
     if (!draft || !isTauri() || busyNow.current || preflightAction.current) return;
+    if (proofApplying.current) {
+      toast(lang === 'en' ? 'Wait for the approved proofreading change, then try again.'
+        : '请等待已接受的校对修改完成后重试。', '#F79009');
+      return;
+    }
     if (!supportsLocalExportFormats(opts.formats)) {
       toast(t('pre_local_formats_hold'), '#F79009');
       return;
@@ -594,6 +599,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const opts = currentOptions.current;
     const epoch = preflightEpoch.current;
     if (!draft || busyNow.current || preflightAction.current) return;
+    if (proofApplying.current) {
+      toast(lang === 'en' ? 'Wait for the approved proofreading change, then try again.'
+        : '请等待已接受的校对修改完成后重试。', '#F79009');
+      return;
+    }
     preflightAction.current = true;
     try {
       const result = await api.preflightAutoFix(draft, opts);
@@ -660,6 +670,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const applyPatches = useCallback(async (patches: ProofItem[]) => {
     if (!ast || currentAst.current !== ast || patches.length === 0 || proofApplying.current) return false;
+    if (busyNow.current || preflightAction.current) {
+      toast(lang === 'en' ? 'Wait for the current export or preflight repair, then apply the proofreading changes again.'
+        : '请等待当前导出或预检修复完成后，再应用校对修改。', '#F79009');
+      return false;
+    }
     const generation = proofGeneration.current;
     const warn = () => toast(lang === 'en'
       ? 'No patches applied. The draft or source anchors changed. Rescan before applying again.'

@@ -102,6 +102,8 @@ impl Target {
 pub struct IndexOccurrence {
     pub anchor: String,
     pub location: Location,
+    /// This marker's spelling, with existing whitespace normalization, not the grouped index label.
+    pub marker_term: std::sync::Arc<str>,
 }
 
 impl IndexOccurrence {
@@ -275,6 +277,7 @@ impl InlineCompiler<'_> {
                 let occurrence = IndexOccurrence {
                     anchor: format!("abf-index-{}", self.occurrence_count),
                     location: at,
+                    marker_term: std::sync::Arc::from(term.as_str()),
                 };
                 self.index
                     .entry(term.to_lowercase())

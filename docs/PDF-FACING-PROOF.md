@@ -8,6 +8,16 @@ An existing PyMuPDF runtime is required. The PNG has solid blue trim guides, das
 
 The tool accepts only bounded local PDFs with unrotated selected pages, plain direct Media/Crop/Trim/Bleed boxes and matching MediaBox/CropBox. It renders a moderate-resolution review spread (70–110 dpi) and refuses unsupported or oversized inputs. Use trusted local PDFs; this is not an untrusted document sandbox, full print simulation, sheet imposition, binding compensation, or a press approval.
 
+## 从本地 Web 准备和查看对页校样
+
+在本地 Web 打开 `/web/pdf-facing-proof.html`，选实际 PDF 并填写物理左右页、装订边和
+PDF 第 1 页所在纸面。页序号从文件第一页数起，不等于印在页上的编号。可选填写应为正面的已知章首。
+网页只生成绑定原 PDF 摘要和设置的本地命令；请在项目目录手动执行，并把返回 JSON 保存成 UTF-8。
+
+再把实际 PNG 和该回执选回网页。它会核对两份文件的字节、PNG 像素尺寸、回执中的裁切/出血线几何
+及已填的页序假设。匹配后还要求完整的静态 PNG 能正常解码，才显示所选本地图像。网页不重新栅格化 PDF，也不能仅凭匹配的摘要和回执证明图像来源。回执不是签名或印刷认证；
+屏幕样张不做拼版、书脊补偿或实体校验。
+
 ## Optional: confirm a real opening and chapter starts
 
 Use the original manual form above if you want any adjacent-raster comparison.

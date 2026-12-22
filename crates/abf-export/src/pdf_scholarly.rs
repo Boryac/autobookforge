@@ -43,7 +43,10 @@ impl PreparedIndex {
                 return Err(layout_error("term exceeds the bounded Han/ASCII proof scope"));
             }
             for occurrence in &entry.occurrences {
-                entries.insert(occurrence.anchor.clone(), entry.term.as_str());
+                if !term_in_scope(&occurrence.marker_term) {
+                    return Err(layout_error("term exceeds the bounded Han/ASCII proof scope"));
+                }
+                entries.insert(occurrence.anchor.as_str(), occurrence.marker_term.as_ref());
             }
         }
         if !(1..=MAX_OCCURRENCES).contains(&entries.len()) {
@@ -74,7 +77,7 @@ impl PreparedIndex {
                     match run {
                         Run::Text(text) => pieces.push(Piece::Text(text.clone())),
                         Run::IndexMarker(occurrence) => {
-                            let term = entries.get(&occurrence.anchor).copied()
+                            let term = entries.get(occurrence.anchor.as_str()).copied()
                                 .ok_or_else(|| layout_error("unmapped authored term anchor"))?;
                             let Some(Piece::Text(left)) = pieces.pop() else {
                                 return Err(layout_error("mark must immediately follow its exact visible term"));
@@ -231,6 +234,41 @@ mod tests {
             assert!(proof.append_measured_pages("BODY".into(), b"[1,1]", false).is_ok());
             assert_eq!(original, fixture(text));
         }
+    }
+
+    #[test]
+    fn grouped_scholarly_terms_keep_exact_per_marker_spelling() {
+        let settings = LayoutSettings::default();
+        let fixture = |text: &str| {
+            let mut book = Book::new(BookMeta::default());
+            let mut chapter = Chapter::new("one", "One");
+            chapter.push(Block::paragraph(text).with_span(Span::new(0, text.len())));
+            book.push(chapter);
+            book
+        };
+        let original = fixture("Wind force[[idx:Wind force]] and wind force[[idx:wind  force]].");
+        let proof = PreparedIndex::new(&original, &settings).unwrap();
+        assert_eq!(proof.ordered.len(), 2);
+        let mut visible = String::new();
+        let mut marked = Vec::new();
+        for part in proof.block(0, 0).unwrap() {
+            match part {
+                Piece::Text(text) => visible.push_str(text),
+                Piece::Term { text, .. } => {
+                    visible.push_str(text);
+                    marked.push(text.as_str());
+                }
+            }
+        }
+        assert_eq!(visible, "Wind force and wind force.");
+        assert_eq!(marked, ["Wind force", "wind force"]);
+        let index = proof.append_measured_pages("BODY".into(), b"[2,1,2]", false).unwrap();
+        assert_eq!(index.matches("#text(\"Wind force\")").count(), 1);
+        assert!(index.contains("#link(label(\"abf-index-1\"))[#text(\"1\")]"));
+        assert!(index.contains("#link(label(\"abf-index-2\"))[#text(\"2\")]"));
+
+        let mismatch = fixture("Wind force[[idx:Wind force]] and Wind force[[idx:wind force]].");
+        assert!(PreparedIndex::new(&mismatch, &settings).is_err());
     }
 }
 

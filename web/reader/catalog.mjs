@@ -563,6 +563,26 @@ function freezeCatalog(value){
   return value;
 }
 
+// Browser-safe parser shared with the author tools. Parse the complete JSON only once.
+export function parseUniqueJson(input,{duplicateError=()=>Error('书库 JSON 包含重复字段。'),maxDepth=Infinity,maxKeys=Infinity}={}){
+  const value=JSON.parse(input);
+  // With grammar validated, a quoted token immediately followed by a colon must be an object key.
+  const scopes=[];
+  const tokens=/("(?:[^"\\]|\\[\s\S])*")(\s*:)?|[{}\[\]]/g;
+  for(const match of input.matchAll(tokens)){
+    if(match[2]){
+      const keys=scopes.at(-1),key=JSON.parse(match[1]);
+      if(keys.has(key))throw duplicateError();
+      if(keys.size>=maxKeys)throw Error('书库 JSON 对象字段超过上限。');
+      keys.add(key);
+    }else if(match[0]==='{'||match[0]==='['){
+      if(scopes.length>=maxDepth)throw Error('书库 JSON 嵌套层级超过上限。');
+      scopes.push(match[0]==='{'?new Set():null);
+    }else if(match[0]==='}'||match[0]===']')scopes.pop();
+  }
+  return value;
+}
+
 // Shared eligibility for a validated edition: v2 author aggregates accept only plain text.
 export function supportsBoundTextStats(edition){
   return !edition.chapters.some(ch=>ch.picture_pages.length||ch.public_translation||
@@ -572,7 +592,9 @@ export function supportsBoundTextStats(edition){
 // This is a publication-byte match, not a reader identifier or publisher attestation.
 export async function readVerifiedBundledCatalog(response,expectedSha256){
   const bytes=await readCatalogBytes(response);
-  const catalog=validateCatalog(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+  // Supported catalog structures fit within these limits (the largest heading map has 2,000 entries).
+  const catalog=validateCatalog(parseUniqueJson(new TextDecoder('utf-8',{fatal:true}).decode(bytes),
+    {maxDepth:32,maxKeys:4096}));
   const [work]=catalog.works;
   const edition=catalog.works.length===1&&work.editions.length===1?work.editions[0]:null;
   const result={catalog,binding:null,issueBinding:null};
