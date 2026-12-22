@@ -1,4 +1,5 @@
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -77,3 +78,69 @@ class FontInventoryTest(unittest.TestCase):
                         blob = blob.replace(b"</manifest>", b'<item id="second-font" href="fonts/fixture.ttf" media-type="font/ttf"/></manifest>')
                     destination.writestr(name, blob)
             self.assertEqual(audit(duplicate)["status"], "HOLD")
+
+
+
+class PinnedNoticeInventoryTest(unittest.TestCase):
+    def test_pinned_notice_and_legacy_inventory(self):
+        from autobookforge.core.epub_builder import build_epub
+        from autobookforge.core.fonts import FontPlan
+        from autobookforge.core.splitter import BookSplit, Chapter
+        from check_epub_font_inventory import inventory_bytes
+
+        notice = "Synthetic notice only.\n"
+        pin = sha256(notice.encode()).hexdigest()
+        name = "fonts/OFL-" + pin + ".txt"
+        member = "EPUB/" + name
+        legacy = ("fonts/FONT-LICENSES.txt", "Legacy summary")
+        with TemporaryDirectory() as folder:
+            actual = Path(folder) / "notice.epub"
+            book = BookSplit("Pinned notice inventory", [Chapter(0, "Chapter", "Text")])
+            build_epub(book, str(actual), font_plan=FontPlan(licenses=[legacy, (name, notice)]))
+            result = inventory_bytes(actual.read_bytes())
+            self.assertEqual(result["status"], "CHECKED")
+            self.assertEqual(result["advisories"], [])
+            self.assertFalse(result["license_verified"])
+            self.assertEqual(result["notices"], [{
+                "member": member, "sha256": pin, "bytes": len(notice.encode()), "status": "CHECKED",
+            }])
+            for fault, finding in (
+                ("swapped", "pinned-notice-digest-mismatch"),
+                ("missing", "pinned-notice-member-missing"),
+                ("mime", "pinned-notice-opf-declaration-missing-or-wrong"),
+                ("undeclared", "pinned-notice-opf-declaration-missing-or-wrong"),
+                ("oversize", "pinned-notice-size-or-type-outside-scope"),
+                ("malformed", "pinned-notice-member-name-invalid"),
+            ):
+                with self.subTest(fault=fault), ZipFile(actual) as source:
+                    output = BytesIO()
+                    with ZipFile(output, "w") as destination:
+                        for path in source.namelist():
+                            blob = source.read(path)
+                            if path == member:
+                                if fault == "missing":
+                                    continue
+                                if fault == "swapped":
+                                    blob = b"Swapped notice.\n"
+                                elif fault == "oversize":
+                                    blob = b"x" * (64 * 1024 + 1)
+                                elif fault == "malformed":
+                                    path = path.replace(pin, pin.upper())
+                            elif path.endswith(".opf"):
+                                import re
+                                tag = rb"<item\b[^>]*href=\"" + re.escape(name.encode()) + rb"\"[^>]*/>"
+                                if fault == "malformed":
+                                    blob = blob.replace(pin.encode(), pin.upper().encode())
+                                elif fault == "undeclared":
+                                    blob = re.sub(tag, b"", blob)
+                                elif fault == "mime":
+                                    blob = re.sub(tag, lambda m: m[0].replace(b"text/plain", b"image/png"), blob)
+                            destination.writestr(path, blob)
+                    held = inventory_bytes(output.getvalue())
+                    self.assertEqual(held["status"], "HOLD", held)
+                    self.assertEqual(held["notices"][0]["finding"], finding)
+            build_epub(book, str(actual), font_plan=FontPlan(licenses=[legacy]))
+            legacy_result = inventory_bytes(actual.read_bytes())
+            self.assertEqual(legacy_result["status"], "CHECKED")
+            self.assertEqual(legacy_result["advisories"], [])
+            self.assertEqual(legacy_result["notices"], [])

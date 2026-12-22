@@ -4,6 +4,8 @@ import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
+from tools.check_epub_stylesheet_links import HTML, OCF, OPF, inspect_links, local_path
+
 from autobookforge.core.authored_timeline import load_authored_timeline
 from autobookforge.core.epub_builder import normalize_style, style_choices
 from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
@@ -32,6 +34,7 @@ class ChronographLayoutTest(unittest.TestCase):
             for result in (chronology,base):
                 self.assertTrue(result.success,result.message)
                 self.assertTrue(result.epub_check['ok'])
+                self.assert_timeline_delivery(result.output_files['epub'])
             with ZipFile(chronology.output_files['epub']) as pro, ZipFile(base.output_files['epub']) as ordinary:
                 self.assertEqual(pro.namelist(),ordinary.namelist())
                 for name in ('EPUB/chap_0000.xhtml','EPUB/chap_0001.xhtml','EPUB/nav.xhtml'):
@@ -59,3 +62,53 @@ class ChronographLayoutTest(unittest.TestCase):
                 self.assertNotIn(b'.abf-timeline > ol::before',ordinary.read('EPUB/style/main.css'))
                 later=ET.fromstring(pro.read('EPUB/chap_0001.xhtml'))
                 self.assertIsNone(later.find(".//*[@class='abf-timeline']"))
+
+    def assert_timeline_delivery(self, path):
+        links = inspect_links(path)
+        self.assertTrue(links["ok"], links)
+        self.assertGreaterEqual(links["checked"], 2)
+        self.assertEqual(links["skipped"], 0)
+        with ZipFile(path) as archive:
+            def xml(member):
+                return ET.fromstring(archive.read(member))
+
+            container = xml("META-INF/container.xml")
+            rootfile = container.find(f"{OCF}rootfiles/{OCF}rootfile")
+            opf_path = rootfile.get("full-path")
+            package = xml(opf_path)
+            manifest = package.findall(f"{OPF}manifest/{OPF}item")
+            items = {item.get("id"): item for item in manifest}
+            spine = [items[item.get("idref")] for item in package.findall(f"{OPF}spine/{OPF}itemref")]
+            spine_paths = [local_path(opf_path, item.get("href", "")) for item in spine]
+            chapters = ["EPUB/chap_0000.xhtml", "EPUB/chap_0001.xhtml"]
+            self.assertEqual([p for p in spine_paths if Path(p).name.startswith("chap_")], chapters)
+
+            sheets = [local_path(opf_path, item.get("href", "")) for item in manifest
+                      if item.get("media-type") == "text/css"]
+            axis_sheet = "EPUB/style/main.css"
+            self.assertEqual(sheets.count(axis_sheet), 1)
+            docs = [xml(p) for p in chapters]
+            for chapter, doc in zip(chapters, docs):
+                targets = [local_path(chapter, link.get("href", "")) for link in doc.findall(f"{HTML}head/{HTML}link")
+                           if "stylesheet" in link.get("rel", "").split()]
+                self.assertEqual(targets.count(axis_sheet), 1)
+
+            nav_item, = [item for item in manifest if "nav" in item.get("properties", "").split()]
+            nav_path = local_path(opf_path, nav_item.get("href", ""))
+            nav_doc = xml(nav_path)
+            toc, = [el for el in nav_doc.iter(HTML + "nav")
+                    if el.get("{http://www.idpf.org/2007/ops}type") == "toc"]
+            anchors = list(toc.iter(HTML + "a"))
+            self.assertEqual([local_path(nav_path, a.get("href", "").partition("#")[0]) for a in anchors], chapters)
+            for anchor, doc in zip(anchors, docs):
+                heading = doc.find(f".//{HTML}h1")
+                self.assertIsNotNone(heading)
+                _, sep, fragment = anchor.get("href", "").partition("#")
+                if sep:
+                    self.assertTrue(fragment)
+                    self.assertEqual(heading.get("id"), fragment)
+                self.assertEqual("".join(anchor.itertext()).strip(), "".join(heading.itertext()).strip())
+            timelines = [member for member, item in zip(spine_paths, spine)
+                         if item.get("media-type") == "application/xhtml+xml"
+                         and xml(member).find(".//*[@class='abf-timeline']") is not None]
+            self.assertEqual(timelines, chapters[:1])

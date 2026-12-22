@@ -73,12 +73,19 @@ impl ProofreadConfig {
 pub struct ProofreadEngine;
 
 impl ProofreadEngine {
+    /// Run without model providers and share one proposal budget across L1 and L2.
+    pub fn run_offline_with_proposal_capacity(
+        source: &AuthorSource, cfg: &ProofreadConfig, max_count: usize, max_payload_bytes: usize,
+    ) -> Result<ProofreadReport, cleaning::L1CapacityError> {
+        Self::run_inner(source, cfg, None, None, Some((max_count, max_payload_bytes, true)))
+    }
+
     /// Run without model providers, with a count and UTF-8 payload budget for L1 only.
     /// A refusal returns no partial report. L2 still uses its ordinary proposal rules.
     pub fn run_offline_with_l1_capacity(
         source: &AuthorSource, cfg: &ProofreadConfig, max_count: usize, max_payload_bytes: usize,
     ) -> Result<ProofreadReport, cleaning::L1CapacityError> {
-        Self::run_inner(source, cfg, None, None, Some((max_count, max_payload_bytes)))
+        Self::run_inner(source, cfg, None, None, Some((max_count, max_payload_bytes, false)))
     }
 
     /// 运行精校。`l3` / `l4` 为可选的端侧模型与云端路由；为 `None` 时对应层自动跳过。
@@ -96,7 +103,7 @@ impl ProofreadEngine {
         cfg: &ProofreadConfig,
         l3: Option<&dyn LocalModel>,
         l4: Option<&LlmRouter>,
-        l1_capacity: Option<(usize, usize)>,
+        capacity: Option<(usize, usize, bool)>,
     ) -> Result<ProofreadReport, cleaning::L1CapacityError> {
         let text = source.as_str();
         let mut regions = detect_protect_regions(text);
@@ -107,11 +114,12 @@ impl ProofreadEngine {
         let mut taken: Vec<Span> = regions.clone();
         let mut patches: Vec<ProofPatch> = Vec::new();
         let mut id: u32 = 1;
+        let mut budget = capacity.map(|(count, bytes, _)| cleaning::ProposalBudget::new(count, bytes));
 
         // L1 确定性清洗（全文）。
         if cfg.has(ProofLevel::L1) {
-            let mut p = match l1_capacity {
-                Some((count, bytes)) => cleaning::run_with_capacity(text, &regions, &mut id, count, bytes)?,
+            let mut p = match &mut budget {
+                Some(budget) => cleaning::run_with_budget(text, &regions, &mut id, budget)?,
                 None => cleaning::run(text, &regions, &mut id),
             };
             taken.extend(p.iter().map(|x| x.span));
@@ -120,7 +128,12 @@ impl ProofreadEngine {
 
         // L2 离线词典 / 统计（避开 L1 已占用区间）。
         if cfg.has(ProofLevel::L2) {
-            let mut p = dictionary::run(text, &regions, &taken, &cfg.terms, &mut id);
+            let mut p = match (&mut budget, capacity) {
+                (Some(budget), Some((_, _, true))) => dictionary::run_with_budget(
+                    text, &regions, &taken, &cfg.terms, &mut id, budget,
+                )?,
+                _ => dictionary::run(text, &regions, &taken, &cfg.terms, &mut id),
+            };
             taken.extend(p.iter().map(|x| x.span));
             patches.append(&mut p);
         }
@@ -716,6 +729,45 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn offline_proposal_capacity_is_shared_by_l1_and_l2() {
+        use cleaning::L1CapacityError::{Count, PayloadBytes};
+
+        let cfg = ProofreadConfig::default();
+        let l2 = ProofreadConfig { levels: vec![ProofLevel::L2], ..cfg.clone() };
+        let punctuation = "甲！！乙\n";
+        let source = AuthorSource::new(punctuation.repeat(4097));
+        assert!(matches!(
+            ProofreadEngine::run_offline_with_proposal_capacity(&source, &l2, 4096, usize::MAX),
+            Err(Count)
+        ));
+        let full = ProofreadEngine::run(&source, &l2, None, None);
+        assert_eq!(full.patches.len(), 4097);
+        let capped = ProofreadEngine::run_offline_with_proposal_capacity(&source, &l2, 4097, usize::MAX).unwrap();
+        assert_eq!(capped.patches, full.patches);
+
+        let mixed = AuthorSource::new(format!("甲\u{200b}乙\n{}\x60\x60\x60\n{}\x60\x60\x60\n",
+            punctuation.repeat(4096), punctuation));
+        let legacy = ProofreadEngine::run(&mixed, &cfg, None, None);
+        assert_eq!(legacy.patches.len(), 4097);
+        assert_eq!(legacy.patches.iter().filter(|patch| patch.level == ProofLevel::L1).count(), 1);
+        assert_eq!(legacy.patches.iter().filter(|patch| patch.level == ProofLevel::L2).count(), 4096);
+        let bytes: usize = legacy.patches.iter().map(|patch| patch.original.len()
+            + patch.replacement.as_ref().map_or(0, String::len) + patch.reason.len()).sum();
+        assert!(matches!(
+            ProofreadEngine::run_offline_with_proposal_capacity(&mixed, &cfg, 4096, usize::MAX),
+            Err(Count)
+        ));
+        assert!(matches!(
+            ProofreadEngine::run_offline_with_proposal_capacity(&mixed, &cfg, 4097, bytes - 1),
+            Err(PayloadBytes)
+        ));
+        let exact = ProofreadEngine::run_offline_with_proposal_capacity(&mixed, &cfg, 4097, bytes).unwrap();
+        assert_eq!(exact.patches, legacy.patches);
+        let old_l1_option = ProofreadEngine::run_offline_with_l1_capacity(&mixed, &cfg, 1, bytes).unwrap();
+        assert_eq!(old_l1_option.patches, legacy.patches);
     }
 
     #[test]

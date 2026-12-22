@@ -20,6 +20,9 @@ MAX_FONT_BYTES = 16 * 1024 * 1024
 MAX_MEMBER_BYTES = 8 * 1024 * 1024
 MAX_XML_BYTES = 12 * 1024 * 1024
 MAX_RECORDS = 128
+MAX_PINNED_NOTICES = 16
+MAX_PINNED_NOTICE_BYTES = 64 * 1024
+_PINNED_NOTICE = re.compile(r"OFL-([0-9a-f]{64})\.txt\Z")
 _TTF = (b"\x00\x01\x00\x00", b"ttcf", b"true")
 _OTF = (b"OTTO", b"ttcf")
 FONT_MEDIA = {
@@ -60,6 +63,39 @@ def _css(source, sheet, root_path, refs, findings):
                 refs[path].add(sheet)
                 if len(refs) > MAX_RECORDS:
                     raise ValueError("font reference budget")
+
+
+
+def _pinned_notices(archive, members, by_path, font_dir, report):
+    claimed = {path for path in members | by_path.keys()
+               if path.startswith(font_dir) and path[len(font_dir):].lower().startswith("ofl-")}
+    if len(claimed) > MAX_PINNED_NOTICES:
+        raise ValueError("pinned notice member budget")
+    for path in sorted(claimed):
+        row = {"member": path, "sha256": None, "bytes": None, "status": "HOLD"}
+        report["notices"].append(row)
+        match = _PINNED_NOTICE.fullmatch(path[len(font_dir):])
+        if not match:
+            row["finding"] = "pinned-notice-member-name-invalid"
+        elif by_path.get(path) != "text/plain":
+            row["finding"] = "pinned-notice-opf-declaration-missing-or-wrong"
+        elif path not in members:
+            row["finding"] = "pinned-notice-member-missing"
+        else:
+            info = archive.getinfo(path)
+            row["bytes"] = info.file_size
+            if (not 1 <= info.file_size <= MAX_PINNED_NOTICE_BYTES
+                    or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)):
+                row["finding"] = "pinned-notice-size-or-type-outside-scope"
+                continue
+            with archive.open(info) as stream:
+                blob = bounded_read(stream, info.file_size)
+            row["sha256"] = sha256(blob).hexdigest()
+            if len(blob) != info.file_size or row["sha256"] != match[1]:
+                row["finding"] = "pinned-notice-digest-mismatch"
+            else:
+                row["status"] = "CHECKED"
+    return claimed
 
 
 def _scan(snapshot, max_font_bytes, report):
@@ -133,7 +169,9 @@ def _scan(snapshot, max_font_bytes, report):
             _css(data(sheet, 512 * 1024), sheet, sheet, refs, flags)
         declared = {path for path, media in by_path.items() if media in FONT_MEDIA or media.startswith("font/")}
         font_dir = posixpath.join(posixpath.dirname(opf), "fonts") + "/"
-        notices = {font_dir + name for name in ("OFL.txt", "FONT-LICENSES.txt")}
+        claimed = _pinned_notices(archive, members, by_path, font_dir, report)
+        declared -= claimed
+        notices = {font_dir + name for name in ("OFL.txt", "FONT-LICENSES.txt")} | claimed
         apparent = {name for name in members if not name.endswith("/") and (
             re.search(r"\.(?:otf|ttf|ttc|woff2?|otc)\Z", name, re.I) or name.startswith(font_dir)
         )} - notices
@@ -203,7 +241,7 @@ def inventory_bytes(snapshot, *, max_font_bytes=MAX_FONT_BYTES):
             or type(max_font_bytes) is not int or not 1 <= max_font_bytes <= MAX_FONT_BYTES):
         raise ValueError("provide bounded EPUB bytes and a bounded font budget")
     epub_sha256 = sha256(snapshot).hexdigest()
-    report = {"schema": "autobookforge.epub-font-inventory.v1", "epub_sha256": epub_sha256, "fonts": [],
+    report = {"schema": "autobookforge.epub-font-inventory.v1", "epub_sha256": epub_sha256, "fonts": [], "notices": [],
               "advisories": [], "total_declared_font_bytes": None, "total_checked_font_bytes": 0,
               "max_font_bytes": max_font_bytes, "license_verified": False, "glyph_coverage_verified": False}
     try:
@@ -211,7 +249,7 @@ def inventory_bytes(snapshot, *, max_font_bytes=MAX_FONT_BYTES):
     except (OSError, ValueError, RuntimeError, BadZipFile, NotImplementedError, ET.ParseError):
         report["findings"].add("unreadable-ambiguous-or-unsupported-font-package")
     report["findings"] = sorted(report["findings"])
-    report["status"] = ("HOLD" if report["findings"] or any(row["status"] == "HOLD" for row in report["fonts"])
+    report["status"] = ("HOLD" if report["findings"] or any(row["status"] == "HOLD" for row in report["fonts"] + report["notices"])
                         else "CHECKED")
     return report
 

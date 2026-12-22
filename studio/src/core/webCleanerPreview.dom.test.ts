@@ -4,9 +4,25 @@ import { expect, it, vi } from 'vitest';
 import html from '../../../web/index.html?raw';
 import script from '../../../web/app.js?raw';
 
+const toBytes=(text:string)=>new TextEncoder().encode(text).buffer;
+async function shaFixture() {
+  const {createHash}=await vi.importActual<{
+    createHash:(algorithm:string)=>{update:(input:Uint8Array)=>{digest:()=>Uint8Array}};
+  }>('node:crypto');
+  const digest=(input:ArrayBufferLike)=>Uint8Array.from(createHash('sha256').update(new Uint8Array(input)).digest());
+  vi.stubGlobal('crypto',{subtle:{digest:async (_kind:string, bytes:ArrayBufferLike)=>digest(bytes).buffer}});
+  return (input:ArrayBufferLike)=>Array.from(digest(input),n=>n.toString(16).padStart(2,'0')).join('');
+}
+function sourceFixture(text:string,name:string) {
+  const file=new File([text],name);
+  Object.defineProperty(file,'arrayBuffer',{value:async ()=>toBytes(text)});
+  return file;
+}
+
 it('shows no-export exact receipts and locators only for the current TXT and options', async () => {
   document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
   vi.useFakeTimers();
+  const pin=await shaFixture();
   const posted:FormData[]=[];
   const pending:Array<(r:unknown)=>void>=[];
   const calls:string[]=[];
@@ -31,8 +47,9 @@ it('shows no-export exact receipts and locators only for the current TXT and opt
       Object.defineProperty(source,'files',{value:[file],configurable:true});
       source.dispatchEvent(new Event('change',{bubbles:true}));
     };
-    const first=new File(['PRIVATE old'],'old.txt');
-    const second=new File(['PRIVATE newer'],'new.txt');
+    const first=sourceFixture('PRIVATE old','old.txt');
+    const second=sourceFixture('PRIVATE newer','new.txt');
+    const firstSha=pin(toBytes('PRIVATE old')), secondSha=pin(toBytes('PRIVATE newer'));
     expect(button.disabled).toBe(true);
     choose(first);
     expect(posted).toHaveLength(0);
@@ -47,7 +64,7 @@ it('shows no-export exact receipts and locators only for the current TXT and opt
     const response=(size:number,a:string,b:string,flag:boolean)=>({ok:true,json:async()=>({
       schema:'autobookforge.web-cleaner-preview.v1',source_bytes:size,draft_bytes:size-1,
       export_created:false,llm_used:false,report:{
-        kind:'cleaner-fidelity-review-v1',source_sha256:a.repeat(64),draft_utf8_sha256:b.repeat(64),
+        kind:'cleaner-fidelity-review-v1',source_sha256:a,draft_utf8_sha256:b.repeat(64),
         disposition:'human_review_required_no_source_changes_or_approved_deletions',
         options:{remove_ads:flag,normalize_spaces:false,smart_linebreak:false,paragraph_indent:false},
         changed_span_count:1,truncated:false,
@@ -55,13 +72,13 @@ it('shows no-export exact receipts and locators only for the current TXT and opt
           draft:{first_line:2,end_line_exclusive:2},private:'DONT_RENDER_PROSE'}],
       },
     })});
-    pending[1](response(second.size,'c','d',true));await flush();
-    pending[0](response(first.size,'a','b',true));await flush();
+    pending[1](response(second.size,secondSha,'d',true));await flush();
+    pending[0](response(first.size,firstSha,'b',true));await flush();
     expect(output.hidden).toBe(false);
-    expect(output.textContent).toContain('c'.repeat(64));
+    expect(output.textContent).toContain(secondSha);
     expect(output.textContent).toContain('d'.repeat(64));
     expect(output.textContent).toContain('原稿第 2 行');
-    expect(output.textContent).not.toContain('a'.repeat(64));
+    expect(output.textContent).not.toContain(firstSha);
     expect(panel.textContent).not.toContain('DONT_RENDER_PROSE');
     expect(panel.textContent).not.toContain('PRIVATE');
     expect(status.textContent).toContain('未导出');
@@ -69,12 +86,17 @@ it('shows no-export exact receipts and locators only for the current TXT and opt
     button.click();
     ads.click();
     expect(output.hidden).toBe(true);
-    pending[2](response(second.size,'c','d',true));await flush();
+    pending[2](response(second.size,secondSha,'d',true));await flush();
     expect(output.hidden).toBe(true);
     button.click();
-    pending[3](response(second.size+1,'c','e',false));await flush();
+    pending[3](response(second.size+1,secondSha,'e',false));await flush();
     expect(status.textContent).toContain('未能核对');
     expect(output.hidden).toBe(true);
+    button.click();
+    pending[4](response(second.size,pin(toBytes('PRIVATE other')),'e',false));await flush();
+    expect(output.hidden).toBe(true);
+    expect(panel.querySelector<HTMLElement>('#btnCleanerDraft')!.hidden).toBe(true);
+    expect(panel.querySelector<HTMLElement>('#cleanerReviewedExport')!.hidden).toBe(true);
     expect(calls.filter(url=>url==='/api/upload')).toHaveLength(0);
   }finally{vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
 });
@@ -82,8 +104,9 @@ it('shows no-export exact receipts and locators only for the current TXT and opt
 it('downloads a separate unapproved TXT only after a live receipt and explicit click', async () => {
   document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
   vi.useFakeTimers();
-  const sourceFile=new File(['Original candidate source.'],'original.txt');
-  const digest='c'.repeat(64);
+  const pin=await shaFixture();
+  const sourceFile=sourceFixture('Original candidate source.','original.txt');
+  const digest=pin(toBytes('Original candidate source.'));
   const draft='d'.repeat(64);
   const token='b'.repeat(64);
   const payload=new Blob(['draft']);
@@ -176,7 +199,7 @@ it('only downloads a hash-bound EPUB after explicit review and refuses stale or 
   });
   const clicked: string[] = [];
   vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){clicked.push(this.download);});
-  const src = new File(['private source bytes'],'author.txt');
+  const src = sourceFixture('private source bytes','author.txt');
   const scopeBytes = new TextEncoder().encode('exact scope').buffer;
   const scope = new File([scopeBytes],'scope.json');
   Object.defineProperty(scope,'arrayBuffer',{value:async ()=>scopeBytes});
@@ -184,7 +207,7 @@ it('only downloads a hash-bound EPUB after explicit review and refuses stale or 
   const posted:FormData[]=[];
   const pending:Array<(value:unknown)=>void>=[];
   const calls:string[]=[];
-  const sourceSha='a'.repeat(64), draftSha='d'.repeat(64), tag='b'.repeat(64);
+  const sourceSha=pin(toBytes('private source bytes')), draftSha='d'.repeat(64), tag='b'.repeat(64);
   let truncated=false;
   vi.stubGlobal('fetch',vi.fn(async (url:string, opts?:RequestInit)=>{
     calls.push(url);

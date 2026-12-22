@@ -6,6 +6,7 @@ import { StudioLongBookCleanerReview } from './StudioLongBookCleanerReview';
 import { StudioCommunityCleaningReview } from './StudioCommunityCleaningReview';
 import { StudioAuthoredRegexPreview } from './StudioAuthoredRegexPreview';
 import { StudioProductionCleanerReview } from './StudioProductionCleanerReview';
+import { StudioNativeNavigationReview } from './StudioNativeNavigationReview';
 import { useMemo, useRef, useState } from 'react';
 import { applyStudioCleaning, CLEANING_PROFILES, CLEANING_TXT_MAX, CLEANING_RULES, decodeStudioCleaningSource, parseCleaningProtection, previewStudioCleaning,
   type CleaningProfile, type CleaningRule } from '../core/studioTextCleaning';
@@ -149,6 +150,8 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
       <StudioProtectedHtmlCleaner />
       {<StudioCommunityCleaningReview key={source ? 'community:' + source.sha : 'community'} original={source ?? undefined} />}
       {source && <>
+        <StudioNativeNavigationReview key={JSON.stringify([token.current, profile, customRules, protection])}
+          source={source.text} profile={profile} customRules={customRules} protection={protection} />
         <StudioProductionCleanerReview key={source.name + ':' + source.sha} original={source} />
         <StudioAuthorProtectedTxt key={'literal:' + source.name + ':' + source.sha} original={source} />
         <StudioConfiguredCleanerReview key={'cfg:' + source.name + ':' + source.sha} original={source} />

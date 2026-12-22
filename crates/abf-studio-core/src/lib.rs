@@ -29,6 +29,7 @@ pub mod whole_book_preview;
 mod export_history;
 mod studio_draft;
 mod editorial_host;
+pub use editorial_host::{StudioWorkbenchApprovalRequest, StudioWorkbenchPreviewRequest, StudioWorkbenchRollbackRequest};
 pub use editorial_host::{EditorialPreview, StudioEditorialApprovalRequest, StudioEditorialHost, StudioEditorialPreviewRequest, StudioEditorialResult, StudioEditorialRollbackRequest};
 mod workspace_shelf;
 mod workspace_shelf_proof;

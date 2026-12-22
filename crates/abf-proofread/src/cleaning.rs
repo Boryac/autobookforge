@@ -28,18 +28,30 @@ pub enum L1CapacityError {
 pub fn run_with_capacity(
     text: &str, regions: &[Span], next_id: &mut u32, max_count: usize, max_payload_bytes: usize,
 ) -> Result<Vec<ProofPatch>, L1CapacityError> {
-    let budget = L1Budget { count: max_count, bytes: max_payload_bytes };
+    let mut budget = ProposalBudget::new(max_count, max_payload_bytes);
+    run_with_budget(text, regions, next_id, &mut budget)
+}
+
+pub(crate) fn run_with_budget(
+    text: &str, regions: &[Span], next_id: &mut u32, budget: &mut ProposalBudget,
+) -> Result<Vec<ProofPatch>, L1CapacityError> {
     scan_review_tagged(text, regions, next_id, Some(budget))
         .map(|patches| patches.into_iter().map(|(_, patch)| patch).collect())
 }
 
-struct L1Budget {
+pub(crate) struct ProposalBudget {
     count: usize,
     bytes: usize,
 }
 
-fn reserve(
-    budget: &mut Option<L1Budget>, original: usize, replacement: usize, reason: usize,
+impl ProposalBudget {
+    pub(crate) fn new(count: usize, bytes: usize) -> Self {
+        Self { count, bytes }
+    }
+}
+
+pub(crate) fn reserve(
+    budget: &mut Option<&mut ProposalBudget>, original: usize, replacement: usize, reason: usize,
 ) -> Result<(), L1CapacityError> {
     let Some(budget) = budget else { return Ok(()); };
     if budget.count == 0 {
@@ -61,7 +73,7 @@ pub(crate) fn run_review_tagged(
 }
 
 fn scan_review_tagged(
-    text: &str, regions: &[Span], next_id: &mut u32, mut budget: Option<L1Budget>,
+    text: &str, regions: &[Span], next_id: &mut u32, mut budget: Option<&mut ProposalBudget>,
 ) -> Result<Vec<(Option<OfflineReviewRule>, ProofPatch)>, L1CapacityError> {
     let mut patches = Vec::new();
     let mut offset = 0usize;

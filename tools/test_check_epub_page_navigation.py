@@ -24,6 +24,47 @@ def inspect(raw):
 
 
 class EpubPageNavigationTest(unittest.TestCase):
+    def test_web_checker_returns_exact_cli_receipt_without_labels_or_prose(self):
+        from autobookforge.api.artifact_page_navigation import inspect_page_navigation as inspect_web
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "book.epub"
+            build_epub(
+                BookSplit("Private synthetic book", [Chapter(0, "Chapter A", "Private synthetic prose")]),
+                str(path), language="en", page_ornament="none", title_page=False,
+            )
+            original = path.read_bytes()
+
+        def with_page_list(href):
+            return rewrite(original, {
+                "EPUB/nav.xhtml": lambda body: body.replace(
+                    b"</body>", b'<nav epub:type="page-list" hidden="hidden"><ol><li><a href="' +
+                    href + b'">Private Roman appendix IV</a></li></ol></nav></body>',
+                ),
+                "EPUB/chap_0000.xhtml": lambda body: body.replace(
+                    b"</body>", b'<span id="p1" role="doc-pagebreak"></span></body>',
+                ),
+            })
+
+        for state, payload, checked, findings in (
+            ("not_declared", original, 0, []),
+            ("pass", with_page_list(b"chap_0000.xhtml#p1"), 1, []),
+            ("hold", with_page_list(b"chap_0000.xhtml#private-fragment"), 0,
+             [{"code": "missing_target", "entry": 1}]),
+        ):
+            with self.subTest(state=state):
+                digest = sha256(payload).hexdigest()
+                expected = {
+                    "schema": "autobookforge.epub-page-navigation.v1", "sha256": digest,
+                    "bytes": len(payload), "checked": checked, "findings": findings,
+                    "finding_count": len(findings), "accessibility_certified": False,
+                    "state": state, "findings_truncated": False,
+                }
+                self.assertEqual(inspect_web(payload, digest), expected)
+                self.assertEqual(inspect(payload), expected)
+        with self.assertRaises(ValueError):
+            inspect_web(original, "0" * 64)
+
     def test_real_native_archive_positive_and_actual_navigation_mismatches(self):
         private = b"Private synthetic author text"
         with TemporaryDirectory() as directory:

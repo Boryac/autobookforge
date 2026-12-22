@@ -1,6 +1,7 @@
 //! Private one-scope desktop editing session. No source writes, I/O or agents.
 use abf_ir::{AuthorSource, Span};
-use abf_proofread::{EditorialError, EditorialSession};
+use abf_proofread::editorial::WorkbenchEditorialRequest;
+use abf_proofread::{EditorialError, EditorialSession, WorkbenchNavigationError, WorkbenchNavigationMode};
 use serde::{Deserialize, Serialize};
 
 pub use abf_proofread::EditorialPreview;
@@ -40,6 +41,7 @@ pub enum StudioEditorialResult {
 #[derive(Default)]
 pub struct StudioEditorialHost {
     slot: Option<Active>,
+    workbench_slot: Option<Active>,
     next_epoch: u64,
     next_offer: u64,
 }
@@ -196,3 +198,183 @@ mod tests {
     }
 }
 
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum WorkbenchMode {
+    Conservative,
+    Standard,
+    Custom { rule_ids: Vec<String> },
+    Deep,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkbenchSettings {
+    mode: WorkbenchMode,
+    protection: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StudioWorkbenchPreviewRequest {
+    draft_id: String,
+    source: String,
+    scope: Span,
+    settings: WorkbenchSettings,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StudioWorkbenchApprovalRequest {
+    draft_id: String,
+    source: String,
+    scope: Span,
+    settings: WorkbenchSettings,
+    current_revision: u64,
+    preview_id: u64,
+    patch_ids: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StudioWorkbenchRollbackRequest {
+    draft_id: String,
+    source: String,
+    scope: Span,
+    current_revision: u64,
+}
+
+impl WorkbenchSettings {
+    fn run<T>(&self, scope: Span, f: impl FnOnce(WorkbenchEditorialRequest<'_>) -> Result<T, EditorialError>) -> Result<T, EditorialError> {
+        // Bound borrowed-vector allocation before passing decoded settings to the rule engine.
+        if self.protection.len() > 20 {
+            return Err(EditorialError::WorkbenchPreview(WorkbenchNavigationError::Protection));
+        }
+        let protection = self.protection.iter().map(String::as_str).collect::<Vec<_>>();
+        let custom_rules;
+        let mode = match &self.mode {
+            WorkbenchMode::Conservative => WorkbenchNavigationMode::Conservative,
+            WorkbenchMode::Standard => WorkbenchNavigationMode::Standard,
+            WorkbenchMode::Custom { rule_ids } => {
+                if rule_ids.len() > 2 {
+                    return Err(EditorialError::WorkbenchPreview(WorkbenchNavigationError::Rule));
+                }
+                custom_rules = rule_ids.iter().map(String::as_str).collect::<Vec<_>>();
+                WorkbenchNavigationMode::Custom(&custom_rules)
+            }
+            WorkbenchMode::Deep => WorkbenchNavigationMode::Deep,
+        };
+        f(WorkbenchEditorialRequest { scope, mode, protection: &protection })
+    }
+}
+
+impl StudioEditorialHost {
+    pub fn preview_workbench(&mut self, r: StudioWorkbenchPreviewRequest) -> Result<EditorialPreview, String> {
+        if let Some(active) = self.workbench_slot.as_mut() { active.pending = None; }
+        if r.draft_id.is_empty() || r.draft_id.len() > 200 || !r.draft_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || r.scope.is_empty() || r.scope.len() > 128_000 || r.source.len() > 256 * 1024
+            || r.source.get(r.scope.start..r.scope.end).is_none()
+        { return Err("Invalid bounded draft or UTF-8 scope.".into()); }
+        let offer = self.next_offer.checked_add(1).filter(|n| *n <= WIRE_MAX).ok_or("End of local preview capacity.")?;
+        let is_same_context = self.workbench_slot.as_ref().is_some_and(|s| s.draft_id == r.draft_id && s.source == r.source && s.scope == r.scope);
+        let mut replacement = if is_same_context { None } else {
+            let epoch_base = self.next_epoch.checked_add(EPOCH_STEP).filter(|n| *n <= WIRE_MAX - EPOCH_STEP)
+                .ok_or("End of local review capacity.")?;
+            let session = EditorialSession::new(AuthorSource::new(r.source.clone()), r.scope).map_err(|error| error.to_string())?;
+            Some(Active { draft_id: r.draft_id, source: r.source, scope: r.scope, epoch_base, session, pending: None })
+        };
+        let active = replacement.as_mut().or(self.workbench_slot.as_mut()).ok_or("No Workbench session.")?;
+        let mut preview = r.settings.run(r.scope, |request| active.session.preview_workbench_navigation(request)).map_err(|e| e.to_string())?;
+        active.pending = Some((offer, preview.preview_id));
+        preview.preview_id = offer;
+        preview.revision = active.wire_revision();
+        self.next_offer = offer;
+        if let Some(active) = replacement {
+            self.next_epoch = active.epoch_base;
+            self.workbench_slot = Some(active);
+        }
+        Ok(preview)
+    }
+
+    /// Only the explicitly approved IDs from this Workbench offer may be applied.
+    pub fn approve_workbench(&mut self, r: StudioWorkbenchApprovalRequest) -> StudioEditorialResult {
+        let Some(active) = self.workbench_slot.as_mut() else { return stale() };
+        let Some((offer, local_id)) = active.pending else { return stale() };
+        if offer != r.preview_id { return stale() }
+        active.pending = None;
+        if active.scope != r.scope || !active.matches(&r.draft_id, &r.source, r.current_revision) { return stale() }
+        if r.patch_ids.is_empty() || r.patch_ids.len() > 128 { return unavailable(EditorialError::InvalidSelection) }
+        let result = r.settings.run(r.scope, |request| {
+            active.session.apply_workbench_human_approved(local_id, active.session.revision(), &r.source, request, &r.patch_ids)
+        });
+        match result {
+            Ok(_) => {},
+            Err(EditorialError::StaleWorkbenchContext) => return stale(),
+            Err(error) => return unavailable(error),
+        }
+        match active.session.effective_text() {
+            Ok(effective_text) => StudioEditorialResult::Applied { revision: active.wire_revision(), effective_text, rollback_available: active.session.can_rollback() },
+            Err(error) => unavailable(error),
+        }
+    }
+
+    pub fn rollback_workbench(&mut self, r: StudioWorkbenchRollbackRequest) -> StudioEditorialResult {
+        let Some(active) = self.workbench_slot.as_mut() else { return stale() };
+        if active.scope != r.scope || !active.matches(&r.draft_id, &r.source, r.current_revision) { return stale() }
+        active.pending = None;
+        if let Err(error) = active.session.rollback_human_approved() { return unavailable(error) }
+        match active.session.effective_text() {
+            Ok(effective_text) => StudioEditorialResult::RolledBack { revision: active.wire_revision(), effective_text, rollback_available: active.session.can_rollback() },
+            Err(error) => unavailable(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod workbench_host_tests {
+    use super::*;
+
+    #[test]
+    fn workbench_wire_tokens_do_not_cross_l2_and_failed_preview_retires_offer() {
+        let mut host = StudioEditorialHost::default();
+        let source = "\u{feff}上一章 | 目录 | 下一章\r\n正文\r\n上一章 | 目录 | 下一章\n";
+        let scope = Span::new(0, source.len());
+        let settings = || WorkbenchSettings { mode: WorkbenchMode::Conservative, protection: vec![] };
+        let preview = |settings| StudioWorkbenchPreviewRequest {
+            draft_id: "draft".into(), source: source.into(), scope, settings,
+        };
+        let approve = |p: &EditorialPreview, settings| StudioWorkbenchApprovalRequest {
+            draft_id: "draft".into(), source: source.into(), scope, settings,
+            current_revision: p.revision, preview_id: p.preview_id, patch_ids: vec![p.patches[0].id],
+        };
+        let l2 = host.preview(StudioEditorialPreviewRequest { draft_id: "draft".into(), source: source.into(), scope }).unwrap();
+        let p = host.preview_workbench(preview(settings())).unwrap();
+        assert_ne!(l2.preview_id, p.preview_id);
+        assert_ne!(l2.revision, p.revision);
+        assert_eq!(p.patches.len(), 2);
+        assert!(matches!(host.approve_selection(StudioEditorialApprovalRequest {
+            draft_id: "draft".into(), source: source.into(), current_revision: p.revision, preview_id: p.preview_id,
+            patch_ids: vec![p.patches[0].id],
+        }), StudioEditorialResult::Stale { .. }));
+        let changed = WorkbenchSettings { mode: WorkbenchMode::Standard, protection: vec![] };
+        assert!(matches!(host.approve_workbench(approve(&p, changed)), StudioEditorialResult::Stale { .. }));
+        assert!(matches!(host.approve_workbench(approve(&p, settings())), StudioEditorialResult::Stale { .. }));
+        let p = host.preview_workbench(preview(settings())).unwrap();
+        let oversized = "上一章 | 目录 | 下一章\n".repeat(129);
+        let mut limited = preview(settings());
+        limited.scope = Span::new(0, oversized.len());
+        limited.source = oversized;
+        assert!(host.preview_workbench(limited).is_err());
+        assert!(matches!(host.approve_workbench(approve(&p, settings())), StudioEditorialResult::Stale { .. }));
+        let p = host.preview_workbench(preview(settings())).unwrap();
+        assert_eq!(host.approve_workbench(approve(&p, settings())), StudioEditorialResult::Applied {
+            revision: p.revision + 1, effective_text: "\u{feff}正文\r\n上一章 | 目录 | 下一章\n".into(), rollback_available: true,
+        });
+        assert_eq!(host.rollback_workbench(StudioWorkbenchRollbackRequest {
+            draft_id: "draft".into(), source: source.into(), scope, current_revision: p.revision + 1,
+        }), StudioEditorialResult::RolledBack {
+            revision: p.revision + 2, effective_text: source.into(), rollback_available: false,
+        });
+    }
+}

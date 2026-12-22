@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use abf_ir::Span;
+use crate::cleaning::{reserve, L1CapacityError, ProposalBudget};
 use crate::offline_review::OfflineReviewRule;
 use crate::patch::{ProofLevel, ProofPatch};
 use crate::util::overlaps_any;
@@ -148,6 +149,22 @@ pub fn run(
 pub(crate) fn run_review_tagged(
     text: &str, regions: &[Span], taken: &[Span], terms: &[String], next_id: &mut u32,
 ) -> Vec<(Option<OfflineReviewRule>, ProofPatch)> {
+    scan_review_tagged(text, regions, taken, terms, next_id, None)
+        .expect("unbounded L2 scan cannot reach capacity")
+}
+
+pub(crate) fn run_with_budget(
+    text: &str, regions: &[Span], taken: &[Span], terms: &[String], next_id: &mut u32,
+    budget: &mut ProposalBudget,
+) -> Result<Vec<ProofPatch>, L1CapacityError> {
+    scan_review_tagged(text, regions, taken, terms, next_id, Some(budget))
+        .map(|patches| patches.into_iter().map(|(_, patch)| patch).collect())
+}
+
+fn scan_review_tagged(
+    text: &str, regions: &[Span], taken: &[Span], terms: &[String], next_id: &mut u32,
+    mut budget: Option<&mut ProposalBudget>,
+) -> Result<Vec<(Option<OfflineReviewRule>, ProofPatch)>, L1CapacityError> {
     let mut patches = Vec::new();
     let mut claimed: Vec<Span> = Vec::new();
 
@@ -162,13 +179,15 @@ pub(crate) fn run_review_tagged(
             if !free(span, &claimed) {
                 continue;
             }
+            const REASON: &str = "成语/固定搭配错字";
+            reserve(&mut budget, wrong.len(), right.len(), REASON.len())?;
             patches.push((Some(OfflineReviewRule::IdiomTypo), ProofPatch::review(
                 *next_id,
                 span,
                 wrong,
                 right,
                 ProofLevel::L2,
-                "成语/固定搭配错字",
+                REASON,
                 0.99,
             )));
             *next_id += 1;
@@ -190,9 +209,11 @@ pub(crate) fn run_review_tagged(
                 next += 1;
             }
             if next == i + 1 {
+                const REASON: &str = "专有名词一致性（疑似笔误）";
+                reserve(&mut budget, span.end - span.start, term.len(), REASON.len())?;
                 patches.push((None, ProofPatch::review(
                     *next_id, span, &text[span.start..span.end], term,
-                    ProofLevel::L2, "专有名词一致性（疑似笔误）", 0.8,
+                    ProofLevel::L2, REASON, 0.8,
                 )));
                 *next_id += 1;
                 claimed.push(span);
@@ -217,6 +238,7 @@ pub(crate) fn run_review_tagged(
             } else {
                 "叠字笔误"
             };
+            reserve(&mut budget, c.len_utf8(), 0, reason.len())?;
             patches.push((Some(if is_dup_punct(c) { OfflineReviewRule::RepeatedPunctuation } else { OfflineReviewRule::RepeatedCharacter }), ProofPatch::strip(
                 *next_id,
                 span,
@@ -233,12 +255,14 @@ pub(crate) fn run_review_tagged(
             if c == third && second == fourth && is_han(c) && is_han(second) {
                 let span = Span::new(third_start, fourth_start + fourth.len_utf8());
                 if free(span, &claimed) {
+                    const REASON: &str = "叠词笔误（ABAB）";
+                    reserve(&mut budget, span.end - span.start, 0, REASON.len())?;
                     patches.push((Some(OfflineReviewRule::RepeatedWord), ProofPatch::strip(
                         *next_id,
                         span,
                         text[span.start..span.end].to_string(),
                         ProofLevel::L2,
-                        "叠词笔误（ABAB）",
+                        REASON,
                     )));
                     *next_id += 1;
                     claimed.push(span);
@@ -254,7 +278,7 @@ pub(crate) fn run_review_tagged(
         window[3] = chars.next();
     }
 
-    patches
+    Ok(patches)
 }
 
 fn is_han(ch: char) -> bool {

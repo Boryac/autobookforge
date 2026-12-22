@@ -19,10 +19,11 @@ test('authored note directory navigation returns focus to the exact note, not it
   t.after(()=>window.close());
   const fixture={version:1,authors:[{id:'author',name:'Author'}],works:[{id:'book',title:'Book',author:'author',
     editions:[{id:'edition',label:'Edition',format:'web',chapters:[{
-      id:'chapter',title:'Chapter',paragraphs:['First note source','Long source text. '.repeat(90)],
+      id:'chapter',title:'Chapter',language:'ar',direction:'rtl',
+      paragraphs:['First note source','Long source text. '.repeat(90)],
       annotations:[
-        {id:'first',paragraph:1,label:'Repeated note label',text:'FIRST EXACT COMMENTARY'},
-        {id:'second',paragraph:2,label:'Repeated note label',text:'SECOND EXACT COMMENTARY'},
+        {id:'first',paragraph:1,label:'\u0645\u0644\u0627\u062d\u0638\u0629  2',text:'FIRST EXACT COMMENTARY'},
+        {id:'second',paragraph:2,label:'\u0645\u0644\u0627\u062d\u0638\u0629  2',text:'SECOND EXACT COMMENTARY'},
       ],
     }]}]}]};
   for(const [key,value] of Object.entries({
@@ -47,7 +48,19 @@ test('authored note directory navigation returns focus to the exact note, not it
   profile.dispatchEvent(new window.Event('change'));
   const directory=document.querySelector('[data-reader-authored-note-directory]');
   directory.open=true;
+  const first=directory.querySelector('[data-reader-authored-note-jump="first"]');
   const second=directory.querySelector('[data-reader-authored-note-jump="second"]');
+  const label='\u0645\u0644\u0627\u062d\u0638\u0629  2';
+  for(const [button,number] of [[first,1],[second,2]]){
+    const prefix='\u7b2c '+number+' \u6bb5 \u00b7 ';
+    assert.equal(button.textContent,prefix+label,'visible text preserves exact whitespace');
+    assert.equal(button.hasAttribute('aria-label'),false,'keep the marked-up accessible name');
+    const chrome=button.querySelector('span');
+    const authored=button.querySelector('bdi');
+    assert.ok(chrome&&authored,'generated prefix and authored title must be distinct');
+    assert.deepEqual([chrome.textContent,chrome.lang,chrome.dir],[prefix,'zh-CN','ltr']);
+    assert.deepEqual([authored.textContent,authored.lang,authored.dir],[label,'ar','rtl']);
+  }
   assert.doesNotMatch(document.querySelector('.prose').textContent,/SECOND EXACT/);
   second.focus();
   second.click();
@@ -187,6 +200,11 @@ test('a note explicitly opened from its directory stays available after simulate
   const directory=document.querySelector('[data-reader-authored-note-directory]');
   directory.open=true;
   const exact=directory.querySelector('[data-reader-authored-note-jump="exact"]');
+  const authored=exact.querySelector('bdi');
+  assert.ok(authored,'an untagged authored title is still isolated');
+  assert.equal(authored.textContent,'Directory note');
+  assert.equal(authored.hasAttribute('lang'),false);
+  assert.equal(authored.hasAttribute('dir'),false);
   exact.click();
   const initial=paginateChapter([source],'compact',{}).flat().find(part=>part.final);
   const reflowed=paginateChapter([source],'compact',{font:28}).flat();

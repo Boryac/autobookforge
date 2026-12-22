@@ -1002,16 +1002,24 @@ function notePanel(view,goToSource) {
     const rows = new Map();
     const controls = node('div',null,{class:'link-row'});
     const download = node('button','导出全部 JSON',{type:'button',class:'button'});
+    const chapterDownload = node('button','\u4ec5\u5bfc\u51fa\u672c\u7ae0\u6279\u6ce8',{type:'button',class:'button'});
     let exportPending=false;
-    download.addEventListener('click',async()=>{
-      if (exportPending || !notes.size) return;
+    const updateExportButtons=()=>{
+      download.disabled=exportPending || !notes.size;
+      chapterDownload.disabled=exportPending || !notes.list(view).length;
+    };
+    async function exportNotes(chapterOnly){
+      if (exportPending || (chapterOnly ? !panel.open || !notes.list(view).length : !notes.size)) return;
       const sourceCatalog=catalog;
+      const urlAtClick=window.location.href;
       exportPending=true;
-      download.disabled=true;
+      updateExportButtons();
       try {
         const revision=notes.revision;
-        const backup=await makeVerifiedNoteBackup(notes.export(),sourceCatalog,{bindEditionContext:true});
-        if (!download.isConnected || sourceCatalog!==catalog) return;
+        const snapshot=chapterOnly ? {version:1,annotations:structuredClone(notes.list(view))} : notes.export();
+        const backup=await makeVerifiedNoteBackup(snapshot,sourceCatalog,{bindEditionContext:true});
+        if (!download.isConnected || sourceCatalog!==catalog ||
+            (chapterOnly && (!panel.open || urlAtClick!==window.location.href))) return;
         if (notes.revision!==revision) {
           feedback.textContent='批注在导出准备期间已变更。未下载，请重新导出。';
           return;
@@ -1019,12 +1027,15 @@ function notePanel(view,goToSource) {
         const blob = new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
         if (blob.size>MAX_NOTE_BACKUP_BYTES) throw new Error('\u6279\u6ce8\u5907\u4efd\u8d85\u8fc7 2 MiB\u3002');
         const url = URL.createObjectURL(blob);
-        const save = node('a',null,{href:url,download:'abf-annotations.json'});
+        const filename=chapterOnly ? 'abf-annotations-'+view.chapter.id+'.json' : 'abf-annotations.json';
+        const save = node('a',null,{href:url,download:filename});
         body.append(save); save.click(); save.remove();
         setTimeout(URL.revokeObjectURL.bind(URL,url),1000);
       } catch(error) {feedback.textContent=error.message;}
-      finally {exportPending=false;download.disabled=!notes.size;}
-    });
+      finally {exportPending=false;updateExportButtons();}
+    }
+    chapterDownload.addEventListener('click',()=>void exportNotes(true));
+    download.addEventListener('click',()=>void exportNotes(false));
     const clear = node('button','清空并关闭批注',{type:'button',class:'button'});
     clear.addEventListener('click',()=>{
       if (notes.size && !window.confirm('清空当前书库的全部批注？未导出的批注无法恢复。')) return;
@@ -1083,7 +1094,7 @@ function notePanel(view,goToSource) {
         else items.append(item);
         rows.set(entry.id,{entry,item});
       }
-      download.disabled = !notes.size || exportPending;
+      updateExportButtons();
     }
     form.addEventListener('submit',event=>{
       event.preventDefault();
@@ -1124,7 +1135,7 @@ function notePanel(view,goToSource) {
       } catch(error){feedback.textContent=error.message;}
       finally {restore.value='';restore.disabled=false;}
     });
-    controls.append(download,clear);
+    controls.append(chapterDownload,download,clear);
     body.append(form,items,controls,restoreLabel,restore,restoreHelp,legacyLabel);
     listNotes();
   }
@@ -1940,9 +1951,16 @@ function prosePager(view,text,tocPosition,onEnd){
     for(const [paragraph,notes] of [...authored].sort(([a],[b])=>a-b)){
       for(const note of notes){
         const item=node('li');
-        const button=node('button','\u7b2c '+paragraph+' \u6bb5 \u00b7 '+note.label,{
+        const button=node('button',null,{
           type:'button',class:'button','data-reader-authored-note-jump':note.id,
         });
+        button.append(
+          node('span','\u7b2c '+paragraph+' \u6bb5 \u00b7 ',{lang:'zh-CN',dir:'ltr'}),
+          node('bdi',note.label,{
+            ...(view.chapter.language?{lang:view.chapter.language}:{}),
+            ...(view.chapter.direction?{dir:view.chapter.direction}:{}),
+          }),
+        );
         button.addEventListener('click',()=>{
           if(!button.isConnected||!directory.open||!locateCompanionPage(paragraph))return;
           // Directory visits retain the exact companion, but did not start in a prose fragment.

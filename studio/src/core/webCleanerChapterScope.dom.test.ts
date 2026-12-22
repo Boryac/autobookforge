@@ -38,7 +38,7 @@ it('locally pins the exact draft and only submits explicitly selected heading ro
     }
     return {ok:true,json:async()=>({schema:'autobookforge.web-cleaner-preview.v1',source_bytes:src.size,
       draft_bytes:candidateBytes.byteLength,export_created:false,llm_used:false,draft_download_receipt:'b'.repeat(64),
-      report:{kind:'cleaner-fidelity-review-v1',source_sha256:'a'.repeat(64),draft_utf8_sha256:draftSha,
+      report:{kind:'cleaner-fidelity-review-v1',source_sha256:pin(toBytes('original bytes')),draft_utf8_sha256:draftSha,
         disposition:'human_review_required_no_source_changes_or_approved_deletions',
         options:{remove_ads:false,normalize_spaces:false,smart_linebreak:false,paragraph_indent:false},
         changed_span_count:0,truncated:false,changed_spans:[]}})};

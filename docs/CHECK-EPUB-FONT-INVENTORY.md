@@ -14,6 +14,10 @@ python tools/check_epub_font_inventory.py $epub --epub-sha256 $artifactPin
 - 工具不下载、安装或提取字体，只核对路径、声明、基本文件头、长度和摘要；不保证字体结构完整、字形覆盖、设备兼容性或嵌入授权。字体许可与样书显示须单独审查。
 
 
+`notices` 单独核对书包中声明为 `text/plain` 的 `fonts/OFL-<SHA-256>.txt`：摘要必须是 64 位小写十六进制，并与实际字节一致。最多 16 份，每份 64 KiB。声明缺失、文件缺失、命名不规范、类型不符或摘要不匹配均为 `HOLD`。旧版 `OFL.txt` 与 `FONT-LICENSES.txt` 仍不计入字体列表，也不按此规则核验。
+
+通过仅证明说明文件字节与文件名摘要一致，不证明说明来自官方、对应某个字体，或可用于出版发行。
+
 ## 导出前的字体预算
 
 `configs/fonts.yaml` 的 `embed.max_size_mb` 以 MiB（1 MiB = 1,048,576 字节）换算为精确字节预算。默认 3 MiB，可降到 0（不嵌入字体），即使设置更大，总上限也是 16 MiB、每件上限 8 MiB。`body` 仅嵌入正文也不能超出这个上限。

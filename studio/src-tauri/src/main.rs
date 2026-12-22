@@ -456,6 +456,30 @@ fn studio_editorial_rollback_last(request: core::StudioEditorialRollbackRequest,
     Ok(host.lock().map_err(|_| "The local editorial session is unavailable.".to_string())?.rollback_last(request))
 }
 
+#[tauri::command]
+fn studio_workbench_preview(
+    window: tauri::WebviewWindow, request: core::StudioWorkbenchPreviewRequest, host: EditorialState<'_>,
+) -> Result<core::EditorialPreview, String> {
+    if window.label() != "main" { return Err("文本清洗仅可在 Studio 主窗口使用。".into()); }
+    host.lock().map_err(|_| "本地文本清洗会话不可用。".to_string())?.preview_workbench(request)
+}
+
+#[tauri::command]
+fn studio_workbench_approve_selected(
+    window: tauri::WebviewWindow, request: core::StudioWorkbenchApprovalRequest, host: EditorialState<'_>,
+) -> Result<core::StudioEditorialResult, String> {
+    if window.label() != "main" { return Err("文本清洗仅可在 Studio 主窗口使用。".into()); }
+    Ok(host.lock().map_err(|_| "本地文本清洗会话不可用。".to_string())?.approve_workbench(request))
+}
+
+#[tauri::command]
+fn studio_workbench_rollback_last(
+    window: tauri::WebviewWindow, request: core::StudioWorkbenchRollbackRequest, host: EditorialState<'_>,
+) -> Result<core::StudioEditorialResult, String> {
+    if window.label() != "main" { return Err("文本清洗仅可在 Studio 主窗口使用。".into()); }
+    Ok(host.lock().map_err(|_| "本地文本清洗会话不可用。".to_string())?.rollback_workbench(request))
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod whole_book_bundle;
 
@@ -534,6 +558,9 @@ fn main() {
             studio_editorial_preview,
             studio_editorial_approve_selected,
             studio_editorial_rollback_last,
+            studio_workbench_preview,
+            studio_workbench_approve_selected,
+            studio_workbench_rollback_last,
             proofread_text,
             apply_proof_patches,
             preflight_auto_fix,

@@ -59,6 +59,7 @@ from .cleaner_preview_upload import (
 )
 from .artifact_accessibility import advise_epub_accessibility, advise_epub_spine_language
 from .artifact_navigation import inspect_epub_toc
+from .artifact_page_navigation import inspect_page_navigation
 from .artifact_delivery import preflight_epub_delivery
 from .artifact_isbn import isbn13, review_epub_isbn
 from .artifact_metadata_review import expected_metadata_pins, review_epub_metadata
@@ -906,6 +907,11 @@ def get_epub_toc_preflight(job_id: str, sha256: str):
         "schema": "autobookforge.epub-local-toc-preflight.v1", "sha256": digest,
         "bytes": len(data), "publication_approved": False, **inspect_epub_toc(data, digest),
     })
+
+
+@router.get("/jobs/{job_id}/artifact-page-navigation")
+def get_epub_page_navigation(job_id: str, sha256: str):
+    return _read_current_epub_view(job_id, sha256, inspect_page_navigation)
 
 
 @router.get("/jobs/{job_id}/artifact-spine-language")

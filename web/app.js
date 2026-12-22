@@ -383,6 +383,12 @@ function bindCleanerPreview() {
         status.textContent = response.status === 429 ? '另一份预览正在核对，请稍后重试。' : unavailable;
         return;
       }
+      const sourceSha = await cleanerFingerprint(await file.arrayBuffer());
+      if (!current()) return;
+      if (sourceSha !== report.source_sha256) {
+        status.textContent = unavailable;
+        return;
+      }
       $('#cleanerPreviewSource').textContent = report.source_sha256;
       $('#cleanerPreviewDraft').textContent = report.draft_utf8_sha256;
       const rows = $('#cleanerPreviewChanges');
@@ -1741,6 +1747,61 @@ function tocPreflightControls(artifactJob,current,getReceipt) {
   return {node,reset};
 }
 
+function pageNavigationControls(artifactJob,current,getReceipt) {
+  const node = document.createElement('section');
+  node.dataset.epubPageNavigation = '';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'chip';
+  button.textContent = '检查 EPUB 页列表';
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  node.append(button,status);
+  const reset = () => {button.disabled = false; status.textContent = '';};
+  const labels = Object.freeze({
+    duplicate_page_list:'页列表重复', unsupported_list_shape:'结构不受支持',
+    missing_label:'缺少页标签', unsupported_target:'目标不受支持',
+    duplicate_destination:'目标重复', ambiguous_target:'目标不唯一',
+    missing_target:'目标不存在', hidden_target:'目标被隐藏',
+    unmarked_target:'目标未标记为分页点', reading_order:'分页顺序不一致',
+  });
+  button.addEventListener('click',async () => {
+    const receipt = getReceipt();
+    if (!current() || !receipt) return;
+    const fresh = () => current() && getReceipt() === receipt;
+    const unavailable = '无法核对页列表。';
+    button.disabled = true;
+    status.textContent = '正在核对页列表。';
+    try {
+      const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob)
+        + '/artifact-page-navigation?sha256=' + receipt.sha256,{cache:'no-store'});
+      const report = await response.json();
+      if (!fresh()) return;
+      const {findings,checked,finding_count:count,state} = report ?? {};
+      if (!response.ok || report?.schema !== 'autobookforge.epub-page-navigation.v1'
+          || report.job_id !== artifactJob || report.sha256 !== receipt.sha256 || report.bytes !== receipt.bytes
+          || report.accessibility_certified !== false || !Number.isInteger(checked) || checked < 0 || checked > 2048
+          || !Number.isInteger(count) || count < 0 || count > 6144
+          || !Array.isArray(findings) || findings.length !== Math.min(count,32)
+          || report.findings_truncated !== (count > 32)
+          || !findings.every(row => row && typeof row.code === 'string' && Object.hasOwn(labels,row.code)
+            && (row.entry === undefined || (Number.isInteger(row.entry) && row.entry >= 1 && row.entry <= 2048)))
+          || (state === 'not_declared' ? checked !== 0 || count !== 0
+            : state === 'pass' ? checked === 0 || count !== 0 : state !== 'hold' || count === 0)) {
+        status.textContent = unavailable;
+        return;
+      }
+      status.textContent = (state === 'not_declared' ? '未声明页列表，未核验分页目标'
+        : state === 'pass' ? '已核对分页目标：' + checked
+        : '页列表待核对：' + findings.map(row =>
+          (row.entry === undefined ? '' : '#' + row.entry + ' ') + labels[row.code]).join('；'))
+        + '。仅检查静态导航，未验证阅读器或无障碍合规。';
+    } catch { if (fresh()) status.textContent = unavailable; }
+    finally { if (fresh()) button.disabled = false; }
+  });
+  return {node,reset};
+}
+
 function spineLanguageControls(artifactJob,current,getReceipt) {
   const node = document.createElement('section');
   node.dataset.spineLanguage = '';
@@ -2125,6 +2186,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     channelButton.addEventListener('click', () => runChannelCheck());
     const spineLanguage = spineLanguageControls(artifactJob,current,() => activeReceipt);
     const tocPreflight = tocPreflightControls(artifactJob,current,() => activeReceipt);
+    const pageNavigation = pageNavigationControls(artifactJob,current,() => activeReceipt);
     const accessibility = document.createElement('li');
     accessibility.dataset.epubReceipt = '';
     accessibility.hidden = true;
@@ -2144,7 +2206,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     accessibilityExport.textContent = '下载静态建议 JSON';
     const accessibilityExportStatus = document.createElement('p');
     accessibilityExportStatus.setAttribute('role','status');
-    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings,accessibilityExport,accessibilityExportStatus,spineLanguage.node,tocPreflight.node);
+    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings,accessibilityExport,accessibilityExportStatus,spineLanguage.node,tocPreflight.node,pageNavigation.node);
     let currentAccessibilityExport = null;
     const resetAccessibilityExport = () => {
       currentAccessibilityExport = null;
@@ -3040,6 +3102,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       resetAccessibilityExport();
       spineLanguage.reset();
       tocPreflight.reset();
+      pageNavigation.reset();
       isbn.hidden = true;
       isbn.style.display = 'none';
       isbnInput.value = '';

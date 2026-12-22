@@ -91,7 +91,9 @@ const deskShelf = <T>(cmd: string, args: Record<string, unknown>) =>
 
 import type { EditorialActionResult, EditorialApprovalRequest, EditorialPreview, EditorialPreviewRequest, EditorialRollbackRequest } from './core/editorialProposal';
 
-function desktopEditorial<T>(command: string, request: EditorialPreviewRequest | EditorialApprovalRequest | EditorialRollbackRequest) {
+import type { WorkbenchApprovalRequest, WorkbenchPreview, WorkbenchPreviewRequest, WorkbenchRollbackRequest } from './core/workbenchEditorial';
+
+function desktopEditorial<T>(command: string, request: EditorialPreviewRequest | EditorialApprovalRequest | EditorialRollbackRequest | WorkbenchPreviewRequest | WorkbenchApprovalRequest | WorkbenchRollbackRequest) {
   return isTauri() ? call<T>(command, { request }) : Promise.reject(new Error('Controlled editorial review requires desktop Studio.'));
 }
 
@@ -99,6 +101,9 @@ export const api = {
   editorialPreview: (request: EditorialPreviewRequest) => desktopEditorial<EditorialPreview>('studio_editorial_preview', request),
   editorialApproveSelected: (request: EditorialApprovalRequest) => desktopEditorial<EditorialActionResult>('studio_editorial_approve_selected', request),
   editorialRollbackLast: (request: EditorialRollbackRequest) => desktopEditorial<EditorialActionResult>('studio_editorial_rollback_last', request),
+  workbenchPreview: (request: WorkbenchPreviewRequest) => desktopEditorial<WorkbenchPreview>('studio_workbench_preview', request),
+  workbenchApproveSelected: (request: WorkbenchApprovalRequest) => desktopEditorial<EditorialActionResult>('studio_workbench_approve_selected', request),
+  workbenchRollbackLast: (request: WorkbenchRollbackRequest) => desktopEditorial<EditorialActionResult>('studio_workbench_rollback_last', request),
   workspaceShelf: (path: string) => deskShelf<ShelfCatalog>('workspace_shelf', { path }),
   workspaceShelfDetails: (path: string, id: string) => deskShelf<ShelfDetails>('workspace_shelf_details', { path, id }),
   workspaceStarterPreview: (path: string, form: StarterForm) => deskShelf<StarterPreview>('workspace_starter_preview', { path, form }),
