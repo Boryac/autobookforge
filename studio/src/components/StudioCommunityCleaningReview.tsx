@@ -115,7 +115,7 @@ export function StudioCommunityCleaningReview({ original }: { original?: Cleaner
           {row.enabled === false ? '（上游停用）' : ''}。{row.reasons.map(item => reasons[item] ?? item).join('；')}
         </li>)}</ul>
         {original && inventory.effects && inventory.effects.size > 0 && <>
-          <p>仅检查一条你手动选择的纯字面规则与原稿整行是否完全一致。不是 Python 生产预检，不会替换。</p>
+          <p>仅显示原稿整行与规则字面的匹配。未检查代码块、标题等原稿保护条件；不代表可替换，也不会执行规则。</p>
           <label>选一个待审规则 <select name="community-literal-rule" value={rule} onChange={event => setRule(event.currentTarget.value)}>
             <option value="">请选择</option>{[...inventory.effects.keys()].map(id => <option key={id}>{id}</option>)}
           </select></label>

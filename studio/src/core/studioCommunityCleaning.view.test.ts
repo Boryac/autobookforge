@@ -84,7 +84,9 @@ it('shows exact provenance and disabled counts, selected literal comparison and 
     await act(async () => { node.value = value; node.dispatchEvent(new Event('change', { bubbles: true })); });
   }
   try {
-    await act(async () => root.render(createElement(StudioCommunityCleaningReview, { original })));
+    const fencedText = ['Title', '```text', 'Noise', '```', 'After.'].join('\r\n');
+    const fencedOriginal = { ...original, text: fencedText, sha: digest(encoder.encode(fencedText).buffer) };
+    await act(async () => root.render(createElement(StudioCommunityCleaningReview, { original: fencedOriginal })));
     await act(async () => button('社区规则：本地盘点与版本核对').click());
     await select('community-format', 'python-rules');
     await file('rules', rulesRaw); await file('provenance', provenanceRaw); await file('inventory', inventoryRaw); await file('version', versionRaw);
@@ -94,12 +96,17 @@ it('shows exact provenance and disabled counts, selected literal comparison and 
     expect(host.textContent).toContain('不执行未审查 Python 正则');
     await select('community-literal-rule', 'literal-1');
     const line = get<HTMLInputElement>('community-literal-line'), set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    await act(async () => { set.call(line, '2'); line.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { set.call(line, '3'); line.dispatchEvent(new Event('input', { bubbles: true })); });
     expect(host.textContent).toContain('保持待审');
     expect(host.textContent).toContain('Alternative A');
     await select('community-literal-rule', 'literal-2');
     expect(host.textContent).toContain('Alternative B');
     expect(host.textContent).toContain('未发现未决的同字面冲突');
+    expect(host.textContent).toContain('未检查代码块、标题等原稿保护条件');
+    expect(host.textContent).toContain('不代表可替换');
+    expect(host.textContent).toContain('也不会执行规则');
+    expect(host.textContent).toContain('已启用：0');
+    expect(fencedOriginal.text).toBe(fencedText);
     await file('version', encode({ activated: 1 }));
     expect(host.textContent).not.toContain('Alternative B');
   } finally {

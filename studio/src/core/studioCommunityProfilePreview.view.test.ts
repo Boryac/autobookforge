@@ -5,7 +5,8 @@ import { expect,it,vi } from 'vitest';
 import { StudioCommunityProfilePreview } from '../components/StudioCommunityProfilePreview';
 import { buildCommunityBookProfileCommands, COMMUNITY_PROFILE_FILES, prepareCommunityBookProfile,sealCommunityBookProfile,
   verifyCommunityProfileReport,verifyPreparedCommunitySelection,type SealedCommunityBookProfile } from './studioCommunityProfilePreview';
-import type { CommunityInventory } from './studioCommunityCleaning';
+import { readCommunityFile, verifyCommunityInventory, verifyCommunityVersion, type CommunityInventory } from './studioCommunityCleaning';
+import nativeFixture from './fixtures/community-profile-preview.fixture.json';
 // @ts-ignore Vitest uses Node crypto; Studio uses Web Crypto.
 import { createHash } from 'node:crypto';
 
@@ -73,24 +74,50 @@ it('makes explicit disabled profile tests, invalidates commands on whitelist cha
     await act(async()=>input.dispatchEvent(new Event('change',{bubbles:true})));
   }
   try{
-    await act(()=>root.render(h(StudioCommunityProfilePreview,{original,inventory,version,files})));
+    // These exact bytes are regenerated from the real Python prepare/preview functions.
+    const raw=(key:keyof typeof nativeFixture)=>Uint8Array.from(atob(nativeFixture[key]),ch=>ch.charCodeAt(0)).buffer;
+    const source=raw('source');
+    const nativeOriginal={name:'source.txt',sha:createHash('sha256').update(new Uint8Array(source)).digest('hex'),
+      text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(source)};
+    const rules=(await readCommunityFile('rules.json',raw('rules'),'rules'))!;
+    const inventoryFile=(await readCommunityFile('inventory.json',raw('inventory'),'inventory'))!;
+    const provenance=(await readCommunityFile('provenance.json',raw('provenance'),'provenance'))!;
+    const versionFile=(await readCommunityFile('version.json',raw('version'),'version'))!;
+    const nativeInventory=(await verifyCommunityInventory('legado',rules,inventoryFile,provenance))!;
+    expect(nativeInventory).not.toBeNull();
+    const nativeVersion=verifyCommunityVersion(versionFile,nativeInventory)!;
+    expect(nativeVersion).not.toBeNull();
+    const nativeChoices=[{rule_id:'2',line:3}];
+    const plan=await sealCommunityBookProfile(prepareCommunityBookProfile(nativeOriginal,nativeInventory,
+      nativeVersion,'Synthetic book',nativeChoices,'2','protected note')!);
+    const decoder=new TextDecoder('utf-8',{fatal:true});
+    expect(plan.profile).toBe(decoder.decode(raw('profile')));
+    expect(plan.selected).toBe(decoder.decode(raw('choices')));
+    const expected=JSON.parse(decoder.decode(raw('report')));
+    const reportSection=()=>host.querySelector('[aria-label="已核对字面规则报告"]');
+    await act(()=>root.render(h(StudioCommunityProfilePreview,{original:nativeOriginal,inventory:nativeInventory,
+      version:nativeVersion,files:{rules,inventory:inventoryFile,provenance,version:versionFile}})));
     await act(()=>button('单书白名单与社区规则测试').click());
-    await edit('book','书稿');await edit('words','保留');await edit('rule','literal-1');await edit('line','4');
+    await edit('book','Synthetic book');await edit('words','protected note');await edit('protected-lines','2');
+    await edit('rule','2');await edit('line','3');
     await act(()=>button('加入这条测试').click());
     expect(get('prepare')).toBeNull();
     await act(async()=>get<HTMLInputElement>('consent').click());
     expect(get<HTMLTextAreaElement>('prepare').value).toContain('prepare_community_rule_profile.py');
     expect(get('preview')).toBeNull();
-    const plan=await sealCommunityBookProfile(prepareCommunityBookProfile(original,inventory,version,'书稿',choices,'','保留')!);
-    const {profile,selection}=receipt(plan),saved=utf8(selection);
-    await file('selection',saved);
-    expect(get<HTMLTextAreaElement>('preview').value).toContain('review_community_cleanup_literals.py preview');
-    const selectedHash=createHash('sha256').update(new Uint8Array(saved)).digest('hex');
-    await file('report',utf8({schema:'autobookforge.community-literal-review.v1',...plan.pins,profile,selection_sha256:selectedHash,
-      proposal_sha256:pin('1'),output_sha256:pin('2'),changes:plan.changes,activated:0,source_edited:false,rights_verified:false,publication_approved:false}));
-    expect(host.querySelector('[aria-label="已核对字面规则报告"]')?.textContent).toContain('更正文本。');
-    await edit('words','旧文本');
+    await file('selection',raw('selection'));
+    const preview=get<HTMLTextAreaElement>('preview').value;
+    expect(preview).toContain('review_community_cleanup_literals.py preview');
+    expect(preview).not.toContain(' apply ');
+    await file('report',raw('report'));
+    expect(reportSection()?.textContent).toContain('Preferred reading.');
+    expect(reportSection()?.textContent).toContain(expected.output_sha256);
+    await file('report',utf8({...expected,source_sha256:pin('0')}));
+    expect(reportSection()).toBeNull();
+    await file('report',raw('report'));
+    expect(reportSection()).not.toBeNull();
+    await edit('words','example one.');
     expect(get('prepare')).toBeNull();expect(get('preview')).toBeNull();
-    expect(host.querySelector('[aria-label="已核对字面规则报告"]')).toBeNull();
+    expect(reportSection()).toBeNull();
   }finally{await act(()=>root.unmount());host.remove();vi.unstubAllGlobals();}
 });

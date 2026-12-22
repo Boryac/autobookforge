@@ -31,7 +31,11 @@ pub mod review;
 pub mod review_queue;
 mod thread_review;
 mod workbench_navigation;
-pub use workbench_navigation::{classify_workbench_navigation_row, WorkbenchNavigationRule};
+pub use workbench_navigation::{
+    classify_workbench_navigation_row, preview_workbench_navigation, WorkbenchNavigationError,
+    WorkbenchNavigationMode, WorkbenchNavigationPreview, WorkbenchNavigationProposal,
+    WorkbenchNavigationRule,
+};
 pub mod util;
 
 pub use editorial::{EditorialAuditEvent, EditorialError, EditorialPreview, EditorialSession};

@@ -16,7 +16,7 @@ const rawRelease=(id,chapters)=>({version:1,authors:[{id:'author',name:'Author'}
   editions:[{id,label:id,format:'web',sample:false,...(id==='v2'?{supersedes:'v1'}:{}),chapters}]}]});
 const base=rawRelease('v1',baseChapters);
 
-async function harness(t,tag,nextChapters){
+async function harness(t,tag,nextChapters,{stage=true}={}){
   const {JSDOM}=requireStudio(jsdom);
   const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{url:'http://localhost/#read/book/v1/main'});
   const {document}=window;
@@ -47,13 +47,17 @@ async function harness(t,tag,nextChapters){
   }
   const input=query('input[aria-label="选择修订版清单或增量 JSON"]');
   input.closest('details').open=true;
-  const text=JSON.stringify(patch);
-  Object.defineProperty(input,'files',{configurable:true,value:[{size:new TextEncoder().encode(text).length,text:async()=>text}]});
-  const offered=wait(()=>!!query('[data-revision-resume]'));
-  input.dispatchEvent(new window.Event('change'));
-  await offered;
+  function select(file){
+    Object.defineProperty(input,'files',{configurable:true,value:[file]});
+    input.dispatchEvent(new window.Event('change'));
+  }
+  if(stage){
+    const offered=wait(()=>!!query('[data-revision-resume]'));
+    select(new Blob([JSON.stringify(patch)]));
+    await offered;
+  }
   assert.equal(window.location.hash,'#read/book/v1/main');
-  return {window,document,query,wait,find};
+  return {window,document,query,wait,find,input,select,patch};
 }
 
 const options={skip:jsdom?false:'requires the existing Studio jsdom development dependency'};
@@ -97,4 +101,35 @@ test('cross-chapter delta requires fresh confirmation after a different exact ma
   assert.equal(window.location.hash,'#read/book/v2/later');
   assert.equal(document.activeElement.dataset.paragraph,'3');
   assert.equal(document.activeElement.textContent,beta);
+});
+
+test('revision import rejects malformed UTF-8 in both full catalogs and digest-bound deltas',options,async t=>{
+  const authored='Literal \uFFFD character in an updated paragraph.';
+  const chapters=[{id:'main',title:'New chapter',paragraphs:[header,authored,alpha,beta]}];
+  const {window,query,wait,input,select,patch}=await harness(t,'strict-encoding',chapters,{stage:false});
+  const status=input.nextElementSibling;
+  const choices=status.nextElementSibling;
+  const originalProse=query('.prose');
+  for(const value of [rawRelease('v2',chapters),patch]){
+    const text=JSON.stringify(value);
+    const marker=text.indexOf('\uFFFD');
+    assert.notEqual(marker,-1,'fixture must contain the genuinely authored replacement character');
+    const malformed=new Blob([text.slice(0,marker),Uint8Array.of(0xff),text.slice(marker+1)]);
+    assert.equal(await malformed.text(),text,'lenient decoding reconstructs the approved content');
+    select(malformed);
+    await wait(()=>status.textContent.length>0);
+    assert.match(status.textContent,/UTF-8/iu);
+    assert.equal(choices.children.length,0,'no revision should be offered');
+    assert.equal(window.location.hash,'#read/book/v1/main');
+    assert.equal(query('.prose'),originalProse);
+  }
+  const offered=wait(()=>!!query('[data-revision-resume]'));
+  select(new Blob([Uint8Array.of(0xef,0xbb,0xbf),JSON.stringify(patch)]));
+  await offered;
+  assert.equal(window.location.hash,'#read/book/v1/main','staging valid data never switches immediately');
+  const switched=wait(()=>!originalProse.isConnected);
+  choices.querySelector('button').click();
+  await switched;
+  assert.equal(window.location.hash,'#read/book/v2/main');
+  assert.ok(query('.prose').textContent.includes(authored));
 });

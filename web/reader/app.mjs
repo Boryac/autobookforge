@@ -1461,8 +1461,12 @@ function revisionPanel(view,currentResumeAnchor) {
     status.textContent='';
     try {
       if (file.size > maxInputBytes) throw new Error('书库文件大于 8 MB。');
-      const text=await file.text();
+      const bytes=await file.arrayBuffer();
       if (!isCurrent()) return;
+      if (!Number.isSafeInteger(bytes?.byteLength) || bytes.byteLength > maxInputBytes) throw new Error('\u65e0\u6cd5\u8bfb\u53d6\u4fee\u8ba2\u6587\u4ef6\u6216\u6587\u4ef6\u8d85\u8fc7 8 MB\u3002');
+      let text;
+      try { text=new TextDecoder('utf-8',{fatal:true}).decode(bytes); }
+      catch { throw new Error('\u4fee\u8ba2\u6587\u4ef6\u4e0d\u662f\u6709\u6548 UTF-8\u3002'); }
       const raw=JSON.parse(text);
       const digestBound=raw?.type===DELTA_TYPE;
       const incoming=digestBound

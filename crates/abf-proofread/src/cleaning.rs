@@ -16,9 +16,53 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
     run_review_tagged(text, regions, next_id).into_iter().map(|(_, patch)| patch).collect()
 }
 
+/// Limits for a caller that explicitly requests bounded L1 proposals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum L1CapacityError {
+    Count,
+    PayloadBytes,
+}
+
+/// Scan with explicit limits on emitted proposals and their UTF-8 payloads.
+/// A refusal returns no partial list. Unbounded callers retain their existing behavior.
+pub fn run_with_capacity(
+    text: &str, regions: &[Span], next_id: &mut u32, max_count: usize, max_payload_bytes: usize,
+) -> Result<Vec<ProofPatch>, L1CapacityError> {
+    let budget = L1Budget { count: max_count, bytes: max_payload_bytes };
+    scan_review_tagged(text, regions, next_id, Some(budget))
+        .map(|patches| patches.into_iter().map(|(_, patch)| patch).collect())
+}
+
+struct L1Budget {
+    count: usize,
+    bytes: usize,
+}
+
+fn reserve(
+    budget: &mut Option<L1Budget>, original: usize, replacement: usize, reason: usize,
+) -> Result<(), L1CapacityError> {
+    let Some(budget) = budget else { return Ok(()); };
+    if budget.count == 0 {
+        return Err(L1CapacityError::Count);
+    }
+    let remaining = budget.bytes.checked_sub(original)
+        .and_then(|bytes| bytes.checked_sub(replacement))
+        .and_then(|bytes| bytes.checked_sub(reason))
+        .ok_or(L1CapacityError::PayloadBytes)?;
+    budget.count -= 1;
+    budget.bytes = remaining;
+    Ok(())
+}
+
 pub(crate) fn run_review_tagged(
     text: &str, regions: &[Span], next_id: &mut u32,
 ) -> Vec<(Option<OfflineReviewRule>, ProofPatch)> {
+    scan_review_tagged(text, regions, next_id, None).expect("unbounded L1 scan cannot reach capacity")
+}
+
+fn scan_review_tagged(
+    text: &str, regions: &[Span], next_id: &mut u32, mut budget: Option<L1Budget>,
+) -> Result<Vec<(Option<OfflineReviewRule>, ProofPatch)>, L1CapacityError> {
     let mut patches = Vec::new();
     let mut offset = 0usize;
     let mut lines = text.split_inclusive('\n').peekable();
@@ -50,6 +94,7 @@ pub(crate) fn run_review_tagged(
                 if let Some(reason) = copied_web_line(content)
                     .filter(|_| !inside_authored_multiline_quote(text, line_span, regions))
                 {
+                    reserve(&mut budget, content.len(), 0, reason.len())?;
                     patches.push((None, ProofPatch::review(
                         *next_id,
                         line_span,
@@ -66,13 +111,15 @@ pub(crate) fn run_review_tagged(
 
             if let Some(fixed) = repair_mojibake(content) {
                 if fixed != content {
+                    const REASON: &str = "Mojibake 反向修复（UTF-8 误按 Latin-1/Windows-1252 解码）";
+                    reserve(&mut budget, content.len(), fixed.len(), REASON.len())?;
                     patches.push((Some(OfflineReviewRule::MojibakeCandidate), ProofPatch::review(
                         *next_id,
                         line_span,
                         content,
                         fixed,
                         ProofLevel::L1,
-                        "Mojibake 反向修复（UTF-8 误按 Latin-1/Windows-1252 解码）",
+                        REASON,
                         0.95,
                     )));
                     *next_id += 1;
@@ -89,13 +136,19 @@ pub(crate) fn run_review_tagged(
                     )
                 })
             {
+                const REASON: &str = "Unicode NFC 归一化";
+                if budget.is_some() {
+                    let bytes = content.nfc().try_fold(0usize, |len, scalar| len.checked_add(scalar.len_utf8()))
+                        .ok_or(L1CapacityError::PayloadBytes)?;
+                    reserve(&mut budget, content.len(), bytes, REASON.len())?;
+                }
                 patches.push((None, ProofPatch::review(
                     *next_id,
                     line_span,
                     content,
                     content.nfc().collect::<String>(),
                     ProofLevel::L1,
-                    "Unicode NFC 归一化",
+                    REASON,
                     1.0,
                 )));
                 *next_id += 1;
@@ -115,17 +168,21 @@ pub(crate) fn run_review_tagged(
             if overlaps_any(span, regions) {
                 continue;
             }
+            const REASON_PREFIX: &str = "剥离隐形/零宽控制字符 U+";
+            let scalar = ch as u32;
+            let hex_width = if scalar <= 0xffff { 4 } else if scalar <= 0xfffff { 5 } else { 6 };
+            reserve(&mut budget, ch.len_utf8(), 0, REASON_PREFIX.len() + hex_width)?;
             patches.push((Some(OfflineReviewRule::InvisibleControlCandidate), ProofPatch::strip(
                 *next_id,
                 span,
                 ch.to_string(),
                 ProofLevel::L1,
-                format!("剥离隐形/零宽控制字符 U+{:04X}", ch as u32),
+                format!("{REASON_PREFIX}{scalar:04X}"),
             )));
             *next_id += 1;
         }
     }
-    patches
+    Ok(patches)
 }
 
 pub(crate) fn contains_http_literal(line: &str) -> bool {
@@ -567,6 +624,40 @@ mod tests {
         assert_eq!(report.to_overlay().apply(&source).unwrap(), raw.replace('\u{200B}', ""));
         assert_eq!(source.as_str(), raw);
     }
+    #[test]
+    fn bounded_l1_rejects_before_the_next_owned_proposal_and_never_returns_partial_rows() {
+        let normal = format!("Safe line {}.", "\u{200b}".repeat(4096));
+        let mut legacy_id = 1;
+        let expected = run(&normal, &[], &mut legacy_id);
+        assert_eq!(expected.len(), 4096);
+        let exact_bytes: usize = expected.iter().map(|patch| {
+            patch.original.len() + patch.replacement.as_ref().map_or(0, String::len) + patch.reason.len()
+        }).sum();
+        let mut bounded_id = 1;
+        assert_eq!(run_with_capacity(&normal, &[], &mut bounded_id, 4096, exact_bytes), Ok(expected));
+        assert_eq!(bounded_id, legacy_id);
+
+        let larger = format!("{normal}\u{200b}");
+        let mut overflow_id = 1;
+        assert!(matches!(run_with_capacity(&larger, &[], &mut overflow_id, 4096, usize::MAX), Err(L1CapacityError::Count)),
+            "candidate 4097 must be refused");
+        assert_eq!(overflow_id, 4097);
+
+        let single = "A\u{200b}B";
+        let mut single_id = 1;
+        let ordinary = run(single, &[], &mut single_id);
+        let cost = ordinary[0].original.len() + ordinary[0].reason.len();
+        let mut byte_id = 1;
+        assert_eq!(run_with_capacity(single, &[], &mut byte_id, 1, cost - 1), Err(L1CapacityError::PayloadBytes));
+        assert_eq!(byte_id, 1);
+
+        let fence = format!("```txt\n{larger}\n```\n");
+        let protected = crate::engine::detect_protect_regions(&fence);
+        let mut protected_id = 1;
+        assert_eq!(run_with_capacity(&fence, &protected, &mut protected_id, 0, 0), Ok(vec![]));
+        assert_eq!(protected_id, 1);
+    }
+
     #[test]
     fn strips_zero_width() {
         let mut id = ids();

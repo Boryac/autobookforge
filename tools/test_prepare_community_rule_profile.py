@@ -1,3 +1,4 @@
+from base64 import b64decode
 import json
 from pathlib import Path
 import subprocess
@@ -34,7 +35,41 @@ def choose(id="2", line=3):
     return encode({"schema": CHOICES, "choices": [{"rule_id": id, "line": line}]})
 
 
+
+def preview_contract():
+    original, profile = fixture()
+    # Preserve the field order and exact UTF-8 JSON bytes emitted by Studio.
+    raw_profile = (json.dumps({"schema": profile["schema"], "book": profile["book"],
+                              **{key: value for key, value in profile.items()
+                                 if key not in ("schema", "book", "site", "category")}},
+                              ensure_ascii=False, indent=2) + "\n").encode()
+    raw_choices = (json.dumps({"schema": CHOICES, "choices": [{"rule_id": "2", "line": 3}]}, indent=2) + "\n").encode()
+    selection = prepare(*original, raw_profile, raw_choices)
+    report, _ = preview(*original[:4], selection, version_receipt=original[4], profile_raw=raw_profile)
+    return dict(zip(("source", "rules", "inventory", "provenance", "version",
+                     "profile", "choices", "selection", "report"),
+                    (*original, raw_profile, raw_choices, selection, encode(report)), strict=True))
+
+
 class ScopedRuleProfileTest(unittest.TestCase):
+    def test_studio_preview_contract_regenerates_exact_bytes_and_rejects_protected_input(self):
+        path = Path(__file__).resolve().parents[1] / "studio/src/core/fixtures/community-profile-preview.fixture.json"
+        raw = path.read_bytes()
+        self.assertLessEqual(len(raw), 16 * 1024)
+        stored = {key: b64decode(value, validate=True) for key, value in json.loads(raw).items()}
+        self.assertEqual(stored, preview_contract())
+        source, rules, inventory, provenance, version = (stored[key] for key in
+            ("source", "rules", "inventory", "provenance", "version"))
+        with self.assertRaisesRegex(ValueError, "explicit selection must bind"):
+            preview(source + b"New note.", rules, inventory, provenance, stored["selection"],
+                    version_receipt=version, profile_raw=stored["profile"])
+        fenced = source.replace(b"example one.\r\n", b"~~~text\r\nexample one.\r\n~~~\r\n", 1)
+        fenced_profile = json.loads(stored["profile"])
+        fenced_profile["source_sha256"] = digest(fenced)
+        with self.assertRaisesRegex(ValueError, "protected line or replacement"):
+            prepare(fenced, rules, inventory, provenance, version, encode(fenced_profile), choose(line=4))
+
+
     def test_actual_local_tools_compile_profile_preview_and_apply_without_config_changes(self):
         original, profile = fixture()
         raw_profile = encode(profile)

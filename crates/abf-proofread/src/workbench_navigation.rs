@@ -100,3 +100,216 @@ mod tests {
         }
     }
 }
+
+use abf_ir::Span;
+
+#[derive(Debug, Clone, Copy)]
+pub enum WorkbenchNavigationMode<'a> {
+    Conservative,
+    Standard,
+    Custom(&'a [&'a str]),
+    Deep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkbenchNavigationError {
+    Source,
+    Scope,
+    Protection,
+    Rule,
+    UnsupportedMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkbenchNavigationProposal {
+    pub row: usize,
+    pub rule: WorkbenchNavigationRule,
+    pub span: Span,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct WorkbenchNavigationPreview {
+    pub proposals: Vec<WorkbenchNavigationProposal>,
+    pub limited: bool,
+}
+
+/// Inspect complete rows without changing source, approving proposals, or reflowing text.
+/// The scope and returned spans address original UTF-8 bytes.
+pub fn preview_workbench_navigation(
+    source: &str,
+    scope: Span,
+    mode: WorkbenchNavigationMode<'_>,
+    protection: &[&str],
+) -> Result<WorkbenchNavigationPreview, WorkbenchNavigationError> {
+    use WorkbenchNavigationError as Error;
+    let (exact, expanded) = match mode {
+        WorkbenchNavigationMode::Conservative => (true, false),
+        WorkbenchNavigationMode::Standard => (true, true),
+        WorkbenchNavigationMode::Deep => return Err(Error::UnsupportedMode),
+        WorkbenchNavigationMode::Custom(rules) => {
+            let mut flags = (false, false);
+            for &rule in rules {
+                let enabled = match rule {
+                    "nav-exact" => &mut flags.0,
+                    "nav-expanded" => &mut flags.1,
+                    _ => return Err(Error::Rule),
+                };
+                if std::mem::replace(enabled, true) {
+                    return Err(Error::Rule);
+                }
+            }
+            flags
+        }
+    };
+    if source.is_empty() || source.len() > 256 * 1024 || source.contains('\0') {
+        return Err(Error::Source);
+    }
+    if protection.len() > 20 || protection.iter().any(|term| {
+        term.is_empty() || term.encode_utf16().count() > 120 || term.bytes().any(|b| b.is_ascii_control())
+    }) {
+        return Err(Error::Protection);
+    }
+    if scope.is_empty() || scope.len() > 128_000 || scope.slice(source).is_none() {
+        return Err(Error::Scope);
+    }
+    let bom = if source.starts_with('\u{feff}') { 3 } else { 0 };
+    let body = &source[bom..];
+    let mut start_ok = false;
+    let mut end_ok = false;
+    for (index, (start, _, end)) in physical_rows(body, bom).enumerate() {
+        if index == 10_000 {
+            return Err(Error::Source);
+        }
+        start_ok |= scope.start == start || (start == bom && scope.start == 0);
+        end_ok |= scope.end == end;
+    }
+    if !start_ok || !end_ok {
+        return Err(Error::Scope);
+    }
+
+    // Existing protection detection expects LF. Map only lone CR, preserving every byte offset.
+    let lone_cr = |i: usize| body.as_bytes()[i] == b'\r' && body.as_bytes().get(i + 1) != Some(&b'\n');
+    let mut projected = None;
+    if (0..body.len()).any(lone_cr) {
+        let mut bytes = body.as_bytes().to_vec();
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            if lone_cr(i) {
+                *byte = b'\n';
+            }
+        }
+        projected = Some(String::from_utf8(bytes).expect("ASCII line terminator replacement preserves UTF-8"));
+    }
+    let regions = crate::engine::detect_protect_regions(projected.as_deref().unwrap_or(body));
+    let mut regions = regions.into_iter().peekable();
+    let mut proposals = Vec::new();
+    for (index, (start, body_end, end)) in physical_rows(body, bom).enumerate() {
+        if start < scope.start || end > scope.end {
+            continue;
+        }
+        while regions.peek().is_some_and(|span| span.end <= start - bom) {
+            regions.next();
+        }
+        if regions.peek().is_some_and(|span| span.start < end - bom) {
+            continue;
+        }
+        let row = &source[start..body_end];
+        if protection.iter().any(|term| row.contains(term)) {
+            continue;
+        }
+        let Some(rule) = classify_workbench_navigation_row(row) else { continue };
+        if !match rule { WorkbenchNavigationRule::Exact => exact, WorkbenchNavigationRule::Expanded => expanded } {
+            continue;
+        }
+        if proposals.len() == 128 {
+            return Ok(WorkbenchNavigationPreview { proposals, limited: true });
+        }
+        proposals.push(WorkbenchNavigationProposal { row: index + 1, rule, span: Span::new(start, end) });
+    }
+    Ok(WorkbenchNavigationPreview { proposals, limited: false })
+}
+
+fn physical_rows(body: &str, origin: usize) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        if i == bytes.len() {
+            return None;
+        }
+        let start = i;
+        let body_end = i + bytes[i..].iter().position(|c| matches!(c, b'\n' | b'\r')).unwrap_or(bytes.len() - i);
+        i = match bytes.get(body_end..) {
+            Some([b'\r', b'\n', ..]) => body_end + 2,
+            Some([b'\r' | b'\n', ..]) => body_end + 1,
+            _ => body_end,
+        };
+        Some((origin + start, origin + body_end, origin + i))
+    })
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use WorkbenchNavigationMode::*;
+
+    const NAV: &str = "上一章 | 目录 | 下一章";
+    const ALT: &str = "【上一章】 【目录】 【下一章】";
+
+    fn preview(s: &str, mode: WorkbenchNavigationMode<'_>, protection: &[&str]) -> Result<WorkbenchNavigationPreview, WorkbenchNavigationError> {
+        preview_workbench_navigation(s, Span::new(0, s.len()), mode, protection)
+    }
+
+    #[test]
+    fn original_byte_spans_modes_and_scope() {
+        let source = format!("\u{feff}{NAV}\r\n\"{NAV}\" is the sign that the author describes.\n{ALT}\r\nordinary\r📚");
+        let result = preview(&source, Standard, &[]).unwrap();
+        assert_eq!(result.proposals, [
+            WorkbenchNavigationProposal { row: 1, rule: WorkbenchNavigationRule::Exact, span: Span::new(3, 35) },
+            WorkbenchNavigationProposal { row: 3, rule: WorkbenchNavigationRule::Expanded, span: Span::new(107, 153) },
+        ]);
+        assert_eq!(result.proposals[0].span.slice(&source), Some(format!("{NAV}\r\n").as_str()));
+        assert_eq!(preview(&source, Conservative, &[]).unwrap().proposals, result.proposals[..1]);
+        assert_eq!(preview(&source, Custom(&["nav-expanded"]), &[]).unwrap().proposals, result.proposals[1..]);
+        assert_eq!(preview_workbench_navigation(&source, Span::new(107, 153), Standard, &[]).unwrap().proposals, result.proposals[1..]);
+        for scope in [Span::new(107, 152), Span::new(1, 35), Span::new(35, source.len()-1), Span::empty(35)] {
+            assert_eq!(preview_workbench_navigation(&source, scope, Standard, &[]), Err(WorkbenchNavigationError::Scope));
+        }
+        assert_eq!(preview(&source, Deep, &[]), Err(WorkbenchNavigationError::UnsupportedMode));
+        for rules in [&["ascii-reflow"][..], &["nav-exact", "nav-exact"], &["unknown"]] {
+            assert_eq!(preview(&source, Custom(rules), &[]), Err(WorkbenchNavigationError::Rule));
+        }
+        assert!(preview(&source, Custom(&[]), &[]).unwrap().proposals.is_empty());
+    }
+
+    #[test]
+    fn full_source_protections_survive_bom_and_lone_cr_projection() {
+        let fence = "\u{feff}~~~text\r";
+        let protected_line = format!("{NAV}\r");
+        let source = format!("{fence}{protected_line}~~~\r\\[\r{NAV}\r\\]\rA | B\r--- | ---\r{NAV}\r\r{ALT}");
+        let inside = Span::new(fence.len(), fence.len() + protected_line.len());
+        assert!(preview_workbench_navigation(&source, inside, Standard, &[]).unwrap().proposals.is_empty());
+        let proposals = preview(&source, Standard, &[]).unwrap().proposals;
+        assert_eq!(proposals.len(), 1);
+        assert_eq!(proposals[0].span.slice(&source), Some(ALT));
+        assert!(preview(&format!("~~~\r{NAV}"), Standard, &[]).unwrap().proposals.is_empty());
+        assert!(preview(&source, Standard, &["目录"]).unwrap().proposals.is_empty());
+        let english = "previous chapter | table of contents | next chapter";
+        assert_eq!(preview(english, Standard, &["NEXT"]).unwrap().proposals.len(), 1);
+        assert!(preview(english, Standard, &["next"]).unwrap().proposals.is_empty());
+    }
+
+    #[test]
+    fn bounds_report_only_actual_overflow() {
+        let row = format!("{NAV}\n");
+        let exactly = preview(&row.repeat(128), Standard, &[]).unwrap();
+        assert_eq!(exactly.proposals.len(), 128);
+        assert!(!exactly.limited);
+        let over = preview(&row.repeat(129), Standard, &[]).unwrap();
+        assert_eq!(over.proposals, exactly.proposals);
+        assert!(over.limited);
+        assert_eq!(preview(&"\n".repeat(10_001), Standard, &[]), Err(WorkbenchNavigationError::Source));
+        assert_eq!(preview("abc\0", Standard, &[]), Err(WorkbenchNavigationError::Source));
+        assert_eq!(preview(NAV, Standard, &[""]), Err(WorkbenchNavigationError::Protection));
+        assert_eq!(preview(NAV, Standard, &["\u{7f}"]), Err(WorkbenchNavigationError::Protection));
+        assert_eq!(preview(NAV, Standard, &[&"📚".repeat(61)]), Err(WorkbenchNavigationError::Protection));
+    }
+}
