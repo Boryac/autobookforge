@@ -227,7 +227,7 @@ fn push_checked(
     }
 }
 
-/// 探测受保护区：代码围栏（```…```）与 ASCII 表。
+/// 探测受保护区：代码围栏、ASCII 表、行内代码和有界成对显示公式。
 ///
 /// 诗歌 / 剧本等无法可靠自动识别的区块，应由调用方通过 [`ProofreadConfig::protect_regions`]
 /// 显式标注（`preserve_line_breaks` 恒开启，L1/L2 从不改动换行）。
@@ -287,6 +287,17 @@ pub fn detect_protect_regions(text: &str) -> Vec<Span> {
     }
     flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
 
+
+    // Only standalone explicitly paired LaTeX display markers. Existing
+    // block-level literals are barriers and retain precedence.
+    if text.contains("\\[") && text.contains("\\]") {
+        let math = display_math_regions(text, &regions);
+        if !math.is_empty() {
+            regions.extend(math);
+            regions.sort_unstable_by_key(|span| span.start);
+        }
+    }
+
     // Block spans are in source order and have priority over inline spans.
     let mut inline = Vec::new();
     let mut blocks = regions.iter().peekable();
@@ -305,6 +316,55 @@ pub fn detect_protect_regions(text: &str) -> Vec<Span> {
     regions.sort_unstable_by_key(|span| span.start);
 
     regions
+}
+
+fn display_math_regions(text: &str, existing: &[Span]) -> Vec<Span> {
+    const MAX_ROWS: usize = 64;
+    const MAX_BYTES: usize = 16 * 1024;
+    let mut protected = Vec::new();
+    let mut offset = 0usize;
+    let mut blocks = existing.iter().peekable();
+    let mut opening: Option<(usize, usize, bool)> = None;
+    for (row, chunk) in text.split_inclusive('\n').enumerate() {
+        let start = offset;
+        let end = start + chunk.len();
+        offset = end;
+        while blocks.peek().is_some_and(|span| span.end <= start) {
+            blocks.next();
+        }
+        if blocks.peek().is_some_and(|span| span.start < end) {
+            opening = None;
+            continue;
+        }
+        if opening.is_some_and(|(origin_row, origin_byte, _)| {
+            row - origin_row >= MAX_ROWS || end - origin_byte > MAX_BYTES
+        }) {
+            opening = None;
+        }
+        let raw = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let trimmed = raw.trim_start_matches(' ');
+        let marker = (raw.len() - trimmed.len() <= 3)
+            .then(|| trimmed.trim_end_matches([' ', '\t']));
+        match marker {
+            Some("\\[") => {
+                // An earlier unmatched opener is never extended through a new opener.
+                opening = Some((row, start, false));
+            }
+            Some("\\]") => {
+                if let Some((_, origin, true)) = opening.take() {
+                    protected.push(Span::new(origin, end));
+                }
+            }
+            _ if !raw.trim().is_empty() => {
+                if let Some((_, _, content)) = &mut opening {
+                    *content = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    protected
 }
 
 // Same-line code spans only. Index matching runs from right to left to
@@ -635,5 +695,67 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn standalone_display_math_protects_exact_bytes_without_hiding_outside_noise() {
+        use crate::{EditorialSession, ReviewConsole};
+        let formula = concat!(
+            "  \\[\r\n",
+            "\\begin{gathered}\r\n",
+            "\\text{\r\n",
+            "【广告】下载本站APP\r\n",
+            "迫不急待\u{200B}\r\n",
+            "}\r\n",
+            "\\end{gathered}\r\n",
+            "  \\]\r\n",
+        );
+        let outside = "上一页｜返回目录｜下一页";
+        let before = "第一章\r\n\r\n";
+        let source = format!("{before}{formula}\r\n{outside}\r\n\r\n正文。");
+        let protected = Span::new(before.len(), before.len() + formula.len());
+        assert_eq!(detect_protect_regions(&source), vec![protected]);
+        assert_eq!(protected.slice(&source), Some(formula));
+
+        let author = AuthorSource::new(source.clone());
+        let mut desktop_review = EditorialSession::new(author.clone(), author.full_span()).unwrap();
+        let ambiguous_word = source.find("迫不急待").unwrap();
+        let clipped = Span::new(ambiguous_word, ambiguous_word + "迫不急待".len());
+        assert!(desktop_review.preview(clipped).unwrap().patches.is_empty());
+
+        let report = ProofreadEngine::run(&author, &ProofreadConfig::default(), None, None);
+        assert_eq!(report.stats.protected_bytes, formula.len());
+        assert_eq!(report.patches.len(), 1);
+        assert_eq!(report.patches[0].original, outside);
+        let mut review = ReviewConsole::new(author, report.patches);
+        let proposal = review.patches()[0].id;
+        let ticket = review.approval_ticket(proposal).unwrap();
+        review.accept_exact(&ticket).unwrap();
+        assert_eq!(review.effective_text().unwrap(), source.replace(outside, ""));
+        assert!(review.revert(proposal));
+        assert_eq!(review.effective_text().unwrap(), source);
+    }
+
+    #[test]
+    fn display_math_requires_a_bounded_standalone_pair_outside_other_literals() {
+        let unclosed = "正文。\n\\[\n\n上一页｜返回目录｜下一页\n";
+        let inline = "说明里写有 \\[。\n上一页｜返回目录｜下一页\n\\]\n";
+        let oversized = format!("\\[\n{}\\]\n", "短式\n".repeat(65));
+        for plain in [unclosed, inline, oversized.as_str()] {
+            assert!(detect_protect_regions(plain).is_empty(), "{plain:?}");
+        }
+        let code = "~~~tex\n\\[\n x+1\n\\]\n~~~\n";
+        let second = "\\[\n x+2\n\\]\n";
+        let table = "|literal|\n|-:|\n|end|\n";
+        let table_interrupted = format!("\\[\n{table}\\]\n");
+        assert_eq!(
+            detect_protect_regions(&table_interrupted),
+            vec![Span::new("\\[\n".len(), "\\[\n".len() + table.len())]
+        );
+        let text = format!("{code}{second}");
+        assert_eq!(
+            detect_protect_regions(&text),
+            vec![Span::new(0, code.len()), Span::new(code.len(), text.len())]
+        );
     }
 }

@@ -65,12 +65,29 @@ test('bound counts are separately exported only for the verified bundled catalog
   assert.equal('edition_catalog_sha256' in legacy,false);
   assert.deepEqual(JSON.parse(await exports[1].text()),{...legacy,version:2,edition_catalog_sha256:digest});
 
-  byId('stats-clear').click();
+  byId('stats-clear-edition').click();
+  const clearStatus=byId('stats-clear-edition-status');
+  assert.match(clearStatus.textContent,/book\s*\/\s*plain/);
+  assert.equal(byId('stats-edition').disabled,true);
   const picker=byId('import');
-  Object.defineProperty(picker,'files',{value:[new window.File([source],'copy.json',{type:'application/json'})]});
+  const selectFile=(text,name)=>Object.defineProperty(picker,'files',{
+    configurable:true,value:[new window.File([text],name,{type:'application/json'})],
+  });
+  const rejected=new Promise(resolve=>{
+    const status=byId('status');
+    const observer=new window.MutationObserver(()=>{observer.disconnect();resolve();});
+    observer.observe(status,{childList:true});
+  });
+  selectFile('{invalid','invalid.json');
+  picker.dispatchEvent(new window.Event('change'));
+  await rejected;
+  assert.match(clearStatus.textContent,/book\s*\/\s*plain/,'failed replacement keeps the active library state');
+
+  selectFile(source,'copy.json');
   const replaced=nextRender();
   picker.dispatchEvent(new window.Event('change'));
   await replaced;
+  assert.equal(clearStatus.textContent,'','successful replacement must not keep the previous edition identifier in the shared footer');
   await startAndSelect();
   assert.equal(bound.hidden,true,'the same bytes manually imported do not inherit bundled provenance');
   bound.click();

@@ -12,7 +12,8 @@ def isbn13(value: str) -> str:
     if not isinstance(value, str) or len(value) > 36 or not re.fullmatch(r"[0-9 -]+", value):
         raise ValueError("ISBN-13 syntax.")
     digits = value.replace(" ", "").replace("-", "")
-    if not re.fullmatch(r"97[89][0-9]{10}", digits):
+    # 979-0 is reserved for ISMN, even when its check digit is valid.
+    if not re.fullmatch(r"97[89][0-9]{10}", digits) or digits.startswith("9790"):
         raise ValueError("ISBN-13 prefix or length.")
     weighted = sum(int(digit) * (1 if i % 2 == 0 else 3) for i, digit in enumerate(digits))
     if weighted % 10:

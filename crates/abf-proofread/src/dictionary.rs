@@ -177,8 +177,8 @@ pub(crate) fn run_review_tagged(
     }
 
     // 2) Canonical terms: exact authored alternatives and competing edits stay untouched.
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
     if !terms.is_empty() {
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
         let candidates = canonical_candidates(&chars, terms, |span| free(span, &claimed));
         let mut i = 0;
         while let Some(&(span, term)) = candidates.get(i) {
@@ -202,57 +202,56 @@ pub(crate) fn run_review_tagged(
     }
 
     // 3) 高频冗余：叠字 / 叠词 / 叠标点。
-    let mut i = 0usize;
-    while i < chars.len() {
-        let (b, c) = chars[i];
+    // Repetition needs one previous scalar and at most four current scalars.
+    let mut chars = text.char_indices();
+    let mut window: [Option<(usize, char)>; 4] = std::array::from_fn(|_| chars.next());
+    let mut previous = None;
+    while let Some((b, c)) = window[0] {
         let end = b + c.len_utf8();
         let span = Span::new(b, end);
 
         // 叠标点 / 叠字：与前一字符相同且属禁用集合。
-        if i > 0 {
-            let prev = chars[i - 1].1;
-            if prev == c && (is_dup_punct(c) || NO_DOUBLE.contains(&c)) && free(span, &claimed) {
-                let reason = if is_dup_punct(c) {
-                    "重复标点"
-                } else {
-                    "叠字笔误"
-                };
-                patches.push((Some(if is_dup_punct(c) { OfflineReviewRule::RepeatedPunctuation } else { OfflineReviewRule::RepeatedCharacter }), ProofPatch::strip(
-                    *next_id,
-                    span,
-                    c.to_string(),
-                    ProofLevel::L2,
-                    reason,
-                )));
-                *next_id += 1;
-                claimed.push(span);
-            }
+        if previous == Some(c) && (is_dup_punct(c) || NO_DOUBLE.contains(&c)) && free(span, &claimed) {
+            let reason = if is_dup_punct(c) {
+                "重复标点"
+            } else {
+                "叠字笔误"
+            };
+            patches.push((Some(if is_dup_punct(c) { OfflineReviewRule::RepeatedPunctuation } else { OfflineReviewRule::RepeatedCharacter }), ProofPatch::strip(
+                *next_id,
+                span,
+                c.to_string(),
+                ProofLevel::L2,
+                reason,
+            )));
+            *next_id += 1;
+            claimed.push(span);
         }
 
         // 叠词：四字窗口形如 ABAB（且均为汉字）。
-        if i + 4 <= chars.len()
-            && chars[i].1 == chars[i + 2].1
-            && chars[i + 1].1 == chars[i + 3].1
-            && [chars[i].1, chars[i + 1].1].iter().all(|&x| is_han(x))
-        {
-            let last = chars[i + 3];
-            let span = Span::new(chars[i + 2].0, last.0 + last.1.len_utf8());
-            if free(span, &claimed) {
-                patches.push((Some(OfflineReviewRule::RepeatedWord), ProofPatch::strip(
-                    *next_id,
-                    span,
-                    text[span.start..span.end].to_string(),
-                    ProofLevel::L2,
-                    "叠词笔误（ABAB）",
-                )));
-                *next_id += 1;
-                claimed.push(span);
-                i += 3;
-                i += 1;
-                continue;
+        if let [Some(_), Some((_, second)), Some((third_start, third)), Some((fourth_start, fourth))] = window {
+            if c == third && second == fourth && is_han(c) && is_han(second) {
+                let span = Span::new(third_start, fourth_start + fourth.len_utf8());
+                if free(span, &claimed) {
+                    patches.push((Some(OfflineReviewRule::RepeatedWord), ProofPatch::strip(
+                        *next_id,
+                        span,
+                        text[span.start..span.end].to_string(),
+                        ProofLevel::L2,
+                        "叠词笔误（ABAB）",
+                    )));
+                    *next_id += 1;
+                    claimed.push(span);
+                    // Keep the scalar immediately preceding the next scan position.
+                    previous = Some(fourth);
+                    window = std::array::from_fn(|_| chars.next());
+                    continue;
+                }
             }
         }
-        i += 1;
+        previous = Some(c);
+        window.rotate_left(1);
+        window[3] = chars.next();
     }
 
     patches
@@ -331,6 +330,52 @@ mod tests {
         let patches = run(text, &[], &[], &[], &mut id);
         assert_eq!(patches.len(), 1);
         assert_eq!(patches[0].replacement.as_deref(), Some("迫不及待"));
+    }
+
+    #[test]
+    fn repeated_rules_keep_exact_spans_ids_and_skip_after_claimed_abab() {
+        use crate::{PatchKind, PatchStatus};
+
+        let text = "🌊甲的甲的的，，A";
+        let observe = |regions: &[Span], taken: &[Span]| {
+            let mut next_id = 40;
+            let rows = run_review_tagged(text, regions, taken, &[], &mut next_id);
+            let exact: Vec<_> = rows.into_iter().map(|(rule, patch)| {
+                assert_eq!(patch.kind, PatchKind::Strip);
+                assert_eq!(patch.level, ProofLevel::L2);
+                assert_eq!(patch.status, PatchStatus::Proposed);
+                assert!(patch.replacement.is_none());
+                assert_eq!(patch.span.slice(text), Some(patch.original.as_str()));
+                (rule.unwrap(), patch.id, patch.span, patch.original)
+            }).collect();
+            (exact, next_id)
+        };
+        use OfflineReviewRule::{RepeatedCharacter, RepeatedPunctuation, RepeatedWord};
+        assert_eq!(observe(&[], &[]), (vec![
+            (RepeatedWord, 40, Span::new(10, 16), "甲的".to_owned()),
+            (RepeatedCharacter, 41, Span::new(16, 19), "的".to_owned()),
+            (RepeatedPunctuation, 42, Span::new(22, 25), "，".to_owned()),
+        ], 43));
+        assert_eq!(observe(&[Span::new(10, 13)], &[Span::new(22, 25)]), (vec![
+            (RepeatedCharacter, 40, Span::new(16, 19), "的".to_owned()),
+        ], 41));
+    }
+
+    #[test]
+    fn repeated_rules_keep_short_and_exact_eof_matches() {
+        use OfflineReviewRule::{RepeatedPunctuation, RepeatedWord};
+        for (text, expected) in [
+            ("", None),
+            ("，", None),
+            ("，，", Some((RepeatedPunctuation, Span::new(3, 6)))),
+            ("甲的甲的", Some((RepeatedWord, Span::new(6, 12)))),
+        ] {
+            let mut next_id = 9;
+            let rows = run_review_tagged(text, &[], &[], &[], &mut next_id);
+            assert_eq!(rows.len(), usize::from(expected.is_some()), "{text:?}");
+            assert_eq!(rows.first().map(|(rule, patch)| (rule.unwrap(), patch.span)), expected);
+            assert_eq!(next_id, 9 + u32::from(expected.is_some()));
+        }
     }
 
     #[test]

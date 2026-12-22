@@ -271,7 +271,8 @@ fn copied_web_line(line: &str) -> Option<&'static str> {
 pub(crate) fn is_invisible(ch: char) -> bool {
     matches!(
         ch,
-        '\u{200B}'..='\u{200F}' // 零宽空格..从右至左标记
+        '\u{200B}' // 零宽空格；保留 U+200C/U+200D 的文字与字形连接语义
+            | '\u{200E}'..='\u{200F}' // 现有双向标记复核策略不变
             | '\u{202A}'..='\u{202E}' // 双向嵌入/覆盖
             | '\u{2060}'..='\u{2064}' // 词连接符等
             | '\u{2066}'..='\u{2069}' // 方向隔离
@@ -518,6 +519,28 @@ mod tests {
         0
     }
 
+
+    #[test]
+    fn preserves_join_controls_in_authored_script_and_emoji_but_proposes_plain_zwsp() {
+        use crate::{PatchStatus, ProofreadConfig, ProofreadEngine};
+        use abf_ir::AuthorSource;
+
+        let raw = "می\u{200C}روم 👩\u{200D}🔬 正常\u{200B}文本\r\n";
+        let source = AuthorSource::new(raw);
+        let config = ProofreadConfig {
+            levels: vec![ProofLevel::L1],
+            ..Default::default()
+        };
+        let mut report = ProofreadEngine::run(&source, &config, None, None);
+        assert_eq!(report.patches.len(), 1);
+        let plain_zwsp = raw.find('\u{200B}').unwrap();
+        let patch = &mut report.patches[0];
+        assert_eq!(patch.span, Span::new(plain_zwsp, plain_zwsp + '\u{200B}'.len_utf8()));
+        assert_eq!(patch.original, "\u{200B}");
+        patch.status = PatchStatus::Accepted;
+        assert_eq!(report.to_overlay().apply(&source).unwrap(), raw.replace('\u{200B}', ""));
+        assert_eq!(source.as_str(), raw);
+    }
     #[test]
     fn strips_zero_width() {
         let mut id = ids();

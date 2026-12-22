@@ -13,6 +13,13 @@ from autobookforge.core.splitter import BookSplit, Chapter
 
 
 class WebIsbnReviewTest(TestCase):
+    def test_isbn13_rejects_checksummed_ismn_group_but_keeps_book_prefixes(self):
+        self.assertEqual(isbn13('978-0-306-40615-7'), '9780306406157')
+        self.assertEqual(isbn13('979-10-90636-07-1'), '9791090636071')
+        # Valid mod-10 checksum; the 979-0 group belongs to ISMN, not ISBN.
+        with self.assertRaises(ValueError):
+            isbn13('979-0-060-11561-5')
+
     def test_real_package_explicit_declarations_only(self):
         known = '9780306406157'
         other = '9780140328721'

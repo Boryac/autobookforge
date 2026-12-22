@@ -29,7 +29,7 @@ it('requires separate explicit ordinals and never restores a stale sandbox pair'
     file.dispatchEvent(new Event('change'));
     document.querySelector<HTMLButtonElement>('#btnStart')!.click();await flush();
     document.querySelector<HTMLButtonElement>('#fileList button')!.click();await flush();
-    const baseline=document.querySelector<HTMLInputElement>('#fileList input')!;
+    const baseline=document.querySelector<HTMLInputElement>('#fileList input[type=file][accept=".epub,application/epub+zip"]')!;
     const picked=new File(['old e'],'prior.epub');
     Object.defineProperty(baseline,'files',{value:[picked]});
     const box=baseline.closest('li')!;

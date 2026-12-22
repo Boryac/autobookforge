@@ -2787,7 +2787,7 @@ document.querySelector('#import').addEventListener('change',async event=>{
     if (readerStats.size) throw new Error('换库前请清空当前阅读统计。如需保留，可先按版本导出。');
     bundledStatsBinding=null;
     bundledIssueBinding=null;
-    readerStats.clear();updateStatsPanel();
+    readerStats.clear();clearEditionStatus.textContent='';updateStatsPanel();
     notes.clear();pagePositions.clear();lastReadChapters.clear();
     catalogQuery='';catalogSourceLanguage='';
     catalog=incoming;
