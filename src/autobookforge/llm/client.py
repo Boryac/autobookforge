@@ -31,7 +31,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import islice
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Iterator, Optional, Sequence
 
 from .prompts import system_prompt
 from .schema import SchemaError, extract_json, repair_instruction, validate
@@ -664,26 +664,28 @@ class LLMClient:
 
     # -- 批量并行 --
     def map_parallel(self, fn: Callable, items: Sequence, *, workers: Optional[int] = None) -> list:
-        """对多个独立请求做受限并发（批量合并仍是首选，并发用于剩余多批）。"""
+        """Return all results in input order."""
+        return list(self.iter_parallel(fn, items, workers=workers))
+
+    def iter_parallel(self, fn: Callable, items: Sequence, *, workers: Optional[int] = None) -> Iterator:
+        """Yield ordered results; close explicitly to cancel queued work on early exit."""
         items = list(items)
         if not items:
-            return []
+            return
         w = max(1, min(int(workers or self.settings.concurrency), len(items)))
         if w == 1:
-            return [fn(x) for x in items]
+            yield from map(fn, items)
+            return
         with ThreadPoolExecutor(max_workers=w) as pool:
-            # Executor.map eagerly queues every item on supported older Python versions.
             remaining = iter(items)
             pending = deque()
-            results = []
             try:
                 pending.extend(pool.submit(fn, item) for item in islice(remaining, 2 * w))
                 for item in remaining:
-                    results.append(pending.popleft().result())
+                    yield pending.popleft().result()
                     pending.append(pool.submit(fn, item))
                 while pending:
-                    results.append(pending.popleft().result())
+                    yield pending.popleft().result()
             finally:
                 for future in pending:
                     future.cancel()
-            return results

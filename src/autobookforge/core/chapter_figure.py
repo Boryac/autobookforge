@@ -19,6 +19,10 @@ _FIGURE_PATH = "images/figure-001.png"
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _MAX_PNG_BYTES = 8 * 1024 * 1024
 _MAX_MANIFEST_BYTES = 16 * 1024
+_MAX_COLLECTION_BYTES = 16 * 1024 * 1024
+_MAX_IMAGE_PIXELS = 16_000_000
+_MAX_COLLECTION_PIXELS = 24_000_000
+_COLLECTION_SCHEMA = "autobookforge.chapter-figures.v1"
 _PNG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.png", re.IGNORECASE | re.ASCII)
 
 
@@ -30,11 +34,17 @@ class InlineFigureSpec:
     """
 
     chapter_index: int
-    after_paragraph: str
+    after_paragraph: str | None
     png: bytes
     sha256: str
     alt: str
     caption: str
+    chapter_title: str | None = None
+
+
+@dataclass(frozen=True)
+class InlineFigureCollection:
+    figures: tuple[InlineFigureSpec, ...]
 
 
 def _read_local_file(path: Path, limit: int) -> bytes:
@@ -58,7 +68,7 @@ def _read_local_file(path: Path, limit: int) -> bytes:
     return data
 
 
-def load_inline_figure(path: str | os.PathLike[str]) -> InlineFigureSpec:
+def load_inline_figure(path: str | os.PathLike[str]) -> InlineFigureSpec | InlineFigureCollection:
     """Load an explicit UTF-8 JSON manifest and its adjacent PNG from local files."""
     if os.fspath(path).startswith(("\\\\", "//")):
         raise ValueError("Inline figure manifest must be a local file.")
@@ -79,20 +89,53 @@ def load_inline_figure(path: str | os.PathLike[str]) -> InlineFigureSpec:
                             object_pairs_hook=unique_fields)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Inline figure manifest must be valid UTF-8 JSON.") from exc
+    if isinstance(fields, dict) and ("schema" in fields or "figures" in fields):
+        if (fields.keys() != {"schema", "figures"} or fields["schema"] != _COLLECTION_SCHEMA
+                or not isinstance(fields["figures"], list) or not 2 <= len(fields["figures"]) <= 8):
+            raise ValueError("Figure collection requires exactly its version and 2–8 figure records.")
+        figures = []
+        remaining = _MAX_COLLECTION_BYTES
+        names: set[str] = set()
+        for row in fields["figures"]:
+            name = row.get("png") if isinstance(row, dict) else None
+            if not isinstance(name, str) or name.casefold() in names:
+                raise ValueError("Figure collection requires different adjacent PNG filenames.")
+            names.add(name.casefold())
+            spec = _load_figure(manifest.parent, row, min(remaining, _MAX_PNG_BYTES))
+            figures.append(spec)
+            remaining -= len(spec.png)
+        collection = InlineFigureCollection(tuple(figures))
+        _collection_specs(collection)
+        return collection
+    return _load_figure(manifest.parent, fields, _MAX_PNG_BYTES)
+
+
+def _load_figure(folder: Path, fields: object, image_limit: int) -> InlineFigureSpec:
+    common = {"chapter_index", "png", "sha256", "alt", "caption"}
+    if not isinstance(fields, dict) or not (
+        fields.keys() == common | {"after_paragraph"}
+        or (fields.keys() == common | {"placement", "chapter_title"} and fields["placement"] == "chapter_opener")
+    ):
+        raise ValueError("Inline figure manifest requires the exact paragraph or chapter opener fields.")
+    fields = dict(fields)
+    if "placement" in fields:
+        del fields["placement"]
+        if not _exact_line(fields["chapter_title"]):
+            raise ValueError("Chapter opener requires the exact rendered chapter title.")
+        _text(fields["chapter_title"], "chapter title")
+        fields["after_paragraph"] = None
+    elif not _exact_line(fields["after_paragraph"]):
+        raise ValueError("Inline figure requires an exact rendered paragraph.")
     if (
-        not isinstance(fields, dict)
-        or fields.keys() != {"chapter_index", "after_paragraph", "png", "sha256", "alt", "caption"}
-        or type(fields["chapter_index"]) is not int or fields["chapter_index"] < 0
-        or not all(isinstance(fields[key], str) for key in ("after_paragraph", "png", "sha256", "alt", "caption"))
-        or not fields["after_paragraph"] or fields["after_paragraph"] != fields["after_paragraph"].strip()
-        or any(c in fields["after_paragraph"] for c in ("\r", "\n"))
+        type(fields["chapter_index"]) is not int or fields["chapter_index"] < 0
+        or not all(isinstance(fields[key], str) for key in ("png", "sha256", "alt", "caption"))
         or not _PNG_NAME.fullmatch(fields["png"])
         or not re.fullmatch(r"[0-9a-f]{64}", fields["sha256"])
     ):
-        raise ValueError("Inline figure manifest requires exact fields, an adjacent PNG filename, and a lowercase SHA-256.")
+        raise ValueError("Inline figure manifest requires a chapter index, an adjacent PNG filename, and a lowercase SHA-256.")
     _text(fields["alt"], "alt text")
     _text(fields["caption"], "caption")
-    fields["png"] = _read_local_file(manifest.parent / fields["png"], _MAX_PNG_BYTES)
+    fields["png"] = _read_local_file(folder / fields["png"], image_limit)
     _check_pin(fields["png"], fields["sha256"])
     return InlineFigureSpec(**fields)
 
@@ -114,14 +157,29 @@ def _text(text: str, name: str) -> str:
     return escape(text, quote=True)
 
 
-def _prepare_figure(book: BookSplit, spec: InlineFigureSpec) -> tuple[int, str]:
+def _exact_line(value: object) -> bool:
+    return isinstance(value, str) and bool(value) and value == value.strip() and "\r" not in value and "\n" not in value
+
+
+def _prepare_figure_details(book: BookSplit, spec: InlineFigureSpec, image_path: str,
+                            pixel_limit: int) -> tuple[tuple[int | None, str], int]:
     chapters = [chapter for chapter in book.chapters if chapter.index == spec.chapter_index]
-    if len(chapters) != 1:
+    if type(spec.chapter_index) is not int or len(chapters) != 1:
         raise ValueError("Inline figure requires one exact chapter index.")
-    rows = [i for i, line in enumerate(chapters[0].content.split("\n"))
-            if line.strip() and line.strip() == spec.after_paragraph]
-    if len(rows) != 1:
-        raise ValueError("Inline figure requires one exact, unique rendered paragraph in its selected chapter.")
+    chapter = chapters[0]
+    if spec.chapter_title is not None:
+        if spec.after_paragraph is not None or not _exact_line(spec.chapter_title):
+            raise ValueError("Chapter opener requires an exact title instead of a paragraph.")
+        _text(spec.chapter_title, "chapter title")
+        if chapter.title.strip() != spec.chapter_title:
+            raise ValueError("Chapter opener title does not match its selected chapter.")
+        location = None
+    else:
+        rows = [i for i, line in enumerate(chapter.content.split("\n"))
+                if line.strip() and line.strip() == spec.after_paragraph]
+        if len(rows) != 1:
+            raise ValueError("Inline figure requires one exact, unique rendered paragraph in its selected chapter.")
+        location = rows[0]
     alt = _text(spec.alt, "alt text")
     caption = _text(spec.caption, "caption")
 
@@ -131,7 +189,7 @@ def _prepare_figure(book: BookSplit, spec: InlineFigureSpec) -> tuple[int, str]:
         with Image.open(BytesIO(data), formats=("PNG",)) as image:
             width, height = image.size
             if (
-                max(width, height) > 8192 or width * height > 16_000_000
+                max(width, height) > 8192 or width * height > min(_MAX_IMAGE_PIXELS, pixel_limit)
                 or getattr(image, "is_animated", False) or image.get_format_mimetype() == "image/apng"
             ):
                 raise ValueError("Inline figure must be a static PNG within the dimension and pixel limits.")
@@ -143,7 +201,51 @@ def _prepare_figure(book: BookSplit, spec: InlineFigureSpec) -> tuple[int, str]:
 
     fallback_width = min(width, 216)
     markup = (
-        f'<figure class="abf-chapter-figure"><img src="{_FIGURE_PATH}" alt="{alt}" width="{fallback_width}" />'
+        f'<figure class="abf-chapter-figure"><img src="{image_path}" alt="{alt}" width="{fallback_width}" />'
         f'<figcaption>{caption}</figcaption></figure>'
     )
-    return rows[0], markup
+    return (location, markup), width * height
+
+
+def _prepare_figure(book: BookSplit, spec: InlineFigureSpec) -> tuple[int | None, str]:
+    return _prepare_figure_details(book, spec, _FIGURE_PATH, _MAX_IMAGE_PIXELS)[0]
+
+
+def _collection_specs(collection: InlineFigureCollection) -> tuple[InlineFigureSpec, ...]:
+    specs = collection.figures
+    if not isinstance(specs, tuple) or not 2 <= len(specs) <= 8 or any(
+        not isinstance(spec, InlineFigureSpec) or type(spec.chapter_index) is not int or spec.chapter_index < 0
+        or not isinstance(spec.png, bytes) or not isinstance(spec.sha256, str) for spec in specs
+    ):
+        raise ValueError("Figure collection requires 2–8 typed chapter figures.")
+    if len({spec.chapter_index for spec in specs}) != len(specs):
+        raise ValueError("Figure collection accepts just one figure per selected chapter.")
+    if len({spec.sha256 for spec in specs}) != len(specs):
+        raise ValueError("Figure collection requires different pinned images.")
+    if sum(len(spec.png) for spec in specs) > _MAX_COLLECTION_BYTES:
+        raise ValueError("Figure collection exceeds the 16 MiB total PNG limit.")
+    return tuple(sorted(specs, key=lambda spec: spec.chapter_index))
+
+
+def figures_are_openers(selection: InlineFigureSpec | InlineFigureCollection) -> bool:
+    """Keep the ordinary single selection, or look at every selected chapter figure."""
+    specs = _collection_specs(selection) if isinstance(selection, InlineFigureCollection) else (selection,)
+    return all(spec.chapter_title is not None for spec in specs)
+
+
+def prepare_figures(book: BookSplit, selection: InlineFigureSpec | InlineFigureCollection) -> tuple[
+    tuple[InlineFigureSpec, str, str, tuple[int | None, str]], ...
+]:
+    """Validate all assets and positions before export; paths follow chapter order."""
+    if isinstance(selection, InlineFigureSpec):
+        return ((selection, _FIGURE_PATH, "chapter_figure", _prepare_figure(book, selection)),)
+    if not isinstance(selection, InlineFigureCollection):
+        raise ValueError("Expected a chapter figure or a chapter figure collection.")
+    output = []
+    remaining = _MAX_COLLECTION_PIXELS
+    for number, spec in enumerate(_collection_specs(selection), 1):
+        path = f"images/figure-{number:03d}.png"
+        placement, pixels = _prepare_figure_details(book, spec, path, remaining)
+        remaining -= pixels
+        output.append((spec, path, f"chapter_figure_{number:03d}", placement))
+    return tuple(output)

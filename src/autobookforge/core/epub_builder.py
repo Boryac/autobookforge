@@ -23,10 +23,14 @@ from typing import Optional
 from ebooklib import epub
 
 from . import ornaments as orn
+from .reference_table import ReferenceTable, TABLE_CSS, prepare_reference_table
+from .illustrated_lesson import IllustratedLesson, LESSON_CSS, LESSON_IMAGE_PATH, prepare_illustrated_lesson
+from .authored_glossary import AuthoredGlossary, GLOSSARY_CSS, GLOSSARY_PATH, GLOSSARY_TITLE, prepare_glossary
+from .authored_epigraph import AuthoredEpigraph, EPIGRAPH_CSS, prepare_epigraph
 from .scholarly_note import ScholarlyNote, prepare_scholarly_note
 from .authored_verse import AuthoredVerse, VERSE_CSS, prepare_verse
 from .annals import ANNALS_CSS, AnnalRecord, prepare_annal
-from .chapter_figure import InlineFigureSpec, _FIGURE_PATH, _prepare_figure
+from .chapter_figure import InlineFigureCollection, InlineFigureSpec, prepare_figures
 from .dramatic_script import SCRIPT_CSS, DramaticScript, prepare_script
 from .parallel_text import PARALLEL_CSS, ParallelSelection, prepare_parallel_selection
 from .splitter import BookSplit, Chapter
@@ -179,41 +183,62 @@ def _body_class(indent_mode: str, vertical: bool) -> str:
     return " ".join(classes)
 
 
-def _wrap(content: str, *, indent_mode: str, vertical: bool) -> str:
+def _wrap(content: str, *, indent_mode: str, vertical: bool, chapter_opener: bool = False) -> str:
     cls = _body_class(indent_mode, vertical)
+    if chapter_opener and not vertical:
+        cls += " abf-chapter-opener"
     return '<div class="%s">\n%s\n</div>' % (cls, content)
 
 
 def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str = "space",
-                     vertical: bool = False, _figure: tuple[int, str] | None = None,
+                     vertical: bool = False, _figure: tuple[int | None, str] | None = None,
                      _annal: tuple[tuple[int, int, int], str] | None = None,
                      _parallel: dict[int, str] | None = None,
                      _script: dict[int, str] | None = None,
                      _verse: dict[int, str] | None = None,
-                     _note: tuple[dict[int, str], str] | None = None) -> str:
+                     _note: tuple[dict[int, str], str] | None = None,
+                     _glossary: dict[int, str] | None = None,
+                     _lesson: dict[int, str] | None = None,
+                     _table: dict[int, str] | None = None,
+                     _epigraph: dict[int, str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    blocks = _parallel or _script or _verse
+    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table
     if _annal is not None:
         indices, markup = _annal
         blocks = dict.fromkeys(indices, "")
         blocks[indices[0]] = markup
     if _note is not None:
-        blocks, end = _note
+        note_blocks, end = _note
+        if blocks is not None and blocks.keys() & note_blocks.keys():
+            raise ValueError("Verse and scholarly note cannot use the same manuscript row.")
+        blocks = {**(blocks or {}), **note_blocks}
     else:
         end = ""
-    inner = orn.chapter_xhtml(ch, ornament=ornament, _figure=_figure, _authored_blocks=blocks, _chapter_end=end)
+    inline = _figure if _figure is not None and _figure[0] is not None else None
+    opener = _figure[1] if _figure is not None and _figure[0] is None else ""
+    inner = orn.chapter_xhtml(ch, ornament=ornament, _figure=inline, _authored_blocks=blocks,
+                              _chapter_open=opener, _chapter_end=end)
     if _annal is not None and not vertical:
         inner = '<div class="abf-annals">' + inner + '</div>'
     if _parallel is not None and not vertical:
         inner = '<div class="abf-parallel">' + inner + '</div>'
     if _script is not None and not vertical:
         inner = '<div class="abf-script">' + inner + '</div>'
-    return _wrap(inner, indent_mode=indent_mode, vertical=vertical)
+    return _wrap(inner, indent_mode=indent_mode, vertical=vertical, chapter_opener=bool(opener))
 
 
 # ---------------------------------------------------------------------------
 # 主构建
 # ---------------------------------------------------------------------------
+def prepare_verse_and_note(book: BookSplit, verse: AuthoredVerse, note: ScholarlyNote):
+    """Prepare both selections against the same final manuscript, including consumed rows."""
+    verse_blocks = prepare_verse(book, verse)
+    note_plan = prepare_scholarly_note(book, note)
+    if verse.chapter_index == note.chapter_index and verse_blocks.keys() & note_plan[0].keys():
+        raise ValueError("Verse and scholarly note cannot use the same manuscript row.")
+    return verse_blocks, note_plan
+
+
 def build_epub(
     book: BookSplit,
     output_path: str,
@@ -232,14 +257,40 @@ def build_epub(
     subtitle: str = "",
     description: str = "",
     imprint: str = "AutoBookForge 精排",
-    inline_figure: InlineFigureSpec | None = None,
+    inline_figure: InlineFigureSpec | InlineFigureCollection | None = None,
     annal_record: AnnalRecord | None = None,
     parallel_text: ParallelSelection | None = None,
     dramatic_script: DramaticScript | None = None,
     authored_verse: AuthoredVerse | None = None,
     scholarly_note: ScholarlyNote | None = None,
+    authored_epigraph: AuthoredEpigraph | None = None,
+    authored_glossary: AuthoredGlossary | None = None,
+    illustrated_lesson: IllustratedLesson | None = None,
+    reference_table: ReferenceTable | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
+    if reference_table is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse,
+            scholarly_note, authored_epigraph, authored_glossary, illustrated_lesson))
+    ):
+        raise ValueError("Reference table requires standalone horizontal EPUB layout.")
+    table_blocks = prepare_reference_table(book, reference_table) if reference_table is not None else None
+    if illustrated_lesson is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse,
+            scholarly_note, authored_epigraph, authored_glossary))
+    ):
+        raise ValueError("Illustrated lesson requires standalone horizontal EPUB layout.")
+    lesson_blocks = prepare_illustrated_lesson(book, illustrated_lesson) if illustrated_lesson is not None else None
+    if authored_glossary is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in
+            (annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note, authored_epigraph))
+    ):
+        raise ValueError("Glossary requires standalone horizontal EPUB layout.")
+    glossary_blocks, glossary_markup = prepare_glossary(book, authored_glossary) if authored_glossary is not None else ({}, "")
+    if isinstance(inline_figure, InlineFigureCollection) and (vertical or page_ornament == "segment"):
+        raise ValueError("Figure collections require horizontal EPUB without segment ornaments.")
     if annal_record is not None and (inline_figure is not None or page_ornament == "segment"):
         raise ValueError("Annal entry cannot be combined with inline figures or segment ornaments.")
     if parallel_text is not None and (annal_record is not None or inline_figure is not None or page_ornament == "segment"):
@@ -254,21 +305,41 @@ def build_epub(
     ):
         raise ValueError("Authored verse cannot be combined with other authored layouts or segment ornaments.")
     if scholarly_note is not None and (
-        any(layout is not None for layout in (annal_record, inline_figure, parallel_text, dramatic_script, authored_verse))
+        any(layout is not None for layout in (annal_record, parallel_text, dramatic_script))
         or page_ornament == "segment"
     ):
-        raise ValueError("Scholarly note cannot be combined with other authored layouts or segment ornaments.")
-    prepared_note = prepare_scholarly_note(book, scholarly_note) if scholarly_note is not None else None
-    prepared_verse = prepare_verse(book, authored_verse) if authored_verse is not None else None
+        raise ValueError("Scholarly note supports verse or a chapter opener, not an inline figure or segment ornaments.")
+    if authored_epigraph is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in
+            (annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note))
+    ):
+        raise ValueError("Epigraph requires standalone horizontal EPUB layout.")
+    prepared_epigraph = prepare_epigraph(book, authored_epigraph) if authored_epigraph is not None else None
+    if authored_verse is not None and scholarly_note is not None:
+        prepared_verse, prepared_note = prepare_verse_and_note(book, authored_verse, scholarly_note)
+    else:
+        prepared_note = prepare_scholarly_note(book, scholarly_note) if scholarly_note is not None else None
+        prepared_verse = prepare_verse(book, authored_verse) if authored_verse is not None else None
     prepared_script = prepare_script(book, dramatic_script) if dramatic_script is not None else None
     prepared_parallel = prepare_parallel_selection(book, parallel_text) if parallel_text is not None else {}
     prepared_annal = prepare_annal(book, annal_record) if annal_record is not None else None
-    prepared_figure = _prepare_figure(book, inline_figure) if inline_figure is not None else None
-    if inline_figure is not None:
+    prepared_figures = prepare_figures(book, inline_figure) if inline_figure is not None else ()
+    if scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared_figures):
+        raise ValueError("Scholarly note cannot be combined with a figure placed after a paragraph.")
+    figures_by_chapter = {spec.chapter_index: placement for spec, _, _, placement in prepared_figures}
+    reserved_paths = {path.casefold() for _, path, _, _ in prepared_figures}
+    if glossary_markup:
+        reserved_paths.add(GLOSSARY_PATH.casefold())
+    if lesson_blocks is not None:
+        reserved_paths.add(LESSON_IMAGE_PATH.casefold())
+    if reserved_paths:
+        import posixpath
+
         font_files = tuple(getattr(font_plan, "files", ()) or ())
         license_files = tuple(getattr(font_plan, "licenses", ()) or ())
-        if any(name == _FIGURE_PATH for name, _ in (*font_files, *license_files)):
-            raise ValueError("Inline figure archive path conflicts with a supplied font resource.")
+        if any(posixpath.normpath(name.replace(chr(92), "/")).casefold() in reserved_paths
+               for name, _ in (*font_files, *license_files)):
+            raise ValueError("An authored resource archive path conflicts with a supplied font resource.")
     out_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(out_dir, exist_ok=True)
 
@@ -304,7 +375,11 @@ def build_epub(
                     + (ANNALS_CSS if prepared_annal is not None else "")
                     + (PARALLEL_CSS if prepared_parallel else "")
                     + (SCRIPT_CSS if prepared_script is not None else "")
-                    + (VERSE_CSS if prepared_verse is not None else ""),
+                    + (VERSE_CSS if prepared_verse is not None else "")
+                    + (EPIGRAPH_CSS if prepared_epigraph is not None else "")
+                    + (GLOSSARY_CSS if glossary_markup else "")
+                    + (LESSON_CSS if lesson_blocks is not None else "")
+                    + (TABLE_CSS if table_blocks is not None else ""),
         )
     )
 
@@ -325,7 +400,7 @@ def build_epub(
     )
     font_count = 0
     if font_plan is not None:
-        for arcname, blob in (font_files if inline_figure is not None else getattr(font_plan, "files", []) or []):
+        for arcname, blob in (font_files if reserved_paths else getattr(font_plan, "files", []) or []):
             ext = os.path.splitext(arcname)[1].lower()
             eb.add_item(
                 epub.EpubItem(
@@ -336,7 +411,7 @@ def build_epub(
                 )
             )
             font_count += 1
-        for arcname, text in (license_files if inline_figure is not None else getattr(font_plan, "licenses", []) or []):
+        for arcname, text in (license_files if reserved_paths else getattr(font_plan, "licenses", []) or []):
             eb.add_item(
                 epub.EpubItem(
                     uid="lic_%s" % os.path.basename(arcname).replace(".", "_"),
@@ -371,9 +446,11 @@ def build_epub(
         front.append(tp)
 
     # ---- 章节 ----
-    if inline_figure is not None:
-        eb.add_item(epub.EpubItem(uid="chapter_figure", file_name=_FIGURE_PATH,
-                                 media_type="image/png", content=inline_figure.png))
+    for spec, image_path, uid, _ in prepared_figures:
+        eb.add_item(epub.EpubItem(uid=uid, file_name=image_path, media_type="image/png", content=spec.png))
+    if illustrated_lesson is not None:
+        eb.add_item(epub.EpubItem(uid="illustrated_lesson_png", file_name=LESSON_IMAGE_PATH,
+                                 media_type="image/png", content=illustrated_lesson.figure.png))
     items: list = []
     for ch in book.chapters:
         item = epub.EpubHtml(
@@ -383,11 +460,15 @@ def build_epub(
         )
         item.content = chapter_to_xhtml(
             ch, ornament=page_ornament, indent_mode=indent_mode, vertical=vertical,
-            _figure=prepared_figure if inline_figure is not None and ch.index == inline_figure.chapter_index else None,
+            _figure=figures_by_chapter.get(ch.index),
             _annal=prepared_annal if annal_record is not None and ch.index == annal_record.chapter_index else None,
             _parallel=prepared_parallel.get(ch.index),
             _script=prepared_script if dramatic_script is not None and ch.index == dramatic_script.chapter_index else None,
             _verse=prepared_verse if authored_verse is not None and ch.index == authored_verse.chapter_index else None,
+            _epigraph=prepared_epigraph if authored_epigraph is not None and ch.index == authored_epigraph.chapter_index else None,
+            _glossary=glossary_blocks.get(ch.index),
+            _lesson=lesson_blocks if illustrated_lesson is not None and ch.index == illustrated_lesson.figure.chapter_index else None,
+            _table=table_blocks if reference_table is not None and ch.index == reference_table.chapter_index else None,
             _note=prepared_note if scholarly_note is not None and ch.index == scholarly_note.chapter_index else None,
         )
         _link_css(item)
@@ -395,6 +476,13 @@ def build_epub(
         items.append(item)
 
     eb.toc = build_toc(book, items)
+    if glossary_markup:
+        glossary_page = epub.EpubHtml(uid="abf_glossary", title=GLOSSARY_TITLE, file_name=GLOSSARY_PATH, lang=language)
+        glossary_page.content = glossary_markup
+        _link_css(glossary_page)
+        eb.add_item(glossary_page)
+        eb.toc.append(glossary_page)
+        items.append(glossary_page)
     eb.spine = spine + front + items
     eb.add_item(epub.EpubNcx())
     eb.add_item(epub.EpubNav())

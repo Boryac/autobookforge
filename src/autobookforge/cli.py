@@ -24,6 +24,10 @@ from .pipeline.config import default_config_path, load_config
 from .pipeline.orchestrator import AutoBookPipeline, PipelineOptions
 from .core.annals_manifest import load_annal_record
 from .core.chapter_figure import load_inline_figure
+from .core.reference_table import load_reference_table
+from .core.illustrated_lesson import load_illustrated_lesson
+from .core.authored_glossary import load_authored_glossary
+from .core.authored_epigraph import load_authored_epigraph
 from .core.scholarly_note_manifest import load_scholarly_note
 from .core.verse_manifest import load_authored_verse
 from .core.dramatic_script_manifest import load_dramatic_script
@@ -136,6 +140,18 @@ def convert(
     ornament: str = typer.Option("chapter", "--ornament", help="纹样: none / chapter 章首 / segment 逻辑页"),
     title_page: bool = typer.Option(True, "--title-page/--no-title-page", help="是否生成扉页"),
     vertical: bool = typer.Option(False, "--vertical/--no-vertical", help="竖排（仅 Apple Books 等少数阅读器支持良好）"),
+    reference_table: Optional[Path] = typer.Option(
+        None, "--reference-table", metavar="MANIFEST", help="参考表：原稿中的表题、两列表头与数据行",
+    ),
+    illustrated_lesson: Optional[Path] = typer.Option(
+        None, "--illustrated-lesson", metavar="MANIFEST", help="亲子共读：图、儿童阅读段和家长指导段，仅输出横排 EPUB",
+    ),
+    authored_glossary: Optional[Path] = typer.Option(
+        None, "--authored-glossary", metavar="MANIFEST", help="书末术语表：本地 JSON 选择术语、释义及原文段落",
+    ),
+    authored_epigraph: Optional[Path] = typer.Option(
+        None, "--authored-epigraph", metavar="MANIFEST", help="章首题辞：本地 JSON 指定引文与署名，仅输出横排 EPUB",
+    ),
     scholarly_note: Optional[Path] = typer.Option(
         None, "--scholarly-note", metavar="MANIFEST", help="章末注释：本地 JSON 指定原段、注号和注释，仅输出 EPUB",
     ),
@@ -152,11 +168,39 @@ def convert(
         None, "--annal-record", metavar="MANIFEST", help="纪事条目：本地 JSON 指定日期、记录和按语，仅输出 EPUB",
     ),
     inline_figure: Optional[Path] = typer.Option(
-        None, "--inline-figure", metavar="MANIFEST", help="章内插图清单：本地 JSON 与相邻 PNG，仅输出 EPUB",
+        None, "--inline-figure", metavar="MANIFEST", help="插图清单：单图或多章本地 JSON 与相邻 PNG，仅输出 EPUB",
     ),
 ) -> None:
     """将 TXT 文件转换为精排电子书。"""
     formats = [f.strip().lower() for f in format.split(",") if f.strip()]
+    selected_table = None
+    if reference_table is not None:
+        try:
+            selected_table = load_reference_table(reference_table)
+        except (OSError, ValueError):
+            typer.secho("参考表清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    lesson = None
+    if illustrated_lesson is not None:
+        try:
+            lesson = load_illustrated_lesson(illustrated_lesson)
+        except (OSError, ValueError):
+            typer.secho("亲子共读清单无效；请检查字段与相邻 PNG。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    glossary = None
+    if authored_glossary is not None:
+        try:
+            glossary = load_authored_glossary(authored_glossary)
+        except (OSError, ValueError):
+            typer.secho("术语表清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    epigraph = None
+    if authored_epigraph is not None:
+        try:
+            epigraph = load_authored_epigraph(authored_epigraph)
+        except (OSError, ValueError):
+            typer.secho("题辞清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
     note = None
     if scholarly_note is not None:
         try:
@@ -248,6 +292,10 @@ def convert(
         dramatic_script=script,
         authored_verse=verse,
         scholarly_note=note,
+        authored_epigraph=epigraph,
+        authored_glossary=glossary,
+        illustrated_lesson=lesson,
+        reference_table=selected_table,
     )
     result = pipeline.run(str(input_file), opts, progress=None if quiet else _progress_printer)
 
@@ -324,6 +372,24 @@ def convert(
         typer.echo(f"纠错报告已写入: {out_dir / (safe + '_correct_report.json')}")
 
     raise typer.Exit(code=0)
+
+
+@app.command("exercise-edition")
+def exercise_edition(
+    source: Path = typer.Argument(..., help="原稿 UTF-8 TXT"),
+    manifest: Path = typer.Argument(..., help="题目、答案与可选教师说明的本地 JSON"),
+    edition: str = typer.Option(..., "--edition", help="student、answer 或 teacher"),
+    output: Path = typer.Option(..., "--output", "-o", help="尚不存在的 EPUB 文件"),
+) -> None:
+    """按编者清单分开导出学生册、答案册或教师用册。"""
+    from .core.exercise_edition import build_exercise_edition
+
+    try:
+        artifact = build_exercise_edition(source, manifest, output, edition)
+    except (OSError, ValueError) as exc:
+        typer.secho(f"练习分册无法导出：{exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(str(artifact))
 
 
 def _print_split_diagnosis(input_file: Path) -> None:

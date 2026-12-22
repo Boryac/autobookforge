@@ -142,6 +142,14 @@ autobookforge convert novel.txt --format epub --inline-figure figure.json -o ./o
 
 没有现成插图时，可参见[离线生成章节纹理](docs/PROCEDURAL-CHAPTER-TEXTURE.md)，先生成纹理，再指定要插入的原文位置和图注。
 
+也可[一次生成纹理和插图清单](docs/PREPARE-CHAPTER-TEXTURE.md)。
+
+也可把图放在章题与正文之间，参见[章节开场图](docs/CHAPTER-OPENER-FIGURE.md)。
+
+[本地素材登记与选用](docs/LOCAL-ASSET-REGISTRY.md)可用于核对图片、来源证据与作者记录的使用范围。
+
+整本书可组合[多章插图清单](docs/CHAPTER-FIGURE-COLLECTION.md)，也可用[合并已选清单](docs/COMBINE-FIGURE-MANIFESTS.md)一次准备。
+
 ### EPUB 纪事条目（Python CLI）
 
 要把书稿里连续的日期、记录、按语排成一条纪事，可使用 [纪事条目示例](docs/AUTHORED-ANNALS.md)。程序保留原文顺序，不推断日期或生成内容。
@@ -154,7 +162,15 @@ autobookforge convert novel.txt --format epub --inline-figure figure.json -o ./o
 
 需要给原文挂一条注释？[章末注释示例](docs/AUTHORED-SCHOLARLY-NOTE.md)演示如何从正文跳到注释，再返回原处。
 
+需要单独排出章节开头的引文与署名？参见[章首题辞](docs/AUTHORED-EPIGRAPH.md)。
+
+教材可从同一原稿分别生成[学生练习册、答案分册及教师版](docs/EXERCISE-EDITIONS.md)；对稿件进行确定性的局部修订时，可先[预览并批准编辑建议](docs/EDITORIAL-PROPOSAL.md)，将结果保存为新副本。
+
+其他结构：[跨章术语表](docs/AUTHORED-GLOSSARY.md) · [参考表格](docs/AUTHORED-REFERENCE-TABLE.md) · [亲子共读图文分区](docs/ILLUSTRATED-READING-LESSON.md)。
+
 想知道样书实际通过了什么检查？查看[结构版式验收台账](docs/STRUCTURAL-LAYOUT-ACCEPTANCE.md)。
+
+校对可先[核对成对标点](docs/PAIRED-PUNCTUATION-REVIEW.md)与[指定术语变体](docs/REVIEW-GLOSSARY-VARIANTS.md)，再将明确选中的结果[转成需批准的编辑建议](docs/GLOSSARY-TO-EDITORIAL-PROPOSAL.md)。
 
 ### EPUB 小节目录（Rust CLI）
 

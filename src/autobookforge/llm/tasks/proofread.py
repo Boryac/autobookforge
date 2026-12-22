@@ -19,7 +19,9 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Optional, Sequence
 
 from ...corrector.rule_engine import Correction
@@ -246,14 +248,17 @@ def proofread_chapters(
         )
 
     res.items_total = len(all_chunks)          # 全量块数
-    res.items_sent = len(picked)
-    # 若重写整段的估算字数（用于修改点输出的降本核算）
-    res.data["baseline_chars"] = sum(len(c.text) for c in picked)
+    res.data["baseline_chars"] = 0
 
     # 2) 批量请求
     fixes_by_gid: dict[int, list[dict]] = {}
 
+    usage_lock = Lock()
+
     def _run_group(group):
+        with usage_lock:
+            res.items_sent += len(group)
+            res.data["baseline_chars"] += sum(len(c.text) for c in group)
         payload = [{"id": c.gid, "text": c.text} for c in group]
         user = user_proofread(payload) if mode == "proofread" else user_blocks(mode, payload)
         try:
@@ -270,26 +275,27 @@ def proofread_chapters(
 
     groups = list(iter_batches(picked, tier.batch_size))
     fail_streak = 0
-    for obj in client.map_parallel(_run_group, groups):
-        if not isinstance(obj, dict):
-            continue
-        if obj.get("__error__"):
-            res.notes.append(f"批次校对失败（已跳过）：{obj['__error__']}")
-            fail_streak += 1
-            if fail_streak >= 3:
-                res.notes.append("连续多个批次失败，已中止该任务的剩余请求")
-                break
-            continue
-        fail_streak = 0
-        res.calls += 1
-        for blk in (obj.get("blocks", []) or []):
-            try:
-                bid = int(blk.get("id"))
-            except (TypeError, ValueError):
+    with closing(client.iter_parallel(_run_group, groups)) as responses:
+        for obj in responses:
+            if not isinstance(obj, dict):
                 continue
-            fixes = blk.get("fixes")
-            if isinstance(fixes, list) and fixes:
-                fixes_by_gid.setdefault(bid, []).extend(fixes)
+            if obj.get("__error__"):
+                res.notes.append(f"批次校对失败（已跳过）：{obj['__error__']}")
+                fail_streak += 1
+                if fail_streak >= 3:
+                    res.notes.append("连续三个批次失败：已停止提交新请求，并尽可能取消排队请求；已开始的请求可能仍会完成。")
+                    break
+                continue
+            fail_streak = 0
+            res.calls += 1
+            for blk in (obj.get("blocks", []) or []):
+                try:
+                    bid = int(blk.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                fixes = blk.get("fixes")
+                if isinstance(fixes, list) and fixes:
+                    fixes_by_gid.setdefault(bid, []).extend(fixes)
 
     if not fixes_by_gid:
         res.ok = True

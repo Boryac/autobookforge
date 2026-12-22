@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import os
+import re
+from threading import BoundedSemaphore
 from pathlib import Path
 from typing import Optional
 
@@ -14,6 +16,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from .. import __version__
+from ..core.scholarly_note_manifest import SCHOLARLY_NOTE_MAX_BYTES, parse_scholarly_note
+from ..core.verse_manifest import AUTHORED_VERSE_MAX_BYTES, parse_authored_verse
 from ..core.dramatic_script_manifest import DRAMATIC_SCRIPT_MAX_BYTES, parse_dramatic_script
 from ..core.epub_builder import INDENT_MODES, ORNAMENT_MODES, STYLE_ALIASES, style_choices
 from ..core.fonts import list_font_options
@@ -40,6 +44,9 @@ from ..llm.settings import (
 from ..llm.tasks import ad_filter as llm_ad_filter
 from ..pipeline.config import default_ad_config_path, default_config_path, load_config
 from .artifacts import available_artifact
+from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub_snapshot
+from .artifact_spine import ArtifactSpineError, inspect_epub_spine
+from .authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
 from .jobs import OPTIONAL_STAGES, STAGE_ORDER, manager
 from .upload_storage import UploadCapacityError, stage_uploaded_manuscript
 
@@ -176,6 +183,9 @@ def upload(
     title_page: bool = Form(True),
     vertical: bool = Form(False),
     dramatic_script_file: Optional[UploadFile] = File(None),
+    authored_verse_file: Optional[UploadFile] = File(None),
+    scholarly_note_file: Optional[UploadFile] = File(None),
+    authored_preflight: bool = Form(False),
 ) -> dict:
     if not file.filename:
         raise HTTPException(status_code=400, detail="缺少文件名")
@@ -183,7 +193,23 @@ def upload(
         raise HTTPException(status_code=400, detail="仅支持 TXT 文件")
 
     requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
-    script = None
+    script = verse = note = None
+    if dramatic_script_file is not None and (authored_verse_file is not None or scholarly_note_file is not None):
+        raise HTTPException(status_code=400, detail="剧本清单不能与诗行或章末注释清单并用。")
+    if scholarly_note_file is not None:
+        if requested_formats != ["epub"] or page_ornament == "segment":
+            raise HTTPException(status_code=400, detail="章末注释仅支持单独导出 EPUB，且不能使用逻辑页纹样。")
+        try:
+            note = parse_scholarly_note(scholarly_note_file.file.read(SCHOLARLY_NOTE_MAX_BYTES + 1))
+        except (OSError, ValueError):
+            raise HTTPException(status_code=400, detail="章末注释清单无效，请检查 UTF-8 JSON 和 16 KiB 上限。") from None
+    if authored_verse_file is not None:
+        if requested_formats != ["epub"] or page_ornament == "segment":
+            raise HTTPException(status_code=400, detail="诗行选段仅支持单独导出 EPUB，且不能使用逻辑页纹样。")
+        try:
+            verse = parse_authored_verse(authored_verse_file.file.read(AUTHORED_VERSE_MAX_BYTES + 1))
+        except (OSError, ValueError):
+            raise HTTPException(status_code=400, detail="诗行清单无效，请检查 UTF-8 JSON 和 16 KiB 上限。") from None
     if dramatic_script_file is not None:
         if requested_formats != ["epub"] or page_ornament == "segment":
             raise HTTPException(status_code=400, detail="剧本选段仅支持单独导出 EPUB，不能与分段纹样并用。")
@@ -191,6 +217,18 @@ def upload(
             script = parse_dramatic_script(dramatic_script_file.file.read(DRAMATIC_SCRIPT_MAX_BYTES + 1))
         except (OSError, ValueError):
             raise HTTPException(status_code=400, detail="剧本选段清单无效，请检查 UTF-8 JSON 和 16 KiB 上限。") from None
+
+    if authored_preflight:
+        try:
+            return preflight_authored_manuscript(file.file, file.filename, {
+                "formats": requested_formats, "title": title, "author": author, "llm": bool(llm),
+                "correct_level": int(correct_level), "indent_mode": indent_mode,
+                "page_ornament": page_ornament, "vertical": bool(vertical),
+            }, script=script, verse=verse, note=note)
+        except AuthoredPreflightInputError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        except (OSError, ValueError):
+            raise HTTPException(status_code=400, detail="无法读取稿件或检查所选段落。") from None
 
     _ensure_runtime_dirs()
     safe_name = os.path.basename(file.filename)
@@ -219,7 +257,7 @@ def upload(
         "title_page": bool(title_page),
         "vertical": bool(vertical),
     }
-    job = manager.create(safe_name, str(saved), opts, dramatic_script=script)
+    job = manager.create(safe_name, str(saved), opts, dramatic_script=script, authored_verse=verse, scholarly_note=note)
     manager.run_async(job)
     return {"job_id": job.id, "filename": safe_name, "size": size}
 
@@ -289,6 +327,48 @@ def download(job_id: str, fmt: str = "epub"):
     if path is None:
         raise HTTPException(status_code=404, detail="此格式的产出文件当前不可下载")
     return FileResponse(path, filename=path.name)
+
+
+@router.get("/jobs/{job_id}/artifact-receipt")
+def get_epub_receipt(job_id: str):
+    job = manager.get(job_id)
+    if job is None or job.status != "done" or job.result is None:
+        raise HTTPException(status_code=404, detail="任务不存在或尚未完成。")
+    recorded_path = job.result.get("output_files", {}).get("epub")
+    if not recorded_path:
+        raise HTTPException(status_code=404, detail="当前没有可核对的 EPUB。")
+    try:
+        return read_epub_receipt(Path(recorded_path), job_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="当前没有可核对的 EPUB。") from None
+    except (OSError, ArtifactReceiptError):
+        raise HTTPException(status_code=409, detail="无法核对 EPUB：文件已变化、不可读或超过 32 MiB。") from None
+
+
+_SPINE_INDEX_SLOT = BoundedSemaphore(1)
+
+
+@router.get("/jobs/{job_id}/artifact-spine")
+def get_epub_spine(job_id: str, sha256: str):
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise HTTPException(status_code=400, detail="请先核对当前 EPUB 指纹。")
+    job = manager.get(job_id)
+    if job is None or job.status != "done" or job.result is None:
+        raise HTTPException(status_code=404, detail="任务不存在或尚未完成。")
+    recorded_path = job.result.get("output_files", {}).get("epub")
+    if not recorded_path:
+        raise HTTPException(status_code=404, detail="当前没有可核对的 EPUB。")
+    if not _SPINE_INDEX_SLOT.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="另一份 EPUB 正在读取目录，请稍后再试。")
+    try:
+        snapshot = read_epub_snapshot(Path(recorded_path), job_id, sha256)
+        return dict(inspect_epub_spine(snapshot, sha256), job_id=job_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="当前没有可核对的 EPUB。") from None
+    except (OSError, ArtifactReceiptError, ArtifactSpineError):
+        raise HTTPException(status_code=409, detail="无法读取目录：请重新核对文件，或检查此 EPUB 是否超出目录读取限制。") from None
+    finally:
+        _SPINE_INDEX_SLOT.release()
 
 
 @router.get("/jobs/{job_id}/cover")

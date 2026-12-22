@@ -3,19 +3,23 @@ import argparse
 from hashlib import sha256
 from io import BytesIO
 import json
+import re
 from math import sin
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 SIZE = (900, 420)
-PRESETS = ("tidal-contour", "ledger-weave")
+PRESET_SIZES = {"tidal-contour": SIZE, "ledger-weave": SIZE,
+                "moon-gate": (900, 360), "field-specimen": (900, 480)}
+PRESETS = tuple(PRESET_SIZES)
 
 
 def render_texture(preset: str) -> bytes:
     if preset not in PRESETS:
         raise ValueError("unknown texture preset")
-    w, h = SIZE
+    size = PRESET_SIZES[preset]
+    w, h = size
     if preset == "tidal-contour":
         image = Image.new("RGB", SIZE, (240, 236, 225))
         draw = ImageDraw.Draw(image)
@@ -24,7 +28,7 @@ def render_texture(preset: str) -> bytes:
                       for x in range(-6, w + 8, 6)]
             draw.line(points, fill=(192, 188, 169) if n % 5 == 0 else (214, 207, 188),
                       width=2 if n % 5 == 0 else 1)
-    else:
+    elif preset == "ledger-weave":
         image = Image.new("RGB", SIZE, (236, 237, 229))
         draw = ImageDraw.Draw(image)
         for row, y in enumerate(range(18, h, 32)):
@@ -32,26 +36,105 @@ def render_texture(preset: str) -> bytes:
             for x in range(-20 + 14 * (row % 2), w, 28):
                 draw.line((x, y, x, min(y + 21, h)), fill=(201, 209, 193))
                 draw.line((x + 3, y + 21, x + 13, y + 21), fill=(212, 218, 204))
+    else:
+        paper, shadow, ash, wash = (242, 238, 226), (188, 184, 167), (208, 203, 185), (228, 223, 206)
+        image = Image.new("RGB", size, paper)
+        draw = ImageDraw.Draw(image)
+        if preset == "moon-gate":
+            # An off-centre architectural ring, deliberately incomplete at the base.
+            draw.arc((109, 38, 359, 288), 176, 49, fill=shadow, width=13)
+            draw.arc((132, 60, 336, 264), 174, 48, fill=ash, width=4)
+            draw.arc((100, 28, 368, 296), 192, 26, fill=wash, width=3)
+            draw.line((79, 276, 442, 276), fill=ash, width=3)
+            draw.line((110, 292, 371, 292), fill=wash, width=2)
+            draw.line((363, 260, 537, 260), fill=wash, width=2)
+            draw.ellipse((448, 92, 472, 116), fill=ash)
+        else:
+            # A stylised folded specimen, not a species illustration or a measured diagram.
+            vein = [(268, 374), (333, 295), (403, 221), (465, 143), (514, 89)]
+            upper = [(268, 374), (260, 297), (295, 226), (361, 179), (430, 142), (514, 89)]
+            lower = [(514, 89), (499, 179), (470, 247), (418, 306), (344, 344), (268, 374)]
+            draw.polygon(upper + lower[1:], fill=wash, outline=shadow, width=4)
+            draw.line(vein, fill=shadow, width=5, joint="curve")
+            for points in (
+                ((293, 343), (296, 276), (322, 225)), ((333, 295), (344, 232), (385, 168)),
+                ((378, 247), (414, 189), (450, 128)), ((333, 295), (397, 288), (455, 253)),
+                ((404, 219), (456, 211), (481, 196)),
+            ):
+                draw.line(points, fill=ash, width=3, joint="curve")
+            draw.line((586, 117, 586, 372), fill=ash, width=2)
+            for y, length in ((120, 68), (161, 34), (202, 54), (243, 34), (284, 54), (325, 34), (366, 68)):
+                draw.line((598, y, 598 + length, y), fill=shadow if length == 68 else wash, width=3)
+            draw.line((192, 397, 665, 397), fill=ash, width=2)
     out = BytesIO()
     image.save(out, format="PNG", compress_level=6)
     return out.getvalue()
+
+
+def write_texture(preset, output, *, chapter=None, anchor=None, chapter_title=None, alt=None, caption=None):
+    """Write a new PNG and, if requested, an adjacent inline-figure manifest."""
+    output = Path(output)
+    if output.suffix.lower() != ".png":
+        raise ValueError("output must end in .png")
+    data = render_texture(preset)
+    digest = sha256(data).hexdigest()
+    manifest_path = None
+    if any(value is not None for value in (chapter, anchor, chapter_title, alt, caption)):
+        if type(chapter) is not int or chapter < 0:
+            raise ValueError("chapter must be a zero-based nonnegative integer")
+        if (anchor is None) == (chapter_title is None):
+            raise ValueError("choose exactly one of anchor or chapter title")
+        placement = anchor if anchor is not None else chapter_title
+        if not isinstance(placement, str) or placement != placement.strip():
+            raise ValueError("the selected paragraph or title must not have surrounding whitespace")
+        for label, value, cap in (("placement", placement, 16384 if anchor is not None else 512),
+                                  ("alt", alt, 512), ("caption", caption, 512)):
+            if not isinstance(value, str) or not value.strip() or len(value) > cap or any(
+                not (" " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c >= "\U00010000") for c in value
+            ):
+                raise ValueError(f"{label} must be nonempty, single-line text within its size limit")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\.[pP][nN][gG]", output.name):
+            raise ValueError("manifest mode requires an ASCII PNG filename")
+        manifest_path = output.with_suffix(".json")
+        fields = dict(chapter_index=chapter)
+        if anchor is not None:
+            fields["after_paragraph"] = anchor
+        else:
+            fields.update(placement="chapter_opener", chapter_title=chapter_title)
+        fields.update(png=output.name, sha256=digest, alt=alt, caption=caption)
+        payload = (json.dumps(fields, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        if len(payload) > 16384:
+            raise ValueError("manifest exceeds 16 KiB")
+        if manifest_path.exists() or manifest_path.is_symlink():
+            raise FileExistsError(manifest_path)
+    with output.open("xb") as stream:
+        stream.write(data)
+    if manifest_path is not None:
+        with manifest_path.open("xb") as stream:
+            stream.write(payload)
+    return digest
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("preset", choices=PRESETS)
     parser.add_argument("output", type=Path, help="new .png file; never overwrites")
+    parser.add_argument("--chapter", type=int, help="zero-based chapter number")
+    location = parser.add_mutually_exclusive_group()
+    location.add_argument("--anchor", help="exact paragraph before the illustration")
+    location.add_argument("--chapter-title", help="exact rendered title for an opener before the prose")
+    parser.add_argument("--alt", help="author-supplied alternative text")
+    parser.add_argument("--caption", help="author-supplied caption")
     args = parser.parse_args()
-    if args.output.suffix.lower() != ".png":
-        parser.error("output must end in .png")
-    data = render_texture(args.preset)
     try:
-        with args.output.open("xb") as stream:
-            stream.write(data)
-    except OSError as exc:
+        digest = write_texture(args.preset, args.output, chapter=args.chapter,
+                               anchor=args.anchor, chapter_title=args.chapter_title,
+                               alt=args.alt, caption=args.caption)
+    except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    print(json.dumps({"preset": args.preset, "width_px": SIZE[0], "height_px": SIZE[1],
-                      "sha256": sha256(data).hexdigest()}))
+    width, height = PRESET_SIZES[args.preset]
+    print(json.dumps({"preset": args.preset, "width_px": width, "height_px": height,
+                      "sha256": digest}))
     return 0
 
 

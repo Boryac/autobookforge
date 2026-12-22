@@ -5,6 +5,8 @@ import { uniqueChapterIndex, useStudio } from '../state/store';
 import { BUILTIN_SAMPLE } from '../samples';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
+import { PortableStudioDraft } from './PortableStudioDraft';
+import { NativeChapterPreview } from './NativeChapterPreview';
 import { DiffViewer } from './DiffViewer';
 import { PreflightPanel, type SavedPreflightReport } from './Preflight';
 import { DraftSearch } from './DraftSearch';
@@ -50,7 +52,7 @@ export function StudioMode() {
   const pendingImportConfirmation = useRef<ImportConfirmation | null>(null);
   const [markdownImport, setMarkdownImport] = useState<MarkdownImport | null>(null);
   const pendingMarkdownImport = useRef<MarkdownImport | null>(null);
-  const [exportPath, setExportPath] = useState<string | null>(null);
+  const [exportReceipt, setExportReceipt] = useState<{ path: string; vertical: boolean } | null>(null);
   const [restoreRequest, setRestoreRequest] = useState<{
     ast: BookAst;
     original: BookAst;
@@ -79,7 +81,7 @@ export function StudioMode() {
     latestMode.current = mode;
   });
 
-  useLayoutEffect(() => { setExportPath(null); }, [ast, options, mode]);
+  useLayoutEffect(() => { setExportReceipt(null); }, [ast, options, mode]);
   useLayoutEffect(() => { setDraftTarget(null); }, [ast]);
 
   useLayoutEffect(() => { setRestoreRequest(null); }, [ast, original, options, mode]);
@@ -279,7 +281,7 @@ export function StudioMode() {
     if (!isCurrent()) return;
     building.current = true;
     setBuildGateReport(null);
-    setExportPath(null);
+    setExportReceipt(null);
     setBusy(true);
     setError(null);
     try {
@@ -296,7 +298,7 @@ export function StudioMode() {
       const r = await api.buildFromAst(requestAst, epubOptions);
       if (!isCurrent()) return;
       setReport(r);
-      if (typeof r.epub === 'string' && r.epub.trim()) setExportPath(r.epub);
+      if (typeof r.epub === 'string' && r.epub.trim()) setExportReceipt({ path: r.epub, vertical: !!epubOptions.vertical });
     } catch (e) {
       if (isCurrent()) {
         const reason = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
@@ -352,6 +354,7 @@ export function StudioMode() {
         <h2>Studio 精编台</h2>
         <p className="abf-hint">先导入一份稿件，查看 AST 大纲、校对 Diff，并运行出版前体检。</p>
         {renderImportForm()}
+        <PortableStudioDraft apply={acceptImportedBook} />
       </div>
     );
   }
@@ -434,10 +437,11 @@ export function StudioMode() {
         </div>
       )}
       {readerSampleError && <p className="abf-hint" role="alert">{readerSampleError}</p>}
+      <PortableStudioDraft apply={acceptImportedBook} />
 
-      {exportPath && (
+      {exportReceipt && (
         <output className="abf-hint abf-studio-export-receipt" style={{ display: 'block', overflowWrap: 'anywhere' }}>
-          本次 EPUB 导出路径：<code>{exportPath}</code>
+          本次 EPUB 导出路径：<code>{exportReceipt.path}</code> · {'导出设置：'}{exportReceipt.vertical ? '竖排' : '横排'}
           <small style={{ display: 'block' }}>导出不代表获准出版。本次未执行 EPUBCheck、阅读器实机或印刷验证。</small>
         </output>
       )}
@@ -459,6 +463,7 @@ export function StudioMode() {
         <section className="abf-col preview">
           <div className="abf-col-head">多端仿真预览</div>
           <PreviewPane selectedChapter={chapter} draftTarget={draftTarget} />
+          <NativeChapterPreview chapter={chapter} />
         </section>
 
         <aside className="abf-col inspector">

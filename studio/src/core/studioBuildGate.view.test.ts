@@ -138,6 +138,7 @@ it('builds Studio Mode EPUB once with the exact checked input after a ready pref
     expect(studio.build.mock.calls[0][1]).toBe(studio.check.mock.calls[0][1]);
     expect(studio.build.mock.calls[0][1].formats).toEqual(['epub']);
     await act(async () => { studio.finishBuild(receipt); });
+    expect(studio.host.querySelector('.abf-studio-export-receipt')?.textContent).toContain('导出设置：竖排');
     expect(studio.host.querySelector('#report')?.textContent).toBe('studio-fixture.epub');
     expect(studio.host.querySelector('#error')?.textContent).toBe('');
   } finally {

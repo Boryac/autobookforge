@@ -62,7 +62,7 @@ it('renders complete imported headings and keeps split heading anchors, notes an
     function collect() {
       const part = paragraph(5);
       if (part) {
-        expect(part.tagName).toBe('P');
+        expect(part.tagName).toBe(fragments.length === 0 ? 'H2' : 'P');
         fragments.push(part.textContent!);
       }
       const note = prose.querySelector('.authored-note');

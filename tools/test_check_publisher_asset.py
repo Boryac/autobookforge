@@ -53,3 +53,66 @@ class PublisherAssetTest(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["findings"], ["unreadable-declaration-or-evidence"])
+
+    def test_actual_opener_delivery_binds_archive_title_location_and_evidence(self):
+        import re
+
+        from autobookforge.core.chapter_figure import load_inline_figure
+        from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
+        from check_epub_delivery import assess
+        from make_chapter_texture import write_texture
+
+        guide = Path(__file__).resolve().parents[1] / "docs/CHAPTER-OPENER-FIGURE.md"
+        fence = chr(96) * 3
+        source_text = guide.read_text(encoding="utf8").split(fence + "text\n", 1)[1].split("\n" + fence, 1)[0]
+        title = source_text.splitlines()[2]
+        evidence = b"Synthetic source declaration, for test use only."
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "opening.txt"
+            source.write_text(source_text, encoding="utf8")
+            png = root / "art.png"
+            digest = write_texture("tidal-contour", png, chapter=0, chapter_title=title,
+                                   alt="Tidal lines", caption="Original procedural illustration.")
+            spec = load_inline_figure(png.with_suffix(".json"))
+            result = AutoBookPipeline(cache_dir=str(root / "cache")).run(
+                str(source), PipelineOptions(output_dir=str(root / "out"), correct_level=0,
+                                            cover=False, font_embed="none", use_cache=False,
+                                            inline_figure=spec))
+            self.assertTrue(result.success, result.message)
+            original = Path(result.output_files["epub"]).read_bytes()
+        chapter_path = "EPUB/chap_0000.xhtml"
+        declaration = {
+            "chapter": chapter_path, "asset": "EPUB/images/figure-001.png",
+            "derivative_sha256": digest, "evidence_sha256": hashlib.sha256(evidence).hexdigest(),
+            "alt": spec.alt, "credit": spec.caption, "placement": "chapter_opener", "chapter_title": title,
+        }
+
+        def check_delivery(*, epub=original, record=evidence, **changes):
+            return assess(epub, json.dumps(declaration | changes, ensure_ascii=False).encode("utf8"), record)
+
+        result = check_delivery()
+        self.assertTrue(result["ok"], result)
+        self.assertFalse(result["publication_approved"])
+        self.assertEqual(result["receipt"]["epub_sha256"], hashlib.sha256(original).hexdigest())
+        for rejected in (check_delivery(record=evidence + b"!"), check_delivery(chapter_title="wrong"),
+                         check_delivery(derivative_sha256="0" * 64), check_delivery(after_paragraph="ambiguous")):
+            self.assertFalse(rejected["ok"])
+            self.assertNotIn("receipt", rejected)
+
+        moved = BytesIO()
+        with ZipFile(BytesIO(original)) as src, ZipFile(moved, "w") as out:
+            for member in src.infolist():
+                data = src.read(member)
+                if member.filename == chapter_path:
+                    match = re.search(rb'<figure class="abf-chapter-figure">.*?</figure>', data, re.S)
+                    self.assertIsNotNone(match)
+                    body_marker = b'<div class="chapter-body">'
+                    self.assertGreater(data.find(body_marker), match.end())
+                    data = (data[:match.start()] + data[match.end():]).replace(
+                        body_marker, body_marker + match.group(), 1)
+                out.writestr(member.filename, data)
+        rejected = check_delivery(epub=moved.getvalue())
+        self.assertFalse(rejected["ok"])
+        self.assertNotIn("receipt", rejected)
+        self.assertIn("figure-placement-mismatch", rejected["preflight"]["findings"])

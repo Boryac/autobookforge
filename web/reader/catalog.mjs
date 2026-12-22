@@ -1,4 +1,5 @@
 import { validatePicturePage } from './pictures.mjs';
+import { validatedInlineFigure, inlineFigureSource, MAX_INLINE_EDITION_BYTES, MAX_INLINE_FIGURES } from './inlineFigure.mjs';
 const SLUG = /^[a-z][a-z0-9-]{0,62}$/;
 const MAX_CHARS = 2_000_000;
 const list = (value, label, max) => {
@@ -85,6 +86,7 @@ function chapterHeadingLevels(chapter) {
 export function validateCatalog(input) {
   if (input?.version !== 1) throw new Error('不支持的书库清单版本。');
   let chars = 0;
+  let allImageBytes = 0;
   const authors = list(input.authors, '作者', 1000).map(value => ({
     id: slug(value?.id, '作者'), name: str(value.name, '作者姓名', 150), bio: str(value.bio, '作者简介', 2000, true),
   }));
@@ -98,6 +100,7 @@ export function validateCatalog(input) {
     if (!authorIds.has(value.author)) throw new Error('作品的作者不存在。');
     if (value.series != null && !seriesIds.has(value.series)) throw new Error('作品的书系不存在。');
     const editions = list(value.editions, '版本', 25).map(edition => {
+      let figures=0, imageBytes=0;
       const editionId = slug(edition?.id, '版本');
       if (edition.format !== 'web') throw new Error('只支持 web 格式正文。');
       if (edition.sample !== undefined && typeof edition.sample !== 'boolean') throw new Error('试读设置应为布尔值。');
@@ -118,6 +121,15 @@ export function validateCatalog(input) {
           return paragraph;
         }),
         ...chapterHeadingLevels(chapter),
+        ...(() => {
+          if (chapter.inline_figure===undefined) return {};
+          const encoded=chapter.inline_figure?.png;
+          if(typeof encoded!=='string'||++figures>MAX_INLINE_FIGURES)throw Error('书库章内插图格式或数量无效。');
+          const bytes=encoded.length*3/4-(encoded.endsWith('==')?2:encoded.endsWith('=')?1:0);
+          imageBytes+=bytes;allImageBytes+=bytes;
+          if(imageBytes>MAX_INLINE_EDITION_BYTES||allImageBytes>2*MAX_INLINE_EDITION_BYTES)throw Error('书库章内插图总容量过大。');
+          return validatedInlineFigure(chapter.inline_figure,chapter.paragraphs.length);
+        })(),
         ...chapterQuizzes(chapter.quizzes,edition.sample,added=>{
           chars+=added;
           if(chars>MAX_CHARS)throw Error('正文内容过长。');
@@ -189,6 +201,9 @@ export function parseReaderInput(input) {
   const author = str(meta.author,'作者姓名',150,true) || '未署名';
   const description = str(meta.description,'书稿简介',2000,true);
   const seriesName = str(meta.series_name,'书系名称',150,true);
+  // The IR and Studio both carry an optional book language, not a direction.
+  // Ignore unsupported legacy values without rejecting previously readable books.
+  const language = typeof meta.language === 'string' && CHAPTER_LANGUAGE.test(meta.language) ? meta.language : undefined;
   const chapters = list(input.chapters,'书稿章节',1000).map((chapter,i) => {
     const title = str(chapter?.title,'章节标题',200);
     const paragraphs=[];
@@ -201,9 +216,11 @@ export function parseReaderInput(input) {
       if (!IR_KINDS.has(kind) && !irHeading) throw new Error('不支持的正文块类型。');
       if (kind === 'Separator' || kind === 'separator') continue;
       paragraphs.push(str(block.text,'正文',20000));
-      if (irHeading && (heading.level===2 || heading.level===3)) heading_levels[paragraphs.length]=heading.level;
+      const level = irHeading ? heading.level : kind === 'heading' ? block.level : undefined;
+      if (level === 2 || level === 3) heading_levels[paragraphs.length] = level;
     }
     return {id:'chapter-'+(i+1),title,paragraphs,
+      ...(language === undefined ? {} : {language}),
       ...(Object.keys(heading_levels).length ? {heading_levels} : {})};
   });
   return validateCatalog({
@@ -251,12 +268,15 @@ export function findEditionText(edition, input) {
 const printEscape = value => value.replace(/[&<>]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[char]);
 
 // Use the already-authorized loaded chapter, never the catalog or private session.
-export function printableChapter({work,edition,chapter}){
+export function printableChapter({work,edition,chapter}, {paper}={}){
   // Reuse the closed schema: attribute values cannot contain HTML syntax.
   const {language,direction}=chapterLocale(chapter);
   const locale=(language?' lang="'+language+'"':'')+(direction?' dir="'+direction+'"':'');
   const headerLocale=(language?' lang="und"':'')+(direction?' dir="auto"':'');
   const esc=printEscape;
+  const pageStyle = paper === 'a5' ?
+    '@page{size:148mm 210mm;margin:16mm 17mm 18mm}' +
+    '@media print{figure{break-inside:auto}figure img{max-height:120mm;object-fit:contain;break-after:avoid-page}figcaption{overflow-wrap:anywhere}}' : '';
   const annotations=new Map();
   for(const note of chapter.annotations){
     const rows=annotations.get(note.paragraph)??[];
@@ -266,16 +286,19 @@ export function printableChapter({work,edition,chapter}){
   const body=chapter.paragraphs.map((p,i)=>{
     const level=chapter.heading_levels?.[i+1];
     const tag=level===2?'h2':level===3?'h3':'p';
-    return '<'+tag+'>'+esc(p)+'</'+tag+'>'+(annotations.get(i+1)??[]).join('');
+    const figure=chapter.inline_figure?.paragraph===i+1?chapter.inline_figure:null;
+    const image=figure?'<figure><img src="'+inlineFigureSource(figure)+'" alt="'+esc(figure.alt).replace(/"/g,'&quot;')+'">'+
+      '<figcaption>'+esc(figure.caption)+' <small>'+esc(figure.credit)+'</small></figcaption></figure>':'';
+    return '<'+tag+'>'+esc(p)+'</'+tag+'>'+image+(annotations.get(i+1)??[]).join('');
   }).join('\n');
   const sample=edition.sample?'<p class="sample" lang="zh-CN">\u8bd5\u8bfb\u00b7\u5f53\u524d\u7ae0\u8282</p>':'';
   return '<!doctype html>\n<html lang="und"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">' +
     '<title>'+esc(chapter.title)+'</title><style>' +
     'body{font-family:serif;max-width:42em;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#181818;background:white}' +
     'p,main>h2,main>h3{white-space:pre-wrap}p{overflow-wrap:anywhere;orphans:2;widows:2}h1,h2,h3{overflow-wrap:anywhere;break-after:avoid-page}' +
-    'aside{border-inline-start:2px solid;padding-inline-start:.8em}aside h2{font-size:1em}' +
-    '@media print{body{max-width:none;margin:0;padding:0}}</style>' +
+    'figure{margin:1em 0;break-inside:avoid}figure img{max-width:100%;height:auto}aside{border-inline-start:2px solid;padding-inline-start:.8em}aside h2{font-size:1em}' +
+    '@media print{body{max-width:none;margin:0;padding:0}}'+pageStyle+'</style>' +
     '<main'+locale+'><header'+headerLocale+'><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+'</header>' +
     body+'</main></html>';
 }
@@ -334,7 +357,7 @@ export async function readVerifiedBundledCatalog(response,expectedSha256){
   const edition=catalog.works.length===1&&work.editions.length===1?work.editions[0]:null;
   const result={catalog,binding:null};
   if(!edition||typeof expectedSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha256)
-    ||edition.chapters.some(ch=>ch.picture_pages.length||ch.annotations.length||ch.quizzes?.length)
+    ||edition.chapters.some(ch=>ch.inline_figure||ch.picture_pages.length||ch.annotations.length||ch.quizzes?.length)
     ||!globalThis.crypto?.subtle)return result;
   let digest;
   try{digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);}catch{return result;}

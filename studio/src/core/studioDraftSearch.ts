@@ -8,7 +8,7 @@ const MAX_SCAN_CHAPTERS = 10_000;
 const CONTEXT = 22;
 const MAX_TITLE_UNITS = 80;
 
-export type DraftSearchHit = { chapterId: string; blockIndex: number; chapterTitle: string; snippet: string };
+export type DraftSearchHit = { chapterId: string; blockIndex: number; chapterTitle: string; snippet: string; offset: number; literal: string };
 export type DraftSearchResults = { hits: DraftSearchHit[]; limited: boolean };
 
 export type DraftSearchTarget = Pick<DraftSearchHit, 'chapterId' | 'blockIndex'> & {
@@ -53,7 +53,7 @@ export function searchStudioDraft(source: BookAst, input: string): DraftSearchRe
         if (hits.length === MAX_DRAFT_HITS) return { hits, limited: true };
         const titleEnd = MAX_TITLE_UNITS - Number(isLowSurrogate(chapter.title, MAX_TITLE_UNITS));
         const chapterTitle = chapter.title.length > MAX_TITLE_UNITS ? chapter.title.slice(0, titleEnd) + '…' : chapter.title;
-        hits.push({ chapterId: chapter.id, blockIndex, chapterTitle,
+        hits.push({ chapterId: chapter.id, blockIndex, chapterTitle, offset, literal: query,
           snippet: snippet(bounded, offset, offset + query.length, clipped) });
       }
       if (clipped) return { hits, limited: true };

@@ -6,11 +6,13 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseReaderInput, validateCatalog} from '../../web/reader/catalog.mjs';
+import {loadPublicAnnotations} from './public-annotations.mjs';
+import {loadPublicInlineFigures} from './public-inline-figure.mjs';
 
 const READER=fileURLToPath(new URL('../../web/reader/',import.meta.url));
-const FILES=['app.mjs','catalog.mjs','feedback.mjs','notes.mjs','pagination.mjs','pictures.mjs','reader.css','readingStats.mjs','revisionDelta.mjs','revisions.mjs'];
+const FILES=['app.mjs','catalog.mjs','feedback.mjs','inlineFigure.mjs','notes.mjs','pagination.mjs','pictures.mjs','reader.css','readingStats.mjs','revisionDelta.mjs','revisions.mjs'];
 const MAX_BYTES=8*1024*1024;
-const HELP='用法：node tools/web-reader/package.mjs --input 书稿.json --out 新目录 (--trial-chapters N [--last-chapter-paragraphs M] | --full)';
+const HELP='用法：node tools/web-reader/package.mjs --input 书稿.json --out 新目录 (--trial-chapters N [--last-chapter-paragraphs M] | --full) [--public-annotations 公开作者注释.json] [--public-inline-figure 公开章内插图.json]';
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 function count(raw,label){
   if(typeof raw!=='string'||!/^\d{1,4}$/.test(raw)||Number(raw)<1)throw Error(label+'必须是正整数。');
@@ -18,7 +20,7 @@ function count(raw,label){
 }
 function args(values){
   const flags={};
-  const allowed=new Set(['--input','--out','--full','--trial-chapters','--last-chapter-paragraphs','--edition-id','--edition-label','--supersedes']);
+  const allowed=new Set(['--input','--out','--full','--trial-chapters','--last-chapter-paragraphs','--edition-id','--edition-label','--supersedes','--public-annotations','--public-inline-figure']);
   for(let i=0;i<values.length;i++){
     const key=values[i];
     if(!allowed.has(key)||own(flags,key))throw Error('存在未知或重复参数。');
@@ -31,7 +33,7 @@ function args(values){
   const trial=own(flags,'--trial-chapters');
   if(!flags['--input']||!flags['--out']||full===trial||(full&&own(flags,'--last-chapter-paragraphs')))throw Error('请选择一种导出模式及明确的输入和新输出路径。');
   if(flags['--supersedes']&&!flags['--edition-id'])throw Error('指定旧版本时必须同时填写新的版本 ID。');
-  return {input:flags['--input'],out:flags['--out'],full,
+  return {input:flags['--input'],out:flags['--out'],full,publicAnnotations:flags['--public-annotations']??null,publicFigure:flags['--public-inline-figure']??null,
     editionId:flags['--edition-id']??null,editionLabel:flags['--edition-label']??null,supersedes:flags['--supersedes']??null,
     chapters:trial?count(flags['--trial-chapters'],'章数'):null,
     paragraphs:own(flags,'--last-chapter-paragraphs')?count(flags['--last-chapter-paragraphs'],'末章段数'):null};
@@ -45,14 +47,15 @@ async function loadBook(file){
   try{ input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)); }
   catch{ throw Error('无法解析书稿 UTF-8 JSON。'); }
   if(!input||Array.isArray(input)||typeof input!=='object'||own(input,'version'))throw Error('请提供单独的 Rust Book IR 或 Studio BookAst，而不是既有读者书库。');
-  return parseReaderInput(input);
+  return {source:parseReaderInput(input),bytes};
 }
-function prepare(source,options){
+function prepare(source,options,publicAnnotations,inlineFigures){
   const [work]=source.works;
   const [edition]=work.editions;
   if(!options.full && options.chapters>edition.chapters.length)throw Error('试读章数超过原稿章数。');
   const chosen=(options.full?edition.chapters:edition.chapters.slice(0,options.chapters))
-    .map(chapter=>({id:chapter.id,title:chapter.title,paragraphs:chapter.paragraphs.slice()}));
+    .map(chapter=>({id:chapter.id,title:chapter.title,paragraphs:chapter.paragraphs.slice(),
+      ...(chapter.language === undefined ? {} : {language:chapter.language})}));
   if(!options.full&&options.paragraphs!==null){
     const last=chosen.at(-1);
     if(options.paragraphs>last.paragraphs.length)throw Error('末章试读段数超过该章段数。');
@@ -62,6 +65,9 @@ function prepare(source,options){
     const levels=Object.entries(edition.chapters[index].heading_levels??{})
       .filter(([ordinal])=>Number(ordinal)<=chapter.paragraphs.length);
     if(levels.length)chapter.heading_levels=Object.fromEntries(levels);
+    const notes=publicAnnotations?.get(index+1)?.filter(note=>note.paragraph<=chapter.paragraphs.length);
+    if(notes?.length)chapter.annotations=notes;
+    if(inlineFigures?.has(index+1))chapter.inline_figure=inlineFigures.get(index+1);
   }
   const selectedCount=chosen.reduce((n,ch)=>n+ch.paragraphs.length,0);
   const wholeCount=edition.chapters.reduce((n,ch)=>n+ch.paragraphs.length,0);
@@ -113,13 +119,15 @@ async function publish(catalog,options){
   const parent=await fs.realpath(path.dirname(destination));
   const out=path.join(parent,path.basename(destination));
   // The stage is a newly claimed sibling with only explicit, flat runtime files.
+  const catalogBytes=Buffer.from(JSON.stringify(catalog,null,2)+'\n','utf8');
+  if(catalogBytes.length>MAX_BYTES)throw Error("打包目录超过 8 MiB 限制。");
   const stage=await fs.mkdtemp(path.join(parent,'.abf-reader-stage-'));
   const manifest=[...FILES,'catalog.json','index.html'];
   let claimed=false;
   try {
     for(const file of FILES)await copyReaderAsset(file,path.join(stage,file));
     // Commit only the byte sequence the selected public edition will actually serve.
-    const catalogBytes=Buffer.from(JSON.stringify(catalog,null,2)+'\n','utf8');
+
     const catalogSha256=createHash('sha256').update(catalogBytes).digest('hex');
     await fs.writeFile(path.join(stage,'catalog.json'),catalogBytes,{flag:'wx'});
     const templatePath=path.join(READER,'index.html');
@@ -148,7 +156,12 @@ if(process.argv.includes('--help')){
 }else{
   try{
     const options=args(process.argv.slice(2));
-    const catalog=prepare(await loadBook(options.input),options);
+    const {source,bytes}=await loadBook(options.input);
+    const notes=options.publicAnnotations ? await loadPublicAnnotations(options.publicAnnotations,bytes,source.works[0].editions[0].chapters) : null;
+    const figure=options.publicFigure ? await loadPublicInlineFigures(options.publicFigure,bytes,source.works[0].editions[0].chapters,
+      (chapter,paragraph)=> options.full || chapter<options.chapters ||
+      (chapter===options.chapters && (options.paragraphs===null || paragraph<=options.paragraphs))) : null;
+    const catalog=prepare(source,options,notes,figure);
     const output=await publish(catalog,options);
     console.log((options.full?'已生成包含完整正文的本地站点：':'已生成只含选定试读的本地站点：')+output);
     console.log('未上传或部署。');

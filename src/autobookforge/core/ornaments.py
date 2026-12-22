@@ -97,6 +97,7 @@ def chapter_xhtml(
     _figure: tuple[int, str] | None = None,
     _authored_blocks: dict[int, str] | None = None,
     _chapter_end: str = "",
+    _chapter_open: str = "",
 ) -> str:
     """把 Chapter 转为 XHTML 片段。
 
@@ -116,6 +117,8 @@ def chapter_xhtml(
         classes = "chapter-title no-opening-ornament" if mode in ("none", "segment") else "chapter-title"
         parts.append('<h1 class="%s">%s</h1>' % (classes, html.escape(title)))
 
+    if _chapter_open:
+        parts.append(_chapter_open)
     parts.append('<div class="chapter-body">')
 
     acc = 0

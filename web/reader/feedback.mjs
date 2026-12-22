@@ -15,7 +15,7 @@ const mismatch=()=>Error('问题卡与当前版本的正文、排版或范围不
 
 export function readerIssueAvailable(edition){
   return Array.isArray(edition?.chapters)&&edition.chapters.length>0&&edition.chapters.length<=1000
-    &&edition.chapters.every(ch=>!ch.picture_pages?.length&&!ch.annotations?.length&&!ch.quizzes?.length);
+    &&edition.chapters.every(ch=>!ch.inline_figure&&!ch.picture_pages?.length&&!ch.annotations?.length&&!ch.quizzes?.length);
 }
 
 function target(catalog,route,paragraph,issue){

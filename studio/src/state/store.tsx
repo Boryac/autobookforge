@@ -19,6 +19,8 @@ export const DEFAULT_OPTIONS: BuildOptions = {
   out_dir: 'output',
 };
 
+export type DraftBlockEdit = { chapterId: string; blockIndex: number; block: BlockDto; text: string };
+
 export interface OutlineEditCommit {
   sourceAst: BookAst;
   chapterId: string;
@@ -53,6 +55,7 @@ export interface StudioState {
   updateChapterTitle: (chapterId: string, title: string) => void;
   /** 提交绑定来源 AST 的纲要草稿；来源稿被替换或目标不唯一时拒绝。 */
   commitOutlineEdit: (edit: OutlineEditCommit) => BookAst | null;
+  commitDraftBlockBatch: (source: BookAst, edits: readonly DraftBlockEdit[]) => BookAst | null;
   /** 丢弃编辑，回到原文快照。 */
   resetToOriginal: () => void;
   /** 是否有未保存的编辑。 */
@@ -142,6 +145,35 @@ function applyBlockText(
   const chapters = ast.chapters.slice();
   chapters[chapterIndex] = { ...chapter, blocks, word_count: chapter.word_count + delta };
   return { ...ast, chapters, word_count: ast.word_count + delta };
+}
+
+function applyDraftBlockBatch(ast: BookAst, edits: readonly DraftBlockEdit[]): BookAst | null {
+  if (edits.length < 1 || edits.length > 8 || ast.chapters.length > 10_000) return null;
+  const groups = new Map<number, Map<number, DraftBlockEdit>>();
+  let units = 0;
+  for (const edit of edits) {
+    const ci = blockChapterIndex(ast, edit.chapterId, edit.blockIndex, edit.block);
+    if (ci < 0 || edit.block.text === edit.text || edit.block.kind === 'separator' ||
+        (units += edit.block.text.length + edit.text.length) > 2_000_000) return null;
+    const group = groups.get(ci) ?? new Map<number, DraftBlockEdit>();
+    if (group.has(edit.blockIndex)) return null;
+    group.set(edit.blockIndex, edit);
+    groups.set(ci, group);
+  }
+  const chapters = ast.chapters.slice();
+  let total = 0;
+  for (const [ci, editsForChapter] of groups) {
+    const chapter = ast.chapters[ci];
+    const blocks = chapter.blocks.slice();
+    let delta = 0;
+    for (const [bi, edit] of editsForChapter) {
+      delta += countCodePoints(edit.text) - countCodePoints(edit.block.text);
+      blocks[bi] = { ...edit.block, text: edit.text };
+    }
+    chapters[ci] = { ...chapter, blocks, word_count: chapter.word_count + delta };
+    total += delta;
+  }
+  return { ...ast, chapters, word_count: ast.word_count + total };
 }
 
 function applyChapterTitle(ast: BookAst, chapterId: string, title: string): BookAst | null {
@@ -275,6 +307,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const commitDraftBlockBatch = useCallback((source: BookAst, edits: readonly DraftBlockEdit[]) => {
+    if (astRef.current !== source) return null;
+    const updated = applyDraftBlockBatch(source, edits);
+    if (!updated) return null;
+    astRef.current = updated;
+    setAstState(prev => {
+      if (prev !== source) {
+        if (prev) astRef.current = prev;
+        return prev;
+      }
+      manuscriptRevision.current++;
+      astRef.current = updated;
+      return updated;
+    });
+    return updated;
+  }, []);
+
   const commitOutlineEdit = useCallback((edit: OutlineEditCommit) => {
     const current = astRef.current;
     if (!current || current !== edit.sourceAst) return null;
@@ -325,6 +374,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     updateBlockText,
     updateChapterTitle,
     commitOutlineEdit,
+    commitDraftBlockBatch,
     resetToOriginal,
     dirty,
   };

@@ -3,6 +3,7 @@ import { makeReaderIssueCard, verifyReaderIssueCardInEdition, readerIssueAvailab
 import { createReadingStats } from './readingStats.mjs';
 import { readingProfile, paginateChapter, pageAnchor, pageAtAnchor, readingDirection } from './pagination.mjs';
 import { createPicturePlayback, visiblePanels } from './pictures.mjs';
+import { inlineFigureSource } from './inlineFigure.mjs';
 import {stageRevisions, applyRevision, resumeRevisionParagraph, knownLocalRevisions, knownLocalPredecessor} from './revisions.mjs';
 import { createNoteSession, MAX_NOTE_BACKUP_BYTES, makeVerifiedNoteBackup, verifyNoteBackup } from './notes.mjs';
 import { validateCatalog, parseReaderInput, routeFor, readView, settingsFor, findEditionText, printableChapter, findCatalogWorks, MAX_CATALOG_INPUT_BYTES, readVerifiedBundledCatalog } from './catalog.mjs';
@@ -533,14 +534,16 @@ function editionChangeSummary(summary,paragraphs) {
   if(summary.order) list.append(node('li','\u4e00\u90e8\u5206\u4fdd\u7559\u7ae0\u8282\u7684\u76f8\u5bf9\u987a\u5e8f\u5df2\u53d8\u66f4\u3002'));
   if(!list.childElementCount) list.append(node('li','\u7ae0\u8282\u6807\u8bc6\u3001\u6807\u9898\u548c\u987a\u5e8f\u65e0\u53d8\u5316\u3002'));
   const body=node('div');
-  const {compared,changed,unsupported}=paragraphs;
+  const {compared,changed,headingChanges,unsupported}=paragraphs;
   if(changed.length){
     list.append(node('li','正文段落文本已变更：'+changed.length+' 章（'+
       changed.slice(0,cap).map(chapter=>chapter.title).join('、')+(changed.length>cap?'等':'')+'）'));
   } else if(compared) list.append(node('li','已比对的 '+compared+' 章正文段落文本无变更。'));
+  if(headingChanges.length)list.append(node('li','章内标题位置或层级已变更：'+headingChanges.length+'（'+
+    headingChanges.slice(0,cap).map(chapter=>chapter.title).join('、')+(headingChanges.length>cap?'等':'')+'）',{ 'data-revision-heading-changes':'' }));
   if(unsupported)list.append(node('li',unsupported+' 个保留章节含不支持比对的内容，未判定正文变化。'));
   if(!compared&&!unsupported)list.append(node('li','没有同标识章节可比对正文。'));
-  body.append(list,node('small','仅比对目录及保留章节的正文段落文本；不比对插图、批注或自测。'));
+  body.append(list,node('small','章内标题按原稿标记的段落位置和层级比较。 '+'仅比对目录及保留章节的正文段落文本；不比对插图、批注或自测。'));
   return body;
 }
 
@@ -826,10 +829,10 @@ function prosePager(view,text,tocPosition,onEnd){
     const content=[];
     for(const part of pages[index]){
       const partText=view.chapter.paragraphs[part.paragraph-1].slice(part.start,part.end);
-      // A paginated fragment is prose, not another copy of its heading.
+      // Only the first fragment is a heading; continuation pages must not repeat its outline entry.
       const level=view.chapter.heading_levels?.[part.paragraph];
-      const complete=part.start===0&&part.final&&part.end===view.chapter.paragraphs[part.paragraph-1].length;
-      const tag=complete&&level===2?'h2':complete&&level===3?'h3':'p';
+      const first=part.start===0;
+      const tag=first&&level===2?'h2':first&&level===3?'h3':'p';
       const paragraph=node(tag,null,{'data-paragraph':String(part.paragraph)});
       if(highlighted?.paragraph===part.paragraph&&part.start<highlighted.end&&part.end>highlighted.offset){
         const from=Math.max(0,highlighted.offset-part.start), to=Math.min(partText.length,highlighted.end-part.start);
@@ -837,6 +840,14 @@ function prosePager(view,text,tocPosition,onEnd){
       }else paragraph.textContent=partText;
       content.push(paragraph);
       if(!part.final)continue;
+      const figure=view.chapter.inline_figure;
+      if(figure?.paragraph===part.paragraph){
+        const illustration=node('figure',null,{class:'reader-inline-figure'});
+        const caption=node('figcaption',figure.caption+' ');
+        caption.append(node('small',figure.credit));
+        illustration.append(node('img',null,{src:inlineFigureSource(figure),alt:figure.alt,loading:'lazy'}),caption);
+        content.push(illustration);
+      }
       for(const note of authored.get(part.paragraph)??[]){
         const details=node('details',null,{class:'authored-note'});
         details.append(node('summary',note.label),node('p',note.text));
@@ -1052,16 +1063,20 @@ function render(focus=false) {
   if (next) turns.push(chapterTurn('下一章',index+1));
   turns.push(locateContents);
   if(chapter.paragraphs.length){
-    const chapterPrint=node('button','\u5bfc\u51fa\u672c\u7ae0\u53ef\u6253\u5370\u6587\u5b57\u7248',{type:'button',id:'reader-print-text',class:'button'});
-    chapterPrint.addEventListener('click',()=>{
-      const href=URL.createObjectURL(new Blob([printableChapter(view)],{type:'text/html;charset=utf-8'}));
-      const save=link('',href);
-      save.download=work.id+'-'+edition.id+'-'+chapter.id+'-print.html';
-      save.hidden=true;
-      stage.append(save);save.click();save.remove();
-      setTimeout(()=>URL.revokeObjectURL(href),1000);
-    });
-    turns.push(chapterPrint);
+    function chapterPrint(id,label,paper){
+      const control=node('button',label,{type:'button',id,class:'button'});
+      control.addEventListener('click',()=>{
+        const href=URL.createObjectURL(new Blob([printableChapter(view,{paper})],{type:'text/html;charset=utf-8'}));
+        const save=link('',href);
+        save.download=work.id+'-'+edition.id+'-'+chapter.id+(paper==='a5'?'-print-a5.html':'-print.html');
+        save.hidden=true;
+        stage.append(save);save.click();save.remove();
+        setTimeout(()=>URL.revokeObjectURL(href),1000);
+      });
+      return control;
+    }
+    turns.push(chapterPrint('reader-print-text','\u5bfc\u51fa\u672c\u7ae0\u53ef\u6253\u5370\u6587\u5b57\u7248'),
+      chapterPrint('reader-print-a5','导出本章 A5 印样 HTML','a5'));
   }
   panels.push(nav('章节切换',turns));
   if (edition.sample && !next) {

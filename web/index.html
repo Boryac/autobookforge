@@ -56,6 +56,11 @@
       <div class="stage-view hidden" id="viewResult">
         <p id="epubCheckNotice" role="status" style="overflow-wrap:anywhere" hidden></p>
         <p id="outputFormatsNotice" role="status" hidden></p>
+        <section id="punctuationAdvice" aria-labelledby="punctuationAdviceTitle" hidden>
+          <h3 id="punctuationAdviceTitle">成对标点建议（不自动修改）</h3>
+          <p id="punctuationAdviceBasis"></p>
+          <ul id="punctuationAdviceList"></ul>
+        </section>
         <div class="tabs" role="tablist">
           <button class="tab on" data-tab="chapters" role="tab">章节预览</button>
           <button class="tab" data-tab="diff" role="tab">纠错对比</button>
@@ -212,7 +217,12 @@
 
         <div class="field">
           <label for="dramaticScriptFile">剧本选段清单（可选）</label>
-          <input type="file" id="dramaticScriptFile" accept=".json,application/json">
+          <input type="file" id="dramaticScriptFile" accept=".json,application/json" aria-describedby="dramaticScriptHint">
+          <label for="authoredVerseFile">诗行选段清单（可选，不能与剧本并用）</label>
+          <input type="file" id="authoredVerseFile" accept=".json,application/json" aria-describedby="dramaticScriptHint">
+          <label for="scholarlyNoteFile">章末注释清单（可选，可与诗行并用）</label>
+          <input type="file" id="scholarlyNoteFile" accept=".json,application/json" aria-describedby="dramaticScriptHint">
+          <small id="dramaticScriptHint">仅支持单独导出 EPUB，不可使用逻辑页纹样；上传不超过 16 KiB 的 UTF-8 JSON。</small>
           <p class="hint">UTF-8 JSON，不超过 16 KiB；仅支持 EPUB，不与分段纹样并用。选段须在处理后的章节中唯一、连续出现。</p>
         </div>
 
@@ -286,6 +296,8 @@
         </div>
 
         <div class="action-bar">
+          <button type="button" class="chip chip-block" id="btnAuthoredPreflight">检查选段（不导出）</button>
+          <p id="authoredPreflightStatus" role="status"></p>
           <button class="btn-primary" id="btnStart">开始处理</button>
           <button class="chip chip-block" id="btnReset">重新选择文件</button>
         </div>

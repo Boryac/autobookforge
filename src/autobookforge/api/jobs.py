@@ -13,6 +13,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Optional
 
+from ..core.authored_verse import AuthoredVerse
+from ..core.scholarly_note import ScholarlyNote
 from ..core.dramatic_script import DramaticScript
 from ..pipeline.config import load_config
 from ..pipeline.orchestrator import AutoBookPipeline, PipelineOptions, PipelineResult
@@ -68,6 +70,8 @@ class Job:
     result: Optional[dict] = None
     error: str = ""
     options: dict = field(default_factory=dict)
+    _scholarly_note: ScholarlyNote | None = field(default=None, repr=False)
+    _authored_verse: AuthoredVerse | None = field(default=None, repr=False)
     _dramatic_script: DramaticScript | None = field(default=None, repr=False)
 
     def as_dict(self, *, with_result: bool = True) -> dict:
@@ -99,6 +103,8 @@ class JobManager:
 
     def create(
         self, filename: str, input_path: str, options: dict, *, dramatic_script: DramaticScript | None = None,
+        authored_verse: AuthoredVerse | None = None,
+        scholarly_note: ScholarlyNote | None = None,
     ) -> Job:
         job = Job(
             id=uuid.uuid4().hex[:12],
@@ -106,6 +112,8 @@ class JobManager:
             input_path=input_path,
             options=options,
             _dramatic_script=dramatic_script,
+            _authored_verse=authored_verse,
+            _scholarly_note=scholarly_note,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -190,6 +198,8 @@ class JobManager:
                 page_ornament=str(opts.get("page_ornament") or "chapter"),
                 vertical=bool(opts.get("vertical", False)),
                 dramatic_script=job._dramatic_script,
+                authored_verse=job._authored_verse,
+                scholarly_note=job._scholarly_note,
             )
             result: PipelineResult = pipeline.run(job.input_path, options, self._update_progress(job))
             if result.success:

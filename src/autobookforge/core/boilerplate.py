@@ -56,8 +56,11 @@ _SEP_LINE_RE = re.compile(r"^[\s\-=*_~·—─━#=]{4,}$")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
-def _cjk_count(s: str) -> int:
-    return len(_CJK_RE.findall(s))
+def _has_at_most_ten_cjk(s: str) -> bool:
+    for count, _ in enumerate(_CJK_RE.finditer(s), 1):
+        if count > 10:
+            return False
+    return True
 
 
 @dataclass
@@ -119,7 +122,7 @@ def looks_like_watermark(s: str, cfg: AdConfig) -> bool:
 
     if URL_RE.search(s) or _BARE_HOST_RE.search(s):
         # 纯水印行（中文极少）整行删；正文夹带 URL 的行只做就地剥离
-        return _cjk_count(s) <= 10 or n <= 24
+        return n <= 24 or _has_at_most_ten_cjk(s)
 
     if _QQ_RE.search(s) or _WECHAT_RE.search(s):
         return True

@@ -202,13 +202,14 @@ test('edition search identifies duplicate chapter headings by edition position',
   assert.equal(findEditionText(edition,'Private match').matches.length,0);
 });
 
-test('Rust Book IR preserves visible H2/H3 ordinals through Reader import and print',()=>{
+for(const [source,heading] of Object.entries({Rust:(level)=>({kind:{Heading:{level}}}),Studio:(level)=>({kind:'heading',level})})){
+test(source+' preserves visible H2/H3 ordinals through Reader import and print',()=>{
   const raw={meta:{title:'Book'},chapters:[{id:'source',title:'Chapter',blocks:[
-    {kind:{Heading:{level:2}},text:'Section <literal>'},
+    {...heading(2),text:'Section <literal>'},
     {kind:'Separator',text:''},
-    {kind:{Heading:{level:3}},text:'Subsection & more'},
+    {...heading(3),text:'Subsection & more'},
     {kind:'Paragraph',text:'Body'},
-    {kind:{Heading:{level:4}},text:'Deeper, not promoted'},
+    {...heading(4),text:'Deeper, not promoted'},
   ]}]};
   const catalog=parseReaderInput(raw);
   const view=readView(catalog,routeFor('#read/local-book/local/chapter-1'));
@@ -217,6 +218,8 @@ test('Rust Book IR preserves visible H2/H3 ordinals through Reader import and pr
   assert.match(printableChapter(view),/<h2>Section &lt;literal&gt;<\/h2>\n<h3>Subsection &amp; more<\/h3>\n<p>Body<\/p>\n<p>Deeper, not promoted<\/p>/);
   assert.equal(Object.hasOwn(validateCatalog(fixture()).works[0].editions[0].chapters[0],'heading_levels'),false);
 });
+
+}
 
 test('explicit Reader heading ordinals reject malformed, out-of-range or unsupported roles',()=>{
   for(const invalid of [null,[],{'0':2},{'01':2},{'2':2},{'1':1},{'1':'2'},{'1':4},JSON.parse('{"__proto__":2}')]){
@@ -253,4 +256,32 @@ test('bundled identity accepts only matching exact bytes for a single plain edit
     const rejected=await readVerifiedBundledCatalog(new Response(raw),digest(raw));
     assert.equal(rejected.binding,null);
   }
+});
+
+test('only explicit supported Studio and Rust language reaches Reader and print',()=>{
+  const chapters=[{title:'Public chapter',blocks:[{kind:'paragraph',text:'Body'}]}];
+  for(const meta of [{title:'Studio language',language:'ar'},{meta:{title:'Rust language',language:'ar'}}]){
+    const view=readView(parseReaderInput({...meta,chapters}),routeFor('#read/local-book/local/chapter-1'));
+    assert.equal(view.chapter.language,'ar');
+    assert.equal(Object.hasOwn(view.chapter,'direction'),false);
+    assert.match(printableChapter(view),/<main lang="ar">/);
+  }
+  const invalid=parseReaderInput({title:'Unsupported locale',language:'ar_EG',chapters});
+  assert.equal(Object.hasOwn(invalid.works[0].editions[0].chapters[0],'language'),false);
+});
+
+test('A5 is an explicit print-only page preset without changing selected chapter content',()=>{
+  const raw=fixture(), edition=raw.works[0].editions[0];
+  edition.chapters[0].heading_levels={1:2};
+  edition.chapters[0].annotations=[{id:'one',paragraph:1,label:'Authored note',text:'Anchored body'}];
+  edition.chapters[1].paragraphs=['WITHHELD CHAPTER'];
+  const view=readView(validateCatalog(raw),routeFor('#read/lamp/rev1/a'));
+  const baseline=printableChapter(view), custom=printableChapter(view,{paper:'a5'});
+  assert.equal(printableChapter(view,{paper:'<unsafe>'}),baseline);
+  assert.doesNotMatch(baseline,/@page/);
+  assert.match(custom,/@page\{size:148mm 210mm;margin:16mm 17mm 18mm\}/);
+  assert.match(custom,/max-height:120mm/);
+  assert.match(custom,/<h2>[^<]+<\/h2><aside><h2>Authored note<\/h2><p>Anchored body<\/p><\/aside>/);
+  assert.doesNotMatch(custom,/WITHHELD CHAPTER/);
+  assert.equal(custom.split('</style>')[1],baseline.split('</style>')[1]);
 });

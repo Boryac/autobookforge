@@ -23,6 +23,20 @@ it('adds only an explicitly picked dramatic manifest and clears it on reset', as
     const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
     click('#segCorrect button[data-value="0"]');
     input.dispatchEvent(new Event('change'));
+    const valid = files[0];
+    const mobi = document.querySelector<HTMLInputElement>('input[value="mobi"]')!;
+    mobi.checked = true;
+    click('#btnStart');
+    mobi.checked = false;
+    click('#segOrnament button[data-value="segment"]');
+    click('#btnStart');
+    click('#segOrnament button[data-value="chapter"]');
+    for (const invalid of [new File([''], 'empty.json'), new File(['oversize'.repeat(3000)], 'big.json'), new File(['fixture'], 'wrong.txt')]) {
+      files = [invalid];
+      click('#btnStart');
+    }
+    expect(upload).not.toHaveBeenCalled();
+    files = [valid];
     click('#btnStart');
     expect((upload.mock.calls[0][0] as FormData).get('dramatic_script_file')).toBe(files[0]);
     expect((upload.mock.calls[0][0] as FormData).get('correct_level')).toBe('0');

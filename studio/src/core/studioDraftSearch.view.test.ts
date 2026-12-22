@@ -50,7 +50,7 @@ it('searches the loaded draft, focuses one exact later block and withholds stale
       input.dispatchEvent(new Event('input', { bubbles: true }));
       search!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    const results = () => Array.from(host.querySelectorAll<HTMLButtonElement>('.abf-draft-search-results button'));
+    const results = () => Array.from(host.querySelectorAll<HTMLButtonElement>('.abf-draft-search-results [data-draft-locate]'));
     expect(results()).toHaveLength(2);
     expect(results().map(button => button.textContent)).not.toEqual(expect.arrayContaining([expect.stringContaining('重复标识')]));
     expect(results()[1].textContent).toContain('第三处');
@@ -129,4 +129,64 @@ it('bounds hit count and scans before large literals without splitting snippet s
   expect(Array.from(text).every(unit => unit.length > 1 || !(/[\uD800-\uDFFF]/.test(unit)))).toBe(true);
   expect(searchStudioDraft(emoji, ' '.repeat(4))).toEqual({ hits: [], limited: false });
   expect(searchStudioDraft(emoji, 'x'.repeat(81))).toEqual({ hits: [], limited: false });
+});
+it('previews a literal first match, confirms exactly one, and never replays stale undo', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const was = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const fixture: BookAst = { title: 'fixture', source_kind: 'txt', word_count: 0, total_blocks: 2,
+    chapters: [{ id: 'c', title: 'chapter', word_count: 0, blocks: [{ kind: 'paragraph', text: 'old old' },
+      { kind: 'paragraph', text: 'old untouched' }] }] };
+  function Harness() {
+    const studio = useStudio();
+    return h('div', null,
+      h('button', { id: 'seed', onClick: () => { studio.setMode('studio'); studio.loadAst(fixture); } }),
+      h('button', { id: 'intervene', onClick: () => studio.updateBlockText('c', 0, 'new intervening edit') }),
+      h('output', { id: 'draft-result' }, studio.ast?.chapters[0].blocks.map(b => b.text).join('|')),
+      h(App));
+  }
+  const click = (text: string) => [...host.querySelectorAll('button')].find(b => b.textContent === text)!.click();
+  const shown = () => host.querySelector('#draft-result')?.textContent;
+  function enter(input: HTMLInputElement, value: string) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function choose() {
+    const form = host.querySelector<HTMLFormElement>('.abf-draft-search')!;
+    enter(form.querySelector('input[type=search]')!, 'old');
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  }
+  try {
+    await act(() => root.render(h(StudioProvider, { children: h(Harness) })));
+    await act(() => host.querySelector<HTMLButtonElement>('#seed')!.click());
+    const preview = async () => {
+      await act(choose);
+      await act(() => click('替换此块的首处匹配'));
+      await act(() => enter(host.querySelector('section[aria-label="预览单处替换"] input')!, 'new'));
+      await act(() => click('预览替换'));
+    };
+    await preview();
+    expect(host.querySelector('del')?.textContent).toBe('old');
+    expect(host.querySelector('ins')?.textContent).toBe('new');
+    expect(shown()).toBe('old old|old untouched');
+    await act(() => click('取消替换'));
+    expect(shown()).toBe('old old|old untouched');
+    await preview();
+    await act(() => click('确认这一次替换'));
+    expect(shown()).toBe('new old|old untouched');
+    await act(() => click('撤销上次单处替换'));
+    expect(shown()).toBe('old old|old untouched');
+    await preview();
+    await act(() => click('确认这一次替换'));
+    const stale = [...host.querySelectorAll('button')].find(b => b.textContent === '撤销上次单处替换')!;
+    await act(() => host.querySelector<HTMLButtonElement>('#intervene')!.click());
+    await act(() => stale.click());
+    expect(shown()).toBe('new intervening edit|old untouched');
+  } finally {
+    await act(() => root.unmount());
+    host.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = was;
+  }
 });

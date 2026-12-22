@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateCatalog } from '../../web/reader/catalog.mjs';
 
-const RUNTIME = ['app.mjs','catalog.mjs','feedback.mjs','notes.mjs','pagination.mjs','pictures.mjs','reader.css',
+const RUNTIME = ['app.mjs','catalog.mjs','feedback.mjs','inlineFigure.mjs','notes.mjs','pagination.mjs','pictures.mjs','reader.css',
   'readingStats.mjs','revisionDelta.mjs','revisions.mjs','index.html'];
 const READER = fileURLToPath(new URL('../../web/reader/', import.meta.url));
 const PNG = Buffer.from('89504e470d0a1a0a','hex');

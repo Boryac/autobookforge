@@ -180,6 +180,52 @@ figure svg {
   background-color: Canvas;
 }
 
+/* The real horizontal opener is the chapter accent; leave regular chapters alone. */
+.abf-chapter-opener {
+  box-sizing: border-box;
+  max-width: 47rem;
+  margin: 0 auto;
+  padding: 1.125rem 16px 1.5rem;
+}
+
+@media (min-width: 600px) {
+  .abf-chapter-opener {
+    padding-left: 28px;
+    padding-right: 28px;
+  }
+}
+
+.abf-chapter-opener > h1[class],
+.abf-chapter-opener > h2[class] {
+  margin: 0 0 0.75em;
+  line-height: 1.28;
+  overflow-wrap: break-word;
+}
+
+.abf-chapter-opener > h1[class]::before,
+.abf-chapter-opener > h1[class]::after,
+.abf-chapter-opener > h2[class]::before,
+.abf-chapter-opener > h2[class]::after {
+  content: none;
+}
+
+.abf-chapter-opener > .abf-chapter-figure {
+  margin: 0 0 1.1em;
+}
+
+.abf-chapter-opener > .abf-chapter-figure > figcaption {
+  margin-top: 0.45em;
+  text-align: start;
+}
+
+.abf-chapter-opener > .chapter-body {
+  line-height: 1.75;
+}
+
+.abf-chapter-opener > .chapter-body > p + p {
+  margin-top: 0.45em;
+}
+
 figcaption {
   margin-top: 0.5em;
   color: var(--abf-muted, #8C8F86);

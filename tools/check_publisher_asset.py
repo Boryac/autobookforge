@@ -11,7 +11,9 @@ from zipfile import ZipFile, BadZipFile
 
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
-FIELDS = {"chapter", "asset", "derivative_sha256", "evidence_sha256", "alt", "credit", "after_paragraph"}
+BASE_FIELDS = {"chapter", "asset", "derivative_sha256", "evidence_sha256", "alt", "credit"}
+FIELDS = BASE_FIELDS | {"after_paragraph"}
+OPENER_FIELDS = BASE_FIELDS | {"placement", "chapter_title"}
 
 
 def local_path(path):
@@ -29,7 +31,8 @@ def bounded_read(stream, limit):
 def check(epub, evidence, manifest):
     findings = []
     result = {"ok": False, "findings": findings, "scope": "bytes-and-authored-markup", "publication_approved": False}
-    if (not isinstance(manifest, dict) or set(manifest) != FIELDS or
+    opener = isinstance(manifest, dict) and set(manifest) == OPENER_FIELDS and manifest["placement"] == "chapter_opener"
+    if (not isinstance(manifest, dict) or not (set(manifest) == FIELDS or opener) or
             any(not isinstance(v, str) or not v.strip() or len(v) > 512 for v in manifest.values()) or
             not all(local_path(manifest[k]) for k in ("chapter", "asset")) or
             not manifest["chapter"].endswith(".xhtml") or manifest["asset"] == manifest["chapter"] or
@@ -58,10 +61,32 @@ def check(epub, evidence, manifest):
         body = doc.find(XHTML + "body") if doc.tag == XHTML + "html" else None
         placements = []
         if body is not None:
+            parents = {child: parent for parent in body.iter() for child in parent} if opener else {}
+
+            def visible(node):
+                while node is not None:
+                    if "hidden" in node.attrib or node.get("aria-hidden", "").lower() == "true":
+                        return False
+                    node = parents.get(node)
+                return True
+
             for parent in body.iter():
                 children = list(parent)
                 for idx, node in enumerate(children):
-                    if node.tag == XHTML + "p" and not list(node) and (node.text or "").strip() == manifest["after_paragraph"]:
+                    if opener:
+                        classes = (node.get("class") or "").split()
+                        if (node.tag not in (XHTML + "h1", XHTML + "h2")
+                                or not {"chapter-title", "volume-title", "section-title"}.intersection(classes)
+                                or list(node) or (node.text or "").strip() != manifest["chapter_title"]):
+                            continue
+                        candidate = children[idx + 1] if idx + 2 < len(children) else None
+                        following = children[idx + 2] if candidate is not None else None
+                        if (following is None or following.tag != XHTML + "div"
+                                or "chapter-body" not in (following.get("class") or "").split()
+                                or not visible(node) or not visible(candidate) or not visible(following)):
+                            candidate = None
+                        placements.append(candidate)
+                    elif node.tag == XHTML + "p" and not list(node) and (node.text or "").strip() == manifest["after_paragraph"]:
                         placements.append(children[idx + 1] if idx + 1 < len(children) else None)
         figure = placements[0] if len(placements) == 1 else None
         if figure is None or figure.tag != XHTML + "figure":

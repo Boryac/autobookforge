@@ -174,7 +174,7 @@ def prepare(
     consumed = set(meta.consumed)
 
     # ---- 逐行筛选 ------------------------------------------------------- #
-    kept: list[list] = []  # [orig_index, text]
+    kept: list[str] = []
     for i, raw in enumerate(raw_lines):
         if i in consumed:
             stats.meta_removed += 1
@@ -182,7 +182,7 @@ def prepare(
         s = raw.replace(FULLWIDTH_SPACE, FULLWIDTH_SPACE).strip()
         s = s.strip("\u3000 \t")
         if not s:
-            kept.append([i, ""])
+            kept.append("")
             continue
         if remove_ads and looks_like_watermark(s, cfg):
             stats.ads_removed += 1
@@ -197,69 +197,44 @@ def prepare(
                     continue
         if normalize_spaces:
             s = _normalize_inline_spaces(s, stats)
-        kept.append([i, s])
+        kept.append(s)
+    del raw_lines
 
     # ---- 标题判定（基于筛选后的空行结构）-------------------------------- #
     judge = HeadingJudge()
     flags: list[bool] = []
     n = len(kept)
     for j in range(n):
-        s = kept[j][1]
+        s = kept[j]
         if not s:
             flags.append(False)
             continue
-        prev_blank = j == 0 or not kept[j - 1][1]
-        next_blank = j == n - 1 or not kept[j + 1][1]
+        prev_blank = j == 0 or not kept[j - 1]
+        next_blank = j == n - 1 or not kept[j + 1]
         flags.append(judge.is_heading(s, prev_blank, next_blank))
     stats.headings_protected = sum(1 for f in flags if f)
 
     # ---- 断行合并（标题行不参与）---------------------------------------- #
-    merged: list[list] = []  # [text, is_heading]
-    i = 0
-    while i < n:
-        s = kept[i][1]
-        if not s:
-            merged.append(["", False])
-            i += 1
-            continue
-        if flags[i] or not smart_linebreak:
-            merged.append([s, flags[i]])
-            i += 1
-            continue
-        buf = s
-        while (
-            not _ends_sentence(buf)
-            and i + 1 < n
-            and kept[i + 1][1]
-            and not flags[i + 1]
-        ):
-            i += 1
-            buf = buf + kept[i][1]
-            stats.lines_merged += 1
-        merged.append([buf, False])
-        i += 1
-
-    # ---- 空行折叠 ------------------------------------------------------- #
-    collapsed: list[list] = []
-    prev_blank = True
-    for s, is_head in merged:
-        if s == "":
-            if prev_blank:
-                stats.blanks_collapsed += 1
-                continue
-            collapsed.append(["", False])
-            prev_blank = True
-        else:
-            collapsed.append([s, is_head])
-            prev_blank = False
-
-    # ---- 首行缩进硬编码 ------------------------------------------------- #
     out_lines: list[str] = []
     heading_lines: list[int] = []
-    for s, is_head in collapsed:
+    prev_blank = True
+    i = 0
+    while i < n:
+        s = kept[i]
+        is_head = flags[i]
         if not s:
-            out_lines.append("")
+            if prev_blank:
+                stats.blanks_collapsed += 1
+            else:
+                out_lines.append("")
+                prev_blank = True
+            i += 1
             continue
+        if not is_head and smart_linebreak:
+            while not _ends_sentence(s) and i + 1 < n and kept[i + 1] and not flags[i + 1]:
+                i += 1
+                s += kept[i]
+                stats.lines_merged += 1
         if is_head:
             heading_lines.append(len(out_lines))
             out_lines.append(s)
@@ -267,6 +242,8 @@ def prepare(
             out_lines.append(indent + s)
         else:
             out_lines.append(s)
+        prev_blank = False
+        i += 1
 
     result = _MULTI_BLANK.sub("\n\n", "\n".join(out_lines)).strip("\n")
     stats.lines_out = len([x for x in result.split("\n") if x])

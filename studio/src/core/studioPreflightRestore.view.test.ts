@@ -7,7 +7,7 @@ import { StudioProvider, useStudio } from '../state/store';
 import type { BookAst } from '../types';
 
 const preflight = vi.hoisted(() => vi.fn());
-vi.mock('../ipc', () => ({ api: { preflight } }));
+vi.mock('../ipc', () => ({ api: { preflight }, isTauri: () => false }));
 
 it('requires a fresh preflight after confirming restoration of the original manuscript', async () => {
   const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };

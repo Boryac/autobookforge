@@ -10,6 +10,7 @@ import json
 from typing import Iterable, Optional, Sequence
 
 from .rule_engine import Correction
+from .typography_advice import paired_punctuation_advice
 
 
 def build_segments(original: str, corrections: Sequence[Correction]) -> list[dict]:
@@ -67,6 +68,7 @@ def build_report(
             "corrected_chars": len(corrected),
         },
         "corrections": [c.as_dict() for c in corrections],
+        "paired_punctuation_advice": dict(paired_punctuation_advice(original), source_basis="preview_request_text"),
     }
     if with_segments:
         report["segments"] = build_segments(original, corrections)
@@ -113,6 +115,18 @@ def to_markdown(report: dict) -> str:
                 n=(c.get("note") or "").replace("|", "\\|"),
             )
         )
+    advice = report.get("paired_punctuation_advice") or {}
+    if advice.get("state") == "not_checked":
+        lines += ["", "## 配对标点复核（未检查）", "", "- 原文长度或嵌套超出这项检查的上限。"]
+    elif advice.get("findings"):
+        basis = "解码后、清洗前的输入稿" if advice.get("source_basis") == "decoded_input_before_cleaning" else "预览请求的原文"
+        lines += ["", "## 配对标点复核（仅建议）", "", f"位置来自{basis}的 Unicode 码点（从 0 开始）。", ""]
+        for row in advice["findings"]:
+            label = "缺少闭合符" if row["code"] == "unclosed_open" else "意外的闭合符"
+            expected = f"，预期 {row['expected']}" if row.get("expected") else ""
+            lines.append(f"- 位置 {row['start']}–{row['end']}：{label} {row['token']}{expected}")
+        if advice.get("truncated"):
+            lines.append("- 还有其他提示未列出。")
     return "\n".join(lines)
 
 

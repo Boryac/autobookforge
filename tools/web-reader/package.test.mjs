@@ -33,7 +33,7 @@ test('process writes a real trial site with no withheld chapter, paragraph, meta
   const result=run(['--input',input,'--out',out,'--trial-chapters','1','--last-chapter-paragraphs','1']);
   assert.equal(result.status,0,result.stderr);
   const names=await fs.readdir(out);
-  assert.deepEqual(names.sort(),['app.mjs','catalog.json','catalog.mjs','feedback.mjs','index.html','notes.mjs','pagination.mjs','pictures.mjs','reader.css','readingStats.mjs','revisionDelta.mjs','revisions.mjs']);
+  assert.deepEqual(names.sort(),['app.mjs','catalog.json','catalog.mjs','feedback.mjs','index.html','inlineFigure.mjs','notes.mjs','pagination.mjs','pictures.mjs','reader.css','readingStats.mjs','revisionDelta.mjs','revisions.mjs']);
   const catalog=JSON.parse(await fs.readFile(path.join(out,'catalog.json'),'utf8'));
   assert.deepEqual(catalog.authors,[{id:'local-author',name:'林舟'}]);
   assert.equal(catalog.series[0].title,'晨光丛书');
@@ -105,14 +105,15 @@ test('plain package identity binds exact served catalog bytes and not withheld s
   assert.notEqual(old.digest,publicEdit.digest);
  });
 });
-test('full and clipped trial packages retain only authored heading ordinals still in scope',async()=>{
+for(const [source,heading] of Object.entries({Rust:(level)=>({kind:{Heading:{level}}}),Studio:(level)=>({kind:'heading',level})})){
+test(source+' full and clipped trial packages retain only authored heading ordinals still in scope',async()=>{
  await withSandbox(async dir=>{
   const input=path.join(dir,'book.json');
-  const manuscript={meta:{title:'Synthetic heading package',author:'Fixture'},chapters:[
+  const manuscript={meta:{title:'Synthetic heading package',author:'Fixture',language:'ar'},chapters:[
    {title:'Opening',blocks:[
-    {kind:{Heading:{level:2}},text:'Published heading'},
+    {...heading(2),text:'Published heading'},
     {kind:'Paragraph',text:'Published body'},
-    {kind:{Heading:{level:3}},text:'WITHHELD_NESTED_HEADING'},
+    {...heading(3),text:'WITHHELD_NESTED_HEADING'},
     {kind:'Paragraph',text:'WITHHELD_PARAGRAPH'},
    ]},
    {title:'Closing',blocks:[{kind:'Paragraph',text:'WITHHELD_SECOND_CHAPTER'}]},
@@ -130,13 +131,18 @@ test('full and clipped trial packages retain only authored heading ordinals stil
   };
   const full=await build('full',['--full']);
   assert.deepEqual(full.chapter.heading_levels,{1:2,3:3});
+  assert.equal(full.chapter.language,"ar");
+  assert.equal(full.chapter.direction,undefined);
   assert.match(full.print,/<h2>Published heading<\/h2>/);
   assert.match(full.print,/<h3>WITHHELD_NESTED_HEADING<\/h3>/);
   assert.equal(Object.hasOwn(full.edition.chapters[1],'heading_levels'),false);
   const trial=await build('trial',['--trial-chapters','1','--last-chapter-paragraphs','2']);
   assert.deepEqual(trial.chapter.heading_levels,{1:2});
+  assert.equal(trial.chapter.language,"ar");
+  assert.match(trial.print,/<main lang="ar">/);
   assert.deepEqual(trial.chapter.paragraphs,['Published heading','Published body']);
   assert.match(trial.print,/<h2>Published heading<\/h2>/);
   assert.doesNotMatch(trial.raw+trial.print,/WITHHELD_|<h3>/);
  });
 });
+}

@@ -6,10 +6,20 @@ from .chapter_figure import _read_local_file
 from .scholarly_note import ScholarlyNote
 
 
+SCHOLARLY_NOTE_MAX_BYTES = 16 * 1024
+
+
 def load_scholarly_note(path: str | Path) -> ScholarlyNote:
     path = Path(path)
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Scholarly note manifest must be local JSON.")
+
+    return parse_scholarly_note(_read_local_file(path, SCHOLARLY_NOTE_MAX_BYTES))
+
+
+def parse_scholarly_note(content: bytes) -> ScholarlyNote:
+    if len(content) > SCHOLARLY_NOTE_MAX_BYTES:
+        raise ValueError("Scholarly note manifest exceeds 16 KiB.")
 
     def unique(pairs):
         fields = {}
@@ -20,7 +30,7 @@ def load_scholarly_note(path: str | Path) -> ScholarlyNote:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 16 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(content.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 scholarly note manifest.") from exc
     fields = {"paragraph", "label", "note"}

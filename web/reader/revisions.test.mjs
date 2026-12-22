@@ -133,7 +133,7 @@ test('reports exact retained paragraph changes separately; pictures unknown and 
   after.chapters[0].paragraphs=['Caf\u00e9 two text segments'];
   before.chapters[2].picture_pages=[{title:'Only a fixture marker'}];
   assert.deepEqual(compareRetainedParagraphs(before,after),{
-    compared:2,changed:[{id:'changed',title:'changed'}],unsupported:1,
+    headingChanges:[],compared:2,changed:[{id:'changed',title:'changed'}],unsupported:1,
   });
 });
 
@@ -169,4 +169,20 @@ test('apply rechecks ancestry when a previously safe offer would now introduce a
   const initial=structuredClone(current);
   assert.equal(applyRevision(current,offer,route),null);
   assert.deepEqual(current,initial);
+});
+
+test('reports authored headings independently of exact retained prose changes',()=>{
+  const before=edition('first',['one','two','three','unaffected','picture']);
+  const after=edition('next',['three','two','one','unaffected','picture'],{supersedes:'first'});
+  before.chapters[0].heading_levels={1:2};
+  after.chapters[2].heading_levels={1:3};
+  after.chapters[1].heading_levels={1:2};
+  before.chapters[2].heading_levels={1:3};
+  before.chapters[3].heading_levels={};
+
+  const [offer]=stageRevisions(catalog([before]),catalog([after]),routeFor('#read/atlas/first/one'));
+  const result=offer.paragraphs;
+  assert.deepEqual(result.changed,[]);
+  assert.deepEqual(result.headingChanges.map(chapter=>chapter.id),['three','two','one']);
+  assert.equal(result.unsupported,0);
 });

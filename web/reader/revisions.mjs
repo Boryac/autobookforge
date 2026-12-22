@@ -20,19 +20,24 @@ export function compareRevisionManifests(before, after) {
   };
 }
 
-// Exact text only. Do not claim that illustration, note, or quiz tracks matched.
+// Compare exact text and explicit heading ordinals separately, not illustrations, notes, or quizzes.
 export function compareRetainedParagraphs(before,after) {
   const old=new Map(before.chapters.map(chapter=>[chapter.id,chapter]));
-  const result={compared:0,changed:[],unsupported:0};
+  const result={compared:0,changed:[],headingChanges:[],unsupported:0};
   for(const chapter of after.chapters){
     const prior=old.get(chapter.id);
     if(!prior)continue;
-    if(prior.picture_pages?.length||chapter.picture_pages?.length||
+    if(prior.inline_figure||chapter.inline_figure||prior.picture_pages?.length||chapter.picture_pages?.length||
        !Array.isArray(prior.paragraphs)||!Array.isArray(chapter.paragraphs)){
       result.unsupported++;
       continue;
     }
     result.compared++;
+    const oldHeadings=prior.heading_levels??{};
+    const newHeadings=chapter.heading_levels??{};
+    const ordinals=Object.keys(oldHeadings);
+    if(ordinals.length!==Object.keys(newHeadings).length ||
+       ordinals.some(ordinal=>oldHeadings[ordinal]!==newHeadings[ordinal]))result.headingChanges.push(chapterLabel(chapter));
     if(prior.paragraphs.length!==chapter.paragraphs.length||
        chapter.paragraphs.some((p,i)=>p!==prior.paragraphs[i]))result.changed.push(chapterLabel(chapter));
   }

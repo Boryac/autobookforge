@@ -133,7 +133,15 @@ def infer_title(text: str, fallback: str = "未命名书籍") -> str:
     fams = compile_patterns(
         list(DEFAULT_VOLUME_PATTERNS) + list(DEFAULT_CHAPTER_PATTERNS) + list(DEFAULT_SECTION_PATTERNS)
     )
-    for line in text.split("\n")[:12]:
+    start = 0
+    for _ in range(12):
+        if start > len(text):
+            break
+        stop = text.find("\n", start)
+        if stop < 0:
+            stop = len(text)
+        line = text[start:stop]
+        start = stop + 1
         s = line.strip().strip("\u3000")
         if not s or len(s) > 40:
             continue

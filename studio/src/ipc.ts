@@ -41,6 +41,7 @@ export const api = {
 
   /** Studio Mode：由编辑后的 AST 重新构建。 */
   buildFromAst: (ast: BookAst, options: BuildOptions) => call<BuildReportDto>('build_from_ast', { ast, options }),
+  renderPreviewHtml: (ast: BookAst, options: BuildOptions) => call<string>('render_preview_html', { ast, options }),
 
   /** 三级视觉成本路由 + 许可红线。 */
   planAssets: (tier: string, chapters: number, commercial: boolean) =>

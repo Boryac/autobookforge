@@ -13,21 +13,26 @@ from dataclasses import dataclass, field
 from tempfile import TemporaryDirectory
 from typing import Callable, Optional, Sequence
 
+from ..core.reference_table import ReferenceTable, prepare_reference_table
+from ..core.illustrated_lesson import IllustratedLesson, prepare_illustrated_lesson
+from ..core.authored_glossary import AuthoredGlossary, prepare_glossary
+from ..core.authored_epigraph import AuthoredEpigraph, prepare_epigraph
 from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note
 from ..core.authored_verse import AuthoredVerse, prepare_verse
 from ..core.annals import AnnalRecord, prepare_annal
 from ..core.boilerplate import AdConfig
-from ..core.chapter_figure import InlineFigureSpec, _prepare_figure
+from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec, prepare_figures
 from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
 from ..core.encoding import detect_and_convert
 from ..core.dramatic_script import DramaticScript, prepare_script
-from ..core.epub_builder import build_epub, check_epub_structure, normalize_style
+from ..core.epub_builder import build_epub, check_epub_structure, normalize_style, prepare_verse_and_note
 from ..core.fonts import FontRegistry
 from ..core.mobi_converter import CALIBRE_OUTPUT_FORMATS, convert_formats, is_available as calibre_available
 from ..core.parallel_text import ParallelSelection, prepare_parallel_selection
 from ..core.splitter import BookSplit, infer_title, split_chapters
 from ..corrector.engine import create_engine_from_config
 from ..corrector.report import build_segments
+from ..corrector.typography_advice import paired_punctuation_advice
 from ..cover.design_render import design_summary, render_design_cover
 from ..cover.generator import generate_cover
 from ..llm.runner import LLMRunner
@@ -127,12 +132,16 @@ class PipelineOptions:
     title_page: bool = True
     page_ornament: str = "chapter"  # none / chapter / segment
     vertical: bool = False
-    inline_figure: InlineFigureSpec | None = None
+    inline_figure: InlineFigureSpec | InlineFigureCollection | None = None
     annal_record: AnnalRecord | None = None
     parallel_text: ParallelSelection | None = None
     dramatic_script: DramaticScript | None = None
     authored_verse: AuthoredVerse | None = None
     scholarly_note: ScholarlyNote | None = None
+    authored_epigraph: AuthoredEpigraph | None = None
+    authored_glossary: AuthoredGlossary | None = None
+    illustrated_lesson: IllustratedLesson | None = None
+    reference_table: ReferenceTable | None = None
 
 
 @dataclass
@@ -302,6 +311,9 @@ class AutoBookPipeline:
         if opts.inline_figure is not None and [fmt.strip().lower() for fmt in opts.formats] != ["epub"]:
             return PipelineResult(False, input_path, "", "", message="章内插图仅支持单独导出 EPUB。")
 
+        if isinstance(opts.inline_figure, InlineFigureCollection) and (opts.vertical or opts.page_ornament == "segment"):
+            return PipelineResult(False, input_path, "", "", message="多章插图仅支持不带分段纹样的横排 EPUB。")
+
         if opts.annal_record is not None and (
             [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
             or opts.inline_figure is not None or opts.page_ornament == "segment"
@@ -327,10 +339,35 @@ class AutoBookPipeline:
             return PipelineResult(False, input_path, "", "", message="诗行选段仅支持单独导出 EPUB，不与其他结构版式或分段纹样并用。")
         if opts.scholarly_note is not None and (
             [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
-            or any(layout is not None for layout in (*layouts, opts.authored_verse)) or opts.page_ornament == "segment"
+            or any(layout is not None for layout in (opts.annal_record, opts.parallel_text, opts.dramatic_script))
+            or opts.page_ornament == "segment"
         ):
-            return PipelineResult(False, input_path, "", "", message="章末注释仅支持单独导出 EPUB，不与其他结构版式或分段纹样并用。")
-        explicit_layout = any(entry is not None for entry in (*layouts, opts.authored_verse, opts.scholarly_note))
+            return PipelineResult(False, input_path, "", "", message="章末注释仅支持 EPUB，可搭配诗行或章首插图，不支持段后插图或其他结构版式。")
+        prior_layouts = (*layouts, opts.authored_verse, opts.scholarly_note)
+        if opts.authored_epigraph is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in prior_layouts) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="题辞仅支持单独导出横排 EPUB。")
+        attached_layouts = (*prior_layouts, opts.authored_epigraph)
+        if opts.authored_glossary is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_layouts) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="术语表仅支持单独导出横排 EPUB。")
+        attached_with_glossary = (*attached_layouts, opts.authored_glossary)
+        if opts.illustrated_lesson is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_glossary) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="亲子共读仅支持单独导出横排 EPUB。")
+        attached_with_lesson = (*attached_with_glossary, opts.illustrated_lesson)
+        if opts.reference_table is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical
+            or any(layout is not None for layout in attached_with_lesson) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="参考表仅支持单独导出横排 EPUB。")
+        explicit_layout = any(entry is not None for entry in (*attached_with_lesson, opts.reference_table))
 
         # 1) 编码检测
         cb("encoding", 0, 1, "检测文件编码")
@@ -356,7 +393,7 @@ class AutoBookPipeline:
         cb("cleaning", 0, 1, "清洗文本")
         t = time.perf_counter()
         src_name = os.path.basename(input_path)
-        if opts.authored_verse is not None:
+        if opts.authored_verse is not None or opts.authored_epigraph is not None or opts.reference_table is not None:
             clean_opts["smart_linebreak"] = False
         prepared = prepare(raw_text, filename=src_name, **clean_opts)
         cleaned = prepared.text
@@ -379,7 +416,7 @@ class AutoBookPipeline:
             title = fn_title if len(fn_title) >= 2 else infer_title(cleaned)
         author = opts.author or meta.author or extract_author(cleaned) or "佚名"
         split_opts = self._split_options()
-        if opts.authored_verse is not None:
+        if opts.authored_verse is not None or opts.authored_epigraph is not None or opts.reference_table is not None:
             split_opts["allow_scene_fallback"] = False
         book = split_chapters(cleaned, book_title=title, **split_opts)
         book.title = title
@@ -483,7 +520,10 @@ class AutoBookPipeline:
 
         if opts.inline_figure is not None:
             try:
-                _prepare_figure(book, opts.inline_figure)
+                prepared = prepare_figures(book, opts.inline_figure)
+                if opts.scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared):
+                    return PipelineResult(False, input_path, title, author, message="章末注释只能与章首插图组合，不能与段后插图组合。")
+                del prepared
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"章内插图无法导出：{exc}")
 
@@ -505,17 +545,46 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"剧本选段无法导出：{exc}")
 
-        if opts.authored_verse is not None:
+        if opts.authored_verse is not None and opts.scholarly_note is not None:
+            try:
+                prepare_verse_and_note(book, opts.authored_verse, opts.scholarly_note)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"诗行与章末注释无法组合：{exc}")
+        elif opts.authored_verse is not None:
             try:
                 prepare_verse(book, opts.authored_verse)
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"诗行选段无法导出：{exc}")
 
-        if opts.scholarly_note is not None:
+        elif opts.scholarly_note is not None:
             try:
                 prepare_scholarly_note(book, opts.scholarly_note)
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"章末注释无法导出：{exc}")
+
+        if opts.authored_epigraph is not None:
+            try:
+                prepare_epigraph(book, opts.authored_epigraph)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"题辞无法导出：{exc}")
+
+        if opts.authored_glossary is not None:
+            try:
+                prepare_glossary(book, opts.authored_glossary)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"术语表无法导出：{exc}")
+
+        if opts.illustrated_lesson is not None:
+            try:
+                prepare_illustrated_lesson(book, opts.illustrated_lesson)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"亲子共读无法导出：{exc}")
+
+        if opts.reference_table is not None:
+            try:
+                prepare_reference_table(book, opts.reference_table)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"参考表无法导出：{exc}")
 
         # 输出目录
         out_dir = opts.output_dir or os.path.join(os.getcwd(), "output")
@@ -587,6 +656,10 @@ class AutoBookPipeline:
                 dramatic_script=opts.dramatic_script,
                 authored_verse=opts.authored_verse,
                 scholarly_note=opts.scholarly_note,
+                authored_epigraph=opts.authored_epigraph,
+                authored_glossary=opts.authored_glossary,
+                illustrated_lesson=opts.illustrated_lesson,
+                reference_table=opts.reference_table,
             )
             output_files["epub"] = epub_path
             epub_check = check_epub_structure(epub_path)
@@ -634,6 +707,9 @@ class AutoBookPipeline:
                 "split_quality": book.quality,
             },
             "corrections": correction_dicts,
+            "paired_punctuation_advice": dict(
+                paired_punctuation_advice(decoded.text), source_basis="decoded_input_before_cleaning",
+            ),
             "chapters": chapter_reports,
             "chapter_index": [
                 {"index": c.index, "title": c.title, "level": c.level,

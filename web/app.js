@@ -16,8 +16,10 @@ function invalidateJob() {
   state.jobId = null;
   submittedJob = null;
   renderEpubCheckNotice(null);
+  renderPunctuationAdvice(null);
   renderOutputFormatsNotice();
   $('#reportActions').hidden = true;
+  $('#fileList')?.querySelectorAll('[data-epub-receipt]').forEach(node => node.remove());
   $('#btnStart').disabled = false;
   return ++jobOperation;
 }
@@ -117,6 +119,7 @@ function getSettings() {
 function acceptFile(file) {
   if (!file) return;
   if (!/\.(txt|text)$/i.test(file.name)) { toast('仅支持 TXT 文件'); return; }
+  invalidateAuthoredPreflight();
   state.file = file;
   $('#uploadHint').textContent = `已选择：${file.name}　${(file.size / 1024).toFixed(1)} KB`;
   setSteps(0, -1);
@@ -125,16 +128,42 @@ function acceptFile(file) {
 }
 
 /* ---------------- 开始处理 ---------------- */
-async function startConvert() {
+let authoredPreflightRevision = 0;
+function invalidateAuthoredPreflight() {
+  authoredPreflightRevision++;
+  $('#authoredPreflightStatus').textContent = "";
+}
+
+async function startConvert(preflight = false) {
   if (!state.file) { toast('请先选择 TXT 文件'); return; }
-  ++previewOperation;
-  const operation = invalidateJob();
   const s = getSettings();
+  const dramaticScript = $('#dramaticScriptFile').files[0];
+  const authoredVerse = $('#authoredVerseFile').files[0];
+  const scholarlyNote = $('#scholarlyNoteFile').files[0];
+  if (dramaticScript && (authoredVerse || scholarlyNote)) { toast('剧本清单不能与诗行或章末注释清单并用'); return; }
+  const manifests = [dramaticScript, authoredVerse, scholarlyNote].filter(Boolean);
+  if (manifests.length) {
+    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > 16 * 1024)) {
+      toast('选段清单须为非空 .json 文件，且不超过 16 KiB');
+      return;
+    }
+    if (s.formats.length !== 1 || s.formats[0] !== 'epub' || s.page_ornament === 'segment') {
+      toast('选段仅支持单独导出 EPUB，且不能使用逻辑页纹样');
+      return;
+    }
+  }
+  if (preflight && (!manifests.length || s.llm || state.file.size > 1024 * 1024 || !state.file.size)) {
+    toast("检查选段需要清单、非空且不超过 1 MiB 的 TXT，并须关闭 LLM");
+    return;
+  }
+  if (!preflight) { ++previewOperation; invalidateAuthoredPreflight(); }
+  const operation = preflight ? null : invalidateJob();
   const fd = new FormData();
   const file = state.file;
   fd.append('file', file);
-  const dramaticScript = $('#dramaticScriptFile').files[0];
   if (dramaticScript) fd.append('dramatic_script_file', dramaticScript);
+  if (authoredVerse) fd.append('authored_verse_file', authoredVerse);
+  if (scholarlyNote) fd.append('scholarly_note_file', scholarlyNote);
   fd.append('style', s.style);
   fd.append('correct_level', String(s.correct_level));
   fd.append('cover', String(s.cover));
@@ -152,6 +181,26 @@ async function startConvert() {
   fd.append('page_ornament', s.page_ornament);
   fd.append('title_page', String(s.title_page));
   fd.append('vertical', String(s.vertical));
+
+  if (preflight) {
+    const revision = ++authoredPreflightRevision;
+    const status = $('#authoredPreflightStatus');
+    const current = () => revision === authoredPreflightRevision && state.file === file
+      && JSON.stringify(getSettings()) === JSON.stringify(s)
+      && $('#dramaticScriptFile').files[0] === dramaticScript
+      && $('#authoredVerseFile').files[0] === authoredVerse
+      && $('#scholarlyNoteFile').files[0] === scholarlyNote;
+    status.textContent = "正在检查选段…";
+    fd.append("authored_preflight", "true");
+    try {
+      const response = await fetch("/api/upload", {method: "POST", body: fd});
+      const result = await response.json();
+      if (current()) status.textContent = response.ok && typeof result.message === "string"
+        ? result.message : (typeof result.detail === "string" ? result.detail : "选段检查失败。");
+    } catch { if (current()) status.textContent = "选段检查失败。"; }
+    finally { if (revision === authoredPreflightRevision && !current()) invalidateAuthoredPreflight(); }
+    return;
+  }
 
   $('#btnStart').disabled = true;
   setProgress(0, '提交任务');
@@ -241,6 +290,7 @@ function renderResult(result, requestedFormats) {
   $('#metaChars').textContent = (result.total_chars || 0).toLocaleString() + ' 字';
 
   const rep = result.report || {};
+  renderPunctuationAdvice(rep.paired_punctuation_advice, "decoded_input_before_cleaning");
   const bySource = (rep.summary && rep.summary.by_source) || {};
   $('#stChapters').textContent = result.chapter_count || 0;
   $('#stRule').textContent = bySource.rule || 0;
@@ -258,6 +308,43 @@ function renderResult(result, requestedFormats) {
   $('#tabLlm').hidden = !llmOn;
   renderLlmReport(llmRep);
   switchTab('chapters');
+}
+
+function renderPunctuationAdvice(advice, basis) {
+  const panel = $('#punctuationAdvice');
+  const caption = $('#punctuationAdviceBasis');
+  const list = $('#punctuationAdviceList');
+  panel.hidden = true;
+  caption.textContent = '';
+  list.replaceChildren();
+  const basisLabel = {
+    decoded_input_before_cleaning: '位置按清洗前的解码原稿计算',
+    preview_request_text: '位置按本次提交预览的原文本计算',
+  }[basis];
+  if (!basisLabel || advice?.source_basis !== basis) return;
+  if (advice.state === 'not_checked') {
+    const reasons = {source_limit: '文本超过检查上限', nesting_limit: '标点嵌套超过检查上限'};
+    if (!Object.hasOwn(reasons, advice.reason)) return;
+    caption.textContent = basisLabel + '；未检查：' + reasons[advice.reason] + '。';
+    panel.hidden = false;
+    return;
+  }
+  if (advice.state !== 'checked' || advice.offset_unit !== 'unicode_code_point' || !Array.isArray(advice.findings)) return;
+  const labels = {unexpected_close: '结束标点不匹配', unclosed_open: '开始标点未闭合'};
+  const scalar = value => typeof value === 'string' && value.length <= 2 && Array.from(value).length === 1;
+  for (const finding of advice.findings.slice(0, 50)) {
+    if (!finding || !Object.hasOwn(labels, finding.code)
+        || !Number.isSafeInteger(finding.start) || finding.start < 0 || finding.start >= 512000
+        || finding.end !== finding.start + 1 || !scalar(finding.token)) continue;
+    const row = document.createElement('li');
+    row.textContent = labels[finding.code] + '：' + finding.token + ' · [' + finding.start + ', ' + finding.end + ')'
+      + (scalar(finding.expected) ? ' · 预期 ' + finding.expected : '');
+    list.append(row);
+  }
+  if (!list.childElementCount) return;
+  caption.textContent = basisLabel + '；以 Unicode 码点计，位置从 0 起算。'
+    + (advice.truncated ? '最多显示前 50 条。' : '');
+  panel.hidden = false;
 }
 
 function renderOutputFormatsNotice(requested = [], files = {}) {
@@ -417,6 +504,97 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       <span class="fname">${escapeHtml(files[fmt].split(/[\\/]/).pop())}</span>
       <a href="/api/jobs/${state.jobId}/download?fmt=${encodeURIComponent(fmt)}">下载</a>
     </li>`).join('');
+  if (keys.includes('epub')) {
+    const index = keys.indexOf('epub');
+    const row = ul.children[index];
+    const artifactJob = state.jobId;
+    const operation = jobOperation;
+    const current = () => row.isConnected && artifactJob && state.jobId === artifactJob && jobOperation === operation;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chip';
+    button.dataset.epubReceipt = '';
+    button.textContent = '核对 EPUB 指纹';
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+    status.dataset.epubReceipt = '';
+    status.style.overflowWrap = 'anywhere';
+    const inspect = document.createElement('button');
+    inspect.type = 'button';
+    inspect.className = 'chip';
+    inspect.hidden = true;
+    inspect.dataset.epubReceipt = '';
+    inspect.textContent = '查看 EPUB 阅读顺序';
+    const details = document.createElement('li');
+    details.hidden = true;
+    details.dataset.epubReceipt = '';
+    details.style.display = 'none';
+    const heading = document.createElement('p');
+    heading.setAttribute('role', 'status');
+    const chapters = document.createElement('ol');
+    details.append(heading, chapters);
+    let activeReceipt = null;
+    inspect.addEventListener('click', async () => {
+      if (!current() || !activeReceipt) return;
+      const receipt = activeReceipt;
+      const fresh = () => current() && activeReceipt === receipt;
+      inspect.disabled = true;
+      details.hidden = false;
+      details.style.display = 'block';
+      chapters.replaceChildren();
+      heading.textContent = '正在读取这份 EPUB 的阅读顺序…';
+      try {
+        const url = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-spine?sha256=' + receipt.sha256;
+        const response = await fetch(url, {cache: 'no-store'});
+        const index = await response.json();
+        if (!fresh()) return;
+        if (!response.ok || index?.schema !== 'autobookforge.epub-spine-index.v1' || index.job_id !== artifactJob
+            || index.sha256 !== receipt.sha256 || index.bytes !== receipt.bytes || !Array.isArray(index.spine)
+            || !index.spine.length || index.spine.length > 256
+            || !index.spine.every((item, n) => item?.ordinal === n + 1 && typeof item.title === 'string' && item.title.length <= 320)) {
+          heading.textContent = '无法核对当前阅读顺序。请重新核对 EPUB 指纹。';
+          return;
+        }
+        heading.textContent = '包内阅读顺序：含导航页等条目；不是章节渲染或阅读器验收。';
+        for (const item of index.spine) {
+          const line = document.createElement('li');
+          line.style.display = 'list-item';
+          line.textContent = item.title || '无标题条目';
+          chapters.append(line);
+        }
+      } catch { if (fresh()) heading.textContent = '无法读取当前 EPUB 的阅读顺序。'; }
+      finally { if (fresh()) inspect.disabled = false; }
+    });
+    button.addEventListener('click', async () => {
+      if (!current()) return;
+      button.disabled = true;
+      activeReceipt = null;
+      inspect.hidden = true;
+      inspect.disabled = false;
+      details.hidden = true;
+      details.style.display = 'none';
+      chapters.replaceChildren();
+      status.textContent = '正在读取文件…';
+      try {
+        const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-receipt', {cache: 'no-store'});
+        const receipt = await response.json();
+        if (!current()) return;
+        if (!response.ok || receipt.schema !== 'autobookforge.epub-byte-receipt.v1'
+            || receipt.job_id !== artifactJob || receipt.format !== 'epub'
+            || !Number.isSafeInteger(receipt.bytes) || receipt.bytes <= 0 || !/^[a-f0-9]{64}$/.test(receipt.sha256)) {
+          status.textContent = response.ok ? '未收到当前 EPUB 的有效指纹。' : '无法核对当前 EPUB（上限 32 MiB）。';
+          return;
+        }
+        activeReceipt = receipt;
+        inspect.hidden = false;
+        status.textContent = receipt.bytes + ' 字节 · SHA-256：' + receipt.sha256
+          + '。请与下载副本比较；不代表出版验收，也不保证之后的下载未改变。';
+      } catch { if (current()) status.textContent = '无法读取 EPUB 指纹。'; }
+      finally { if (current()) button.disabled = false; }
+    });
+    row.append(button, status, inspect);
+    ul.append(details);
+  }
 }
 
 /* ---------------- Tabs ---------------- */
@@ -438,6 +616,7 @@ const DEMO_TEXT =
 async function previewCorrect(text) {
   if (!text || !text.trim()) { toast('文本为空'); return; }
   const operation = ++previewOperation;
+  renderPunctuationAdvice(null);
   try {
     const res = await fetch('/api/preview-correct', {
       method: 'POST',
@@ -462,6 +641,7 @@ async function previewCorrect(text) {
     renderMeta({}, {}, {});
     renderChapters([]);
     invalidateJob();
+    renderPunctuationAdvice(report.paired_punctuation_advice, 'preview_request_text');
     $('#progressWrap').hidden = true;
     setSteps(-1);
     $('#diffOriginal').innerHTML = segsToOriginal(report.segments || []);
@@ -528,8 +708,16 @@ function bind() {
   window.addEventListener('dragover', e => e.preventDefault());
   window.addEventListener('drop', e => e.preventDefault());
 
-  $('#btnStart').addEventListener('click', startConvert);
+  $('#btnStart').addEventListener('click', () => startConvert());
+  $('#btnAuthoredPreflight').addEventListener('click', () => startConvert(true));
+  for (const event of ['input', 'change']) document.addEventListener(event, e => {
+    if (e.target.closest('.side, #viewUpload')) invalidateAuthoredPreflight();
+  });
+  document.addEventListener('click', e => {
+    if (e.target.closest('.side .seg button, #llmToggle')) invalidateAuthoredPreflight();
+  });
   $('#btnReset').addEventListener('click', () => {
+    invalidateAuthoredPreflight();
     ++previewOperation;
     invalidateJob();
     state.file = null; state.result = null;
@@ -538,6 +726,8 @@ function bind() {
     $('#viewResult').classList.add('hidden');
     input.value = '';
     $('#dramaticScriptFile').value = '';
+    $('#authoredVerseFile').value = '';
+    $('#scholarlyNoteFile').value = '';
     setSteps(0, -1); setProgress(0, '就绪'); setStatus('等待任务', false);
   });
 
