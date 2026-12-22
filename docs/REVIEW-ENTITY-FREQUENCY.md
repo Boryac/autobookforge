@@ -27,7 +27,11 @@ The `chapters` list uses 1-based source ordinals, not printed chapter numbers;
 the report includes both. Recognized volume headings allow an independent
 numbering reset and retain each chapter's global ordinal. Duplicate, backward or
 mixed chapter numbering within a volume refuses the entire report rather than
-merging text between headings. Headings and front matter are excluded, and unselected
+merging text between headings. Headings, front matter, and literal code or math
+rows recognized by the shared protection rules are excluded. Heading-like text
+inside protected rows cannot split chapters. Each selected chapter reports the
+number of excluded literal rows. A chapter with no remaining countable body is
+held rather than reported as zero. Unselected
 chapter bodies are not searched. The name is only a display label; list it as
 an alias to count it. Alias matches are exact, case-sensitive substrings on one
 physical line, not word-boundary, normalized, or semantic matches. For example,

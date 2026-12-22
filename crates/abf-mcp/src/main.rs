@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 
 mod chapter_plan_review;
 mod chapter_source_review;
+mod glossary_review;
+mod source_preflight;
+mod thread_review;
 mod verse_review;
 mod version_review;
 
@@ -80,6 +83,9 @@ fn tool_defs() -> Value {
     json!([
         chapter_source_review::definition(),
         chapter_plan_review::definition(),
+        glossary_review::definition(),
+        source_preflight::definition(),
+        thread_review::definition(),
         version_review::definition(),
         verse_review::definition(),
         chapter_source_review::cleanup_definition(),
@@ -171,6 +177,9 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
         "proofread" => tool_proofread(&args),
         chapter_source_review::TOOL => chapter_source_review::call(&args),
         chapter_plan_review::TOOL => chapter_plan_review::call(&args),
+        glossary_review::TOOL => glossary_review::call(&args),
+        source_preflight::TOOL => source_preflight::call(&args),
+        thread_review::TOOL => thread_review::call(&args),
         version_review::TOOL => version_review::call(&args),
         verse_review::TOOL => verse_review::call(&args),
         chapter_source_review::CLEANUP_TOOL => chapter_source_review::cleanup_call(&args),

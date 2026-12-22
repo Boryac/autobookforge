@@ -22,4 +22,8 @@ node tools/web-reader/package.mjs --input book.json --out reader-full --full --p
 node tools/web-reader/package.mjs --input book.json --out reader-trial --trial-chapters 1 --last-chapter-paragraphs 1 --public-translation translation.json
 ```
 
-每次打包最多一段公开译文。译文跟在目标原文之后，原文跨页时跟在最后一片之后。打印 HTML 也沿用相同顺序和语种／方向标记。试读范围外的译文及其元数据不会进入试读包。不会覆盖旧目录或上传；带公开译文的版本暂不参与 v1 修订增量或段落问题卡。
+使用单段清单时只发布一段公开译文。译文跟在目标原文之后，原文跨页时跟在最后一片之后。打印 HTML 也沿用相同顺序和语种／方向标记。试读范围外的译文及其元数据不会进入试读包。不会覆盖旧目录或上传；带公开译文的版本暂不参与 v1 修订增量或段落问题卡。
+
+## 同一书稿发布多段译文
+
+原有单段清单不需要改。要发布 2–8 对译文，使用顶层 `schema_version`、`source_sha256` 和 `pairs` 数组。把单段清单其余六个字段放到每条记录，章段坐标不可重复；清单上限 512 KiB。各段可声明不同语种和方向，实际显示顺序按原稿，而不是按清单排列。试读只保留公开范围内的译文；它不会提供整份译文清单或翻译记忆导出。

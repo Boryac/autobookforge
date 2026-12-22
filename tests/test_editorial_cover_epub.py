@@ -31,14 +31,34 @@ class EditorialCoverEpubTest(unittest.TestCase):
             pipe=orchestrator.AutoBookPipeline(cache_dir=str(root/"cache"))
             digests=[]
             for style in ("folio","plate","auto"):
-                with self.subTest(style=style), patch.object(orchestrator,"generate_cover",wraps=generator.generate_cover) as cover:
-                    opts=orchestrator.PipelineOptions(output_dir=str(root/style),cover=True,cover_style=style,
+                folder = root / style
+                folder.mkdir()
+                published = folder / f"{title}_cover.png"
+                with Image.new("RGB", (16, 16), (39, 44, 53)) as previous:
+                    previous.save(published)
+                prior = published.read_bytes()
+
+                def render_to_stage(*args, **kwargs):
+                    self.assertEqual(published.read_bytes(), prior)
+                    generated = generator.generate_cover(*args, **kwargs)
+                    self.assertEqual(published.read_bytes(), prior, "renderer must not clobber the final sidecar")
+                    return generated
+
+                with self.subTest(style=style), patch.object(orchestrator,"generate_cover",side_effect=render_to_stage) as cover:
+                    opts=orchestrator.PipelineOptions(output_dir=str(folder),cover=True,cover_style=style,
                                                      title=title,author=author,llm=False,correct_level=0,
                                                      font_embed="none",use_cache=False)
                     result=pipe.run(str(source),opts)
                     self.assertTrue(result.success,result.message)
-                    cover.assert_called_once_with(title,author,result.cover_path,style=style)
-                    original=Path(result.cover_path).read_bytes()
+                    cover.assert_called_once()
+                    staged = Path(cover.call_args.args[2])
+                    cover.assert_called_once_with(title,author,str(staged),style=style)
+                    self.assertEqual(staged.parent, published.parent)
+                    self.assertRegex(staged.name, r"^\.abf-cover-[^/\\]+\.png$")
+                    self.assertFalse(staged.exists())
+                    self.assertEqual(Path(result.cover_path), published)
+                    original=published.read_bytes()
+                    self.assertNotEqual(original, prior)
                     with ZipFile(result.output_files["epub"]) as archive:
                         package=ET.fromstring(archive.read("EPUB/content.opf"))
                         selected=[item for item in package.findall(".//{*}manifest/{*}item")

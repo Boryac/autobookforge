@@ -146,7 +146,15 @@ fn is_redirected(metadata: &Metadata) -> bool {
 }
 
 fn local_snapshot(path: &Path) -> Result<Vec<u8>, &'static str> {
-    const DENIED: &str = "只能核对普通本地绝对路径下不超过 4 MiB 的文本原稿。";
+    bounded_local_snapshot(path, SOURCE_MAX)
+        .map_err(|_| "只能核对普通本地绝对路径下不超过 4 MiB 的文本原稿。")
+}
+
+pub(super) fn bounded_local_snapshot(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Vec<u8>, &'static str> {
+    const DENIED: &str = "只能核对指定大小范围内的普通本地绝对路径文件。";
     if !path.is_absolute()
         || !local_root(path)
         || path.components().any(|component| match component {
@@ -169,12 +177,11 @@ fn local_snapshot(path: &Path) -> Result<Vec<u8>, &'static str> {
     }
     let file = File::open(path).map_err(|_| DENIED)?;
     let meta = file.metadata().map_err(|_| DENIED)?;
-    if !meta.is_file() || is_redirected(&meta) || meta.len() == 0 || meta.len() > SOURCE_MAX as u64
-    {
+    if !meta.is_file() || is_redirected(&meta) || meta.len() == 0 || meta.len() > max_bytes as u64 {
         return Err(DENIED);
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(SOURCE_MAX as u64 + 1)
+    file.take(max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| DENIED)?;
     if bytes.len() != meta.len() as usize {

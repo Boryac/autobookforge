@@ -61,10 +61,10 @@ def preview_uploaded_cleaner(stream: BinaryIO, filename: str | None, *, remove_a
             "draft_download_receipt": _download_receipt(report) if draft else None}
 
 
-def download_uploaded_cleaner(stream: BinaryIO, filename: str | None, *, source_sha256: str,
+def verify_uploaded_cleaner(stream: BinaryIO, filename: str | None, *, source_sha256: str,
                               draft_utf8_sha256: str, download_receipt: str, remove_ads: bool = False,
                               normalize_spaces: bool = False, smart_linebreak: bool = False,
-                              paragraph_indent: bool = False) -> bytes:
+                              paragraph_indent: bool = False) -> tuple[dict, bytes]:
     signed_fields = (source_sha256, draft_utf8_sha256, download_receipt)
     if any(not isinstance(value, str) or not _DIGEST_RE.fullmatch(value) for value in signed_fields):
         raise CleanerDraftChanged("Expected current exact preview receipt.")
@@ -76,4 +76,8 @@ def download_uploaded_cleaner(stream: BinaryIO, filename: str | None, *, source_
             or not hmac.compare_digest(draft_utf8_sha256, report["draft_utf8_sha256"])
             or not hmac.compare_digest(download_receipt, _download_receipt(report))):
         raise CleanerDraftChanged("Cleaner draft does not match the current preview.")
-    return draft
+    return report, draft
+
+
+def download_uploaded_cleaner(stream: BinaryIO, filename: str | None, **receipt) -> bytes:
+    return verify_uploaded_cleaner(stream, filename, **receipt)[1]

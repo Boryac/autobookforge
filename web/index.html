@@ -68,6 +68,44 @@
             <ol id="cleanerPreviewChanges"></ol>
             <button type="button" class="chip" id="btnCleanerDraft" hidden disabled>下载未审批的 TXT 副本</button>
             <p id="cleanerDraftStatus" role="status"></p>
+            <details id="cleanerReviewedExport" hidden>
+              <summary>审核后导出这份草稿（EPUB）</summary>
+              <p>请先逐项核对变化、未审核 TXT 草稿和章节清单。这里采用草稿中的原章名和行号，不再清洗、不改原稿。</p>
+              <details>
+                <summary>章节确认清单怎么写？</summary>
+                <p>用预览草稿的 SHA-256，不是原稿。章名逐字照抄，行号从 1 起算、空行也计，确认 2–128 章。</p>
+                <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{
+  "schema": "autobookforge.cross-chapter-repetition-scope.v1",
+  "source_sha256": "换成预览草稿指纹",
+  "chapters": [
+    {"line": 1, "heading": "第一章 夜雨"},
+    {"line": 14, "heading": "第二章 手札"}
+  ],
+  "protected_ranges": []
+}</pre>
+              </details>
+              <label for="cleanerExportScope">草稿的章节确认 JSON（最多 32 KiB）</label>
+              <input type="file" id="cleanerExportScope" accept=".json,application/json">
+              <label for="cleanerExportTitle">书名</label>
+              <input type="text" id="cleanerExportTitle" maxlength="160">
+              <label for="cleanerExportAuthor">作者或编者</label>
+              <input type="text" id="cleanerExportAuthor" maxlength="100">
+              <label for="cleanerExportStyle">版式</label>
+              <select id="cleanerExportStyle">
+                <option value="literary">文艺</option><option value="classic">古籍</option>
+                <option value="guoxue">国学</option><option value="minimal">简约</option>
+                <option value="business">商务</option><option value="largeprint">大字</option>
+                <option value="doublecolumn">双栏</option>
+              </select>
+              <label for="cleanerExportLanguage">语言</label>
+              <select id="cleanerExportLanguage">
+                <option value="zh-Hans">简体中文</option><option value="zh-Hant">繁体中文</option>
+                <option value="en">英语</option>
+              </select>
+              <label><input type="checkbox" id="cleanerExportConfirmed"> 我已核对全部变化、草稿及章名，确认用这份草稿生成 EPUB 候选稿</label>
+              <button type="button" class="chip" id="btnCleanerExport" disabled>下载已审核草稿的 EPUB 候选稿</button>
+              <p id="cleanerExportStatus" role="status"></p>
+            </details>
           </div>
         </details>
       </div>
@@ -288,6 +326,8 @@
                 <button type="button" data-value="reviewworksheet" data-layout-candidate aria-pressed="false"><span>复习页</span><small>宽屏将四项及以上的自测选项排成双列，答案在列表后折叠，随 EPUB 提供。</small></button>
                 <button type="button" data-value="witnessfolio" data-layout-candidate aria-pressed="false"><span>异文校勘</span><small>宽屏并读两个作者指定的底本，可在其下保留作者的取舍与理由。需要异文清单。</small></button>
                 <button type="button" data-value="codefolio" data-layout-candidate aria-pressed="false"><span>代码例</span><small>宽屏并排代码与作者说明，保留缩进和空行。需要原稿中的代码围栏及代码例清单。</small></button>
+                <button type="button" data-value="researchfolio" data-layout-candidate aria-pressed="false"><span>论文页</span><small>按原稿呈现论文题名、署名和摘要，宽屏以侧栏容纳作者提供的关键词。需要论文卷首清单。</small></button>
+                <button type="button" data-value="mapplate" data-layout-candidate aria-pressed="false"><span>地图图例</span><small>宽屏并读作者指定的地图与有序图例，窄屏保持原稿顺序。需要单图和配套图例清单。</small></button>
               </div>
             </details>
             <p id="teacherLayoutBoundary" class="layout-selection">「讲席」仅用于命令行教师用册，不参与普通 Web 转换；请用 <code>exercise-edition --edition teacher --teacher-style teacherfolio</code>。</p>
@@ -296,6 +336,7 @@
               <p class="layout-selection" id="layoutStructureHint" role="status"></p>
               <button type="button" class="chip" id="layoutPickManifest" hidden>选择对应清单</button>
               <button type="button" class="chip" id="layoutPickComposition" aria-controls="compositionUpload" hidden>打开整书结构清单</button>
+              <button type="button" class="chip" id="layoutPickSupport" hidden>选择单图 JSON</button>
               <button type="button" class="chip" id="layoutPickAsset" aria-controls="illustratedLessonPng" hidden>选择清单中的 PNG</button>
               <button type="button" class="chip" id="layoutCheckManifest" aria-controls="authoredPreflightStatus" hidden>检查选段（不导出）</button>
             </div>
@@ -363,6 +404,17 @@
           <label for="inlineFigurePng">清单指定的 PNG</label>
           <input type="file" id="inlineFigurePng" accept=".png,image/png" aria-describedby="inlineFigureHint">
           <small id="inlineFigureHint">单张静态 PNG（最多 2 MiB、400 万像素）与最多 16 KiB 的 UTF-8 JSON；章名或原文段落、文件名及 SHA-256 须精确一致。</small>
+          <details class="layout-candidates">
+            <summary>插图集合和书末目录</summary>
+            <label for="figureCollectionFile">章插图集合 JSON</label>
+            <input type="file" id="figureCollectionFile" accept=".json,application/json" aria-describedby="figureCollectionHint">
+            <label for="figureCollectionPngs">2–8 张清单指定的 PNG</label>
+            <input type="file" id="figureCollectionPngs" accept=".png,image/png" multiple aria-describedby="figureCollectionHint">
+            <label for="figureIndexFile">书末插图目录 JSON（可选）</label>
+            <input type="file" id="figureIndexFile" accept=".json,application/json" aria-describedby="figureCollectionHint">
+            <small id="figureCollectionHint">TXT 最多 1 MiB，集合 JSON 最多 16 KiB，目录 JSON 最多 32 KiB。每张 PNG 最多 2 MiB 和 400 万像素，图片合计最多 8 MiB。仅横排 EPUB，请关闭纠错与 LLM，不混用其他清单。</small>
+            <button type="button" class="chip" id="figureCollectionPreflight" aria-controls="authoredPreflightStatus">检查插图集合（不导出）</button>
+          </details>
           <label for="illustratedLessonFile">亲子阅读清单（可选，不能与其他清单合用）</label>
           <input type="file" id="illustratedLessonFile" accept=".json,application/json" aria-describedby="illustratedLessonHint">
           <label for="illustratedLessonPng">清单中的一张 PNG</label>
@@ -371,6 +423,12 @@
           <label for="authoredTimelineFile">时间线清单（可选，不能与其他清单合用）</label>
           <input type="file" id="authoredTimelineFile" accept=".json,application/json" aria-describedby="authoredTimelineHint">
           <small id="authoredTimelineHint">UTF-8 JSON 不超过 16 KiB；声明同一章中的标题及 2–8 组原稿日期和事件，不推断日期或重排。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredMapPlateFile">地图图例清单（需配合单张章内插图）</label>
+          <input type="file" id="authoredMapPlateFile" accept=".json,application/json" aria-describedby="authoredMapPlateHint">
+          <small id="authoredMapPlateHint">16 KiB 以内的本地 UTF-8 图例 JSON，另选单图 JSON 和对应 PNG。原稿不得超过 1 MiB；仅横排 EPUB，关闭纠错和 LLM。</small>
+          <label for="authoredResearchFile">论文卷首清单（论文页版式必选）</label>
+          <input type="file" id="authoredResearchFile" accept=".json,application/json" aria-describedby="authoredResearchHint">
+          <small id="authoredResearchHint">32 KiB 以内的本地 UTF-8 JSON，TXT 不超过 1 MiB；仅横排 EPUB，关闭纠错与 LLM，不混用清单。</small>
           <label for="authoredCodeExampleFile">代码例清单（代码例版式必选）</label>
           <input type="file" id="authoredCodeExampleFile" accept=".json,application/json" aria-describedby="authoredCodeExampleHint">
           <small id="authoredCodeExampleHint">20 KiB 以内的本地 UTF-8 JSON，TXT 不超过 1 MiB；仅横排 EPUB，请关闭纠错与 LLM，不混用清单。不会运行代码。</small>
@@ -474,6 +532,35 @@
           <button class="btn-primary" id="btnStart">开始处理</button>
           <button class="chip chip-block" id="btnReset">重新选择文件</button>
         </div>
+
+        <details class="layout-candidates" id="privateEdition">
+          <summary>私有版本快照：准备归档与恢复</summary>
+          <p>只在当前浏览器计算文件指纹，不上传、不保存。页面仅生成手动 PowerShell 命令，不会归档或恢复文件。</p>
+          <fieldset>
+            <legend>准备归档</legend>
+            <label for="privateSource">原稿 TXT 或 Markdown</label>
+            <input type="file" id="privateSource" accept=".txt,.md,.markdown">
+            <label for="privateConfig">Bookfile 或导出配置</label>
+            <input type="file" id="privateConfig" accept=".toml,.json,.yaml,.yml">
+            <label for="privateEpub">已导出的 EPUB</label>
+            <input type="file" id="privateEpub" accept=".epub,application/epub+zip">
+            <label for="privateEpubPin">已核验的 EPUB SHA-256（可选）</label>
+            <input type="text" id="privateEpubPin" autocomplete="off" spellcheck="false">
+            <button type="button" class="chip" id="privatePrepareCreate" aria-controls="privateCreateStatus privateCreateCommand">核对文件并准备归档命令</button>
+            <p id="privateCreateStatus" role="status" style="overflow-wrap:anywhere"></p>
+            <textarea id="privateCreateCommand" cols="28" rows="6" readonly hidden aria-label="手动归档命令"></textarea>
+          </fieldset>
+          <fieldset>
+            <legend>准备恢复</legend>
+            <label for="privateArchive">本地快照 ZIP</label>
+            <input type="file" id="privateArchive" accept=".zip,application/zip">
+            <label for="privateArchivePin">创建回执中的 archive_sha256</label>
+            <input type="text" id="privateArchivePin" autocomplete="off" spellcheck="false">
+            <button type="button" class="chip" id="privatePrepareRestore" aria-controls="privateRestoreStatus privateRestoreCommand">核对 ZIP 并准备恢复命令</button>
+            <p id="privateRestoreStatus" role="status"></p>
+            <textarea id="privateRestoreCommand" cols="28" rows="5" readonly hidden aria-label="手动恢复命令"></textarea>
+          </fieldset>
+        </details>
       </div>
 
       <!-- LLM 增强 -->
@@ -593,5 +680,6 @@
 </div>
 
 <script src="app.js"></script>
+<script src="/web/private-edition.js"></script>
 </body>
 </html>

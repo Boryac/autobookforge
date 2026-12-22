@@ -1,0 +1,15 @@
+# Open source-first trial: Chinese episode headings
+
+We inspected the original MIT-licensed [zh-chapter-splitter v0.1.0 source at d7e0dd0c008f19ba0e5e2fdcf7edb36ac8d3eecd](https://github.com/felixchaos/zh-chapter-splitter/tree/d7e0dd0c008f19ba0e5e2fdcf7edb36ac8d3eecd) as local-review inputs only. The exact public source files were read as UTF-8 and parsed as inert Python syntax, never imported, executed, installed or added to the project.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [LICENSE](https://raw.githubusercontent.com/felixchaos/zh-chapter-splitter/d7e0dd0c008f19ba0e5e2fdcf7edb36ac8d3eecd/LICENSE) | 1,072 | `d20252399e1a0a7cea244c99a9af2f192d15e58d82085ce2cd67bc0a55744821` |
+| [sanitize.py](https://raw.githubusercontent.com/felixchaos/zh-chapter-splitter/d7e0dd0c008f19ba0e5e2fdcf7edb36ac8d3eecd/src/zh_chapter_splitter/sanitize.py) | 7,006 | `77feca51b8abe3a08d4f840dc9249fca55f5ae7337d2f28ede1fc24010d09225` |
+| [filters.py](https://raw.githubusercontent.com/felixchaos/zh-chapter-splitter/d7e0dd0c008f19ba0e5e2fdcf7edb36ac8d3eecd/src/zh_chapter_splitter/filters.py) | 8,260 | `ea00c37fd447a3975c558cd0f5ba5dd9e33e3944b6b844a24641f3ff07e9f8a4` |
+| [adaptive_split.py](https://raw.githubusercontent.com/felixchaos/zh-chapter-splitter/d7e0dd0c008f19ba0e5e2fdcf7edb36ac8d3eecd/src/zh_chapter_splitter/adaptive_split.py) | 17,084 | `3201268c6fe6c0bfe93fd6b99dd50914a68d0d1502e66263a838f74de3224820` |
+| [splitter.py](https://raw.githubusercontent.com/felixchaos/zh-chapter-splitter/d7e0dd0c008f19ba0e5e2fdcf7edb36ac8d3eecd/src/zh_chapter_splitter/splitter.py) | 49,562 | `83fd9a686b682679fad039d2ee3a748e4ce738bdd750491e02712fd892f11d2b` |
+
+The adaptable insight was to recognize a separate episode heading rather than shoehorn it into the chapter/volume labels. We deliberately did not adopt the upstream sanitizer (it can remove whole URL-bearing lines or cut prose after certain notice words), author-note/title heuristics, divider promotion, or whole candidate-scoring/post-processing chain. We reused no upstream code or rule text.
+
+The Python splitter now accepts framed `【第…话】` / `【第…話】` (optional short title after the closing bracket) and `第…话：短标题` / `第…話：短标题`, including an ASCII colon. There must be at least two bounded, positively numbered and strictly increasing episode headings in the manuscript. Numbering gaps are retained as authored; singletons, duplicates and resets are not auto-promoted. Existing closed code fences, prose-shaped titles and the surrounding blank-line check protect sample code and narrative. The exact accepted heading and internal spacing are retained. The Rust `abf-ingest` legacy reconstruct route implements the same conservative episode boundary policy independently, using authored byte offsets and at most 4,096 eligible episode rows; explicit Markdown heading behavior is unchanged. The shared UTF-8 fixture checked in by both suites covers the exact titles, an ordinal gap, Unicode/full-width syntax, dialogue and a fenced example. It demonstrates this bounded compatibility case, not equivalence across all legacy heading heuristics or all Chinese ordinal spellings.

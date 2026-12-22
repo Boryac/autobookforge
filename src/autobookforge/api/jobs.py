@@ -25,7 +25,10 @@ from ..core.authored_epigraph import AuthoredEpigraph
 from ..core.authored_bibliography import AuthoredBibliography
 from ..core.authored_procedure import AuthoredProcedure
 from ..core.authored_sidenote import AuthoredSidenote
-from ..core.chapter_figure import InlineFigureSpec
+from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec
+from ..core.figure_index import FigureIndexSelection
+from ..core.authored_map_plate import AuthoredMapPlate
+from ..core.authored_research_folio import AuthoredResearchFolio
 from ..core.authored_code_example import AuthoredCodeExample
 from ..core.authored_witness_comparison import AuthoredWitnessComparison
 from ..core.parallel_text import ParallelSelection
@@ -113,7 +116,10 @@ class Job:
     _authored_bibliography: AuthoredBibliography | None = field(default=None, repr=False)
     _authored_procedure: AuthoredProcedure | None = field(default=None, repr=False)
     _authored_sidenote: AuthoredSidenote | None = field(default=None, repr=False)
-    _inline_figure: InlineFigureSpec | None = field(default=None, repr=False)
+    _figure_index: FigureIndexSelection | None = field(default=None, repr=False)
+    _inline_figure: InlineFigureSpec | InlineFigureCollection | None = field(default=None, repr=False)
+    _authored_map_plate: AuthoredMapPlate | None = field(default=None, repr=False)
+    _authored_research_folio: AuthoredResearchFolio | None = field(default=None, repr=False)
     _authored_code_example: AuthoredCodeExample | None = field(default=None, repr=False)
     _authored_witness_comparison: AuthoredWitnessComparison | None = field(default=None, repr=False)
     _parallel_text: ParallelSelection | None = field(default=None, repr=False)
@@ -169,10 +175,13 @@ class JobManager:
         authored_bibliography: AuthoredBibliography | None = None,
         authored_procedure: AuthoredProcedure | None = None,
         authored_sidenote: AuthoredSidenote | None = None,
-        inline_figure: InlineFigureSpec | None = None,
+        inline_figure: InlineFigureSpec | InlineFigureCollection | None = None,
+        figure_index: FigureIndexSelection | None = None,
         parallel_text: ParallelSelection | None = None,
         authored_witness_comparison: AuthoredWitnessComparison | None = None,
         authored_code_example: AuthoredCodeExample | None = None,
+        authored_research_folio: AuthoredResearchFolio | None = None,
+        authored_map_plate: AuthoredMapPlate | None = None,
     ) -> Job:
         job = Job(
             id=uuid.uuid4().hex[:12],
@@ -198,9 +207,12 @@ class JobManager:
             _authored_procedure=authored_procedure,
             _authored_sidenote=authored_sidenote,
             _inline_figure=inline_figure,
+            _figure_index=figure_index,
             _parallel_text=parallel_text,
             _authored_witness_comparison=authored_witness_comparison,
             _authored_code_example=authored_code_example,
+            _authored_research_folio=authored_research_folio,
+            _authored_map_plate=authored_map_plate,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -273,9 +285,12 @@ class JobManager:
                         job._authored_sidenote = None
                         job._authored_composition = None
                         job._inline_figure = None
+                        job._figure_index = None
                         job._parallel_text = None
                         job._authored_witness_comparison = None
                         job._authored_code_example = None
+                        job._authored_research_folio = None
+                        job._authored_map_plate = None
                         job._authored_verse = None
                         job._scholarly_note = None
                         job.status = "error"
@@ -344,9 +359,12 @@ class JobManager:
                 authored_procedure=job._authored_procedure,
                 authored_sidenote=job._authored_sidenote,
                 inline_figure=job._inline_figure,
+                figure_index=job._figure_index,
                 parallel_text=job._parallel_text,
                 authored_witness_comparison=job._authored_witness_comparison,
                 authored_code_example=job._authored_code_example,
+                authored_research_folio=job._authored_research_folio,
+                authored_map_plate=job._authored_map_plate,
                 max_source_bytes=opts.get("max_source_bytes"),
             )
             result: PipelineResult = pipeline.run(job.input_path, options, self._update_progress(job))
@@ -372,9 +390,12 @@ class JobManager:
                 job._authored_sidenote = None
                 job._authored_composition = None
                 job._inline_figure = None
+                job._figure_index = None
                 job._parallel_text = None
                 job._authored_witness_comparison = None
                 job._authored_code_example = None
+                job._authored_research_folio = None
+                job._authored_map_plate = None
                 job._authored_verse = None
                 job._scholarly_note = None
                 job.finished_at = time.time()

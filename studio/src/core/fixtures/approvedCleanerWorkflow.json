@@ -1,0 +1,28 @@
+{
+  "sourceName": "workflow-source.txt",
+  "source": "﻿第一章 夜航\r\n\r\n请收藏本站 www.example.com\r\n\r\n水从桥洞流过，街灯照着潮湿的石阶。\r\n巡夜人记下了入夜后的第一声钟。\r\n\r\n岸边的孩子折了一只纸舟。\r\n\r\n气象簿记录了清晨的水温。\r\n\r\n小船靠岸，船客慢慢走上长阶。\r\n\r\n灰色窗帘被风吹起了两次。\r\n\r\n第二章 归航\r\n\r\n正文如下：\r\n\r\n~~~text\r\n  <ref>&  \r\n\r\n  第一章 第一章 垃圾目录\r\n~~~\r\n\r\n来源：https://archive.example.org/entry\r\n",
+  "report": "{\n  \"kind\": \"cleaner-fidelity-review-v1\",\n  \"source_sha256\": \"7e837d25a8d201bff4cba08a36caacd7ba348d0d54312833d926a61b4b22481c\",\n  \"source_basename_sha256\": \"bc307add82db94c0dc59589c8c188d67178039c50576355b85e79750ddebf87a\",\n  \"draft_utf8_sha256\": \"8cebb80c7230121b493c1a8a37c89cbf1bc9ff21209325eb4c85c18710b4621d\",\n  \"disposition\": \"human_review_required_no_source_changes_or_approved_deletions\",\n  \"source_basis\": \"utf8_input_after_optional_bom\",\n  \"offset_unit\": \"unicode_code_point\",\n  \"options\": {\n    \"remove_ads\": true,\n    \"normalize_spaces\": false,\n    \"smart_linebreak\": false,\n    \"paragraph_indent\": false\n  },\n  \"production_cleaner_stats\": {\n    \"lines_in\": 27,\n    \"lines_out\": 14,\n    \"ads_removed\": 1,\n    \"llm_ads_removed\": 0,\n    \"inline_ads_stripped\": 0,\n    \"meta_removed\": 0,\n    \"headings_protected\": 2,\n    \"blanks_collapsed\": 1,\n    \"lines_merged\": 0,\n    \"spaces_normalized\": 0\n  },\n  \"newline_evidence\": {\n    \"source_crlf\": 26,\n    \"source_lone_cr\": 0,\n    \"source_ends_with_line_break\": true,\n    \"draft_ends_with_line_break\": false\n  },\n  \"changed_span_count\": 1,\n  \"truncated\": false,\n  \"line_tallies\": {\n    \"equal_source_lines\": 24,\n    \"source_lines_in_changed_spans\": 2,\n    \"draft_lines_in_changed_spans\": 0\n  },\n  \"changed_spans\": [\n    {\n      \"alignment\": \"delete\",\n      \"source\": {\n        \"first_line\": 2,\n        \"end_line_exclusive\": 4,\n        \"start\": 8,\n        \"end\": 31\n      },\n      \"draft\": {\n        \"first_line\": 2,\n        \"end_line_exclusive\": 2,\n        \"start\": 7,\n        \"end\": 7\n      }\n    }\n  ]\n}\n",
+  "draft": "第一章 夜航\n\n水从桥洞流过，街灯照着潮湿的石阶。\n巡夜人记下了入夜后的第一声钟。\n\n岸边的孩子折了一只纸舟。\n\n气象簿记录了清晨的水温。\n\n小船靠岸，船客慢慢走上长阶。\n\n灰色窗帘被风吹起了两次。\n\n第二章 归航\n\n正文如下：\n\n~~~text\n  <ref>&  \n\n  第一章 第一章 垃圾目录\n~~~\n\n来源：https://archive.example.org/entry",
+  "decision": "{\n  \"schema\": \"autobookforge.cleaner-draft-decision.v1\",\n  \"decision\": \"accept\",\n  \"source_sha256\": \"7e837d25a8d201bff4cba08a36caacd7ba348d0d54312833d926a61b4b22481c\",\n  \"report_sha256\": \"2d0fef9127d59eedeee69a8f8d63845caffa44fd4cceaf5df2220c95bbe9934f\",\n  \"draft_utf8_sha256\": \"8cebb80c7230121b493c1a8a37c89cbf1bc9ff21209325eb4c85c18710b4621d\"\n}",
+  "approval": {
+    "state": "author_accepted_cleaner_copy_written",
+    "source_sha256": "7e837d25a8d201bff4cba08a36caacd7ba348d0d54312833d926a61b4b22481c",
+    "report_sha256": "2d0fef9127d59eedeee69a8f8d63845caffa44fd4cceaf5df2220c95bbe9934f",
+    "decision_sha256": "e466aeec91e3620bab6f0c0cde7c35b69abaf29a92302956030acc4e8ab91f83",
+    "output_sha256": "8cebb80c7230121b493c1a8a37c89cbf1bc9ff21209325eb4c85c18710b4621d",
+    "publication_approved": false
+  },
+  "scope": "{\n  \"schema\": \"autobookforge.cross-chapter-repetition-scope.v1\",\n  \"source_sha256\": \"8cebb80c7230121b493c1a8a37c89cbf1bc9ff21209325eb4c85c18710b4621d\",\n  \"chapters\": [\n    {\n      \"line\": 1,\n      \"heading\": \"第一章 夜航\"\n    },\n    {\n      \"line\": 14,\n      \"heading\": \"第二章 归航\"\n    }\n  ],\n  \"protected_ranges\": []\n}\n",
+  "chapters": [
+    {
+      "line": 1,
+      "heading": "第一章 夜航"
+    },
+    {
+      "line": 14,
+      "heading": "第二章 归航"
+    }
+  ],
+  "title": "清洗复排验收样本",
+  "author": "合成作者"
+}

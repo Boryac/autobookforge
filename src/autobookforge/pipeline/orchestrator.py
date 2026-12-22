@@ -22,6 +22,12 @@ from ..core.authored_chapter_scope import validate_explicit_chapter_numbering
 from ..core.authored_letter import AuthoredLetter, prepare_authored_letter, select_authored_letter
 from ..core.authored_external_link import AuthoredExternalLink, prepare_authored_external_link
 from ..core.authored_sidenote import AuthoredSidenote, prepare_authored_sidenote
+from ..core.authored_stanza_pairs import StanzaPairsSelection, locate_stanza_pairs, prepare_stanza_pairs
+from ..core.authored_castfolio import CastfolioSelection, locate_castfolio_source, prepare_castfolio
+from ..core.authored_map_plate import AuthoredMapPlate, locate_map_plate_rows, prepare_map_plate
+from ..core.authored_research_folio import (
+    AuthoredResearchFolio, locate_research_source, prepare_authored_research_folio,
+)
 from ..core.authored_code_example import (
     AuthoredCodeExample, locate_authored_code_example, locate_code_example_source,
 )
@@ -43,7 +49,9 @@ from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note
 from ..core.authored_verse import AuthoredVerse, prepare_verse
 from ..core.annals import AnnalRecord, prepare_annal
 from ..core.boilerplate import AdConfig
-from ..core.figure_index import FigureIndexSelection, prepare_figure_index
+from ..core.figure_index import (
+    FIGURE_INDEX_RETURN_LABEL, FIGURE_INDEX_TITLE, FigureIndexSelection, prepare_figure_index,
+)
 from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec, figures_are_openers, prepare_figures
 from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
 from ..core.encoding import SourceAdmissionError, detect_and_convert
@@ -196,6 +204,10 @@ class PipelineOptions:
     magazine_feature: MagazineFeature | None = None
     authored_witness_comparison: AuthoredWitnessComparison | None = None
     authored_code_example: AuthoredCodeExample | None = None
+    authored_research_folio: AuthoredResearchFolio | None = None
+    authored_map_plate: AuthoredMapPlate | None = None
+    authored_castfolio: CastfolioSelection | None = None
+    authored_stanza_pairs: StanzaPairsSelection | None = None
     authored_self_check: AuthoredSelfCheck | None = None
     authored_sidenote: AuthoredSidenote | None = None
     authored_external_link: AuthoredExternalLink | None = None
@@ -324,7 +336,8 @@ class AutoBookPipeline:
         return params
 
     # -- 字体与版式 --
-    def _font_plan(self, opts: "PipelineOptions", book: BookSplit, title: str, author: str):
+    def _font_plan(self, opts: "PipelineOptions", book: BookSplit, title: str, author: str,
+                   *, figure_text: tuple[str, ...] = ()):
         """按风格与用户覆盖子集化内嵌字体；失败返回 None，不影响主链路。"""
         try:
             reg = FontRegistry.load()
@@ -341,6 +354,7 @@ class AutoBookPipeline:
         for ch in book.chapters:
             texts.append(ch.title or "")
             texts.append(ch.content or "")
+        texts.extend(figure_text)
         # The plan returns font bytes, so per-export staging need not outlive it.
         with TemporaryDirectory(prefix="abf-font-plan-") as staging:
             return reg.plan(
@@ -588,8 +602,59 @@ class AutoBookPipeline:
             ))
         ):
             return PipelineResult(False, input_path, "", "", message="插图目录需要独立的插图集合及横排 EPUB，请关闭 LLM 和分节页饰。")
+        research = opts.authored_research_folio
+        if normalize_style(opts.style) == "researchfolio" and research is None:
+            return PipelineResult(False, input_path, "", "", message="论文页版式需要作者明确指定的论文卷首清单。")
+        if research is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or opts.correct_level != 0 or opts.page_ornament.strip().lower() == "segment"
+            or any(layout is not None for layout in (
+                *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography,
+                opts.public_edition_history, witness, code_example, index_selection,
+            ))
+        ):
+            return PipelineResult(False, input_path, "", "", message="论文页仅支持独立横排 EPUB，请关闭纠错、LLM 和分节页饰。")
+        map_plate = opts.authored_map_plate
+        style_id = normalize_style(opts.style)
+        if style_id == "mapplate" and map_plate is None:
+            return PipelineResult(False, input_path, "", "", message="地图图例需要作者声明。")
+        if map_plate is not None and (
+            style_id not in {"mapplate", "literary"} or type(opts.inline_figure) is not InlineFigureSpec
+            or [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or opts.correct_level != 0 or opts.page_ornament.strip().lower() == "segment"
+            or opts.stack_chapter_art or any(layout is not None for layout in (
+                *(item for item in attached_with_composition if item is not opts.inline_figure),
+                opts.authored_system_panel, opts.authored_bibliography, opts.public_edition_history,
+                witness, code_example, index_selection, research,
+            ))
+        ):
+            return PipelineResult(False, input_path, "", "", message="Mapplate requires one inline map, horizontal EPUB and no other authored layout, correction or LLM.")
+        castfolio = opts.authored_castfolio
+        if style_id == "castfolio" and castfolio is None:
+            return PipelineResult(False, input_path, "", "", message="Castfolio requires an exact author-declared cast roster.")
+        if castfolio is not None and (
+            style_id not in {"castfolio", "literary"} or [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+            or opts.vertical or opts.llm or opts.correct_level != 0 or opts.page_ornament.strip().lower() == "segment"
+            or opts.stack_chapter_art or any(layout is not None for layout in (
+                *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography,
+                opts.public_edition_history, witness, code_example, index_selection, research, map_plate,
+            ))
+        ):
+            return PipelineResult(False, input_path, "", "", message="Castfolio requires standalone horizontal EPUB without correction or LLM.")
+        stanza_pairs = opts.authored_stanza_pairs
+        if style_id == "stanzapair" and stanza_pairs is None:
+            return PipelineResult(False, input_path, "", "", message="Stanzapair requires exact author-declared facing stanzas.")
+        if stanza_pairs is not None and (
+            style_id not in {"stanzapair", "literary"} or [fmt.strip().lower() for fmt in opts.formats] != ["epub"]
+            or opts.vertical or opts.llm or opts.correct_level != 0 or opts.page_ornament.strip().lower() == "segment"
+            or opts.stack_chapter_art or any(layout is not None for layout in (
+                *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography,
+                opts.public_edition_history, witness, code_example, index_selection, research, map_plate, castfolio,
+            ))
+        ):
+            return PipelineResult(False, input_path, "", "", message="Stanzapair requires standalone horizontal EPUB without correction or LLM.")
         explicit_layout = any(entry is not None for entry in (
-            *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography, witness, code_example, index_selection
+            *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography, witness, code_example, index_selection, research, map_plate, castfolio, stanza_pairs
         ))
 
         # 1) 编码检测
@@ -634,10 +699,30 @@ class AutoBookPipeline:
         offline = (opts.authored_external_link is not None or opts.authored_letter is not None
                    or chat_with_figures or opts.reviewed_cover is not None or opts.authored_composition is not None
                    or opts.authored_system_panel is not None or opts.authored_bibliography is not None or witness is not None
-                   or code_example is not None or index_selection is not None)
+                   or code_example is not None or index_selection is not None or research is not None or map_plate is not None or castfolio is not None or stanza_pairs is not None)
         runner = None if offline else self._setup_runner(opts)
         clean_opts = self._clean_options(opts.indent_mode)
         raw_text = decoded.text
+        if stanza_pairs is not None:
+            try:
+                clean_opts["protected_literal_rows"] = frozenset(locate_stanza_pairs(raw_text, stanza_pairs))
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"Facing stanza source did not validate: {exc}")
+        if castfolio is not None:
+            try:
+                clean_opts["protected_literal_rows"] = frozenset(locate_castfolio_source(raw_text, castfolio))
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"Castfolio source did not validate: {exc}")
+        if map_plate is not None:
+            try:
+                clean_opts["protected_literal_rows"] = frozenset(locate_map_plate_rows(raw_text, map_plate))
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"Mapplate source did not validate: {exc}")
+        if research is not None:
+            try:
+                clean_opts["protected_literal_rows"] = locate_research_source(raw_text, research)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"原稿论文卷首无法校验：{exc}")
         if code_example is not None:
             try:
                 span = locate_code_example_source(raw_text, code_example)
@@ -684,7 +769,7 @@ class AutoBookPipeline:
         cb("cleaning", 0, 1, "清洗文本")
         t = time.perf_counter()
         src_name = os.path.basename(input_path)
-        if witness is not None or code_example is not None or any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
+        if stanza_pairs is not None or castfolio is not None or map_plate is not None or research is not None or witness is not None or code_example is not None or any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
             clean_opts["smart_linebreak"] = False
         prepared = prepare(raw_text, filename=src_name, **clean_opts)
         cleaned = prepared.text
@@ -704,11 +789,11 @@ class AutoBookPipeline:
         elif meta.title:
             title = meta.title
         else:
-            title = fn_title if len(fn_title) >= 2 else infer_title(cleaned)
-        author = opts.author or meta.author or extract_author(cleaned) or "佚名"
+            title = fn_title if len(fn_title) >= 2 else ("论文集" if research is not None else infer_title(cleaned))
+        author = opts.author or meta.author or (extract_author(cleaned) if research is None else None) or "佚名"
         if split_opts is None:
             split_opts = self._split_options()
-        if witness is not None or code_example is not None or any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
+        if stanza_pairs is not None or castfolio is not None or map_plate is not None or research is not None or witness is not None or code_example is not None or any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
             split_opts["allow_scene_fallback"] = False
         book = split_chapters(cleaned, book_title=title, **split_opts)
         book.title = title
@@ -815,14 +900,36 @@ class AutoBookPipeline:
         correct_stats = {"total": len(correction_dicts), "by_source": by_source, "by_category": by_category, **coverage}
         timings["correcting"] = time.perf_counter() - t
 
+        if castfolio is not None:
+            try:
+                prepare_castfolio(book, castfolio)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"Castfolio chapter did not validate: {exc}")
+
+        if stanza_pairs is not None:
+            try:
+                prepare_stanza_pairs(book, stanza_pairs)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"Facing stanza chapter did not validate: {exc}")
+
         figure_digests: dict[int, str] = {}
+        figure_text: tuple[str, ...] = ()
         if opts.inline_figure is not None:
             try:
-                prepared = (prepare_figure_index(book, opts.inline_figure, index_selection).figures
-                            if index_selection is not None else prepare_figures(book, opts.inline_figure))
+                if map_plate is not None:
+                    prepared = (prepare_map_plate(book, opts.inline_figure, map_plate).figure,)
+                elif index_selection is not None:
+                    prepared = prepare_figure_index(book, opts.inline_figure, index_selection).figures
+                else:
+                    prepared = prepare_figures(book, opts.inline_figure)
                 if opts.scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared):
                     return PipelineResult(False, input_path, title, author, message="章末注释只能与章首插图组合，不能与段后插图组合。")
                 figure_digests = {spec.chapter_index: spec.sha256 for spec, _, _, _ in prepared}
+                # Prepared figures are already pinned to exact visible XHTML placements.
+                # The index reuses their captions and source chapter titles, plus two fixed labels.
+                figure_text = tuple(text for spec, _, _, _ in prepared for text in (spec.alt, spec.caption))
+                if index_selection is not None:
+                    figure_text += (FIGURE_INDEX_TITLE, FIGURE_INDEX_RETURN_LABEL)
                 del prepared
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"章内插图无法导出：{exc}")
@@ -945,6 +1052,12 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"章节代码例无法校验：{exc}")
 
+        if research is not None:
+            try:
+                prepare_authored_research_folio(book, research)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"分章后论文卷首无法校验：{exc}")
+
         if opts.authored_sidenote is not None:
             try:
                 prepare_authored_sidenote(book, opts.authored_sidenote)
@@ -1018,7 +1131,8 @@ class AutoBookPipeline:
         if not opts.dry_run:
             cb("fonts", 0, 1, "准备内嵌字体")
             try:
-                font_plan = self._font_plan(opts, book, title, author)
+                extra_font_args = {"figure_text": figure_text} if figure_text else {}
+                font_plan = self._font_plan(opts, book, title, author, **extra_font_args)
                 font_report = dict(getattr(font_plan, "report", {}) or {})
             except Exception as exc:
                 font_report = {"error": str(exc)[:200]}
@@ -1067,6 +1181,10 @@ class AutoBookPipeline:
                 authored_self_check=opts.authored_self_check,
                 authored_witness_comparison=witness,
                 authored_code_example=code_example,
+                authored_research_folio=research,
+                authored_map_plate=map_plate,
+                authored_castfolio=castfolio,
+                authored_stanza_pairs=stanza_pairs,
                 authored_sidenote=opts.authored_sidenote,
                 authored_external_link=opts.authored_external_link,
                 authored_letter=opts.authored_letter,

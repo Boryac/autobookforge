@@ -20,6 +20,8 @@ import { StudioChapterOpeners } from './StudioChapterOpeners';
 import { StudioIllustratedLesson } from './StudioIllustratedLesson';
 import { StudioAuthoredBibliography } from './StudioAuthoredBibliography';
 import { StudioAuthoredCodeExample } from './StudioAuthoredCodeExample';
+import { StudioAuthoredResearchFolio } from './StudioAuthoredResearchFolio';
+import { StudioAuthoredCastfolio } from './StudioAuthoredCastfolio';
 import { StudioAuthoredGlossary } from './StudioAuthoredGlossary';
 import { StudioAuthoredSidenote } from './StudioAuthoredSidenote';
 import { OutlineTree } from './OutlineTree';
@@ -29,6 +31,7 @@ import { StudioStrictUtf8Intake } from './StudioStrictUtf8Intake';
 import { StudioTextCleaningWorkbench } from './StudioTextCleaningWorkbench';
 import { StudioExerciseEdition } from './StudioExerciseEdition';
 import { StudioPublicEditionHistory } from './StudioPublicEditionHistory';
+import { StudioFontIntakeReview } from './StudioFontIntakeReview';
 import { StudioPublicEpubSample } from './StudioPublicEpubSample';
 import { BookMetadataEditor } from './BookMetadataEditor';
 import { StudioImportProvenance } from './StudioImportProvenance';
@@ -525,6 +528,7 @@ export function StudioMode() {
       <StudioGoldReviewPacket />
       <StudioAuthorStructureSkills />
       <StudioEditorialDesignGate />
+      <StudioFontIntakeReview />
       <StudioExplicitLayoutCandidate />
       <StudioLocalEpubSeries />
       <StudioFixedLayoutPlan />
@@ -554,6 +558,8 @@ export function StudioMode() {
           <StudioAuthoredGlossary ast={ast} />
           <StudioAuthoredBibliography ast={ast} />
           <StudioAuthoredCodeExample />
+          <StudioAuthoredResearchFolio ast={ast} />
+          <StudioAuthoredCastfolio ast={ast} />
           <StudioIllustratedLesson ast={ast} chapter={chapter} />
           <StudioChapterOpeners ast={ast} />
           <StudioChapterArtStack ast={ast} />

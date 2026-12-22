@@ -11,15 +11,20 @@
 //! - [`package`]：ZIP 插件包（`plugin.toml` + entry + `LICENSE`）构建、读取与完整性校验。
 //! - [`registry`]：市场索引（`index.json`）+ 版本解析 + 安装（校验和 / 许可 / 沙箱三重闸门）。
 
+mod editorial_gate;
 pub mod license;
 pub mod manifest;
 pub mod package;
 pub mod permissions;
 pub mod registry;
 
+pub use editorial_gate::{
+    EditorialAudit, EditorialDecision, EditorialGate, EditorialScopeError, ReviewedRange,
+    EDITORIAL_SCOPE_SCHEMA,
+};
 pub use license::{LicenseInfo, PluginLicensePolicy, ThirdPartyNotices};
 pub use manifest::{parse_version, PluginKind, PluginManifest, PLUGIN_SCHEMA_VERSION};
-pub use package::{plugin_checksum, PluginPackage, PackageReport};
+pub use package::{plugin_checksum, PackageReport, PluginPackage};
 pub use permissions::{Operation, Permissions, Sandbox, SandboxPolicy, SandboxReport};
 pub use registry::{install, seed_market, IndexEntry, InstalledPlugin, PluginIndex, VersionReq};
 

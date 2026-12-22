@@ -55,3 +55,48 @@ test('preview and full CLI packages bind a public translation to the exact sourc
     await fs.rm(own,{recursive:true,force:true});
   }
 });
+
+test('multi-pair packets preserve source order, language, and clipped trial confidentiality',async()=>{
+  const parent=await fs.realpath(tmpdir()), dir=await fs.mkdtemp(path.join(parent,'abf-translation-test-'));
+  try{
+    const source=JSON.stringify({title:'Public exact groups',language:'en',chapters:[1,2].map(i=>({title:'Chapter '+i,blocks:[1,2,3].map(p=>({kind:'paragraph',text:'Anchor '+i+'-'+p}))}))});
+    const input=path.join(dir,'book.json'), side=path.join(dir,'translation.json');
+    const pair=(chapter,paragraph,language,direction,translation)=>({chapter,paragraph,anchor:'Anchor '+chapter+'-'+paragraph,language,direction,translation});
+    const translations=[pair(2,1,'es','ltr','SENTINEL WITHHELD OTHER CHAPTER'),pair(1,3,'ar','rtl','SENTINEL WITHHELD LAST PARAGRAPH'),
+      pair(1,2,'ja','ltr','章内の訳文'),pair(1,1,'ar','rtl','ترجمة أولى')];
+    const manifest={schema_version:1,source_sha256:sha(source),pairs:translations};
+    await fs.writeFile(input,source);await fs.writeFile(side,JSON.stringify(manifest));
+    const run=(name,flags)=>spawnSync(process.execPath,[tool,'--input',input,'--out',path.join(dir,name),
+      '--public-translation',side,...flags],{encoding:'utf8'});
+    const read=name=>fs.readFile(path.join(dir,name,'catalog.json'),'utf8');
+    const full=run('full',['--full']);assert.equal(full.status,0,full.stderr);
+    const {validateCatalog,printableChapter}=await import(pathToFileURL(path.join(dir,'full','catalog.mjs')).href);
+    const raw=JSON.parse(await read('full'));
+    const [work]=validateCatalog(raw).works,[edition]=work.editions,[chapter]=edition.chapters;
+    assert.deepEqual(chapter.public_translations.map(x=>[x.paragraph,x.language,x.direction]),[[1,'ar','rtl'],[2,'ja','ltr'],[3,'ar','rtl']]);
+    assert.equal(edition.chapters[1].public_translations[0].text,'SENTINEL WITHHELD OTHER CHAPTER');
+    assert.equal(readerIssueAvailable(edition),false);
+    await assert.rejects(generateRevisionDelta(raw,raw,'full'),/v1|译文/);
+    const html=printableChapter({work,edition,chapter});
+    assert.match(html,/<p>Anchor 1-1<\/p><aside[^>]+>.*?<p lang="ar" dir="rtl">ترجمة أولى<\/p><\/aside>\n<p>Anchor 1-2<\/p><aside[^>]+>.*?<p lang="ja" dir="ltr">章内の訳文<\/p><\/aside>/u);
+    const trial=run('trial',['--trial-chapters','1','--last-chapter-paragraphs','2']);
+    assert.equal(trial.status,0,trial.stderr);
+    const printedTrial=await read('trial');
+    assert.doesNotMatch(printedTrial,/SENTINEL WITHHELD|Anchor 2-|Anchor 1-3|source_sha256|"anchor"/);
+    assert.deepEqual(JSON.parse(printedTrial).works[0].editions[0].chapters[0].public_translations.map(x=>x.paragraph),[1,2]);
+    const errors=[{...manifest,pairs:[translations[0],translations[0]]},{...manifest,pairs:[translations[0]]},
+      {...manifest,pairs:Array.from({length:9},()=>translations[0])},
+      {...manifest,pairs:translations.map((row,i)=>i?row:{...row,anchor:'SECRET WRONG WITHHELD ANCHOR'})}];
+    for(const [i,value] of errors.entries()){
+      await fs.writeFile(side,JSON.stringify(value));
+      const refused=run('invalid-'+i,['--trial-chapters','1']);
+      assert.equal(refused.status,1);
+      assert.doesNotMatch(refused.stderr,/SECRET|SENTINEL/);
+      await assert.rejects(fs.stat(path.join(dir,'invalid-'+i)),{code:'ENOENT'});
+    }
+  }finally{
+    const own=await fs.realpath(dir);
+    assert.equal(path.dirname(own),parent);assert.match(path.basename(own),/^abf-translation-test-/);
+    await fs.rm(own,{recursive:true,force:true});
+  }
+});

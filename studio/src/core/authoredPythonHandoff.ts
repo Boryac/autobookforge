@@ -7,10 +7,15 @@ import { validCompositionChildName } from './authoredCompositionManifest';
 import { validLessonPngName } from './studioIllustratedLesson';
 import { PUBLIC_HISTORY_STYLES, type PublicHistoryStyle } from './studioPublicEditionHistory';
 import { CODE_EXAMPLE_STYLES, type CodeExampleStyle } from './authoredCodeExampleManifest';
+import { RESEARCH_FOLIO_STYLES, type ResearchFolioStyle } from './authoredResearchFolioManifest';
+import { MAP_PLATE_STYLES, type MapPlateStyle } from './authoredMapPlateManifest';
+import { CASTFOLIO_STYLES, type CastfolioStyle } from './authoredCastfolioManifest';
 import { WITNESS_STYLES, type WitnessStyle } from './authoredWitnessManifest';
 
 export const PYTHON_PREVIEW_STYLES = ['literary', 'minimal', 'marginal', 'stepmanual', 'registryfolio', 'versefolio'] as const;
 export type PythonPreviewStyle = typeof PYTHON_PREVIEW_STYLES[number];
+export const FIGURE_COLLECTION_STYLES = [...PYTHON_PREVIEW_STYLES, 'atlasfolio'] as const;
+export type FigureCollectionStyle = typeof FIGURE_COLLECTION_STYLES[number];
 
 const flags = {
   bibliography: '--authored-bibliography', 'annal-record': '--annal-record', 'illustrated-lesson': '--illustrated-lesson', 'chapter-openers': '--inline-figure', composition: '--authored-composition', chat: '--authored-chat', epigraph: '--authored-epigraph',
@@ -97,8 +102,37 @@ export function buildCodeExamplePowerShell(sourceName: string, sourceSha: string
     "--authored-code-example './code-example.json'", [{ name: 'code-example.json', sha: manifestSha }], 'code-example-' + style) : null;
 }
 
+export function buildResearchFolioPowerShell(sourceName: string, sourceSha: string, manifestSha: string, style: ResearchFolioStyle): string | null {
+  return RESEARCH_FOLIO_STYLES.includes(style) ? buildPinnedPreview(sourceName, sourceSha, ['./papers.json'], style,
+    "--authored-research-folio './papers.json'", [{ name: 'papers.json', sha: manifestSha }], 'research-' + style) : null;
+}
+
+export function buildMapPlatePowerShell(sourceName: string, sourceSha: string, pngName: string, pngSha: string, figureSha: string,
+  legendSha: string, style: MapPlateStyle): string | null {
+  if (!validLessonPngName(pngName) || !MAP_PLATE_STYLES.includes(style)) return null;
+  const pins = [{ name: 'map-image.json', sha: figureSha }, { name: 'map-legend.json', sha: legendSha }, { name: pngName, sha: pngSha }];
+  return buildPinnedPreview(sourceName, sourceSha, pins.map(pin => './' + pin.name), style,
+    "--inline-figure './map-image.json' --authored-map-plate './map-legend.json'", pins, 'map-legend-' + style);
+}
+
+export function buildCastfolioPowerShell(sourceName: string, sourceSha: string, manifestSha: string, style: CastfolioStyle): string | null {
+  return CASTFOLIO_STYLES.includes(style) ? buildPinnedPreview(sourceName, sourceSha, ['./cast.json'], style,
+    "--authored-castfolio './cast.json'", [{ name: 'cast.json', sha: manifestSha }], 'cast-' + style) : null;
+}
+
 type FilePin = { name: string; sha: string };
 const exactSha = (value: string) => value.length === 64 && /^[0-9a-f]+$/.test(value);
+
+export function buildFigureCollectionPowerShell(sourceName: string, sourceSha: string, collectionSha: string,
+  images: readonly FilePin[], style: FigureCollectionStyle, indexSha?: string): string | null {
+  if (!FIGURE_COLLECTION_STYLES.includes(style) || images.length < (indexSha === undefined ? 1 : 2) || images.length > 8 ||
+      new Set(images.map(image => image.name.toLowerCase())).size !== images.length ||
+      new Set(images.map(image => image.sha)).size !== images.length || images.some(image => !validLessonPngName(image.name))) return null;
+  const pins = [{ name: 'chapter-openers.json', sha: collectionSha }, ...images];
+  if (indexSha !== undefined) pins.push({ name: 'figure-index.json', sha: indexSha });
+  const args = "--inline-figure './chapter-openers.json'" + (indexSha === undefined ? "" : " --figure-index './figure-index.json'");
+  return buildPinnedPreview(sourceName, sourceSha, pins.map(pin => './' + pin.name), style, args, pins, 'figures-' + style);
+}
 
 export function buildTranscriptCompositionPowerShell(sourceName: string, sourceSha: string, designSha: string,
   children: readonly FilePin[]): string | null {

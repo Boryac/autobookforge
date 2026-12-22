@@ -122,10 +122,111 @@ const CLEANER_PREVIEW_FIELDS = Object.freeze([
 ]);
 let cleanerPreviewRevision = 0;
 let cleanerDraftReceipt = null;
+let cleanerExportRevision = 0;
+
+function bindReviewedCleanerExport(formFor, valuesNow) {
+  const scopeInput = $('#cleanerExportScope'), authority = $('#cleanerExportConfirmed');
+  const button = $('#btnCleanerExport'), status = $('#cleanerExportStatus');
+  const names = ['title','author','style','language'];
+  const inputs = names.map(name => $('#cleanerExport' + name[0].toUpperCase() + name.slice(1)));
+  const refresh = () => {
+    button.disabled = !(authority.checked && scopeInput.files[0] && inputs[0].value.trim() && inputs[1].value.trim());
+  };
+  const reset = () => {
+    cleanerExportRevision++;
+    authority.checked = false;
+    status.textContent = '';
+    refresh();
+  };
+  for (const input of [scopeInput,...inputs]) {
+    input.addEventListener('input',reset);
+    input.addEventListener('change',reset);
+  }
+  authority.addEventListener('change', () => { cleanerExportRevision++; status.textContent = ''; refresh(); });
+  button.addEventListener('click',async () => {
+    const selected = cleanerDraftReceipt, scope = scopeInput.files[0], revision = ++cleanerExportRevision;
+    const chosen = inputs.map(input => input.value.trim());
+    const current = () => selected && selected === cleanerDraftReceipt && selected.file === state.file
+      && selected.values.every((value,i) => value === valuesNow()[i]) && revision === cleanerExportRevision
+      && authority.checked && scope === scopeInput.files[0]
+      && chosen.every((value,i) => value === inputs[i].value.trim());
+    if (!current() || selected.truncated || selected.sourceSha === selected.draftSha) return;
+    if (!scope || !/\.json$/i.test(scope.name) || !scope.size || scope.size > 32 * 1024 || !chosen[0] || !chosen[1]) {
+      status.textContent = '请选择 32 KiB 以内的章节确认 JSON，并填写书名和作者。';
+      return;
+    }
+    if (!globalThis.crypto?.subtle?.digest) {
+      status.textContent = '浏览器无法校验下载指纹，请使用 HTTPS 或本机地址。';
+      return;
+    }
+    const fingerprint = async bytes => Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes)),
+      value => value.toString(16).padStart(2,'0')).join('');
+    const unavailable = '未生成下载。请检查章节清单是否绑定这份草稿，并核对书名和作者。';
+    button.disabled = true;
+    status.textContent = '正在核对并生成 EPUB 候选稿，不会再次清洗。';
+    try {
+      const scopeBytes = await scope.arrayBuffer();
+      if (!current()) return;
+      if (scopeBytes.byteLength !== scope.size) throw new Error('changed scope');
+      const scopeSha = await fingerprint(scopeBytes);
+      if (!current()) return;
+      const form = formFor(selected.file,selected.values);
+      form.append('scope_file',scope);
+      form.append('source_sha256',selected.sourceSha);
+      form.append('draft_utf8_sha256',selected.draftSha);
+      form.append('download_receipt',selected.tag);
+      form.append('confirmed','true');
+      names.forEach((name,i) => form.append(name,chosen[i]));
+      const response = await fetch('/api/cleaner-preview/epub',{method:'POST',body:form,cache:'no-store'});
+      if (!current()) return;
+      if (response.status === 409) {
+        resetCleanerPreview();
+        $('#cleanerPreviewStatus').textContent = '预览已失效。请重新检查原稿，再确认并导出。';
+        return;
+      }
+      const header = name => response.headers?.get(name);
+      const length = Number(header('Content-Length')), chapters = Number(header('X-Chapter-Count'));
+      const epubSha = header('X-EPUB-SHA256');
+      if (!response.ok || header('X-Cleaner-Export-State') !== 'reviewed-candidate'
+          || header('X-Source-SHA256') !== selected.sourceSha || header('X-Draft-SHA256') !== selected.draftSha
+          || header('X-Scope-SHA256') !== scopeSha || header('X-Second-Cleaning') !== 'false'
+          || header('X-Publication-Approved') !== 'false' || !/^[a-f0-9]{64}$/.test(epubSha || '')
+          || !/^application\/epub\+zip(?:;|$)/i.test(header('Content-Type') || '')
+          || !Number.isSafeInteger(chapters) || chapters < 2 || chapters > 128
+          || !Number.isSafeInteger(length) || length < 1 || length > 8 * 1024 * 1024) {
+        status.textContent = response.status === 429 ? '已有清洗导出在处理，请稍后再试。' : unavailable;
+        return;
+      }
+      const bytes = await response.arrayBuffer();
+      if (!current()) return;
+      if (bytes.byteLength !== length || await fingerprint(bytes) !== epubSha) {
+        if (current()) status.textContent = 'EPUB 字节与回执不一致，没有发起下载。';
+        return;
+      }
+      if (!current()) return;
+      const link = document.createElement('a');
+      const href = URL.createObjectURL(new Blob([bytes],{type:'application/epub+zip'}));
+      link.href = href;
+      link.download = 'reviewed-cleaner-' + selected.draftSha.slice(0,12) + '.epub';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href),1000);
+      status.textContent = '已发起 EPUB 候选稿下载：' + chapters + ' 章，未再次清洗，原稿未修改。';
+    } catch { if (current()) status.textContent = unavailable; }
+    finally { if (current()) refresh(); }
+  });
+}
 
 function resetCleanerPreview() {
   cleanerPreviewRevision++;
   cleanerDraftReceipt = null;
+  cleanerExportRevision++;
+  $('#cleanerReviewedExport').hidden = true;
+  $('#cleanerExportScope').value = '';
+  $('#cleanerExportConfirmed').checked = false;
+  $('#btnCleanerExport').disabled = true;
+  $('#cleanerExportStatus').textContent = '';
   $('#btnCleanerDraft').hidden = true;
   $('#btnCleanerDraft').disabled = true;
   $('#cleanerDraftStatus').textContent = '';
@@ -152,6 +253,7 @@ function bindCleanerPreview() {
     CLEANER_PREVIEW_FIELDS.forEach((key,i) => form.append(key,String(values[i])));
     return form;
   };
+  bindReviewedCleanerExport(formFor, valuesNow);
   button.addEventListener('click',async () => {
     const file = state.file;
     resetCleanerPreview();
@@ -215,6 +317,7 @@ function bindCleanerPreview() {
           truncated:report.truncated};
         download.hidden = false;
         download.disabled = false;
+        $('#cleanerReviewedExport').hidden = report.truncated || report.source_sha256 === report.draft_utf8_sha256;
       }
     } catch { if (current()) status.textContent = unavailable; }
     finally { if (current()) button.disabled = false; }
@@ -306,6 +409,11 @@ const LAYOUT_STRUCTURES = Object.freeze({
     hint:'访谈只通过组合清单导入：主清单引用 kind: interview 子清单与稿件章名。子清单需精确匹配 2–4 组原稿问答；同时提供主清单内的其他真实选段，例如另一章的书信。可在 Studio 整理访谈子清单。先检查，再确认同一稿件、清单和设置，不会自动把对话转成访谈。'},
   chronograph: {input:'#authoredTimelineFile', label:'时间线', restriction:'只使用作者声明且与原稿顺序一致的日期和事件，不推断日期或重排。'},
   practicefolio: {input:'#authoredSelfCheckFile', label:'自测', restriction:'只使用作者声明的题目、选项、答案和解析。答案随 EPUB 提供，不适用于保密考试。'},
+  mapplate: {input:'#authoredMapPlateFile', support:'#inlineFigureFile', asset:'#inlineFigurePng', label:'地图图例',
+    missing:'请同时选取图例 JSON、单图 JSON 和对应的 PNG。',
+    restriction:'关闭纠错。原图、图注和图例逐行与原稿对应；不会推断地理位置、坐标或图例。'},
+  researchfolio: {input:'#authoredResearchFile', label:'论文卷首', required:true,
+    restriction:'只匹配章节正文开头的题名、署名、摘要和作者可选的关键词。请关闭纠错；不会生成或补写内容。'},
   codefolio: {input:'#authoredCodeExampleFile', label:'代码例', required:true,
     restriction:'只使用原稿内的题签、完整围栏和作者说明。请关闭纠错；代码仅排版，不运行。'},
   witnessfolio: {input:'#authoredWitnessFile', label:'异文', required:true,
@@ -337,6 +445,10 @@ function refreshLayoutStructure() {
   const choose = $('#layoutPickManifest');
   const check = $('#layoutCheckManifest');
   const pickAsset = $('#layoutPickAsset');
+  const pickSupport = $('#layoutPickSupport');
+  pickSupport.hidden = !setup?.support;
+  if (setup?.support) pickSupport.setAttribute('aria-controls', $(setup.support).id);
+  else pickSupport.removeAttribute('aria-controls');
   pickAsset.hidden = !setup?.asset;
   if (setup?.asset) {
     pickAsset.setAttribute('aria-controls', $(setup.asset).id);
@@ -366,7 +478,8 @@ function refreshLayoutStructure() {
     return;
   }
   const input = $(setup.input);
-  const selected = !!input.files[0] && (!setup.asset || !!$(setup.asset).files[0]);
+  const selected = !!input.files[0] && (!setup.asset || !!$(setup.asset).files[0])
+    && (!setup.support || !!$(setup.support).files[0]);
   choose.textContent = '选择' + setup.label + ' JSON';
   choose.setAttribute('aria-controls', input.id);
   check.disabled = !selected;
@@ -418,27 +531,62 @@ async function startConvert(preflight = false) {
   const sidenote = $('#authoredSidenoteFile').files[0];
   const figure = $('#inlineFigureFile').files[0];
   const figurePng = $('#inlineFigurePng').files[0];
+  const figureCollection = $('#figureCollectionFile').files[0];
+  const collectionPngs = [...$('#figureCollectionPngs').files];
+  const figureIndex = $('#figureIndexFile').files[0];
+  const collectionRequested = !!(figureCollection || collectionPngs.length || figureIndex);
   const parallel = $('#parallelTextFile').files[0];
   const witness = $('#authoredWitnessFile').files[0];
   const codeExample = $('#authoredCodeExampleFile').files[0];
+  const research = $('#authoredResearchFile').files[0];
+  const mapPlate = $('#authoredMapPlateFile').files[0];
   const publicHistoryConfirmed = publicHistory && $('#publicHistoryConfirm').checked;
   const composition = $('#authoredCompositionFile').files[0];
   const children = [...$('#authoredCompositionChildren').files];
+  if (collectionRequested) {
+    if (!figureCollection || collectionPngs.length < 2 || collectionPngs.length > 8
+        || collectionPngs.some(img => !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.png$/i.test(img.name)
+                                      || !img.size || img.size > 2 * 1024 * 1024)
+        || new Set(collectionPngs.map(img => img.name.toLowerCase())).size !== collectionPngs.length
+        || collectionPngs.reduce((total, img) => total + img.size, 0) > 8 * 1024 * 1024) {
+      toast('请选择插图集合 JSON 和 2–8 张清单指定的 PNG：每张最多 2 MiB，合计最多 8 MiB。');
+      return;
+    }
+    if (dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat
+        || authoredGlossary || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition
+        || children.length || publicHistory || annal || letter || epigraph || bibliography || procedure
+        || sidenote || figure || figurePng || parallel || witness || codeExample || research || mapPlate || s.llm || s.vertical
+        || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.correct_level !== 0 || s.page_ornament === 'segment') {
+      toast('插图集合仅支持独立横排 EPUB，请关闭纠错、LLM 和分节页饰，不要混用清单。');
+      return;
+    }
+    if (!state.file.size || state.file.size > 1024 * 1024) {
+      toast('插图集合仅支持非空且不超过 1 MiB 的 TXT。');
+      return;
+    }
+  }
   if (s.style === 'witnessfolio' && !witness) { toast('请先选择异文清单。'); return; }
   if (s.style === 'codefolio' && !codeExample) { toast('请先选择代码例清单。'); return; }
-  if (witness && codeExample) { toast('异文与代码例清单不可合用。'); return; }
-  const standaloneLabel = witness ? '异文校勘' : '代码例';
-  if ((witness || codeExample) && (
+  if (s.style === 'researchfolio' && !research) { toast('请先选择论文卷首清单。'); return; }
+  if (s.style === 'mapplate' && !mapPlate) { toast('请先选择地图图例清单。'); return; }
+  if (mapPlate && (!figure || !figurePng || !['mapplate', 'literary'].includes(s.style))) {
+    toast('请选择地图图例版式或文艺对照，以及图例 JSON、单图 JSON 和对应的 PNG。');
+    return;
+  }
+  const standaloneCount = [witness, codeExample, research, mapPlate].filter(Boolean).length;
+  if (standaloneCount > 1) { toast('异文、代码例、论文卷首与地图图例清单不可合用。'); return; }
+  const standaloneLabel = witness ? '异文校勘' : codeExample ? '代码例' : research ? '论文卷首' : '地图图例';
+  if (standaloneCount && (
     dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
     || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
-    || annal || letter || epigraph || bibliography || procedure || sidenote || figure || figurePng || parallel
+    || annal || letter || epigraph || bibliography || procedure || sidenote || (!mapPlate && (figure || figurePng)) || parallel
     || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.vertical || s.llm || s.correct_level !== 0
     || s.page_ornament === 'segment'
   )) {
     toast(standaloneLabel + '仅支持独立横排 EPUB，请关闭纠错、LLM 和分节页饰，不要混用清单。');
     return;
   }
-  if ((witness || codeExample) && (!state.file.size || state.file.size > 1024 * 1024)) {
+  if (standaloneCount && (!state.file.size || state.file.size > 1024 * 1024)) {
     toast(standaloneLabel + '仅支持非空且不超过 1 MiB 的 TXT。');
     return;
   }
@@ -624,9 +772,9 @@ async function startConvert(preflight = false) {
     return;
   }
   if (dramaticScript && (authoredVerse || scholarlyNote)) { toast('剧本清单不能与诗行或章末注释清单并用'); return; }
-  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, authoredTimeline, lesson, publicHistory, annal, letter, epigraph, bibliography, procedure, sidenote, figure, parallel, witness, codeExample, composition].filter(Boolean);
+  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, authoredTimeline, lesson, publicHistory, annal, letter, epigraph, bibliography, procedure, sidenote, figure, figureCollection, figureIndex, parallel, witness, codeExample, research, mapPlate, composition].filter(Boolean);
   if (manifests.length) {
-    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > (manifest === bibliography ? 48 : manifest === authoredGlossary ? 32 : manifest === epigraph ? 8 : manifest === witness ? 12 : manifest === codeExample ? 20 : 16) * 1024)) {
+    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > (manifest === bibliography ? 48 : (manifest === authoredGlossary || manifest === figureIndex || manifest === research) ? 32 : manifest === epigraph ? 8 : manifest === witness ? 12 : manifest === codeExample ? 20 : 16) * 1024)) {
       toast('选段清单须为非空 .json 文件，且不超过各清单标注的限制');
       return;
     }
@@ -661,9 +809,14 @@ async function startConvert(preflight = false) {
   if (sidenote) fd.append('authored_sidenote_file',sidenote);
   if (figure) fd.append('inline_figure_file',figure);
   if (figurePng) fd.append('inline_figure_png',figurePng);
+  if (figureCollection) fd.append('inline_figure_collection_file', figureCollection);
+  for (const png of collectionPngs) fd.append('inline_figure_collection_pngs', png);
+  if (figureIndex) fd.append('figure_index_file', figureIndex);
   if (parallel) fd.append('parallel_text_file',parallel);
   if (witness) fd.append('authored_witness_file', witness);
   if (codeExample) fd.append('authored_code_example_file', codeExample);
+  if (research) fd.append('authored_research_file', research);
+  if (mapPlate) fd.append('authored_map_plate_file', mapPlate);
   if (publicHistory) {
     fd.append('public_history_file',publicHistory);
     if (!preflight && publicHistoryConfirmed) fd.append('public_history_confirmed','true');
@@ -722,9 +875,14 @@ async function startConvert(preflight = false) {
       && $('#authoredProcedureFile').files[0] === procedure
       && $('#authoredSidenoteFile').files[0] === sidenote
       && $('#inlineFigureFile').files[0] === figure && $('#inlineFigurePng').files[0] === figurePng
+      && $('#figureCollectionFile').files[0] === figureCollection && $('#figureIndexFile').files[0] === figureIndex
+      && $('#figureCollectionPngs').files.length === collectionPngs.length
+      && collectionPngs.every((png, index) => $('#figureCollectionPngs').files[index] === png)
       && $('#parallelTextFile').files[0] === parallel
       && $('#authoredWitnessFile').files[0] === witness
       && $('#authoredCodeExampleFile').files[0] === codeExample
+      && $('#authoredResearchFile').files[0] === research
+      && $('#authoredMapPlateFile').files[0] === mapPlate
       && $('#authoredCompositionFile').files[0] === composition && sameChildren();
     status.textContent = "正在检查选段…";
     fd.append("authored_preflight", "true");
@@ -747,6 +905,14 @@ async function startConvert(preflight = false) {
             && result.checked_letter_body_paragraphs >= 1 && result.checked_letter_body_paragraphs <= 4) {
           status.textContent += ' 已核对日期、称呼、落款及 ' + result.checked_letter_body_paragraphs + ' 段正文。';
         }
+        if (mapPlate && response.ok && result.ready === true && Number.isInteger(result.checked_map_legend_rows)
+            && result.checked_map_legend_rows >= 2 && result.checked_map_legend_rows <= 8) {
+          status.textContent += ' 已核对原图及 ' + result.checked_map_legend_rows + ' 条原稿图例。';
+        }
+        if (research && response.ok && result.ready === true && Number.isInteger(result.checked_research_articles)
+            && result.checked_research_articles >= 1 && result.checked_research_articles <= 8) {
+          status.textContent += ' 已核对 ' + result.checked_research_articles + ' 篇论文的原稿卷首。';
+        }
         if (codeExample && response.ok && result.ready === true && result.checked_code_example === true) {
           status.textContent += ' 已核对题签、代码围栏和原稿说明；未运行代码。';
         }
@@ -756,6 +922,13 @@ async function startConvert(preflight = false) {
         if (parallel && response.ok && result.ready === true && Number.isInteger(result.checked_parallel_pairs)
             && result.checked_parallel_pairs >= 1 && result.checked_parallel_pairs <= 16) {
           status.textContent += ' 已核对 ' + result.checked_parallel_pairs + ' 对原文和译文。';
+        }
+        if (figureCollection && response.ok && result.ready === true && result.checked_figure_count === collectionPngs.length) {
+          status.textContent += ' 已核对 ' + result.checked_figure_count + ' 张插图。';
+          if (figureIndex && Number.isInteger(result.checked_figure_index_entries)
+              && result.checked_figure_index_entries >= 1 && result.checked_figure_index_entries <= collectionPngs.length) {
+            status.textContent += ' 目录收录其中 ' + result.checked_figure_index_entries + ' 张。';
+          }
         }
         if (figure && response.ok && result.ready === true
             && typeof result.checked_figure_png_sha256 === 'string' && /^[a-f0-9]{64}$/.test(result.checked_figure_png_sha256)) {
@@ -2646,17 +2819,27 @@ function bind() {
     $('#compositionUpload').open = true;
     $('#authoredCompositionFile').focus();
   });
+  $('#layoutPickSupport').addEventListener('click', () => {
+    const support = LAYOUT_STRUCTURES[segValue('#segStyle')]?.support;
+    if (support) $(support).click();
+  });
   $('#layoutPickAsset').addEventListener('click', () => {
     const asset = LAYOUT_STRUCTURES[segValue('#segStyle')]?.asset;
     if (asset) $(asset).click();
   });
-  $('#layoutCheckManifest').addEventListener('click', () => {
-    const setup = LAYOUT_STRUCTURES[segValue('#segStyle')];
-    if (!setup?.input || !$(setup.input).files[0] || (setup.asset && !$(setup.asset).files[0])) return;
+  $('#figureCollectionPreflight').addEventListener('click', () => {
+    if (!$('#figureCollectionFile').files[0]) { toast('请先选择插图集合 JSON。'); return; }
     startConvert(true);
     if ($('#authoredPreflightStatus').textContent) $('#authoredPreflightStatus').focus();
   });
-  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile', '#authoredTimelineFile', '#illustratedLessonFile', '#illustratedLessonPng', '#annalRecordFile', '#authoredLetterFile', '#authoredEpigraphFile', '#authoredBibliographyFile', '#authoredProcedureFile', '#authoredSidenoteFile', '#inlineFigureFile', '#inlineFigurePng', '#parallelTextFile', '#authoredWitnessFile', '#authoredCodeExampleFile']) {
+  $('#layoutCheckManifest').addEventListener('click', () => {
+    const setup = LAYOUT_STRUCTURES[segValue('#segStyle')];
+    if (!setup?.input || !$(setup.input).files[0] || (setup.asset && !$(setup.asset).files[0])
+        || (setup.support && !$(setup.support).files[0])) return;
+    startConvert(true);
+    if ($('#authoredPreflightStatus').textContent) $('#authoredPreflightStatus').focus();
+  });
+  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile', '#authoredTimelineFile', '#illustratedLessonFile', '#illustratedLessonPng', '#annalRecordFile', '#authoredLetterFile', '#authoredEpigraphFile', '#authoredBibliographyFile', '#authoredProcedureFile', '#authoredSidenoteFile', '#inlineFigureFile', '#inlineFigurePng', '#parallelTextFile', '#authoredWitnessFile', '#authoredCodeExampleFile', '#authoredResearchFile', '#authoredMapPlateFile']) {
     $(id).addEventListener('change', refreshLayoutStructure);
   }
   refreshLayoutStructure();
@@ -2693,6 +2876,8 @@ function bind() {
     $('#authoredSelfCheckFile').value = '';
     $('#authoredWitnessFile').value = '';
     $('#authoredCodeExampleFile').value = '';
+    $('#authoredResearchFile').value = '';
+    $('#authoredMapPlateFile').value = '';
     $('#authoredTimelineFile').value = '';
     $('#illustratedLessonFile').value = '';
     $('#illustratedLessonPng').value = '';
@@ -2701,6 +2886,9 @@ function bind() {
     $('#authoredSidenoteFile').value = '';
     $('#inlineFigureFile').value = '';
     $('#inlineFigurePng').value = '';
+    $('#figureCollectionFile').value = '';
+    $('#figureCollectionPngs').value = '';
+    $('#figureIndexFile').value = '';
     $('#parallelTextFile').value = '';
     $('#authoredEpigraphFile').value = '';
     $('#authoredLetterFile').value = '';

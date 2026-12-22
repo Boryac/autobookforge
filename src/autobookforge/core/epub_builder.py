@@ -34,6 +34,10 @@ from .figure_index import (
     FIGURE_INDEX_CSS, FIGURE_INDEX_PATH, FIGURE_INDEX_TITLE, FigureIndexSelection, link_indexed_native_figure,
     prepare_figure_index,
 )
+from .authored_stanza_pairs import StanzaPairsSelection, prepare_stanza_pairs
+from .authored_castfolio import CastfolioSelection, prepare_castfolio
+from .authored_map_plate import AuthoredMapPlate, prepare_map_plate
+from .authored_research_folio import AuthoredResearchFolio, prepare_authored_research_folio
 from .authored_code_example import AuthoredCodeExample, locate_authored_code_example
 from .authored_witness_comparison import AuthoredWitnessComparison, prepare_authored_witness_comparison
 from .authored_self_check import AuthoredSelfCheck, SELF_CHECK_CSS, prepare_authored_self_check
@@ -100,6 +104,10 @@ STYLE_ALIASES = {
     "reviewworksheet": "reviewworksheet.css",
     "witnessfolio": "witnessfolio.css",
     "codefolio": "codefolio.css",
+    "researchfolio": "researchfolio.css",
+    "mapplate": "mapplate.css",
+    "castfolio": "castfolio.css",
+    "stanzapair": "stanzapair.css",
     "labworksheet": "labworksheet.css",
     "citationcabinet": "citationcabinet.css",
     "简约": "minimal.css",
@@ -144,6 +152,11 @@ STYLE_ALIASES = {
     "异文校勘": "witnessfolio.css",
     "异文": "witnessfolio.css",
     "代码例": "codefolio.css",
+    "论文页": "researchfolio.css",
+    "图例": "mapplate.css",
+    "演员表": "castfolio.css",
+    "双语诗": "stanzapair.css",
+    "地图图例": "mapplate.css",
     "实验单": "labworksheet.css",
     "引证匣": "citationcabinet.css",
 }
@@ -190,6 +203,10 @@ STYLE_LABELS = {
     "reviewworksheet": "复习页（候选）",
     "witnessfolio": "异文校勘（候选）",
     "codefolio": "代码例（候选）",
+    "researchfolio": "论文页（候选）",
+    "mapplate": "地图图例（候选）",
+    "castfolio": "演员表（候选）",
+    "stanzapair": "双语诗（候选）",
     "labworksheet": "实验单（候选）",
     "citationcabinet": "引证匣（候选）",
 }
@@ -247,6 +264,11 @@ def resolve_style_css(style: str) -> str:
     if sp.exists():
         parts.append(sp.read_text(encoding="utf-8"))
     return "\n\n".join(parts)
+
+
+class _CastfolioPage(epub.EpubHtml):
+    # Scope the vocabulary mapping to this one content document.
+    _template_name = "abf-castfolio"
 
 
 def _link_css(item: epub.EpubItem) -> None:
@@ -355,9 +377,21 @@ def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str
                      _bibliography: dict[int, str] | None = None,
                      _witness: dict[int, str] | None = None,
                      _code_example: AuthoredCodeExample | None = None,
+                     _research: dict[int, str] | None = None,
+                     _map_plate_rows: tuple[int, ...] = (),
+                     _castfolio_rows: tuple[int, ...] = (),
+                     _stanza_pairs: dict[int, str] | None = None,
                      _teacher_worksheet: dict[int, str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition or _system_panel or _teacher_worksheet or _bibliography or _witness
+    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition or _system_panel or _teacher_worksheet or _bibliography or _witness or _research or _stanza_pairs
+    if _castfolio_rows:
+        if blocks is not None or _figure is not None or _note is not None or _annal is not None or _map_plate_rows:
+            raise ValueError("Castfolio cannot consume another authored block.")
+        blocks = dict.fromkeys(_castfolio_rows, "")
+    if _map_plate_rows:
+        if blocks is not None or _note is not None or _annal is not None or _figure is None or _figure[0] in _map_plate_rows:
+            raise ValueError("Map plate legend cannot mask the map anchor or another authored block.")
+        blocks = dict.fromkeys(_map_plate_rows, "")
     if _annal is not None:
         indices, markup = _annal
         blocks = dict.fromkeys(indices, "")
@@ -457,11 +491,77 @@ def build_epub(
     authored_witness_comparison: AuthoredWitnessComparison | None = None,
     authored_code_example: AuthoredCodeExample | None = None,
     figure_index: FigureIndexSelection | None = None,
+    authored_research_folio: AuthoredResearchFolio | None = None,
+    authored_map_plate: AuthoredMapPlate | None = None,
+    authored_castfolio: CastfolioSelection | None = None,
+    authored_stanza_pairs: StanzaPairsSelection | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
     style = normalize_style(style)
     if style == "teacherfolio" and teacher_worksheets is None:
         raise ValueError("Teacherfolio requires a teacher exercise edition; use exercise-edition --edition teacher --teacher-style teacherfolio.")
+    if style == "stanzapair" and authored_stanza_pairs is None:
+        raise ValueError("Stanzapair requires the exact author-declared facing stanzas.")
+    stanza_blocks = None
+    if authored_stanza_pairs is not None:
+        if (style not in {"stanzapair", "literary"} or vertical or stack_chapter_art
+            or page_ornament.strip().lower() == "segment" or any(extra is not None for extra in (
+                inline_figure, figure_index, annal_record, parallel_text, dramatic_script, authored_verse,
+                scholarly_note, authored_epigraph, authored_glossary, authored_bibliography, illustrated_lesson,
+                reference_table, chapter_watermark, authored_procedure, authored_timeline, authored_chat,
+                magazine_feature, authored_self_check, authored_sidenote, authored_external_link,
+                authored_letter, authored_composition, authored_system_panel, teacher_worksheets,
+                public_edition_history, authored_witness_comparison, authored_code_example,
+                authored_research_folio, authored_map_plate, authored_castfolio,
+            ))):
+            raise ValueError("Stanzapair requires a standalone horizontal EPUB without another authored layout.")
+        stanza_blocks = prepare_stanza_pairs(book, authored_stanza_pairs)
+    if style == "castfolio" and authored_castfolio is None:
+        raise ValueError("Castfolio requires the exact author-declared cast roster.")
+    cast_plan = None
+    if authored_castfolio is not None:
+        if (style not in {"castfolio", "literary"} or vertical or stack_chapter_art
+            or page_ornament.strip().lower() == "segment" or any(extra is not None for extra in (
+                inline_figure, figure_index, annal_record, parallel_text, dramatic_script, authored_verse,
+                scholarly_note, authored_epigraph, authored_glossary, authored_bibliography, illustrated_lesson,
+                reference_table, chapter_watermark, authored_procedure, authored_timeline, authored_chat,
+                magazine_feature, authored_self_check, authored_sidenote, authored_external_link,
+                authored_letter, authored_composition, authored_system_panel, teacher_worksheets,
+                public_edition_history, authored_witness_comparison, authored_code_example,
+                authored_research_folio, authored_map_plate,
+            ))):
+            raise ValueError("Castfolio requires a standalone horizontal EPUB without another authored layout.")
+        cast_plan = prepare_castfolio(book, authored_castfolio)
+    if style == "mapplate" and authored_map_plate is None:
+        raise ValueError("Mapplate requires an author-selected map and exact literal legend.")
+    map_plan = None
+    if authored_map_plate is not None:
+        if (style not in {"mapplate", "literary"} or type(inline_figure) is not InlineFigureSpec
+            or vertical or stack_chapter_art or page_ornament.strip().lower() == "segment"
+            or any(extra is not None for extra in (
+                figure_index, annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+                authored_epigraph, authored_glossary, authored_bibliography, illustrated_lesson, reference_table,
+                chapter_watermark, authored_procedure, authored_timeline, authored_chat, magazine_feature,
+                authored_self_check, authored_sidenote, authored_external_link, authored_letter,
+                authored_composition, authored_system_panel, teacher_worksheets, public_edition_history,
+                authored_witness_comparison, authored_code_example, authored_research_folio,
+            ))):
+            raise ValueError("Mapplate requires a standalone horizontal EPUB with one exact inline map.")
+        map_plan = prepare_map_plate(book, inline_figure, authored_map_plate)
+    if style == "researchfolio" and authored_research_folio is None:
+        raise ValueError("Researchfolio requires exact author-supplied article frontmatter.")
+    research_blocks = {}
+    if authored_research_folio is not None:
+        if vertical or page_ornament.strip().lower() == "segment" or any(extra is not None for extra in (
+            inline_figure, figure_index, annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, authored_bibliography, illustrated_lesson, reference_table,
+            chapter_watermark, authored_procedure, authored_timeline, authored_chat, magazine_feature,
+            authored_self_check, authored_sidenote, authored_external_link, authored_letter, authored_composition,
+            authored_system_panel, teacher_worksheets, public_edition_history, authored_witness_comparison,
+            authored_code_example,
+        )):
+            raise ValueError("Researchfolio requires a standalone horizontal EPUB without segment ornaments.")
+        research_blocks = prepare_authored_research_folio(book, authored_research_folio)
     if figure_index is not None and (
         not isinstance(inline_figure, InlineFigureCollection) or vertical or page_ornament.strip().lower() == "segment"
         or any(extra is not None for extra in (
@@ -690,11 +790,18 @@ def build_epub(
     prepared_parallel = prepare_parallel_selection(book, parallel_text) if parallel_text is not None else {}
     prepared_annal = prepare_annal(book, annal_record) if annal_record is not None else None
     index_plan = prepare_figure_index(book, inline_figure, figure_index) if figure_index is not None else None
-    prepared_figures = (index_plan.figures if index_plan else
-                        prepare_figures(book, inline_figure) if inline_figure is not None else ())
+    if map_plan is not None:
+        prepared_figures = (map_plan.figure,)
+    elif index_plan is not None:
+        prepared_figures = index_plan.figures
+    else:
+        prepared_figures = prepare_figures(book, inline_figure) if inline_figure is not None else ()
     if scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared_figures):
         raise ValueError("Scholarly note cannot be combined with a figure placed after a paragraph.")
     figures_by_chapter = {spec.chapter_index: placement for spec, _, _, placement in prepared_figures}
+    if map_plan is not None:
+        anchor, _ = map_plan.figure[3]
+        figures_by_chapter[map_plan.figure[0].chapter_index] = (anchor, map_plan.markup)
     if index_plan is not None:
         for link in index_plan.links:
             anchor, markup = figures_by_chapter[link.chapter_index]
@@ -715,6 +822,8 @@ def build_epub(
         reserved_paths.add(HISTORY_PATH.casefold())
     if index_plan is not None:
         reserved_paths.add(FIGURE_INDEX_PATH.casefold())
+    if cast_plan is not None:
+        reserved_paths.add(cast_plan.path.casefold())
     if lesson_blocks is not None:
         reserved_paths.add(LESSON_IMAGE_PATH.casefold())
     if magazine_blocks is not None:
@@ -850,6 +959,18 @@ def build_epub(
         _link_css(tp)
         eb.add_item(tp)
         front.append(tp)
+    cast_page = None
+    if cast_plan is not None:
+        eb.set_template(
+            _CastfolioPage._template_name,
+            ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" '
+             f'epub:prefix="{cast_plan.epub_prefix}"></html>').encode("utf-8"),
+        )
+        cast_page = _CastfolioPage(uid="abf_castfolio", title=cast_plan.title, file_name=cast_plan.path, lang=language)
+        cast_page.content = cast_plan.markup
+        _link_css(cast_page)
+        eb.add_item(cast_page)
+        front.append(cast_page)
 
     # ---- 章节 ----
     for spec, image_path, uid, _ in prepared_figures:
@@ -890,6 +1011,13 @@ def build_epub(
             _sidenote=sidenote_blocks if authored_sidenote is not None and ch.index == authored_sidenote.chapter_index else None,
             _composition=composition_blocks.get(ch.index),
             _teacher_worksheet=teacher_blocks.get(ch.index),
+            _research=research_blocks.get(ch.index),
+            _stanza_pairs=(stanza_blocks if authored_stanza_pairs is not None
+                           and authored_stanza_pairs.chapter_index == ch.index else None),
+            _castfolio_rows=(cast_plan.consume_rows if cast_plan is not None
+                             and cast_plan.source_chapter_index == ch.index else ()),
+            _map_plate_rows=(map_plan.legend_rows if map_plan is not None
+                             and map_plan.figure[0].chapter_index == ch.index else ()),
             _code_example=(authored_code_example if authored_code_example is not None
                            and ch.index == authored_code_example.chapter_index else None),
             _witness=(witness_blocks if authored_witness_comparison is not None
@@ -907,6 +1035,8 @@ def build_epub(
         items.append(item)
 
     eb.toc = build_toc(book, items)
+    if cast_page is not None:
+        eb.toc.insert(0, cast_page)
     if glossary_markup:
         glossary_page = epub.EpubHtml(uid="abf_glossary", title=GLOSSARY_TITLE, file_name=GLOSSARY_PATH, lang=language)
         glossary_page.content = glossary_markup
@@ -942,6 +1072,11 @@ def build_epub(
     eb.add_item(epub.EpubNav())
 
     write_options = {"raise_exceptions": True}
+    if "cover" in spine:
+        # EbookLib marks its cover wrapper non-linear. Make it reachable via the
+        # EPUB 3 landmarks nav, not by duplicating it in the reading TOC.
+        eb.guide.append({"type": "cover", "item": eb.get_item_with_id("cover")})
+        write_options.update(epub3_landmark=True, epub2_guide=False)
     if vertical:
         # Match the native right-to-left column traversal without rewriting
         # the language or bidi direction of any XHTML text node.

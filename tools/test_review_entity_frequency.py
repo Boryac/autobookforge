@@ -78,3 +78,29 @@ class EntityFrequency(unittest.TestCase):
         self.assertEqual((dict(counts), groups, withheld, observed), ({}, 2, 4, 4))
         with self.assertRaisesRegex(ValueError, "budget"):
             chapter_counts("舟舟", [("a", "舟")], 1)
+
+    def test_protected_code_and_math_neither_rename_chapters_nor_inflate_entity_counts(self):
+        raw = ("\ufeff第一章 甲\r\n影走进屋。\r\n~~~text\r\n第二章 假标题\r\n影影\r\n~~~\r\n"
+               "$$\r\n第二章 另一假标题\r\n影影\r\n$$\r\n第二章 乙\r\n影走出屋。").encode()
+        entities = [{"id": "shade", "name": "影", "aliases": ["影"]}]
+        result = report(raw, sidecar(raw, entities=entities))
+        first, second = result["chapters"]
+        self.assertEqual([first["heading_line"], second["heading_line"]], [1, 11])
+        self.assertEqual([first["entities"][0]["count"], second["entities"][0]["count"]], [1, 1])
+        self.assertEqual([first["excluded_literal_rows"], second["excluded_literal_rows"]], [8, 0])
+        self.assertEqual(result["source_sha256"], sha256(raw).hexdigest())
+
+    def test_million_character_fenced_literal_cannot_consume_prose_occurrence_budget(self):
+        raw = ("\ufeff第一章 墨\r\n影走进屋。\r\n~~~~literal\r\n" + "影" * 1_100_000
+               + "\r\n~~~~\r\n第二章 灯\r\n影走出屋。\r\n").encode()
+        self.assertTrue(3_300_000 < len(raw) < 4 * 1024 * 1024)
+        entities = [{"id": "shade", "name": "影", "aliases": ["影"]}]
+        first, second = report(raw, sidecar(raw, entities=entities))["chapters"]
+        self.assertEqual([first["entities"][0]["count"], second["entities"][0]["count"]], [1, 1])
+        self.assertEqual([first["excluded_literal_rows"], second["excluded_literal_rows"]], [3, 0])
+
+    def test_literal_only_chapter_is_not_reported_as_zero_occurrences(self):
+        raw = "第一章 甲\n~~~text\n影影\n~~~\n第二章 乙\n影走出屋。".encode()
+        entities = [{"id": "shade", "name": "影", "aliases": ["影"]}]
+        with self.assertRaisesRegex(ValueError, "no countable body"):
+            report(raw, sidecar(raw, scope=(1,), entities=entities))

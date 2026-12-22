@@ -3,6 +3,7 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { StudioMode } from '../components/StudioMode';
+import { StudioCommandPalette, type StudioCommand } from '../components/StudioCommandPalette';
 import { StudioProvider, useStudio } from '../state/store';
 import { api } from '../ipc';
 import type { BookAst } from '../types';
@@ -85,5 +86,67 @@ it('uses keyboard focus and opens the existing safe previews and preflight witho
   } finally {
     await act(() => root.unmount()); host.remove(); preflight.mockRestore(); build.mockRestore();
     env.IS_REACT_ACT_ENVIRONMENT = was;
+  }
+});
+
+it('keeps the same live action on reorder and requires explicit selection after removal or same-ID replacement', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const was = env.IS_REACT_ACT_ENVIRONMENT; env.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  const old = vi.fn(), safe = vi.fn(), other = vi.fn(), changed = vi.fn();
+  const one: StudioCommand = { id: 'first', label: 'First command', keywords: 'alpha', run: old };
+  const two: StudioCommand = { id: 'second', label: 'Second command', keywords: 'beta', run: safe };
+  const three: StudioCommand = { id: 'third', label: 'Third command', keywords: 'gamma', run: other };
+  const replacement: StudioCommand = { ...one, run: changed };
+  const render = (commands: StudioCommand[]) => act(() => root.render(h(StudioCommandPalette, { commands })));
+  const button = () => host.querySelector<HTMLButtonElement>('button')!;
+  const input = () => host.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+  const chosen = () => {
+    const id = input().getAttribute('aria-activedescendant');
+    return id ? document.getElementById(id)?.textContent : null;
+  };
+  const key = (keyValue: string) => act(() => {
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: keyValue, bubbles: true, cancelable: true }));
+  });
+  try {
+    await render([one, two, three]);
+    await act(() => button().click());
+    await key('ArrowDown');
+    expect(chosen()).toBe('Second command');
+    await render([two, one, three]);
+    expect(chosen()).toBe('Second command');
+    await key('Enter');
+    expect(safe).toHaveBeenCalledTimes(1);
+    expect(old).not.toHaveBeenCalled();
+    expect(input()).toBeNull();
+
+    await render([one, two]);
+    await act(() => button().click());
+    expect(chosen()).toBe('First command');
+    await render([replacement, two]);
+    expect(chosen()).toBeNull();
+    await key('Enter');
+    expect(changed).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input());
+    await key('ArrowDown');
+    expect(chosen()).toBe('First command');
+    await key('Enter');
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button());
+
+    await act(() => button().click());
+    await key('ArrowDown');
+    expect(chosen()).toBe('Second command');
+    await render([three, replacement]);
+    expect(chosen()).toBeNull();
+    await key('Enter');
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+    await key('ArrowUp');
+    expect(chosen()).toBe('First command');
+    await key('Escape');
+    expect(document.activeElement).toBe(button());
+  } finally {
+    await act(() => root.unmount()); host.remove(); env.IS_REACT_ACT_ENVIRONMENT = was;
   }
 });

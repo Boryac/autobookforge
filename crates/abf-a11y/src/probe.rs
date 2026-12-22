@@ -31,15 +31,16 @@ pub struct EpubProbe {
     pub heading_levels: Vec<u8>,
     /// 已存在的 schema.org 元数据属性。
     pub accessibility_meta: Vec<String>,
-    /// 缺失的要求元数据属性。
+    /// 此探针检查的缺失发现元数据属性；不包含符合性声明。
     pub missing_meta: Vec<String>,
 }
 
-const REQUIRED_META: &[&str] = &[
+// Conformance declarations (dcterms:conformsTo) are optional and are not
+// evidence that the publication satisfies the standards named in them.
+const REQUIRED_DISCOVERY_META: &[&str] = &[
     "schema:accessMode",
     "schema:accessibilityFeature",
     "schema:accessibilitySummary",
-    "dcterms:conformsTo",
 ];
 
 impl EpubProbe {
@@ -98,12 +99,12 @@ impl EpubProbe {
             collect_headings(&xhtml, &mut heading_levels);
         }
 
-        let accessibility_meta: Vec<String> = REQUIRED_META
+        let accessibility_meta: Vec<String> = REQUIRED_DISCOVERY_META
             .iter()
             .filter(|m| opf.contains(&format!("property=\"{m}\"")))
             .map(|m| m.to_string())
             .collect();
-        let missing_meta: Vec<String> = REQUIRED_META
+        let missing_meta: Vec<String> = REQUIRED_DISCOVERY_META
             .iter()
             .filter(|m| !opf.contains(&format!("property=\"{m}\"")))
             .map(|m| m.to_string())
@@ -209,6 +210,52 @@ mod tests {
         let mut h = Vec::new();
         collect_headings(html, &mut h);
         assert_eq!(h, vec![2]);
+    }
+
+    #[test]
+    fn discovery_is_checked_separately_from_conformance_claims() {
+        use crate::rules::{evaluate, A11yInput, RuleStatus};
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        for (feature, claim, expected) in [
+            ("schema:accessibilityFeature", "", RuleStatus::Pass),
+            ("schema:accessibilityFeature", "<meta property=\"dcterms:conformsTo\">unverified</meta>", RuleStatus::Pass),
+            ("schema:accessibilityFeature_typo", "<meta property=\"dcterms:conformsTo\">unverified</meta>", RuleStatus::Fail),
+        ] {
+            let opf = format!(
+                "<package><metadata><dc:language>zh-CN</dc:language>\
+                 <meta property=\"schema:accessMode\">textual</meta>\
+                 <meta property=\"{feature}\">tableOfContents</meta>\
+                 <meta property=\"schema:accessibilitySummary\">测试摘要</meta>\
+                 {claim}</metadata><spine><itemref idref=\"a\"/></spine></package>"
+            );
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for (name, content) in [
+                ("OEBPS/content.opf", opf.as_str()),
+                ("OEBPS/nav.xhtml", "<html/>"),
+                ("OEBPS/text/a.xhtml", "<html><head><title>第一章</title></head><body><h1>第一章</h1></body></html>"),
+            ] {
+                zip.start_file(name, SimpleFileOptions::default()).unwrap();
+                zip.write_all(content.as_bytes()).unwrap();
+            }
+            let bytes = zip.finish().unwrap().into_inner();
+            let probe = EpubProbe::inspect_bytes(&bytes).unwrap();
+            assert!(probe.nav_present && probe.all_titles_present);
+            assert_eq!(probe.spine_len, 1);
+            assert_eq!(probe.language.as_deref(), Some("zh-CN"));
+            assert!(!probe.accessibility_meta.iter().any(|p| p == "dcterms:conformsTo"));
+            assert!(!probe.missing_meta.iter().any(|p| p == "dcterms:conformsTo"));
+            if expected == RuleStatus::Fail {
+                assert_eq!(probe.missing_meta, vec!["schema:accessibilityFeature".to_string()]);
+            } else {
+                assert!(probe.missing_meta.is_empty());
+            }
+            let input = A11yInput::new(Book::new(abf_ir::BookMeta::default()), "simple").with_epub(probe);
+            let findings = evaluate(&input);
+            let discovery = findings.iter().find(|f| f.rule_id == "discovery-metadata").unwrap();
+            assert_eq!(discovery.status, expected);
+        }
     }
 
     #[test]

@@ -110,28 +110,40 @@ impl A11yReport {
     /// 渲染为可归档 Markdown 报告。
     pub fn to_markdown(&self, title: &str) -> String {
         let mut out = String::new();
-        let _ = writeln!(out, "# 无障碍合规认证报告\n");
+        let _ = writeln!(out, "# 无障碍自动检查报告\n");
+        let _ = writeln!(
+            out,
+            "> 本报告仅反映自动规则检查，不是合规认证。通过率只统计自动判定为通过或失败的项；警告和待人工复核项不计入，也不视为通过。\n"
+        );
         let _ = writeln!(out, "- 书名：{title}");
-        let _ = writeln!(out, "- 目标等级：WCAG 2.1 {}", self.target.as_str());
+        let _ = writeln!(out, "- 检查参考等级（非合规结论）：WCAG 2.1 {}", self.target.as_str());
         let _ = writeln!(out, "- 内容指纹：`{}`", self.fingerprint);
-        let _ = writeln!(out, "- 通过率：{}%（pass {} / fail {} / warn {} / manual {}）\n",
+        let _ = writeln!(out, "- 自动判定项通过率：{}%（通过 {} / 失败 {} / 警告 {} / 待人工复核 {}）\n",
             self.score, self.summary.pass, self.summary.fail, self.summary.warning, self.summary.manual);
 
-        let _ = writeln!(out, "## 标准符合性\n");
-        let _ = writeln!(out, "| 标准 | 结论 | 检查项 | 失败 |");
+        if self.summary.pass == 0 && self.summary.fail == 0 {
+            let _ = writeln!(out, "> 无自动判定项；100% 为统计默认值，不代表检查通过。\n");
+        }
+
+        let _ = writeln!(out, "## 按参考标准汇总自动检查\n");
+        let _ = writeln!(out, "| 参考标准 | 自动检查结果 | 检查项 | 自动失败 |");
         let _ = writeln!(out, "| --- | --- | --- | --- |");
         for v in &self.verdicts {
             let _ = writeln!(
                 out,
                 "| {} | {} | {} | {} |",
                 v.standard.title(),
-                if v.conformant { "符合" } else { "不符合" },
+                if v.conformant {
+                    "未发现自动阻断"
+                } else {
+                    "发现自动阻断"
+                },
                 v.checks,
                 v.fails
             );
         }
 
-        let _ = writeln!(out, "\n## 判定明细\n");
+        let _ = writeln!(out, "\n## 检查明细\n");
         let _ = writeln!(out, "| 规则 | 条款 | 状态 | 说明 | 证据 |");
         let _ = writeln!(out, "| --- | --- | --- | --- | --- |");
         for f in &self.findings {
@@ -148,7 +160,7 @@ impl A11yReport {
 
         let _ = writeln!(
             out,
-            "\n> 本报告由 abf-a11y 规则引擎确定性生成；manual 项需人工复核。仅供参考，最终合规以专业审计为准。"
+            "\n> 待人工复核项不能由此报告确认；检查结果不能替代专业审计。"
         );
         out
     }
@@ -191,10 +203,37 @@ mod tests {
         assert_eq!(r.verdicts.len(), 3);
         assert!(r.score > 0);
         let md = r.to_markdown("合规样书");
-        assert!(md.contains("无障碍合规认证报告"));
+        assert!(md.starts_with("# 无障碍自动检查报告\n"));
+        assert!(md.contains("不是合规认证"));
+        assert!(md.contains("警告和待人工复核项不计入，也不视为通过"));
+        assert!(md.contains("按参考标准汇总自动检查"));
+        assert!(md.contains("自动判定项通过率"));
+        assert!(!md.contains("标准符合性"));
         assert!(md.contains("WCAG 2.1"));
         let json = r.to_json().unwrap();
-        assert!(json.contains("\"fingerprint\""));
+        let payload: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(payload["fingerprint"].as_str(), Some(r.fingerprint.as_str()));
+        assert_eq!(payload["score"].as_u64(), Some(u64::from(r.score)));
+        assert_eq!(
+            payload["verdicts"][0]["conformant"].as_bool(),
+            Some(r.verdicts[0].conformant)
+        );
+    }
+
+    #[test]
+    fn empty_automated_score_is_not_presented_as_a_pass() {
+        let mut report = A11yReport::build(&input());
+        report.score = 100;
+        report.summary.pass = 0;
+        report.summary.fail = 0;
+        report.summary.warning = 1;
+        report.summary.manual = 1;
+
+        let rendered = report.to_markdown("仅待复核");
+        assert!(rendered.contains("自动判定项通过率：100%"));
+        assert!(rendered.contains("无自动判定项；100% 为统计默认值，不代表检查通过"));
+        assert!(rendered.contains("警告 1 / 待人工复核 1"));
+        assert_eq!(report.score, 100);
     }
 
     #[test]

@@ -32,3 +32,99 @@ Windows 系统的 `C:\Windows\Fonts` 中核对了两个确切文件：`NotoSansS
 | `source-han-sans-2.005R-OFL.txt` | 4,463 B | `fcac737e761ec63dbfbdce11030a1780161920d80315edba9c8beff1c2bac5a2` |
 
 下载前核对响应字节上限，落盘后逐项重读校验。两文件均由 FreeType 识别为指定 CN Regular 静态 CFF 字体，内部版本分别 2.003、2.005，OS/2 `fsType` 均为 0；内部字段是技术证据，不是许可或实际字形覆盖的证明，依据仍是同标签独立 OFL 文件与确切来源。回执 `font-source-intake.json` SHA-256 为 `f582e377616f19fffb37254b90165889e1308ed79403738e708ff75a92d231b4`。尚未采用这两份字体制作正式书稿、发布或验收任何阅读器。
+
+## Book-specific EPUB notice election
+
+The optional registry configuration `notice_evidence` (or the explicit
+`FontRegistry.plan(notice_evidence=...)` argument) maps selected font roles to
+`font_id`, `source_sha256`, `notice_path` (local absolute UTF-8 file), and
+`notice_sha256`. The role must actually be selected at the current embedding
+level. The argument replaces the configuration mapping for that run; omitting
+both preserves existing behavior. The provider URL and rights are still checked
+outside the registry. SHA-256 binds the supplied bytes; it does not authenticate
+publisher provenance. Use independently acquired evidence, such as the paired
+official files above, rather than a self-authored label.
+
+The opt-in route bounds reads to 16 MiB per source and 64 KiB per notice,
+rejects missing/swapped/malformed evidence, and subsets from a private snapshot
+of the verified source. The normal output limits are unchanged. For successful
+roles the EPUB includes the exact notice as
+`fonts/OFL-<notice-sha256>.txt` once per unique notice and records source and
+output member digests in `fonts/FONT-LICENSES.txt`. The registry still reports
+`author_evidence_required`: it does not certify copyright, name retention under
+the OFL, publication readiness, or PDF/reader behavior.
+
+An isolated real EPUB smoke using already-installed FontTools 4.58.5 checked
+each of the two approved Source Han source assets independently. The same
+synthetic excerpt used 27 distinct characters; both embedded CFF subsets had
+every required code point. Serif yielded a 98,524-byte font and 121,430-byte
+EPUB; Sans yielded a 71,492-byte font and 94,389-byte EPUB. Each package's CSS
+resolved to the exact font with `format("opentype")`, the OPF declared
+`font/otf`, and its `text/plain` notice matched the official file byte for byte.
+The source files and notices remained unchanged. All generated material was
+temporary or in memory; no fonts were installed and no proof files retained.
+
+### Real whole-book coverage
+
+Using the exact [Project Gutenberg source and body span verified in the corpus
+baseline](CHINESE-TXT-REAL-CORPUS-BASELINE.md), two independent native EPUBs were
+generated in memory from all 100 chapters of the original `西遊記`. The
+784,523-code-point source slice contains 4,572 distinct code points,
+4,568 after removing whitespace and Unicode control/format categories. The
+exported source chapter/title inventory has that same set of 4,568. Both
+original Unicode cmaps and both reopened subset cmaps cover all 4,568; no
+previously covered code point was lost. Each subset cmap has 4,710 total
+entries after the registry's ordinary extra-character collection.
+
+| Candidate | Embedded OTF | EPUB bytes | Subset SHA-256 |
+|---|---:|---:|---|
+| Serif CN Regular 2.003R | 2,017,972 B | 4,496,259 B | `da4a4d4dbb917765a7ebb27be39a42c7b65bea0687cc0fdc97566f274c8a9fe7` |
+| Sans CN Regular 2.005R | 1,402,704 B | 3,880,982 B | `1977059f42130680a6a516a81a87e5a84c1f196348275c82f0dad6abcff7cfd3` |
+
+Both OPFs contained the real `font/otf` font and an exact-source `text/plain`
+OFL notice, with CSS resolving to the archived font bytes. Registry subset
+wall times were 8.225 s and 5.536 s respectively on the test computer, with
+no persistent cache. Maximum temporary disk upper bounds (snapshot plus one
+subset, disposed before book serialization) were 13,644,080 B and 9,831,928 B
+and the EPUBs were retained only in memory while being inspected. This validates
+this exact corpus's cmap coverage, not shaping, EPUB reader rendering, arbitrary
+Chinese coverage, independent EPUBCheck, print compatibility, or publication
+rights. No source asset was modified and no book, font subset or proof retained.
+
+## Third exact source candidate: WenKai Lite Regular for PDF evaluation
+
+Full LXGW WenKai Regular v1.530 exceeded the separate 24 MiB candidate limit.
+The official [v1.530 Lite release](https://github.com/lxgw/LxgwWenKai-Lite/releases/expanded_assets/v1.530)
+provides one static Regular TTF separately. The original release download
+followed exactly one approved HTTPS redirect to GitHub's release assets host,
+with the expected length and release-published SHA-256. The accompanying
+[OFL text](https://raw.githubusercontent.com/lxgw/LxgwWenKai-Lite/v1.530/OFL.txt)
+came directly from the same tag and includes reserved names and the
+upstream rebuild/web-font clarification; no broader naming permission is assumed.
+
+The isolated source-assets intake subdirectory is
+`lxgw-wenkai-lite-regular` (separate from both validation output and the existing
+two-face Source Han intake), with exactly these reverified files:
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| `LXGWWenKaiLite-Regular.ttf` | 13,949,472 | `f799a538a3355877e597a0ae04050e897932c9ae7689eb9227c2953c5dd549ea` |
+| `lxgw-wenkai-lite-v1.530-OFL.txt` | 5,176 | `0333a85fe077b6849f8e417acc44e8bd879442ceb681e271acf93e2d57fd4e2e` |
+| `font-source-intake.json` | 1,039 | `4b4a35aa9fe6a46ac599db51bb2160efbc05c35ead8fe1344cc718510753fd76` |
+
+Total 13,955,687 B, within the separately authorized 16 MiB. Internal font
+metadata identifies LXGW WenKai Lite Regular 1.530, static TrueType glyf, 26,115
+glyph records and fsType 0. This makes three acquired offline source faces in
+these two intakes, not 35 loaded fonts. None was installed or bundled.
+
+Existing PyMuPDF 2.2 embedded this exact TTF from memory, laid out a short
+synthetic Chinese passage and footer (31 distinct non-space code points),
+reopened the 76,959-byte PDF, recovered exact lines and rasterized the page.
+The reopened PDF contains one Type0 TTF subset, 222,615 B, SHA-256
+`17b93b0b6e0e68e58867545a322c13ac496fb768bbe4c2d73ebe60b255b9130b`.
+The maxp count is not used as subset coverage; it retains CIDs. **Production
+proof remained on hold in this trial:** the existing 12 MiB
+`prepare_epub_print_proof` input cap refused the source before PyMuPDF ran.
+That is distinct from the earlier CFF OTF backend failure. No size cap was
+raised, no PDF was retained, and neither the smoke nor the intake constitutes
+physical-print, naming, or publication approval.

@@ -14,6 +14,9 @@ and inline stripping. Space normalization, line joining and paragraph indentatio
 are off unless you add `--normalize-spaces`, `--smart-linebreak` or
 `--paragraph-indent` respectively. The report is for those explicit options,
 not a promise that the settings in an external conversion config match them.
+Embedded U+FEFF is kept in protected code and math (including recognized inline
+literals) and in explicitly protected rows. The cleaner's existing U+FEFF
+handling outside those rows is unchanged.
 Use the same input basename when comparing runs because the cleaner can use it.
 
 Reports contain raw-source and cleaned UTF-8 digests, options, production counts,

@@ -23,6 +23,7 @@ pub mod llm;
 pub mod model;
 pub mod patch;
 pub mod review;
+mod thread_review;
 pub mod util;
 
 pub use engine::{detect_protect_regions, ProofreadConfig, ProofreadEngine};
@@ -31,6 +32,10 @@ pub use llm::{LlmProvider, LlmRequest, LlmRouter, LlmSuggestion, LlmTier};
 pub use model::{LocalModel, ModelSuggestion, NoopLocalModel};
 pub use patch::{PatchKind, PatchStatus, ProofLevel, ProofPatch, ProofreadReport, ProofreadStats};
 pub use review::{diff_lines, unified_diff, DiffLine, DiffTag, ReviewConsole};
+pub use thread_review::{
+    review_authored_threads, ThreadFinding, ThreadLocation, ThreadReview, ThreadReviewError,
+    ThreadStatus, THREAD_REVIEW_SCHEMA,
+};
 
 /// 便捷：对一段原始文本执行默认（L1+L2）精校，返回报告。
 pub fn proofread_text(text: &str, cfg: &ProofreadConfig) -> ProofreadReport {

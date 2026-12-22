@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 
+from autobookforge.core.boilerplate import fenced_code_rows
 from autobookforge.core.markers import CHAPTER, VOLUME, _iter_candidates, default_families
 from check_publisher_asset import unique_fields
 from editorial_proposal import MAX_SOURCE, read_bounded, write_new
@@ -89,7 +90,10 @@ def report(raw_source, raw_sidecar):
     }]
     # Global discovery may discard a conflicting chapter as non-monotonic.
     # Preserve every candidate before bounding any selected chapter body.
-    candidates = _iter_candidates(view, families)
+    # Keep source framing for the heading detector. Blank-masking before
+    # discovery would create artificial boundaries around neighboring prose.
+    literal_rows = set(fenced_code_rows(view))
+    candidates = [mark for mark in _iter_candidates(view, families) if mark.line not in literal_rows]
     marks = []
     previous = None
     volume_line = None
@@ -111,15 +115,18 @@ def report(raw_source, raw_sidecar):
     results, remaining = [], MAX_OCCURRENCES
     for ordinal in scope:
         mark, volume_line, end_line = marks[ordinal - 1]
-        content = "\n".join(view[mark.line + 1:end_line])
+        rows = range(mark.line + 1, end_line)
+        excluded = sum(index in literal_rows for index in rows)
+        content = "\n".join(view[index] for index in rows if index not in literal_rows)
         if not content.strip():
-            raise ValueError("selected chapter has no body text")
+            raise ValueError("selected chapter has no countable body text outside protected literal rows")
         counts, groups, withheld, observed = chapter_counts(content, aliases, remaining)
         remaining -= observed
         results.append({
             "chapter_ordinal": ordinal, "printed_chapter_number": mark.number,
             "heading_line": mark.line + 1, "volume_heading_line": volume_line, "ambiguous_overlap_groups": groups,
             "withheld_literal_occurrences": withheld,
+            "excluded_literal_rows": excluded,
             "entities": [
                 {"id": row["id"], "name": row["name"],
                  "count": sum(counts[row["id"], a] for a in row["aliases"]),
@@ -130,7 +137,7 @@ def report(raw_source, raw_sidecar):
     return {
         "kind": "authored-entity-frequency-review-v1",
         "source_sha256": source_hash, "sidecar_sha256": sha256(raw_sidecar).hexdigest(),
-        "source_basis": "selected_explicit_chapter_bodies_excluding_headings_and_front_matter",
+        "source_basis": "selected_explicit_chapter_bodies_excluding_headings_front_matter_and_protected_literal_rows",
         "disposition": "review_only_literal_counts_not_character_identity",
         "chapters": results,
     }

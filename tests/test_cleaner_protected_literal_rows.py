@@ -33,13 +33,15 @@ class ProtectedLiteralRowsTest(unittest.TestCase):
 
     def test_marks_only_requested_rows_under_source_line_endings(self):
         marker=chr(96)
-        rows=["Chapter 1 Note",marker+"\ufeffmarkup"+marker,"","","A standalone ending."]
+        rows=["Chapter 1 Note",marker+"\ufeffmarkup"+marker,"","","A standalone \ufeffending."]
         raw="\r".join(rows)
         out=prepare(raw,paragraph_indent=False,protected_literal_rows=frozenset({2,3}))
         self.assertEqual(set(out.protected_literal_line_map),{2,3})
         self.assertEqual([out.text.split("\n")[out.protected_literal_line_map[i]] for i in (2,3)],["",""])
         self.assertEqual(out.protected_literal_line_map[3],out.protected_literal_line_map[2]+1)
-        self.assertNotIn("\ufeff",out.text)
+        self.assertIn(rows[1],out.text)
+        self.assertIn("A standalone ending.",out.text)
+        self.assertEqual(out.text.count("\ufeff"),1)
         unchanged=prepare(raw,paragraph_indent=False)
         self.assertEqual(unchanged.protected_literal_line_map,{})
         for invalid in (frozenset({-1}),frozenset({5}),frozenset({True}),frozenset({"2"})):

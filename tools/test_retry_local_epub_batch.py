@@ -52,6 +52,20 @@ class LocalBatchRetryTest(unittest.TestCase):
             preview=retry(receipt,source,out,receipt_sha,["second"])
             target=out/"retry-example"
             self.assertFalse(target.exists())
+            # A previous success is part of the exact retained batch, not just
+            # a trusted status string. Same-length mutation still must veto.
+            retained=kept.read_bytes()
+            kept.write_bytes(retained[:-1]+bytes([retained[-1]^1]))
+            with self.assertRaisesRegex(ValueError,"retained successful EPUB"):
+                retry(receipt,source,out,receipt_sha,["second"])
+            with self.assertRaisesRegex(ValueError,"retained successful EPUB"):
+                retry(receipt,source,out,receipt_sha,["second"],accept=preview["accept"])
+            self.assertFalse(target.exists())
+            kept.unlink()  # exact synthetic fixture only
+            with self.assertRaisesRegex(ValueError,"retained successful EPUB"):
+                retry(receipt,source,out,receipt_sha,["second"])
+            self.assertFalse(target.exists())
+            kept.write_bytes(retained)
             second=source/"second.txt"
             original_text=second.read_bytes()
             second.write_bytes(original_text+b" changed")

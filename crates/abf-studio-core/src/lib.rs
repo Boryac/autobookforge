@@ -378,6 +378,19 @@ pub fn build_from_bookfile(path: &str, out_override: Option<String>) -> Result<B
 
 /// 从（编辑后的）AST 构建 —— Studio Mode 的「重新生成」。
 pub fn build_from_ast(ast: &BookAst, opts: &BuildOptions) -> Result<BuildReportDto, String> {
+    // The native entry point must enforce the same gate as the Studio UI before
+    // the pipeline can create an output directory or write an artifact.
+    let checked = preflight(ast, opts);
+    if let Some(blocker) = checked
+        .checks
+        .iter()
+        .find(|check| matches!(&check.severity, Severity::Error))
+    {
+        return Err(format!(
+            "未通过预检 [{}]：{} — {}",
+            blocker.id, blocker.label, blocker.detail
+        ));
+    }
     let book = ast_to_book(ast);
     let req = make_request(book, opts);
     build_book(&req).map(BuildReportDto::from).map_err(|e| e.to_string())
@@ -901,7 +914,9 @@ mod tests {
 
     #[test]
     fn build_from_ast_produces_epub() {
-        let ast = sample_ast();
+        let mut ast = sample_ast();
+        // Punctuation advice is informational and must not block a real export.
+        ast.chapters[0].blocks[1].text = "这是,第一段。".into();
         let out = std::env::temp_dir().join(format!("abf_studio_build_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
         let opts = BuildOptions {
@@ -909,11 +924,41 @@ mod tests {
             formats: vec!["epub".into()],
             ..Default::default()
         };
+        let checked = preflight(&ast, &opts);
+        assert!(checked.ready);
+        assert!(checked.checks.iter().any(|check| {
+            check.id == "typography.halfwidth_punct" && matches!(&check.severity, Severity::Info)
+        }));
         let r = build_from_ast(&ast, &opts).expect("应构建");
         assert!(r.epub.is_some());
         assert!(std::path::Path::new(r.epub.as_ref().unwrap()).is_file());
         assert!(!r.artworks.is_empty());
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn build_from_ast_blocks_invalid_manuscript_before_output() {
+        let mut ast = sample_ast();
+        ast.chapters[0].blocks[1].text = "这是有替换字符的书稿。\u{FFFD}".into();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let out = std::env::temp_dir().join(format!(
+            "abf_studio_preflight_rejected_{}_{}",
+            std::process::id(),
+            nonce,
+        ));
+        assert!(!out.exists());
+        let opts = BuildOptions {
+            out_dir: out.display().to_string(),
+            formats: vec!["epub".into()],
+            emit_artwork: false,
+            ..Default::default()
+        };
+        let rejection = build_from_ast(&ast, &opts).expect_err("U+FFFD should block native export");
+        assert!(rejection.contains("encoding.replacement"), "{rejection}");
+        assert!(!out.exists(), "blocked export must not create the output directory");
     }
 
     #[test]

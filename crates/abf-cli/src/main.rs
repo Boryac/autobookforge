@@ -685,9 +685,53 @@ fn preset_str(p: abf_project::StylePreset) -> &'static str {
     }
 }
 
-fn run_ci(bookfile: &std::path::Path, out: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::Write as _;
+fn release_member_name(path: &std::path::Path) -> std::io::Result<&str> {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| {
+            !name.is_empty()
+                && *name != "."
+                && *name != ".."
+                && !name.chars().any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+        })
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid release member filename: {}", path.display()),
+            )
+        })
+}
 
+fn write_release_zip(
+    zip_path: &std::path::Path,
+    bundle: &[(&str, &std::path::Path)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Open every claimed input before creating the ZIP. A missing or unreadable
+    // artifact must not silently produce a reduced package.
+    let mut files = Vec::with_capacity(bundle.len());
+    for &(name, path) in bundle {
+        if !path.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("missing release member {name}: {}", path.display()),
+            )
+            .into());
+        }
+        files.push((name, std::fs::File::open(path)?));
+    }
+
+    let mut zw = zip::ZipWriter::new(std::fs::File::create(zip_path)?);
+    let zopt = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, mut file) in files {
+        zw.start_file(name, zopt)?;
+        std::io::copy(&mut file, &mut zw)?;
+    }
+    zw.finish()?;
+    Ok(())
+}
+
+fn run_ci(bookfile: &std::path::Path, out: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let bf = abf_project::Bookfile::load(bookfile)?;
     let base_dir = bookfile.parent().unwrap_or_else(|| std::path::Path::new("."));
 
@@ -748,6 +792,8 @@ fn run_ci(bookfile: &std::path::Path, out: &std::path::Path) -> Result<(), Box<d
     std::fs::write(&notice_path, notice)?;
 
     // 清单。
+    let epub_name = report.epub.as_deref().map(release_member_name).transpose()?;
+    let pdf_name = report.pdf.as_deref().map(release_member_name).transpose()?;
     let manifest = serde_json::json!({
         "title": report.book_title.clone(),
         "chapters": report.chapters,
@@ -760,7 +806,9 @@ fn run_ci(bookfile: &std::path::Path, out: &std::path::Path) -> Result<(), Box<d
             "warnings": gate.summary.warnings,
             "infos": gate.summary.infos,
         },
-        "epub": report.epub.as_ref().map(|p| p.display().to_string()),
+        "artifact_path_scope": "archive-root",
+        "epub": epub_name,
+        "pdf": pdf_name,
     });
     let manifest_path = out.join("manifest.json");
     std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
@@ -772,30 +820,22 @@ fn run_ci(bookfile: &std::path::Path, out: &std::path::Path) -> Result<(), Box<d
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect::<String>();
     let zip_path = out.join(format!("{safe}.abf-release.zip"));
-    let file = std::fs::File::create(&zip_path)?;
-    let mut zw = zip::ZipWriter::new(file);
-    let zopt = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let mut bundle: Vec<(&str, PathBuf)> = vec![
-        ("manifest.json", manifest_path.clone()),
-        ("a11y-report.md", a11y_md.clone()),
-        ("a11y-report.json", a11y_json.clone()),
-        ("NOTICE", notice_path.clone()),
+    let mut bundle: Vec<(&str, &std::path::Path)> = vec![
+        ("manifest.json", &manifest_path),
+        ("a11y-report.md", &a11y_md),
+        ("a11y-report.json", &a11y_json),
+        ("NOTICE", &notice_path),
     ];
-    if let Some(epub) = &report.epub {
-        bundle.push((epub.file_name().and_then(|n| n.to_str()).unwrap_or("book.epub"), epub.clone()));
+    if let (Some(name), Some(path)) = (epub_name, report.epub.as_deref()) {
+        bundle.push((name, path));
     }
-    if let Some(cover) = &report.cover {
-        bundle.push(("cover.svg", cover.clone()));
+    if let (Some(name), Some(path)) = (pdf_name, report.pdf.as_deref()) {
+        bundle.push((name, path));
     }
-    for (name, path) in &bundle {
-        if path.is_file() {
-            zw.start_file(*name, zopt)?;
-            let bytes = std::fs::read(path)?;
-            zw.write_all(&bytes)?;
-        }
+    if let Some(cover) = report.cover.as_deref() {
+        bundle.push(("cover.svg", cover));
     }
-    zw.finish()?;
+    write_release_zip(&zip_path, &bundle)?;
 
     println!("上架包    : {}", zip_path.display());
     println!("无障碍    : {}（通过率 {}%）", if a11y.conformant() { "符合" } else { "不符合" }, a11y.score);
@@ -812,5 +852,83 @@ fn main() -> ExitCode {
             eprintln!("错误: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod release_zip_tests {
+    use super::{release_member_name, write_release_zip};
+    use std::io::Read as _;
+    use std::path::PathBuf;
+
+    fn scratch(label: &str) -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "abf-release-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn release_zip_packages_both_formats_under_the_manifest_names() {
+        let dir = scratch("formats");
+        let epub = dir.join("fixture.epub");
+        let pdf = dir.join("fixture.pdf");
+        let manifest = dir.join("manifest.json");
+        let zip = dir.join("fixture.abf-release.zip");
+        let epub_name = release_member_name(&epub).unwrap();
+        let pdf_name = release_member_name(&pdf).unwrap();
+        let declared = serde_json::json!({ "epub": epub_name, "pdf": pdf_name });
+        std::fs::write(&epub, b"epub fixture bytes").unwrap();
+        std::fs::write(&pdf, b"%PDF-test").unwrap();
+        std::fs::write(&manifest, serde_json::to_vec(&declared).unwrap()).unwrap();
+
+        write_release_zip(
+            &zip,
+            &[("manifest.json", &manifest), (epub_name, &epub), (pdf_name, &pdf)],
+        )
+        .unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+        assert_eq!(archive.len(), 3);
+        let packed: serde_json::Value =
+            serde_json::from_reader(archive.by_name("manifest.json").unwrap()).unwrap();
+        assert_eq!(packed, declared);
+        for (format, bytes) in [
+            ("epub", b"epub fixture bytes".as_slice()),
+            ("pdf", b"%PDF-test".as_slice()),
+        ] {
+            let member = packed[format].as_str().unwrap();
+            let mut actual = Vec::new();
+            archive.by_name(member).unwrap().read_to_end(&mut actual).unwrap();
+            assert_eq!(actual.as_slice(), bytes);
+        }
+        drop(archive);
+
+        for path in [epub, pdf, manifest, zip] {
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn claimed_missing_pdf_leaves_no_zip() {
+        let dir = scratch("missing");
+        let epub = dir.join("fixture.epub");
+        let missing = dir.join("missing.pdf");
+        let zip = dir.join("fixture.abf-release.zip");
+        std::fs::write(&epub, b"epub fixture bytes").unwrap();
+        let failure =
+            write_release_zip(&zip, &[("fixture.epub", &epub), ("missing.pdf", &missing)])
+                .unwrap_err();
+        assert!(failure.to_string().contains("missing.pdf"));
+        assert!(!zip.exists());
+
+        std::fs::remove_file(epub).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 }

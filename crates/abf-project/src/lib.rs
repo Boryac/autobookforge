@@ -8,6 +8,9 @@
 pub mod bookfile;
 pub mod cache;
 pub mod editing;
+pub mod edition_lineage;
+pub mod series;
+pub mod starter;
 
 pub use bookfile::{
     AssetsSection, BookSection, Bookfile, ChapterEntry, ExportSection, LayoutSection,

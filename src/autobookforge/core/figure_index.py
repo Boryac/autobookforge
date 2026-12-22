@@ -12,7 +12,8 @@ from .splitter import BookSplit
 FIGURE_INDEX_SCHEMA = "autobookforge.author-figure-index.v1"
 FIGURE_INDEX_PATH = "abf-illustration-index.xhtml"
 FIGURE_INDEX_TITLE = "插图目录"
-_MAX_MANIFEST_BYTES = 32 * 1024
+FIGURE_INDEX_RETURN_LABEL = "返回插图目录"
+FIGURE_INDEX_MAX_BYTES = 32 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}", re.ASCII)
 _EPUB_NS = "http://www.idpf.org/2007/ops"
 FIGURE_INDEX_CSS = """
@@ -47,7 +48,7 @@ class FigureIndexLink:
     @property
     def return_markup(self) -> str:
         href = f"{FIGURE_INDEX_PATH}#{self.entry_id}"
-        return f'<a class="abf-figure-index-return" href="{href}">返回插图目录</a>'
+        return f'<a class="abf-figure-index-return" href="{href}">{FIGURE_INDEX_RETURN_LABEL}</a>'
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ def _validate(selection: FigureIndexSelection) -> None:
 
 
 def parse_figure_index(raw: bytes) -> FigureIndexSelection:
-    if type(raw) is not bytes or not 0 < len(raw) <= _MAX_MANIFEST_BYTES:
+    if type(raw) is not bytes or not 0 < len(raw) <= FIGURE_INDEX_MAX_BYTES:
         raise ValueError("Figure index exceeds the bounded declaration size.")
 
     def unique(pairs):
@@ -107,7 +108,7 @@ def load_figure_index(path: str | Path) -> FigureIndexSelection:
     path = Path(path)
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Figure index requires one local JSON declaration.")
-    return parse_figure_index(_read_local_file(path, _MAX_MANIFEST_BYTES))
+    return parse_figure_index(_read_local_file(path, FIGURE_INDEX_MAX_BYTES))
 
 
 def link_indexed_native_figure(markup: str, link: FigureIndexLink) -> str:

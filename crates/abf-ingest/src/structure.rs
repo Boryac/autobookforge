@@ -141,6 +141,136 @@ impl Fence {
     }
 }
 
+fn episode_digit(c: char) -> Option<u32> {
+    Some(match c {
+        '0'..='9' => c as u32 - '0' as u32,
+        '０'..='９' => c as u32 - '０' as u32,
+        '〇' | '零' => 0,
+        '一' | '壹' => 1,
+        '二' | '两' | '贰' => 2,
+        '三' | '叁' => 3,
+        '四' | '肆' => 4,
+        '五' | '伍' => 5,
+        '六' | '陆' => 6,
+        '七' | '柒' => 7,
+        '八' | '捌' => 8,
+        '九' | '玖' => 9,
+        _ => return None,
+    })
+}
+
+fn episode_ordinal(token: &str) -> Option<u32> {
+    if !(1..=8).contains(&token.chars().count()) {
+        return None;
+    }
+    if let Some(number) = token.chars().try_fold(0, |total, c| {
+        episode_digit(c).map(|digit| total * 10 + digit)
+    }) {
+        return (number > 0).then_some(number);
+    }
+    let (mut total, mut section, mut digit) = (0, 0, 0);
+    for c in token.chars() {
+        match c {
+            '万' => {
+                total += (section + digit) * 10_000;
+                section = 0;
+            }
+            '十' | '拾' => section += digit.max(1) * 10,
+            '百' | '佰' => section += digit.max(1) * 100,
+            '千' | '仟' => section += digit.max(1) * 1000,
+            c if !matches!(c, '0'..='9' | '０'..='９') => {
+                digit = episode_digit(c)?;
+                continue;
+            }
+            _ => return None,
+        }
+        digit = 0;
+    }
+    let number = total + section + digit;
+    (number > 0).then_some(number)
+}
+
+fn episode_heading_number(trimmed: &str) -> Option<u32> {
+    if trimmed.chars().take(65).count() > 64 {
+        return None;
+    }
+    let (head, bracketed) = match trimmed.strip_prefix('【') {
+        Some(head) => (head, true),
+        None => (trimmed, false),
+    };
+    let head = head.strip_prefix('第')?;
+    let split = head.find(['话', '話'])?;
+    let ordinal = episode_ordinal(head[..split].trim_matches([' ', '\u{3000}']))?;
+    let tail = &head[split..];
+    let tail = tail.strip_prefix(['话', '話'])?;
+    let title = if bracketed {
+        tail.strip_prefix('】')?.trim_start_matches([' ', '\u{3000}'])
+    } else {
+        let title = tail.trim_start_matches([' ', '\u{3000}'])
+            .strip_prefix(['：', ':'])?
+            .trim_start_matches([' ', '\u{3000}']);
+        if title.is_empty() || title.starts_with(char::is_whitespace) {
+            return None;
+        }
+        title
+    };
+    if title.chars().take(41).count() > 40 {
+        return None;
+    }
+    let title = title.trim_start_matches(|c| "　 \t:：、.．-—～~·|｜".contains(c))
+        .trim_end_matches(|c: char| c.is_whitespace() || ":：、.．-—".contains(c));
+    let length = title.chars().count();
+    if (length >= 14 && title.ends_with(|c| "。！？…!?；;，、：,:".contains(c)))
+        || (length >= 22 && title.contains(['。', '，']))
+    {
+        return None;
+    }
+    Some(ordinal)
+}
+
+fn episode_offsets(text: &str) -> Vec<usize> {
+    if !text.contains(['话', '話']) {
+        return Vec::new();
+    }
+    let mut lines = text.split_inclusive('\n').peekable();
+    let (mut offset, mut previous, mut prev_blank) = (0, 0, true);
+    let mut fenced: Option<Fence> = None;
+    let mut offsets = Vec::new();
+    while let Some(raw) = lines.next() {
+        let start = offset;
+        offset += raw.len();
+        let line = raw.trim_end_matches(['\r', '\n']);
+        let trimmed = line.trim();
+        let framed = prev_blank || lines.peek().map_or(true, |line| line.trim().is_empty());
+        prev_blank = trimmed.is_empty();
+        if let Some(fence) = fenced {
+            if fence.closes(line) {
+                fenced = None;
+            }
+            continue;
+        }
+        if let Some(fence) = Fence::open(line) {
+            fenced = Some(fence);
+            continue;
+        }
+        if framed {
+            if let Some(number) = episode_heading_number(trimmed) {
+                // A duplicate or reset is ambiguous, not permission to change prose order.
+                if number <= previous || offsets.len() >= 4096 {
+                    return Vec::new();
+                }
+                previous = number;
+                offsets.push(start);
+            }
+        }
+    }
+    if offsets.len() < 2 {
+        offsets.clear();
+    }
+    offsets
+}
+
+
 fn join_wrapped(buf: &mut String, next: &str) {
     // ASCII 词之间保留一个空格，CJK 直接拼接。
     if let (Some(a), Some(b)) = (buf.chars().last(), next.chars().next()) {
@@ -280,6 +410,11 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
         };
     }
 
+    let episode_marks = if policy == HeadingPolicy::Legacy {
+        episode_offsets(text)
+    } else {
+        Vec::new()
+    };
     let mut fenced: Option<(Fence, usize)> = None;
     let mut offset = 0usize;
     for raw in text.split_inclusive('\n') {
@@ -314,6 +449,8 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
         }
 
         let heading = match policy {
+            HeadingPolicy::Legacy if episode_marks.binary_search(&start).is_ok() =>
+                Some((2, trimmed.to_owned())),
             HeadingPolicy::Legacy => heading_of(content),
             HeadingPolicy::MarkdownAtxHierarchy => atx_heading(content).map(|(level, title)| (level as u8, title.to_owned())),
         };
@@ -390,6 +527,42 @@ fn build_chapter(
 mod tests {
     use super::*;
     use abf_ir::BlockKind;
+
+    #[test]
+    fn legacy_episode_headings_share_exact_python_fixture() {
+        let source = include_str!("../../../tests/fixtures/episode-headings.txt");
+        let (book, _) = reconstruct(source, "潮汐小册");
+        let titles: Vec<_> = book.chapters.iter().map(|chapter| chapter.title.as_str()).collect();
+        assert_eq!(titles, ["【第一話】潮声", "第２话：纸桥", "【第四話】　归信"]);
+        let blocks = &book.chapters[0].blocks;
+        for retained in ["“第３話：你只是把它当作谜面。”", "第３话：候船", "【第三話】源码示例"] {
+            assert!(blocks.iter().any(|block| block.text.contains(retained)));
+        }
+        assert!(blocks.iter().any(|block| block.text == "```txt\n\n【第三話】源码示例\n\n```"));
+        assert_eq!(heading_of("第２话：纸桥"), None); // No context in this single-line API.
+        let markdown = format!("# 主章\n\n{source}");
+        let (explicit, _) = reconstruct_inner(&markdown, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy);
+        assert_eq!(explicit.chapters.len(), 1);
+        assert_eq!(explicit.chapters[0].title, "主章");
+    }
+
+    #[test]
+    fn legacy_episode_headings_hold_ambiguous_or_unpaired_sequences() {
+        for headings in [
+            vec!["【第一話】毫无旁证"],
+            vec!["【第一話】镜头", "第一话：回顾"],
+            vec!["第２话：纸桥", "【第一話】回头"],
+            vec!["【第一話】桥口", "【第二話：标点不配对", "第三话没有明确分隔"],
+        ] {
+            let source = headings.iter().map(|h| format!("{h}\n这句话应该保留。")).collect::<Vec<_>>().join("\n\n");
+            let (book, _) = reconstruct(&source, "测试");
+            assert_eq!(book.chapters.len(), 1, "{headings:?}");
+            assert_eq!(book.chapters[0].title, "正文");
+            for heading in headings {
+                assert!(book.chapters[0].blocks.iter().any(|block| block.text.contains(heading)));
+            }
+        }
+    }
 
     #[test]
     fn splits_chinese_chapters() {

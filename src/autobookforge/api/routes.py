@@ -50,6 +50,7 @@ from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub
 from .artifact_spine import ArtifactSpineError, inspect_epub_spine
 from .artifact_comparison import compare_uploaded_epub, view_epub_pair
 from .artifact_channel import LOCAL_REVIEW_PRESET, check_local_editorial_channel
+from .cleaner_export_upload import export_uploaded_reviewed_cleaner
 from .cleaner_preview_upload import (
     CleanerDraftChanged, CleanerPreviewBusy, download_uploaded_cleaner, preview_uploaded_cleaner,
 )
@@ -64,7 +65,9 @@ from .artifact_role_review import make_role_round_bundle, role_check
 from .authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
 from .authored_chat_upload import read_uploaded_authored_chat
 from .authored_glossary_upload import read_uploaded_authored_glossary
-from .authored_standalone_upload import read_uploaded_authored_code_example
+from .authored_standalone_upload import (
+    read_uploaded_authored_code_example, read_uploaded_authored_map, read_uploaded_authored_research,
+)
 from .authored_witness_upload import read_uploaded_authored_witness
 from .authored_self_check_upload import read_uploaded_authored_self_check
 from .authored_timeline_upload import read_uploaded_authored_timeline
@@ -76,7 +79,7 @@ from .authored_epigraph_upload import read_uploaded_authored_epigraph
 from .authored_bibliography_upload import read_uploaded_authored_bibliography
 from .authored_procedure_upload import read_uploaded_authored_procedure
 from .authored_sidenote_upload import read_uploaded_authored_sidenote
-from .inline_figure_upload import read_uploaded_inline_figure
+from .inline_figure_upload import read_uploaded_figure_collection, read_uploaded_inline_figure
 from .parallel_text_upload import read_uploaded_parallel_text
 from .composition_upload import (
     bind_composition_source, issue_composition_approval, matches_composition_approval, read_uploaded_composition,
@@ -253,8 +256,13 @@ def upload(
     parallel_text_file: Optional[UploadFile] = File(None),
     authored_witness_file: Optional[UploadFile] = File(None),
     authored_code_example_file: Optional[UploadFile] = File(None),
+    authored_research_file: Optional[UploadFile] = File(None),
+    authored_map_plate_file: Optional[UploadFile] = File(None),
     inline_figure_file: Optional[UploadFile] = File(None),
     inline_figure_png: Optional[UploadFile] = File(None),
+    inline_figure_collection_file: Optional[UploadFile] = File(None),
+    inline_figure_collection_pngs: Optional[list[UploadFile]] = File(None),
+    figure_index_file: Optional[UploadFile] = File(None),
     public_history_confirmed: bool = Form(False),
     authored_composition_file: Optional[UploadFile] = File(None),
     authored_composition_children: Optional[list[UploadFile]] = File(None),
@@ -273,30 +281,72 @@ def upload(
 
     requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
     script = verse = note = table = panel = chat = glossary = self_check = timeline = lesson = history = annal = letter = epigraph = bibliography = procedure = sidenote = figure = parallel = None
-    witness = code_example = None
+    witness = code_example = figure_index = research = map_plate = None
+    collection_requested = (inline_figure_collection_file is not None or bool(inline_figure_collection_pngs)
+                            or figure_index_file is not None)
+    if collection_requested:
+        other_manifest = any(item is not None for item in (
+            dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+            authored_system_panel_file, authored_chat_file, authored_glossary_file, authored_self_check_file,
+            authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png, public_history_file,
+            annal_record_file, authored_letter_file, authored_epigraph_file, authored_bibliography_file,
+            authored_procedure_file, authored_sidenote_file, parallel_text_file, authored_witness_file,
+            authored_code_example_file, authored_research_file, authored_map_plate_file,
+            inline_figure_file, inline_figure_png, authored_composition_file,
+        )) or bool(authored_composition_children)
+        if other_manifest:
+            raise HTTPException(status_code=400, detail="插图集合、单张插图和其他清单不能合用。")
+        try:
+            figure, figure_index = read_uploaded_figure_collection(
+                None if inline_figure_collection_file is None else (
+                    inline_figure_collection_file.filename, inline_figure_collection_file.file),
+                [(image.filename, image.file) for image in (inline_figure_collection_pngs or [])],
+                None if figure_index_file is None else (figure_index_file.filename, figure_index_file.file),
+                formats=requested_formats, vertical=vertical, llm=llm, correct_level=correct_level,
+                page_ornament=page_ornament, other_manifest=other_manifest,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     if style_id == "witnessfolio" and authored_witness_file is None:
         raise HTTPException(status_code=400, detail="异文校勘版式需要作者异文清单。")
     if style_id == "codefolio" and authored_code_example_file is None:
         raise HTTPException(status_code=400, detail="代码例版式需要作者明确指定的代码清单。")
-    if authored_witness_file is not None or authored_code_example_file is not None:
+    if style_id == "researchfolio" and authored_research_file is None:
+        raise HTTPException(status_code=400, detail="论文页版式需要作者明确指定的论文卷首清单。")
+    if style_id == "mapplate" and authored_map_plate_file is None:
+        raise HTTPException(status_code=400, detail="地图图例版式需要作者指定的图例清单。")
+    if authored_map_plate_file is not None and (
+        style_id not in {"mapplate", "literary"} or inline_figure_file is None or inline_figure_png is None
+    ):
+        raise HTTPException(status_code=400, detail="请选择地图图例版式或文艺对照，以及图例 JSON、单图 JSON 和对应 PNG。")
+    standalone = [upload for upload in (
+        authored_witness_file, authored_code_example_file, authored_research_file, authored_map_plate_file,
+    ) if upload is not None]
+    if len(standalone) > 1:
+        raise HTTPException(status_code=400, detail="异文、代码例、论文卷首和地图图例清单不可合用。")
+    if standalone:
         competing = any(item is not None for item in (
             dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
             authored_system_panel_file, authored_chat_file, authored_glossary_file,
             authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
             public_history_file, annal_record_file, authored_letter_file, authored_epigraph_file,
             authored_bibliography_file, authored_procedure_file, authored_sidenote_file, parallel_text_file,
-            inline_figure_file, inline_figure_png, authored_composition_file,
+            authored_composition_file,
         )) or bool(authored_composition_children)
-        if authored_witness_file is not None and authored_code_example_file is not None:
-            raise HTTPException(status_code=400, detail="异文与代码例清单不可合用。")
-        uploaded = authored_witness_file if authored_witness_file is not None else authored_code_example_file
+        if authored_map_plate_file is None:
+            competing = competing or inline_figure_file is not None or inline_figure_png is not None
+        uploaded = standalone[0]
         args = dict(formats=requested_formats, vertical=vertical, llm=llm, correct_level=correct_level,
                     page_ornament=page_ornament, other_manifest=competing)
         try:
             if authored_witness_file is not None:
                 witness = read_uploaded_authored_witness(uploaded.file, uploaded.filename, **args)
-            else:
+            elif authored_code_example_file is not None:
                 code_example = read_uploaded_authored_code_example(uploaded.file, uploaded.filename, **args)
+            elif authored_research_file is not None:
+                research = read_uploaded_authored_research(uploaded.file, uploaded.filename, **args)
+            else:
+                map_plate = read_uploaded_authored_map(uploaded.file, uploaded.filename, **args)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
     if parallel_text_file is not None:
@@ -587,11 +637,11 @@ def upload(
         ):
             raise HTTPException(status_code=409, detail="整书选段需先通过检查，并确认同一稿件、清单与设置后再转换。")
 
-    if authored_preflight or witness is not None or code_example is not None:
+    if authored_preflight or standalone or collection_requested:
         try:
             result = preflight_authored_manuscript(
                 source_stream, file.filename, opts, script=script, verse=verse, note=note, table=table,
-                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check, timeline=timeline, lesson=lesson, history=history, annal=annal, letter=letter, epigraph=epigraph, bibliography=bibliography, procedure=procedure, sidenote=sidenote, figure=figure, parallel=parallel, witness=witness, code_example=code_example,
+                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check, timeline=timeline, lesson=lesson, history=history, annal=annal, letter=letter, epigraph=epigraph, bibliography=bibliography, procedure=procedure, sidenote=sidenote, figure=figure, parallel=parallel, witness=witness, code_example=code_example, figure_index=figure_index, research=research, map_plate=map_plate,
             )
             if composition_input_digest is not None and result["ready"]:
                 result["composition_approval"] = issue_composition_approval(composition_input_digest)
@@ -621,7 +671,7 @@ def upload(
                              authored_glossary=glossary, authored_self_check=self_check,
                              authored_timeline=timeline, illustrated_lesson=lesson,
                              public_edition_history=history, annal_record=annal, authored_letter=letter,
-                             authored_epigraph=epigraph, authored_bibliography=bibliography, authored_procedure=procedure, authored_sidenote=sidenote, inline_figure=figure, parallel_text=parallel, authored_witness_comparison=witness, authored_code_example=code_example)
+                             authored_epigraph=epigraph, authored_bibliography=bibliography, authored_procedure=procedure, authored_sidenote=sidenote, inline_figure=figure, parallel_text=parallel, authored_witness_comparison=witness, authored_code_example=code_example, figure_index=figure_index, authored_research_folio=research, authored_map_plate=map_plate)
         return job, size
 
     try:
@@ -951,6 +1001,47 @@ def download_cleaner_preview_draft(
         "X-Content-Type-Options": "nosniff",
         "X-Source-SHA256": source_sha256,
         "X-Draft-SHA256": draft_utf8_sha256,
+    })
+
+
+@router.post("/cleaner-preview/epub")
+def download_reviewed_cleaner_epub(
+    file: UploadFile = File(...), scope_file: UploadFile = File(...),
+    source_sha256: str = Form(...), draft_utf8_sha256: str = Form(...),
+    download_receipt: str = Form(...), confirmed: bool = Form(False),
+    title: str = Form(...), author: str = Form(...), style: str = Form("literary"),
+    language: str = Form("zh-Hans"), remove_ads: bool = Form(False),
+    normalize_spaces: bool = Form(False), smart_linebreak: bool = Form(False),
+    paragraph_indent: bool = Form(False),
+):
+    try:
+        payload, receipt = export_uploaded_reviewed_cleaner(
+            file.file, file.filename, scope_file.file, scope_file.filename,
+            confirmed=confirmed, title=title, author=author, style=style, language=language,
+            source_sha256=source_sha256, draft_utf8_sha256=draft_utf8_sha256,
+            download_receipt=download_receipt, remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+            smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent,
+        )
+    except CleanerPreviewBusy:
+        raise HTTPException(status_code=429, detail="另一份本地清洗核对或导出正在处理，请稍后再试。") from None
+    except CleanerDraftChanged:
+        raise HTTPException(status_code=409, detail="原稿、选项或预览已变化，请重新检查后再导出。") from None
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        raise HTTPException(status_code=400, detail="未导出：需要完整的已核对改稿、明确确认和与草稿一致的章节清单。") from None
+    filename = f'reviewed-cleaner-{receipt["draft_sha256"][:12]}.epub'
+    return Response(content=payload, media_type="application/epub+zip", headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Content-Length": str(len(payload)),
+        "X-Cleaner-Export-State": "reviewed-candidate",
+        "X-Source-SHA256": receipt["source_sha256"],
+        "X-Draft-SHA256": receipt["draft_sha256"],
+        "X-Scope-SHA256": receipt["scope_sha256"],
+        "X-EPUB-SHA256": receipt["epub_sha256"],
+        "X-Chapter-Count": str(receipt["chapter_count"]),
+        "X-Second-Cleaning": "false",
+        "X-Publication-Approved": "false",
+        "X-Content-Type-Options": "nosniff",
     })
 
 

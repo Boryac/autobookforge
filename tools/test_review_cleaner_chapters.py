@@ -120,3 +120,29 @@ class SelectedChapterCleanerTest(unittest.TestCase):
             self.assertEqual(source.read_bytes(), raw)
             self.assertEqual(source.stat().st_mtime_ns, stamp)
             self.assertEqual({path.name for path in root.iterdir()}, {"book.txt", "scope.json", "review.json"})
+
+    def test_long_book_only_selected_cleanup_keeps_original_feff_inside_auto_literals(self):
+        ad = "更多精彩 http://ads.example.org"
+        code = "~~~text\r\n例\ufeff子  \r\n" + ad + "\r\n~~~"
+        math = "$$\r\nx\ufeff² + y  \r\n$$"
+        picked = "\r\n\r\n".join(("真实段落。", code, math, ad, "保留的尾段。")) + "\r\n"
+        untouched = ("山" * 1000 + "\r\n") * 2001
+        raw, scope = make_book([picked, untouched])
+        self.assertGreater(len(raw.decode("utf-8-sig")), 2_000_000)
+        result = inspect_selected_chapters(raw, manifest(scope), "literal.txt", [1], remove_ads=True,
+                                           normalize_spaces=True, smart_linebreak=True)
+        one, = result["chapters"]
+        self.assertEqual(one["state"], "reviewed")
+        self.assertFalse(result["candidate_files_written"])
+        window = one["source"]
+        exact = raw[window["byte_start"]:window["byte_end"]]
+        self.assertEqual(window["byte_start"], 3)
+        self.assertEqual(sha256(exact).hexdigest(), one["source_sha256"])
+        nested, draft = evaluate(exact, "literal.txt", remove_ads=True, normalize_spaces=True, smart_linebreak=True)
+        self.assertEqual(nested, one["fidelity_report"])
+        self.assertEqual(nested["production_cleaner_stats"]["ads_removed"], 1)
+        self.assertEqual(sha256(draft).hexdigest(), one["draft_utf8_sha256"])
+        self.assertIn(code.replace("\r\n", "\n").encode(), draft)
+        self.assertIn(math.replace("\r\n", "\n").encode(), draft)
+        self.assertEqual(draft.count(ad.encode()), 1)
+        self.assertTrue(raw[window["byte_end"]:].decode().startswith(scope["chapters"][1]["heading"]))

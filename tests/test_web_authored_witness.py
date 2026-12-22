@@ -11,8 +11,11 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from autobookforge.api.authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
-from autobookforge.api.authored_standalone_upload import read_uploaded_authored_code_example
+from autobookforge.api.authored_standalone_upload import (
+    read_uploaded_authored_code_example, read_uploaded_authored_map, read_uploaded_authored_research,
+)
 from autobookforge.api.authored_witness_upload import read_uploaded_authored_witness
+from autobookforge.api.inline_figure_upload import read_uploaded_figure_collection, read_uploaded_inline_figure
 from autobookforge.api.jobs import JobManager
 from autobookforge.api.upload_storage import stage_uploaded_manuscript, WEB_SOURCE_LIMIT_BYTES
 from autobookforge.core.epub_builder import normalize_style

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useStudio } from '../state/store';
+import { StudioStructureSkillComparison } from './StudioStructureSkillComparison';
 import {
   buildStudioStructureReviewCommand, readStudioAuthorStructureChoice, verifyStudioStructureManifest,
   STRUCTURE_SKILL_CHOICE_MAX, STRUCTURE_SKILL_MANIFEST_LIMITS, STRUCTURE_SKILL_POLICY_MAX, STRUCTURE_SKILL_SOURCE_MAX,
@@ -120,6 +121,7 @@ export function StudioAuthorStructureSkills() {
         </section>}
       </section>}
       {status && <p role="status">{status}</p>}
+      <StudioStructureSkillComparison source={source} busy={busy} />
     </>}
   </section>;
 }

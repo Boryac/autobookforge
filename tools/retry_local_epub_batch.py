@@ -70,6 +70,16 @@ def _rows(value,selected,source_root,output_root):
                 raise ValueError("Malformed successful job receipt.")
             _digest(result["output_sha256"])
             prior_output_bytes+=result["output_bytes"]
+            if prior_output_bytes>_TOTAL_EPUB:
+                raise ValueError("Prior retained output exceeds the batch budget.")
+            # A receipt status is not evidence that this exact sibling still
+            # exists. Verify before preview or execution; never rewrite it.
+            try:
+                retained=read_bounded(initial/expected_name,result["output_bytes"])
+            except (OSError,ValueError):
+                raise ValueError("Could not verify a retained successful EPUB.") from None
+            if len(retained)!=result["output_bytes"] or _hash(retained)!=result["output_sha256"]:
+                raise ValueError("Could not verify a retained successful EPUB.")
         elif status not in ("hold_job_failed","not_started_output_budget") or result.keys()!={"id","status"}:
             raise ValueError("Malformed held job receipt.")
         if key not in selected:

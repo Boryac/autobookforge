@@ -54,7 +54,7 @@ const modes = {
 } as const;
 type Mode = keyof typeof modes;
 type Evidence = { current: () => boolean; lines: string[]; sourceName: string; sourceSha?: string;
-  system?: { original: string[]; index: number }; witnessRaw?: string[] };
+  system?: { original: string[]; index: number }; literalRows?: string[] };
 
 async function verifySourceDigest(bytes: ArrayBuffer) {
   try {
@@ -108,7 +108,7 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
       if (!current()) return;
       if (bytes.byteLength > cap) throw new Error();
       const witness = activeMode === 'witness';
-      const witnessRaw = witness ? new TextDecoder('utf-8', { fatal: true }).decode(bytes).split(/\r\n|\r|\n/) : undefined;
+      const literalRows = witness || activeMode === 'inline-figure' ? new TextDecoder('utf-8', { fatal: true }).decode(bytes).split(/\r\n|\r|\n/) : undefined;
       if (wholeBookMode) {
         const index = source.chapters.indexOf(currentChapter);
         const chapters = system ? compositionDraftRows(source) : null;
@@ -116,13 +116,13 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
         if (index < 0 || !chapters || !original || (!systemMode && chapters[index].length > 500)) throw new Error();
         const sourceSha = await verifySourceDigest(bytes);
         if (witness && !sourceSha) throw new Error();
-        if (current()) setEvidence({ current, lines: chapters[index], sourceName: file.name, sourceSha, system: { original, index }, witnessRaw });
+        if (current()) setEvidence({ current, lines: chapters[index], sourceName: file.name, sourceSha, system: { original, index }, literalRows });
       } else {
         const lines = verifySidenoteTxt(source, currentChapter, new TextDecoder('utf-8', { fatal: true }).decode(bytes));
         if (!lines) throw new Error();
         const sourceSha = await verifySourceDigest(bytes);
         if (witness && !sourceSha) throw new Error();
-        if (current()) setEvidence({ current, lines, sourceName: file.name, sourceSha, witnessRaw });
+        if (current()) setEvidence({ current, lines, sourceName: file.name, sourceSha, literalRows });
       }
     } catch {
       if (current()) setStatus(wholeBookMode && !systemMode ? '请选择完整 UTF-8 原稿，章标题及原段必须与当前书稿一致，所选章最多 500 个非空段。未生成' + modes[activeMode].label + '清单。' : systemMode ? '完整 UTF-8 原稿必须与已导入章题和非空行逐一一致。未生成面板清单。' :
@@ -163,7 +163,7 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
         <legend>清单类型</legend>
         {(Object.keys(modes) as Mode[]).filter(choice => choice !== 'system-panel' || system).map(choice => <label key={choice}>
           <input type="radio" name={group} value={choice} checked={mode === choice} onChange={() => {
-            if (choice !== mode && (fullScope(choice) !== fullScope(mode) || choice === 'witness' || mode === 'witness')) {
+            if (choice !== mode && (fullScope(choice) !== fullScope(mode) || choice === 'witness' || mode === 'witness' || choice === 'inline-figure' || mode === 'inline-figure')) {
               generation.current++; setEvidence(null);
             }
             setMode(choice); setSelection(''); setHandedOff(null); setStatus('');
@@ -192,8 +192,8 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
       {active && activeMode === 'chat' && <StudioAuthoredChat lines={active.lines} current={active.current} busy={busy} save={download} />}
       {active && activeMode === 'self-check' && <StudioAuthoredSelfCheck lines={active.lines} current={active.current} busy={busy} chapterIndex={active.system?.index}
         sourceName={active.sourceName} sourceSha={active.sourceSha} save={download} />}
-      {active?.witnessRaw && active.sourceSha && activeMode === 'witness' && <StudioAuthoredWitness lines={active.lines}
-        raw={active.witnessRaw} current={active.current} busy={busy} chapterIndex={active.system?.index ?? 0}
+      {active?.literalRows && active.sourceSha && activeMode === 'witness' && <StudioAuthoredWitness lines={active.lines}
+        raw={active.literalRows} current={active.current} busy={busy} chapterIndex={active.system?.index ?? 0}
         title={chapter.title} sourceName={active.sourceName} sourceSha={active.sourceSha} save={download} />}
       {active && activeMode === 'timeline' && <StudioAuthoredTimeline lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} chapterIndex={active.system?.index} save={download} />}
       {active && activeMode === 'annal-record' && <StudioAuthoredAnnal lines={active.lines} current={active.current} busy={busy}
@@ -203,7 +203,7 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
         chapterIndex={active.system?.index} sourceName={active.sourceName} sourceSha={active.sourceSha} save={download} />}
       {active && activeMode === 'reference-table' && <StudioAuthoredReferenceTable lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} save={download} />}
       {active && activeMode === 'inline-figure' && <StudioInlineFigure rows={active.lines} chapterIndex={active.system?.index ?? 0}
-        sourceName={active.sourceName} sourceSha={active.sourceSha} current={active.current} busy={busy} />}
+        physical={active.literalRows} sourceName={active.sourceName} sourceSha={active.sourceSha} current={active.current} busy={busy} />}
       {active && activeMode === 'parallel-text' && <StudioParallelText rows={active.lines} chapterIndex={active.system?.index ?? 0}
         sourceName={active.sourceName} sourceSha={active.sourceSha} current={active.current} busy={busy} />}
       {active && activeMode === 'dramatic-script' && <StudioDramaticScript rows={active.lines} chapterIndex={active.system?.index ?? 0}

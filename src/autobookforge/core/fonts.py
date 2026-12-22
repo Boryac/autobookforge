@@ -136,6 +136,8 @@ _MIB = 1024 * 1024
 FONT_PLAN_MAX_MEMBER_BYTES = 8 * _MIB
 FONT_PLAN_MAX_TOTAL_BYTES = 16 * _MIB
 FONT_PLAN_MAX_SUBSET_SOURCE_BYTES = 64 * _MIB
+_MAX_PINNED_FONT_BYTES = 16 * _MIB
+_MAX_OFL_NOTICE_BYTES = 64 * 1024
 
 
 def _font_budget(configured):
@@ -170,6 +172,37 @@ def _read_font_for_plan(path, limit, *, raw_woff2=False):
     if len(blob) != size:
         raise ValueError("font file changed while reading")
     return blob
+
+
+def _pinned_ofl(face, evidence):
+    keys = {"font_id", "source_sha256", "notice_path", "notice_sha256"}
+    if not isinstance(evidence, dict) or set(evidence) != keys:
+        raise ValueError("invalid pinned font notice evidence")
+    if face is None or evidence["font_id"] != face.font_id:
+        raise ValueError("pinned notice does not select the resolved font")
+    for key in ("source_sha256", "notice_sha256"):
+        if not isinstance(evidence[key], str) or not re.fullmatch(r"[0-9a-f]{64}", evidence[key]):
+            raise ValueError("invalid pinned font evidence digest")
+    raw_path = evidence["notice_path"]
+    if not isinstance(raw_path, str) or not 0 < len(raw_path) <= 1024 or "\x00" in raw_path:
+        raise ValueError("invalid pinned notice path")
+    path = Path(raw_path)
+    if not path.is_absolute() or (os.name == "nt" and (
+        not re.fullmatch(r"[A-Za-z]:", path.drive) or ":" in str(path)[2:]
+    )):
+        raise ValueError("pinned notice must be a local absolute path")
+    try:
+        source = _read_font_for_plan(face.path, _MAX_PINNED_FONT_BYTES)
+        notice = _read_font_for_plan(path, _MAX_OFL_NOTICE_BYTES)
+        text = notice.decode("utf-8")
+    except (OSError, ValueError):
+        raise ValueError("cannot read bounded font or UTF-8 notice evidence") from None
+    if (hashlib.sha256(source).hexdigest() != evidence["source_sha256"]
+        or hashlib.sha256(notice).hexdigest() != evidence["notice_sha256"]):
+        raise ValueError("pinned font or notice digest mismatch")
+    if "SIL OPEN FONT LICENSE" not in text.upper() or not re.search(r"\b1\.1\b", text):
+        raise ValueError("pinned notice is not recognizable as OFL 1.1 text")
+    return source, text
 
 
 
@@ -436,6 +469,7 @@ class FontRegistry:
         overrides: Optional[dict] = None,
         tmp_dir: Optional[str] = None,
         roles: Optional[dict] = None,
+        notice_evidence: Optional[dict] = None,
     ) -> FontPlan:
         """生成一次排版的字体产物。
 
@@ -471,13 +505,17 @@ class FontRegistry:
         }
         plan = FontPlan(report=report)
 
+        elections = self.config.get("notice_evidence", {}) if notice_evidence is None else notice_evidence
+        wanted_roles = self._roles_for_level(level)
+        if not isinstance(elections, dict) or set(elections).difference(wanted_roles):
+            raise ValueError("font notice evidence contains an unselected role")
+
         if level == "none":
             notes.append("嵌入档位为 none，使用系统回退链")
             report["family_by_role"] = {}
             report["fallback_families"] = self._fallback_families()
             return plan
 
-        wanted_roles = self._roles_for_level(level)
         if not wanted_roles:
             notes.append("未配置任何字体角色，跳过嵌入")
             return plan
@@ -492,18 +530,24 @@ class FontRegistry:
             os.makedirs(out_dir, exist_ok=True)
         t0 = time.perf_counter()
         license_lines: list[str] = []
+        official_notices: dict[str, str] = {}
         family_by_role: dict[str, str] = {}
 
         for role in wanted_roles:
             face = self.by_role(role, role_table)
+            election = elections.get(role)
+            pinned = _pinned_ofl(face, election) if role in elections else None
             if face is None:
                 notes.append("角色 %s 未配置可用字体" % ROLE_LABELS.get(role, role))
                 continue
             try:
-                source_info = os.stat(face.path)
-                if not stat.S_ISREG(source_info.st_mode) or source_info.st_size <= 0:
-                    raise OSError("not an ordinary nonempty source file")
-                source_size = source_info.st_size
+                if pinned is None:
+                    source_info = os.stat(face.path)
+                    if not stat.S_ISREG(source_info.st_mode) or source_info.st_size <= 0:
+                        raise OSError("not an ordinary nonempty source file")
+                    source_size = source_info.st_size
+                else:
+                    source_size = len(pinned[0])
             except OSError:
                 notes.append("Font source unavailable for role %s; using reader fallback." % role)
                 continue
@@ -543,17 +587,29 @@ class FontRegistry:
                 if subset:
                     prepared = os.path.join(out_dir, fname)
                     flavor = "woff2" if kind == "woff2" else None
-                    ok, err = cached_subset_font(face.path, charset, prepared, flavor=flavor)
+                    if pinned is None:
+                        ok, err = cached_subset_font(face.path, charset, prepared, flavor=flavor)
+                    else:
+                        # Subset the exact verified snapshot, never a reopened mutable source.
+                        with tempfile.TemporaryDirectory(prefix="abf-pinned-font-", dir=out_dir) as scratch:
+                            snapshot = Path(scratch) / ("source" + _src_ext(face.path))
+                            snapshot.write_bytes(pinned[0])
+                            ok, err = cached_subset_font(str(snapshot), charset, prepared, flavor=flavor)
                     if not ok:
                         face_report["error"] = err
                         notes.append("Font role %s (%s) could not be prepared: %s" % (role, kind, err))
                         continue
                 try:
-                    if os.stat(prepared).st_size > limit:
+                    if (subset or pinned is None) and os.stat(prepared).st_size > limit:
                         face_report["skipped_variants"].append({"format": kind, "reason": "output-byte-budget"})
                         notes.append("Font role %s (%s) exceeds the available byte budget; using available variants or reader fallback." % (role, kind))
                         continue
-                    blob = _read_font_for_plan(prepared, limit, raw_woff2=not subset and kind == "woff2")
+                    if pinned is not None and not subset:
+                        blob = pinned[0]
+                        if kind == "woff2" and not blob.startswith(b"wOF2"):
+                            raise _RawWoff2Mismatch("raw font is not WOFF2")
+                    else:
+                        blob = _read_font_for_plan(prepared, limit, raw_woff2=not subset and kind == "woff2")
                 except _RawWoff2Mismatch:
                     face_report["skipped_variants"].append({"format": kind, "reason": "raw-format-not-woff2"})
                     notes.append("Font role %s: raw source is not WOFF2; no conversion was requested." % role)
@@ -575,6 +631,16 @@ class FontRegistry:
                 continue
 
             face_report["ok"] = True
+            if pinned is not None:
+                notice_arcname = "fonts/OFL-" + election["notice_sha256"] + ".txt"
+                official_notices[notice_arcname] = pinned[1]
+                face_report["notice_evidence"] = {
+                    "source_sha256": election["source_sha256"],
+                    "notice_sha256": election["notice_sha256"],
+                    "notice_member": notice_arcname,
+                }
+                for variant, (_, blob) in zip(face_report["variants"], entries_files):
+                    variant["sha256"] = hashlib.sha256(blob).hexdigest()
             report["faces"].append(face_report)
             report["total_source_mb"] += face.source_size / 1048576
             for _, blob in entries_files:
@@ -587,6 +653,11 @@ class FontRegistry:
                     "%s | %s | %s | %s | SHA-256 %s" %
                     (role, face.family, origin, arcname, hashlib.sha256(blob).hexdigest())
                 )
+            if pinned is not None:
+                license_lines.append(
+                    "%s | pinned source SHA-256 %s | paired local OFL text %s | SHA-256 %s" %
+                    (role, election["source_sha256"], notice_arcname, election["notice_sha256"])
+                )
             plan.css += _font_face_block(face, variants) + "\n"
 
         report["elapsed"] = round(time.perf_counter() - t0, 2)
@@ -594,7 +665,7 @@ class FontRegistry:
         report["total_out_mb"] = round(report["total_out_bytes"] / _MIB, 2)
 
         if plan.files:
-            plan.licenses = self._license_files(license_lines)
+            plan.licenses = self._license_files(license_lines) + sorted(official_notices.items())
             report["font_license_status"] = "author_evidence_required"
             notes.append("字体文件授权未逐一核实；出版前需要按实际嵌入字体提供相应许可与权利声明")
         # 只为「实际嵌入」的角色输出字体覆盖；未嵌入的角色交给风格 CSS 的回退链

@@ -42,7 +42,7 @@ from .textutil import cn_to_arabic
 CN = "0-9〇零一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟"
 CN_CLS = f"[{CN}]"
 _EXPLICIT_CN_CLS = f"[０-９{CN}]"
-_POSITIONAL_HEADING_FAMILIES = frozenset({"chap_di", "chap_book_num", "vol_di"})
+_POSITIONAL_HEADING_FAMILIES = frozenset({"chap_di", "chap_book_num", "vol_di", "chap_episode"})
 _POSITIONAL_DIGITS = str.maketrans({
     **dict(zip("０１２３４５６７８９", "0123456789")),
     **dict(zip("零〇一二三四五六七八九", "00123456789")),
@@ -152,6 +152,10 @@ def default_families() -> list[MarkerFamily]:
         MarkerFamily("chap_di", CHAPTER, 92,
                      re.compile(rf"^第\s*({_EXPLICIT_CN_CLS}{{1,8}})\s*[章回]\s*(?:[　\s:：、.．\-—]*(.{{0,40}}))?$"),
                      label="第{}章"),
+        MarkerFamily("chap_episode", CHAPTER, 90,
+                     re.compile(rf"^(【)?第[ 　]*({_EXPLICIT_CN_CLS}{{1,8}})[ 　]*[话話]"
+                                rf"(?(1)】[ 　]*|[ 　]*[：:][ 　]*(?=\S))(.{{0,40}})$"),
+                     number_group=2, title_group=3, weak=True, label="第{}话"),
         MarkerFamily("chap_zhang_en", CHAPTER, 88,
                      re.compile(r"^(?:Chapter|CHAPTER|chapter)\s*([0-9０-９]{1,4})(?![0-9０-９])\s*[.．、:：\-]?\s*(.{0,56})$"),
                      label="Chapter {}"),
@@ -306,7 +310,7 @@ def _title_richness(m: Marker) -> int:
 # 本身已是完整标题文本的族：保留作者的原始写法
 # （不把「第一卷　上」改写成「第1卷 上」，也不丢失全角空格）
 PRESERVE_FAMILIES = frozenset({
-    "chap_di", "chap_special", "sec_dot", "sec_bracket",
+    "chap_di", "chap_special", "chap_episode", "sec_dot", "sec_bracket",
     "vol_di", "vol_scope", "scene_title",
     "custom_vol", "custom_chap", "custom_sec",
 })
@@ -572,6 +576,14 @@ def discover(
         by_fam.setdefault(m.family.name, []).append(m)
     for name, group in by_fam.items():
         group = sorted(group, key=lambda m: m.line)
+        if name == "chap_episode":
+            # Preserve ambiguous episode-looking rows as prose rather than silently sorting
+            # or choosing between repeated labels and an authored number reset.
+            nums = [mark.number for mark in group]
+            if len(nums) < 2 or any(number is None for number in nums) or any(
+                next_number <= current for current, next_number in zip(nums, nums[1:])
+            ):
+                continue
         per_family.extend(_monotonic(group))
     per_family.sort(key=lambda m: m.line)
     chosen = _merge_close(per_family)

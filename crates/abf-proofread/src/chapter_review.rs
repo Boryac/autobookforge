@@ -45,7 +45,7 @@ pub struct ChapterDuplicateReview {
     pub findings: Vec<ExactChapterDuplicate>,
 }
 
-fn heading_matches(chapter: &Chapter, heading: &str, authored: &str) -> bool {
+pub(crate) fn heading_matches(chapter: &Chapter, heading: &str, authored: &str) -> bool {
     heading == chapter.title
         && !authored.contains(['\r', '\n'])
         && (authored.trim() == heading

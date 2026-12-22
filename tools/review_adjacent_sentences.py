@@ -27,12 +27,16 @@ _VERSE_CUE = re.compile(r"^\s*(?:诗曰|诗云|词曰|歌曰|偈曰|吟曰|有�
 _OPEN = PAIRS | {"“": "”", "「": "」", "『": "』", "‘": "’", "（": "）", "(": ")", "[": "]",
                  "｛": "｝", "{": "}", "«": "»", "‹": "›", "〈": "〉", "<": ">"}
 _CLOSE = frozenset(_OPEN.values())
+_CONTEXT_MARKS = re.compile("[" + re.escape("".join(sorted(set(_OPEN) | _CLOSE | {'"'}))) + "]")
 
 
 def _context(line, stack):
     """Refuse quoted/bracketed text and carry well-identified open marks across rows."""
     uncertain = bool(stack)
-    for char in line:
+    # Long unmarked prose still needs cross-row context, but only recognized
+    # delimiter characters can affect this state or the nesting bound.
+    for mark in _CONTEXT_MARKS.finditer(line):
+        char = mark.group()
         if char == '"':
             uncertain = True
             if stack and stack[-1] == char:

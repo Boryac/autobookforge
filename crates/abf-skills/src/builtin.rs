@@ -74,6 +74,15 @@ pub const DIALOGUE_REVIEW_MD: &str =
 pub const ART_REVIEW_MD: &str =
     include_str!("../../../skills/examples/skill-art-director/SKILL.md");
 
+pub const ALT_TEXT_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-alt-text-writer/SKILL.md");
+
+pub const HISTORICAL_NOTE_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-historical-annotator/SKILL.md");
+
+pub const SYSTEM_PANEL_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-system-panel/SKILL.md");
+
 pub const VERSE_REVIEW_MD: &str =
     include_str!("../../../skills/examples/skill-poetry-detector/SKILL.md");
 
@@ -90,6 +99,9 @@ pub fn builtin_skills() -> Result<Vec<Skill>, SkillError> {
         DIALOGUE_REVIEW_MD,
         VERSE_REVIEW_MD,
         ART_REVIEW_MD,
+        SYSTEM_PANEL_REVIEW_MD,
+        HISTORICAL_NOTE_REVIEW_MD,
+        ALT_TEXT_REVIEW_MD,
     ]
     .into_iter()
     .map(parse_skill_md)
@@ -101,7 +113,7 @@ mod tests {
     #[test]
     fn all_builtins_parse() {
         let skills = super::builtin_skills().unwrap();
-        assert_eq!(skills.len(), 10);
+        assert_eq!(skills.len(), 13);
         let names: Vec<_> = skills.iter().map(|s| s.manifest.name.as_str()).collect();
         assert!(names.contains(&"art-direction"));
         assert!(names.contains(&"semantic-chapter"));
@@ -113,5 +125,8 @@ mod tests {
         assert!(names.contains(&crate::DIALOGUE_REVIEW_NAME));
         assert!(names.contains(&crate::VERSE_REVIEW_NAME));
         assert!(names.contains(&crate::ART_REVIEW_NAME));
+        assert!(names.contains(&crate::SYSTEM_PANEL_REVIEW_NAME));
+        assert!(names.contains(&crate::HISTORICAL_NOTE_REVIEW_NAME));
+        assert!(names.contains(&crate::ALT_TEXT_REVIEW_NAME));
     }
 }

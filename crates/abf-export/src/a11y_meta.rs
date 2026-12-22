@@ -21,7 +21,7 @@ pub struct AccessibilityMetadata {
     pub hazards: Vec<String>,
     /// 摘要。
     pub summary: String,
-    /// 符合性声明（如 `EPUB Accessibility 1.1 - WCAG 2.1 Level AA`）。
+    /// 经单独核验的符合性声明；默认发现元数据不构成符合性认证。
     pub conforms_to: Vec<String>,
 }
 
@@ -33,7 +33,7 @@ impl Default for AccessibilityMetadata {
             features: vec!["structuralNavigation".into(), "tableOfContents".into()],
             hazards: vec!["none".into()],
             summary: "本电子书为可重排纯文本内容，支持结构化导航与目录跳转。".into(),
-            conforms_to: vec!["EPUB Accessibility 1.1 - WCAG 2.1 Level AA".into()],
+            conforms_to: Vec::new(),
         }
     }
 }
@@ -45,7 +45,6 @@ impl AccessibilityMetadata {
             summary: format!(
                 "《{title}》为可重排纯文本电子书，支持结构化导航与目录跳转；不含音频、视频或动态交互内容。"
             ),
-            conforms_to: vec!["EPUB Accessibility 1.1 - WCAG 2.1 Level AA".into()],
             ..Self::default()
         }
     }
@@ -103,14 +102,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_required_meta() {
-        let m = AccessibilityMetadata::for_book("山海异闻");
-        let xml = m.to_opf_meta();
-        assert!(xml.contains("schema:accessMode"));
-        assert!(xml.contains("schema:accessibilityFeature"));
-        assert!(xml.contains("schema:accessibilitySummary"));
-        assert!(xml.contains("dcterms:conformsTo"));
-        assert!(xml.contains("EPUB Accessibility 1.1"));
+    fn default_discovery_metadata_does_not_claim_conformance() {
+        for m in [
+            AccessibilityMetadata::default(),
+            AccessibilityMetadata::for_book("山海异闻"),
+        ] {
+            let xml = m.to_opf_meta();
+            assert!(xml.contains("schema:accessMode"));
+            assert!(xml.contains("schema:accessModeSufficient"));
+            assert!(xml.contains("schema:accessibilityFeature"));
+            assert!(xml.contains("schema:accessibilityHazard"));
+            assert!(xml.contains("schema:accessibilitySummary"));
+            assert!(xml.contains("structuralNavigation"));
+            assert!(xml.contains("tableOfContents"));
+            assert!(!xml.contains("dcterms:conformsTo"));
+        }
     }
 
     #[test]

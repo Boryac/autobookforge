@@ -25,7 +25,7 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
         let isolated = preceding_blank && lines.peek().map_or(true, |next| next.trim().is_empty());
         preceding_blank = content.trim().is_empty();
 
-        if content.is_empty() {
+        if content.is_empty() || contains_http_literal(content) {
             continue;
         }
         // 整行落在受保护区 → 跳过。
@@ -119,6 +119,45 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
     patches
 }
 
+fn contains_http_literal(line: &str) -> bool {
+    // Identify only an explicit scheme; do not parse, normalize, fetch, or
+    // send the URL anywhere. Keep the entire physical line as authored.
+    line.match_indices("://").any(|(separator, _)| {
+        let bytes = line.as_bytes();
+        if !line[separator + 3..]
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_whitespace() && !ch.is_control())
+        {
+            return false;
+        }
+        [b"https".as_slice(), b"http".as_slice()]
+            .into_iter()
+            .any(|scheme| {
+                separator.checked_sub(scheme.len()).is_some_and(|start| {
+                    bytes[start..separator].eq_ignore_ascii_case(scheme)
+                        && (start == 0
+                            || !(bytes[start - 1].is_ascii_alphanumeric()
+                                || matches!(bytes[start - 1], b'+' | b'-' | b'.')))
+                })
+            })
+    })
+}
+
+fn exact_page_continuation(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("本章未完") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    let rest = rest
+        .strip_prefix([',', '，', '!', '！'])
+        .unwrap_or(rest)
+        .trim_start();
+    let rest = rest.strip_prefix('请').unwrap_or(rest);
+    rest.strip_prefix("点击下一页继续阅读")
+        .is_some_and(|suffix| matches!(suffix, "" | "。" | "!" | "！"))
+}
+
 fn copied_web_line(line: &str) -> Option<&'static str> {
     // Avoid preformatted/code-indented lines and keep open-ended prose, HTML,
     // citation material, and legitimate links outside the deliberate vocabulary.
@@ -126,6 +165,9 @@ fn copied_web_line(line: &str) -> Option<&'static str> {
         return None;
     }
     let line = line.trim();
+    if exact_page_continuation(line) {
+        return Some("疑似导入网页的继续阅读提示，建议人工核对后删除");
+    }
     let mut controls = line.split(['|', '｜']).map(str::trim);
     if let (Some(previous), Some(index), Some(next), None) = (
         controls.next(),
@@ -266,6 +308,99 @@ pub(crate) fn char_to_cp1252_byte(ch: char) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_exact_page_continuation_is_proposed_and_never_preapplied() {
+        use crate::{ProofreadConfig, ProofreadEngine};
+        use abf_ir::AuthorSource;
+
+        for prompt in [
+            "本章未完，点击下一页继续阅读",
+            "本章未完 ! 请点击下一页继续阅读！",
+            "本章未完点击下一页继续阅读。",
+        ] {
+            let text = format!("前章。\r\n\r\n{prompt}\r\n\r\n留在下一段。");
+            let source = AuthorSource::new(text.as_str());
+            let report = ProofreadEngine::run(
+                &source,
+                &ProofreadConfig {
+                    levels: vec![ProofLevel::L1],
+                    ..Default::default()
+                },
+                None,
+                None,
+            );
+            assert_eq!(report.patches.len(), 1, "{prompt}");
+            let patch = &report.patches[0];
+            let start = text.find(prompt).unwrap();
+            assert_eq!(patch.span, Span::new(start, start + prompt.len()));
+            assert_eq!(patch.original, prompt);
+            assert_eq!(patch.kind, crate::PatchKind::Review);
+            assert_eq!(patch.status, crate::PatchStatus::Proposed);
+            assert_eq!(report.to_overlay().apply(&source).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn quoted_literal_protected_and_nonisolated_continuation_is_not_a_candidate() {
+        use crate::{ProofreadConfig, ProofreadEngine};
+        use abf_ir::AuthorSource;
+
+        let prompt = "本章未完，点击下一页继续阅读";
+        for text in [
+            format!("“{prompt}”"),
+            format!("他说：\r\n{prompt}\r\n那是原书台词。"),
+            format!("    {prompt}"),
+            format!("{prompt}你同意吗？"),
+            format!("> {prompt}"),
+            format!("~~~\r\n\r\n{prompt}\r\n\r\n~~~"),
+        ] {
+            let source = AuthorSource::new(text.as_str());
+            let report = ProofreadEngine::run(
+                &source,
+                &ProofreadConfig {
+                    levels: vec![ProofLevel::L1],
+                    ..Default::default()
+                },
+                None,
+                None,
+            );
+            assert!(report.patches.is_empty(), "{text}");
+        }
+        let region = Span::new("本章".len(), "本章未".len());
+        assert!(run(prompt, &[region], &mut ids()).is_empty());
+    }
+
+    #[test]
+    fn preserves_exact_multilingual_http_literals_but_neighboring_prose_stays_eligible() {
+        use crate::{ProofreadConfig, ProofreadEngine, ReviewConsole};
+        use abf_ir::AuthorSource;
+
+        let literal =
+            "她抄录了 [札记](HTTPS://例子.测试/目录/cafe\u{0301}\u{200B}) 并留下署名A\u{0301}。";
+        let bare = "http://example.invalid/শব্দ\u{200B}";
+        let text = format!("{literal}\r\n\r\n{bare}\r\n\r\n正文e\u{0301}。\r\n");
+        let source = AuthorSource::new(text.as_str());
+        let report = ProofreadEngine::run(
+            &source,
+            &ProofreadConfig {
+                levels: vec![ProofLevel::L1],
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        assert_eq!(report.patches.len(), 1);
+        assert_eq!(report.patches[0].original, "正文e\u{0301}。");
+        let mut console = ReviewConsole::new(source, report.patches);
+        assert_eq!(console.effective_text().unwrap(), text);
+        console.accept_all();
+        assert_eq!(
+            console.effective_text().unwrap(),
+            format!("{literal}\r\n\r\n{bare}\r\n\r\n正文é。\r\n")
+        );
+        assert_eq!(console.source_text(), text);
+    }
 
     fn ids() -> u32 {
         0

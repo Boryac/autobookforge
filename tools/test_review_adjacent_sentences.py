@@ -92,6 +92,19 @@ class AdjacentSentenceReviewTest(unittest.TestCase):
         self.assertTrue(run["locations_truncated"])
         self.assertEqual(len(run["locations"]), MAX_LOCATIONS)
 
+    def test_near_size_limit_retains_exact_offsets_and_multiline_quote_context(self):
+        raw, declared = fixture(["山" * 1_250_000 + "“", A + A, "尾注收引。”", B + B])
+        self.assertTrue(3_750_000 < len(raw) < 4 * 1024 * 1024)
+        result = inspect_adjacent_sentences(raw, declared, [1])
+        self.assertEqual(result["state"], "review_with_unchecked_lines")
+        self.assertEqual(result["inspection_counts"]["overlong_lines_not_checked"], 1)
+        self.assertEqual(result["total_groups"], 1)
+        found, = result["findings"]
+        self.assertEqual(found["sentence_sha256"], sha256(B.encode()).hexdigest())
+        self.assertEqual(found["locations"][0]["byte_start"], raw.index(B.encode()))
+        for where in found["locations"]:
+            self.assertEqual(raw[where["byte_start"]:where["byte_end"]], B.encode())
+
     def test_holds_stale_source_or_missing_heading_and_actual_cli_never_overwrites(self):
         raw, declared = rich_fixture()
         with self.assertRaisesRegex(ValueError, "exact current source"):

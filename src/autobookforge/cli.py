@@ -31,6 +31,10 @@ from .core.public_edition_history import load_public_edition_history
 from .core.authored_letter import load_authored_letter
 from .core.authored_external_link import load_authored_external_link
 from .core.authored_sidenote import load_authored_sidenote
+from .core.authored_stanza_pairs import load_stanza_pairs
+from .core.authored_castfolio import load_castfolio
+from .core.authored_map_plate import load_map_plate
+from .core.authored_research_folio import load_authored_research_folio
 from .core.authored_code_example import load_authored_code_example
 from .core.authored_witness_comparison import load_authored_witness_comparison
 from .core.authored_self_check import load_authored_self_check
@@ -57,7 +61,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选) / rehearsal(排演候选) / lightserial(轻文候选) / criticalfolio(笺注候选) / featuredesk(特写候选) / letterdesk(书札候选) / anthology(选集候选) / columnleaf(竖笺候选) / lexiconfolio(词目候选) / practicefolio(习读候选) / chronograph(年谱候选) / interviewdesk(访谈候选) / readalong(共读候选) / thresholdfolio(题辞候选) / workbenchfolio(作业台候选) / gazetteer(方志候选) / referencefolio(文献候选) / annotatedverse(诗注候选) / revisionledger(版纪候选) / promptbook(场记候选) / interlinearfolio(行译笺候选) / labworksheet(实验单候选) / citationcabinet(引证匣候选) / correspondencedocket(函展候选) / transcriptfolio(对录候选) / reviewworksheet(复习页候选) / witnessfolio(异文校勘候选) / codefolio(代码例候选)"
+_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选) / rehearsal(排演候选) / lightserial(轻文候选) / criticalfolio(笺注候选) / featuredesk(特写候选) / letterdesk(书札候选) / anthology(选集候选) / columnleaf(竖笺候选) / lexiconfolio(词目候选) / practicefolio(习读候选) / chronograph(年谱候选) / interviewdesk(访谈候选) / readalong(共读候选) / thresholdfolio(题辞候选) / workbenchfolio(作业台候选) / gazetteer(方志候选) / referencefolio(文献候选) / annotatedverse(诗注候选) / revisionledger(版纪候选) / promptbook(场记候选) / interlinearfolio(行译笺候选) / labworksheet(实验单候选) / citationcabinet(引证匣候选) / correspondencedocket(函展候选) / transcriptfolio(对录候选) / reviewworksheet(复习页候选) / witnessfolio(异文校勘候选) / codefolio(代码例候选) / researchfolio(论文页候选) / mapplate(地图图例候选) / castfolio(演员表候选) / stanzapair(双语诗候选)"
 
 
 def _parse_llm_tasks(spec: Optional[str]) -> Optional[dict]:
@@ -170,6 +174,18 @@ def convert(
     ),
     authored_sidenote: Optional[Path] = typer.Option(
         None, "--authored-sidenote", metavar="MANIFEST", help="段落旁注：明确选定原稿中相邻的正文和注释",
+    ),
+    authored_stanza_pairs: Optional[Path] = typer.Option(
+        None, "--authored-stanza-pairs", metavar="MANIFEST", help="Author-declared local bilingual stanza pairs; EPUB only",
+    ),
+    authored_castfolio: Optional[Path] = typer.Option(
+        None, "--authored-castfolio", metavar="MANIFEST", help="Author-declared local cast roster; EPUB only",
+    ),
+    authored_map_plate: Optional[Path] = typer.Option(
+        None, "--authored-map-plate", metavar="MANIFEST", help="地图图例：本地 JSON，配合 --inline-figure，关闭精校和 LLM",
+    ),
+    authored_research_folio: Optional[Path] = typer.Option(
+        None, "--authored-research-folio", metavar="MANIFEST", help="论文卷首：本地 JSON 指定题名、署名、摘要及可选关键词，要求 --correct-level 0",
     ),
     authored_code_example: Optional[Path] = typer.Option(
         None, "--authored-code-example", metavar="MANIFEST", help="代码例：本地 JSON 指定题签、逐行代码和说明，要求 --correct-level 0",
@@ -284,6 +300,13 @@ def convert(
             sidenote = load_authored_sidenote(authored_sidenote)
         except (OSError, ValueError):
             typer.secho("段落旁注清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    research = None
+    if authored_research_folio is not None:
+        try:
+            research = load_authored_research_folio(authored_research_folio)
+        except (OSError, ValueError):
+            typer.secho("论文卷首清单无效，请核对字段、原文和 32 KiB 大小限制。", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1) from None
     code_example = None
     if authored_code_example is not None:
@@ -412,6 +435,27 @@ def convert(
             typer.secho("纪事条目清单无效；请检查 JSON 字段与大小。", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1) from None
     figure = None
+    stanza_selection = None
+    if authored_stanza_pairs is not None:
+        try:
+            stanza_selection = load_stanza_pairs(authored_stanza_pairs)
+        except (OSError, ValueError):
+            typer.secho("Invalid local facing stanza manifest.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    cast_selection = None
+    if authored_castfolio is not None:
+        try:
+            cast_selection = load_castfolio(authored_castfolio)
+        except (OSError, ValueError):
+            typer.secho("Invalid local Castfolio manifest.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    map_selection = None
+    if authored_map_plate is not None:
+        try:
+            map_selection = load_map_plate(authored_map_plate)
+        except (OSError, ValueError):
+            typer.secho("地图图例清单无效，请核对本地 JSON 字段和大小。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
     selected_index = None
     if figure_index is not None:
         try:
@@ -470,6 +514,9 @@ def convert(
         vertical=vertical,
         inline_figure=figure,
         figure_index=selected_index,
+        authored_map_plate=map_selection,
+        authored_castfolio=cast_selection,
+        authored_stanza_pairs=stanza_selection,
         annal_record=annal,
         parallel_text=parallel,
         dramatic_script=script,
@@ -489,6 +536,7 @@ def convert(
         authored_self_check=check,
         authored_witness_comparison=witness,
         authored_code_example=code_example,
+        authored_research_folio=research,
         authored_sidenote=sidenote,
         authored_external_link=external_link,
         authored_letter=letter,
@@ -774,7 +822,7 @@ def fonts(
         )
     typer.echo("")
     typer.echo("风格默认角色字体：")
-    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio", "rehearsal", "lightserial", "criticalfolio", "featuredesk", "letterdesk", "anthology", "columnleaf", "lexiconfolio", "practicefolio", "chronograph", "interviewdesk", "readalong", "thresholdfolio", "workbenchfolio", "gazetteer", "referencefolio", "annotatedverse", "revisionledger", "promptbook", "interlinearfolio", "labworksheet", "citationcabinet", "correspondencedocket", "transcriptfolio", "reviewworksheet", "witnessfolio", "codefolio"):
+    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio", "rehearsal", "lightserial", "criticalfolio", "featuredesk", "letterdesk", "anthology", "columnleaf", "lexiconfolio", "practicefolio", "chronograph", "interviewdesk", "readalong", "thresholdfolio", "workbenchfolio", "gazetteer", "referencefolio", "annotatedverse", "revisionledger", "promptbook", "interlinearfolio", "labworksheet", "citationcabinet", "correspondencedocket", "transcriptfolio", "reviewworksheet", "witnessfolio", "codefolio", "researchfolio", "mapplate", "castfolio", "stanzapair"):
         mark = " <=" if style and style == sid else ""
         typer.echo("  %-9s %s%s" % (sid, reg.roles_for_style(sid), mark))
     typer.echo("")

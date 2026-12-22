@@ -1,5 +1,8 @@
 import { useLayoutEffect, useState, type FormEvent } from 'react';
 import { DEFAULT_OPTIONS, useStudio } from '../state/store';
+import { StudioNativeProjectStarter } from './StudioNativeProjectStarter';
+import { StudioNativeSeriesResolver } from './StudioNativeSeriesResolver';
+import { StudioNativeEditionLineage } from './StudioNativeEditionLineage';
 import { validateStudioBookMetadata, type StudioBookMetadataFields } from '../core/studioBookMetadata';
 import type { BookAst } from '../types';
 
@@ -68,5 +71,8 @@ export function StudioDraftStarter({ apply }: { apply: (ast: BookAst) => void })
       </section>}
       {message && <p role="status">{message}</p>}
     </form>}
+    <StudioNativeProjectStarter />
+    <StudioNativeSeriesResolver />
+    <StudioNativeEditionLineage />
   </section>;
 }

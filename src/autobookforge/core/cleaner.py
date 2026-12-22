@@ -184,20 +184,28 @@ def prepare(
     # are explicit break hints. Remove only the legacy BOM artifact.
     if not isinstance(protected_literal_rows, (set, frozenset)):
         raise ValueError("Protected literal rows must be a set of zero-based source rows.")
-    if not protected_literal_rows:
-        text = text.replace("\ufeff", "")
     raw_lines = text.split("\n")
     if any(type(index) is not int or not 0 <= index < len(raw_lines) for index in protected_literal_rows):
         raise ValueError("Protected literal row outside the exact source line range.")
-    if protected_literal_rows and "\ufeff" in text:
+    # In the rare FEFF case recognize the same fences as before on the
+    # legacy stripped view, but do not change any original literal payload.
+    # Ordinary nonliteral FEFF cleanup stays identical.
+    literal_rows = None
+    excluded_meta_rows = protected_literal_rows
+    if "\ufeff" in text:
+        literal_rows = tuple(fenced_code_rows(
+            "" if index in protected_literal_rows else line.replace("\ufeff", "")
+            for index, line in enumerate(raw_lines)
+        ))
+        excluded_meta_rows = frozenset(literal_rows) | protected_literal_rows
         for index, line in enumerate(raw_lines):
-            if index not in protected_literal_rows:
+            if index not in excluded_meta_rows and "\ufeff" in line:
                 raw_lines[index] = line.replace("\ufeff", "")
     stats.lines_in = len(raw_lines)
 
     if meta is None:
-        if protected_literal_rows:
-            meta = parse_meta(raw_lines, filename, cfg=cfg, excluded_rows=protected_literal_rows)
+        if excluded_meta_rows:
+            meta = parse_meta(raw_lines, filename, cfg=cfg, excluded_rows=excluded_meta_rows)
         else:
             meta = parse_meta(raw_lines, filename, cfg=cfg)
     consumed = set(meta.consumed)
@@ -209,7 +217,7 @@ def prepare(
     explicit_kept: dict[int, int] = {}
     code_scan = (("" if index in protected_literal_rows else line for index, line in enumerate(raw_lines))
                  if protected_literal_rows else raw_lines)
-    code_iter = fenced_code_rows(code_scan)
+    code_iter = iter(literal_rows) if literal_rows is not None else fenced_code_rows(code_scan)
     code_row = next(code_iter, None)
     for i, raw in enumerate(raw_lines):
         if i == code_row or i in protected_literal_rows:

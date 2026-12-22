@@ -5,6 +5,7 @@ import argparse
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,10 @@ from autobookforge.api.artifact_receipt import _identity, _regular_leaf
 
 _LIMIT = 16 * 1024 * 1024
 _PAGES = 500
+_OVERLAP_PAGE_LIMIT = 16
+_PAINT_LOG_LIMIT = 4096
+_OVERLAP_PAIR_LIMIT = 8192
+_FINDING_LIMIT = 16
 _TOLERANCE = Decimal("0.25")  # PDF points
 _MM_PER_POINT = Decimal("25.4") / 72
 _NUMBER = re.compile(r"[+-]?(?:\d{1,8}(?:\.\d{0,12})?|\.\d{1,12})", re.ASCII)
@@ -99,9 +104,104 @@ def _page(doc, page, expected):
     return {**output, "checks": checks, "state": "match" if all(checks.values()) else "geometry_mismatch"}
 
 
-def inspect_pdf(path: Path, receipt: str, width_mm: str, height_mm: str, bleed_mm: str) -> dict:
+def _paint_boxes(page, box_state: str):
+    if box_state != "match":
+        return "geometry_hold", ()
+    shown = tuple(page.rect)
+    if not all(map(math.isfinite, shown)):
+        return "unsupported_paint_geometry", ()
+    log = page.get_bboxlog()
+    if len(log) > _PAINT_LOG_LIMIT:
+        return "paint_operation_limit", ()
+    boxes = []
+    for index, (kind, raw_box) in enumerate(log, 1):
+        if kind not in ("fill-image", "fill-text", "stroke-text"):
+            continue
+        if len(raw_box) != 4 or not all(map(math.isfinite, raw_box)):
+            return "unsupported_paint_geometry", ()
+        a, b, c, d = raw_box
+        if a > c or b > d:
+            return "unsupported_paint_geometry", ()
+        box = (max(a, shown[0]), max(b, shown[1]), min(c, shown[2]), min(d, shown[3]))
+        if box[0] < box[2] and box[1] < box[3]:
+            boxes.append((index, kind, box))
+    return None, boxes
+
+
+def _overlap_page(page_number: int, error, boxes) -> dict:
+    result = {"page": page_number, "findings": []}
+    if error:
+        return {**result, "status": error}
+    images = [(operation, box) for operation, kind, box in boxes if kind == "fill-image"]
+    texts = [(operation, box) for operation, kind, box in boxes if kind != "fill-image"]
+    if not images or not texts:
+        return {**result, "status": "no_text_image_pair"}
+    if len(images) * len(texts) > _OVERLAP_PAIR_LIMIT:
+        return {**result, "status": "paint_pair_limit"}
+    count = 0
+    tolerance = float(_TOLERANCE)
+    for image_operation, image in images:
+        for text_operation, text in texts:
+            width = min(image[2], text[2]) - max(image[0], text[0])
+            height = min(image[3], text[3]) - max(image[1], text[1])
+            if width > tolerance and height > tolerance:
+                count += 1
+                if len(result["findings"]) < _FINDING_LIMIT:
+                    result["findings"].append({"image_operation": image_operation,
+                                               "text_operation": text_operation,
+                                               "overlap_pt": [round(width, 4), round(height, 4)]})
+    return {**result, "status": "possible_overlap" if count else "no_overlap",
+            "intersection_count": count, "truncated": count > _FINDING_LIMIT}
+
+
+def _safe_zone_page(doc, page, page_number: int, margin: float, error, boxes, pdf) -> dict:
+    result = {"page": page_number, "findings": []}
+    if error:
+        return {**result, "status": error}
+    _, raw_trim = _box(doc, page.xref, "TrimBox")
+    if raw_trim is None:
+        return {**result, "status": "unsupported_safe_area"}
+    # Direct PDF boxes are bottom-left absolute; paint rectangles are top-left and crop-relative.
+    trim = pdf.Rect(*map(float, raw_trim)) * page.transformation_matrix
+    left, top, right, bottom = (trim.x0 + margin, trim.y0 + margin, trim.x1 - margin, trim.y1 - margin)
+    if not all(map(math.isfinite, (left, top, right, bottom))) or left >= right or top >= bottom:
+        return {**result, "status": "unsupported_safe_area"}
+    if not boxes:
+        return {**result, "status": "no_supported_paint"}
+    count = 0
+    for operation, kind, (a, b, c, d) in boxes:
+        steps = {"left": left - a, "top": top - b, "right": c - right, "bottom": d - bottom}
+        outside = {edge: round(delta, 4) for edge, delta in steps.items() if delta > float(_TOLERANCE)}
+        if outside:
+            count += 1
+            if len(result["findings"]) < _FINDING_LIMIT:
+                result["findings"].append({"operation": operation, "kind": kind, "outside_pt": outside})
+    return {**result, "status": "possible_breach" if count else "no_breach",
+            "breach_count": count, "truncated": count > _FINDING_LIMIT}
+
+
+def _content_pages(pages) -> tuple[int, ...]:
+    if pages is None:
+        return ()
+    if (not isinstance(pages, tuple) or not 1 <= len(pages) <= _OVERLAP_PAGE_LIMIT
+            or any(type(page) is not int or not 1 <= page <= _PAGES for page in pages)
+            or len(set(pages)) != len(pages)):
+        raise ValueError("Elect 1 to 16 distinct one-based PDF pages per content check.")
+    return pages
+
+
+def inspect_pdf(path: Path, receipt: str, width_mm: str, height_mm: str, bleed_mm: str,
+                *, overlap_pages: tuple[int, ...] | None = None,
+                safe_pages: tuple[int, ...] | None = None, safe_margin_mm: str | None = None) -> dict:
     if not re.fullmatch("[a-f0-9]{64}", receipt):
         raise ValueError("Expected a lowercase SHA-256 receipt.")
+    overlap_pages = _content_pages(overlap_pages)
+    safe_pages = _content_pages(safe_pages)
+    if bool(safe_pages) != (safe_margin_mm is not None):
+        raise ValueError("Elect safe-zone pages and a positive margin together.")
+    if safe_margin_mm is not None and not isinstance(safe_margin_mm, str):
+        raise ValueError("Expected a plain millimetre margin.")
+    safe_margin = float(_points(safe_margin_mm, positive=True)) if safe_margin_mm is not None else 0.0
     expected = (_points(width_mm, positive=True), _points(height_mm, positive=True),
                 _points(bleed_mm, positive=False))
     raw = _snapshot(path)
@@ -113,16 +213,37 @@ def inspect_pdf(path: Path, receipt: str, width_mm: str, height_mm: str, bleed_m
         import pymupdf
     except ImportError as error:
         raise ValueError("PDF inspection requires an existing PyMuPDF runtime.") from error
+    overlap, safe = {}, {}
     try:
         with pymupdf.open(stream=raw, filetype="pdf") as doc:
             if doc.is_encrypted or doc.needs_pass or doc.is_repaired or not 1 <= doc.page_count <= _PAGES or doc.xref_length() > 20000:
                 raise ValueError("Encrypted, repaired, empty, or oversized PDF structure.")
             pages = [{"page": index + 1, **_page(doc, doc[index], expected)} for index in range(doc.page_count)]
+            elected = sorted(set(overlap_pages + safe_pages))
+            if elected and elected[-1] > doc.page_count:
+                raise ValueError("An elected PDF page is absent.")
+            for number in elected:
+                page = doc[number - 1]
+                error, boxes = _paint_boxes(page, pages[number - 1]["state"])
+                if number in overlap_pages:
+                    overlap[number] = _overlap_page(number, error, boxes)
+                if number in safe_pages:
+                    safe[number] = _safe_zone_page(doc, page, number, safe_margin, error, boxes, pymupdf)
     except (pymupdf.FileDataError, RuntimeError, InvalidOperation) as error:
         raise ValueError("PDF geometry cannot be checked.") from error
+    reports = {}
+    if overlap:
+        overlap_hold = any(row["status"] not in ("no_overlap", "no_text_image_pair") for row in overlap.values())
+        reports["content_overlap"] = {"pages": [overlap[number] for number in overlap_pages],
+                                      "status": "hold" if overlap_hold else "no_overlap_found"}
+    if safe:
+        safe_hold = any(row["status"] not in ("no_breach", "no_supported_paint") for row in safe.values())
+        reports["safe_zone"] = {"pages": [safe[number] for number in safe_pages], "margin_mm": safe_margin_mm,
+                                "status": "hold" if safe_hold else "no_breach_found"}
+    match = all(p["state"] == "match" for p in pages) and not any(r["status"] == "hold" for r in reports.values())
     return {"schema": "autobookforge.pdf-print-geometry.v1", "sha256": receipt, "bytes": len(raw),
-            "page_count": len(pages), "status": "match" if all(p["state"] == "match" for p in pages) else "hold",
-            "tolerance_pt": float(_TOLERANCE), "pages": pages, "print_certified": False}
+            "page_count": len(pages), "status": "match" if match else "hold",
+            "tolerance_pt": float(_TOLERANCE), "pages": pages, "print_certified": False, **reports}
 
 
 def main(argv=None) -> int:
@@ -132,9 +253,15 @@ def main(argv=None) -> int:
     parser.add_argument("--trim-width-mm", required=True)
     parser.add_argument("--trim-height-mm", required=True)
     parser.add_argument("--minimum-bleed-mm", required=True)
+    parser.add_argument("--check-content-overlap", type=int, action="append", metavar="PAGE")
+    parser.add_argument("--check-safe-zone", type=int, action="append", metavar="PAGE")
+    parser.add_argument("--safe-margin-mm")
     args = parser.parse_args(argv)
     try:
-        report = inspect_pdf(args.pdf, args.sha256, args.trim_width_mm, args.trim_height_mm, args.minimum_bleed_mm)
+        report = inspect_pdf(args.pdf, args.sha256, args.trim_width_mm, args.trim_height_mm, args.minimum_bleed_mm,
+                             overlap_pages=tuple(args.check_content_overlap) if args.check_content_overlap else None,
+                             safe_pages=tuple(args.check_safe_zone) if args.check_safe_zone else None,
+                             safe_margin_mm=args.safe_margin_mm)
     except (OSError, ValueError):
         print('{"status":"not_checked","print_certified":false}')
         return 2

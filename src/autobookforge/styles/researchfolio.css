@@ -1,0 +1,35 @@
+/* Author-supplied article frontmatter, followed by unmodified continuous copy. */
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 56rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+  padding-inline: clamp(.75rem, 4vw, 1.5rem);
+  text-align: start;
+}
+h1.chapter-title { text-align: start; overflow-wrap: anywhere; }
+.chapter-body { max-width: 49em; margin-inline: auto; }
+.chapter-body > p { max-width: 41em; margin-inline: auto; }
+.abf-research-front { margin-block: 1.5em; border-block: thin solid currentColor; overflow-wrap: anywhere; text-align: start; }
+.abf-research-front > header { padding-block: .8em .7em; }
+.abf-research-front h2 { margin: 0 0 .35em; line-height: 1.27; text-align: start; font-size: 1.48em; }
+.abf-research-front p { margin: 0; text-indent: 0; }
+.abf-research-byline { font-size: .91em; line-height: 1.45; }
+.abf-research-meta { border-block-start: thin solid currentColor; padding-block: .65em .85em; }
+.abf-research-meta > section { min-width: 0; }
+.abf-research-meta h3 { margin: 0 0 .28em; line-height: 1.32; }
+.abf-research-keywords { margin-block-start: .8em; }
+/* Below this font-relative measure, keywords follow the abstract in ordinary reading order. */
+@media screen {
+  @supports (container-type: inline-size) {
+    .chapter-body { container: abf-research-chapter / inline-size; }
+    @container abf-research-chapter (min-width: 39em) {
+      .abf-research-with-keywords {
+        display: grid;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+        column-gap: 1.2em;
+      }
+      .abf-research-keywords { margin-block-start: 0; padding-inline-start: .8em; border-inline-start: thin solid currentColor; }
+    }
+  }
+}

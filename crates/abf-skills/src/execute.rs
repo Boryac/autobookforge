@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ad_review::{self, AdReview, AdReviewSelection, AD_REVIEW_NAME, AD_REVIEW_SCHEMA};
+use crate::alt_text_review::{
+    self, AltTextEvidence, AltTextReview, AltTextSelection, ALT_TEXT_REVIEW_NAME,
+    ALT_TEXT_REVIEW_SCHEMA,
+};
 use crate::art_review::{
     self, ArtReview, ArtReviewSelection, ArtReviewSource, CoverReviewDraft, ART_REVIEW_NAME,
     ART_REVIEW_SCHEMA,
@@ -23,12 +27,20 @@ use crate::glossary_review::{
     self, AuthoredGlossaryPlan, GlossaryReview, GlossarySelection, GLOSSARY_REVIEW_NAME,
     GLOSSARY_REVIEW_SCHEMA,
 };
+use crate::historical_note_review::{
+    self, AuthoredHistoricalNotePlan, HistoricalNoteReview, HistoricalNoteSelection,
+    HistoricalNoteSource, HISTORICAL_NOTE_REVIEW_NAME, HISTORICAL_NOTE_REVIEW_SCHEMA,
+};
 use crate::restoration_review::{
     self, RestorationAnchor, RestorationReview, RestorationSelection, RestorationSource,
     RESTORATION_REVIEW_NAME, RESTORATION_REVIEW_SCHEMA,
 };
 use crate::schema::{firewall_check, schema_for};
 use crate::skill::{Skill, SkillError};
+use crate::system_panel_review::{
+    self, AuthoredSystemPanelPlan, SystemPanelReview, SystemPanelSelection,
+    SYSTEM_PANEL_REVIEW_NAME, SYSTEM_PANEL_REVIEW_SCHEMA,
+};
 use crate::verse_review::{
     self, AuthoredVersePlan, VerseReview, VerseSelection, VERSE_REVIEW_NAME, VERSE_REVIEW_SCHEMA,
 };
@@ -240,6 +252,71 @@ impl SkillEngine {
         art_review::select(current, baseline_svg, candidate_svg, review, choice_json)
     }
 
+    /// Audit an explicit native-located system panel without interpreting its values.
+    pub fn inspect_system_panel<'a>(
+        &self,
+        source: &'a str,
+        plan: &AuthoredSystemPanelPlan<'_>,
+        author: &abf_proofread::ProofreadConfig,
+    ) -> Result<SystemPanelReview<'a>, SkillError> {
+        self.require_source_review(SYSTEM_PANEL_REVIEW_NAME, SYSTEM_PANEL_REVIEW_SCHEMA)?;
+        system_panel_review::inspect(source, plan, author)
+    }
+
+    /// Retain the baseline or return exact panel bounds for human review, never apply formatting.
+    pub fn choose_system_panel(
+        &self,
+        current_source: &str,
+        review: &SystemPanelReview<'_>,
+        choice_json: &str,
+    ) -> Result<SystemPanelSelection, SkillError> {
+        self.require_source_review(SYSTEM_PANEL_REVIEW_NAME, SYSTEM_PANEL_REVIEW_SCHEMA)?;
+        system_panel_review::select(current_source, review, choice_json)
+    }
+
+    /// Audit one exact scholarly-note anchor and one author-supplied reference quotation.
+    pub fn inspect_historical_note<'a>(
+        &self,
+        source: HistoricalNoteSource<'a>,
+        plan: &AuthoredHistoricalNotePlan<'_>,
+        author: &abf_proofread::ProofreadConfig,
+    ) -> Result<HistoricalNoteReview<'a>, SkillError> {
+        self.require_source_review(HISTORICAL_NOTE_REVIEW_NAME, HISTORICAL_NOTE_REVIEW_SCHEMA)?;
+        historical_note_review::inspect(source, plan, author)
+    }
+
+    /// Return bibliographic review coordinates, not historical verification or edits.
+    pub fn choose_historical_note(
+        &self,
+        current: HistoricalNoteSource<'_>,
+        review: &HistoricalNoteReview<'_>,
+        choice_json: &str,
+    ) -> Result<HistoricalNoteSelection, SkillError> {
+        self.require_source_review(HISTORICAL_NOTE_REVIEW_NAME, HISTORICAL_NOTE_REVIEW_SCHEMA)?;
+        historical_note_review::select(current, review, choice_json)
+    }
+
+    /// Cross-check exact independently reviewed Python figure/alt evidence without image decoding.
+    pub fn inspect_alt_text<'a>(
+        &self,
+        current: AltTextEvidence<'_>,
+        python_verified: AltTextEvidence<'a>,
+    ) -> Result<AltTextReview<'a>, SkillError> {
+        self.require_source_review(ALT_TEXT_REVIEW_NAME, ALT_TEXT_REVIEW_SCHEMA)?;
+        alt_text_review::inspect(current, python_verified)
+    }
+
+    /// Retain baseline or return an existing author decision for editorial review.
+    pub fn choose_alt_text(
+        &self,
+        current: AltTextEvidence<'_>,
+        review: &AltTextReview<'_>,
+        choice_json: &str,
+    ) -> Result<AltTextSelection, SkillError> {
+        self.require_source_review(ALT_TEXT_REVIEW_NAME, ALT_TEXT_REVIEW_SCHEMA)?;
+        alt_text_review::select(current, review, choice_json)
+    }
+
     /// 执行一个技能：对 LLM 返回的 JSON 依次做幻觉防火墙 + Schema 校验。
     ///
     /// 只接受**结构化指令**；被拦截或不合规即失败，绝不透传。
@@ -256,6 +333,9 @@ impl SkillEngine {
                 | DIALOGUE_REVIEW_NAME
                 | VERSE_REVIEW_NAME
                 | ART_REVIEW_NAME
+                | SYSTEM_PANEL_REVIEW_NAME
+                | HISTORICAL_NOTE_REVIEW_NAME
+                | ALT_TEXT_REVIEW_NAME
         ) || skill.manifest.output_schema == AD_REVIEW_SCHEMA
         {
             return Err(SkillError::Schema(

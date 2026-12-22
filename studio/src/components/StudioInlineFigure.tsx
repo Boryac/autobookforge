@@ -2,13 +2,14 @@ import { useRef, useState } from 'react';
 import { buildInlineFigurePowerShell } from '../core/authoredPythonHandoff';
 import { prepareStudioInlineFigure } from '../core/studioInlineFigure';
 import { LESSON_PNG_MAX, verifyLessonImage, type VerifiedLessonImage } from '../core/studioIllustratedLesson';
+import { StudioInlineMapLegend } from './StudioInlineMapLegend';
 
-export function StudioInlineFigure({ rows, chapterIndex, sourceName, sourceSha, busy, current }: {
-  rows: readonly string[]; chapterIndex: number; sourceName: string; sourceSha?: string; busy: boolean; current: () => boolean;
+export function StudioInlineFigure({ rows, chapterIndex, sourceName, sourceSha, busy, current, physical }: {
+  rows: readonly string[]; chapterIndex: number; sourceName: string; sourceSha?: string; physical?: readonly string[]; busy: boolean; current: () => boolean;
 }) {
   const [anchor, setAnchor] = useState(''), [alt, setAlt] = useState(''), [caption, setCaption] = useState('');
   const [image, setImage] = useState<VerifiedLessonImage | null>(null), [status, setStatus] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmed, setConfirmed] = useState(false), [withLegend, setWithLegend] = useState(false);
   const generation = useRef(0);
   const active = current() && !busy;
   const manifest = active && image && anchor !== '' ? prepareStudioInlineFigure(rows, chapterIndex, Number(anchor), image, alt, caption) : null;
@@ -22,7 +23,7 @@ export function StudioInlineFigure({ rows, chapterIndex, sourceName, sourceSha, 
       if (!file.size || file.size > LESSON_PNG_MAX) throw new Error();
       const bytes = await file.arrayBuffer();
       if (!current() || token !== generation.current) return;
-      const verified = await verifyLessonImage(file.name, bytes);
+      const verified = bytes.byteLength === file.size ? await verifyLessonImage(file.name, bytes) : null;
       if (!current() || token !== generation.current) return;
       if (!verified) throw new Error();
       setImage(verified);
@@ -53,7 +54,12 @@ export function StudioInlineFigure({ rows, chapterIndex, sourceName, sourceSha, 
     {status && <p role="status">{status}</p>}
     {!manifest && <p>原文锚点必须唯一；请填写非空的单行替代文字与图注。二者各限 512 字符。</p>}
     {manifest && !command && <p>缺少可用的原稿摘要，或原稿文件名不适用于命令。</p>}
-    {manifest && command && <>
+    {physical && sourceSha && <label><input name="inline-figure-map-mode" type="checkbox" checked={withLegend} disabled={!active}
+      onChange={event => { if (current()) { setWithLegend(event.currentTarget.checked); setConfirmed(false); } }} />
+      配对同一原段中已写好的地图图例</label>}
+    {withLegend && physical && sourceSha && manifest && <StudioInlineMapLegend rows={rows} physical={physical} anchor={Number(anchor)}
+      figure={manifest} sourceName={sourceName} sourceSha={sourceSha} current={current} busy={busy} />}
+    {!withLegend && manifest && command && <>
       <label><input type="checkbox" name="inline-figure-consent" checked={confirmed} onChange={event => {
         if (current()) setConfirmed(event.currentTarget.checked);
       }} /> 我已核对插图、位置、替代文字和图注，确认素材可用于此次预览。</label>

@@ -1,6 +1,13 @@
 /* Explicit authored code example: one listing and its accompanying author note. */
 body { line-height: 1.72; }
-div[class^="abf-indent-"]:not(.abf-vertical) { max-width: 66rem; margin-inline: auto; padding-inline: 1.15rem; box-sizing: border-box; }
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  max-width: 66rem;
+  margin-inline: auto;
+  padding-inline: 1.15rem;
+  padding-inline: clamp(.75rem, 4vw, 1.3rem);
+  box-sizing: border-box;
+  text-align: start;
+}
 h1.chapter-title { text-align: start; text-indent: 0; margin-block-end: 1.1em; overflow-wrap: anywhere; }
 h1.chapter-title::before, h1.chapter-title::after { content: none; }
 .chapter-body { min-width: 0; }
@@ -9,12 +16,21 @@ h1.chapter-title::before, h1.chapter-title::after { content: none; }
 .abf-code-study > h2 { text-indent: 0; border-block-end: thin solid currentColor; padding-block-end: .36em; font-size: 1.13em; }
 .abf-code-study > .abf-literal-code { margin: .8em 0; padding: .8em 1em; border: thin solid currentColor; min-width: 0; break-inside: avoid; }
 .abf-code-study-note { margin-block: .85em; text-indent: 0; line-height: 1.58; overflow-wrap: anywhere; }
-@media screen and (min-width: 58em) {
-  @supports (display: grid) {
-    .abf-code-study { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; column-gap: 1.6em; }
-    .abf-code-study > h2 { grid-column: 1 / -1; }
-    .abf-code-study > .abf-literal-code { grid-column: 1; }
-    .abf-code-study-note { grid-column: 2; border-inline-start: thin solid currentColor; padding-inline-start: 1em; }
+/* Keep the author note at the side only when the code and note can both fit at the actual font size. */
+@media screen {
+  @supports (container-type: inline-size) {
+    .chapter-body { container: abf-code-chapter / inline-size; }
+    @container abf-code-chapter (min-width: 39em) {
+      .abf-code-study {
+        display: grid;
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+        align-items: start;
+        column-gap: 1.6em;
+      }
+      .abf-code-study > h2 { grid-column: 1 / -1; }
+      .abf-code-study > .abf-literal-code { grid-column: 1; }
+      .abf-code-study-note { grid-column: 2; border-inline-start: thin solid currentColor; padding-inline-start: 1em; }
+    }
   }
 }
 @media print { .abf-code-study > .abf-literal-code { break-inside: auto; } }

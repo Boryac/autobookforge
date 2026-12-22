@@ -9,6 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub mod trial_selection;
+
+mod export_cache_key;
+
 use abf_export::{EpubExporter, ExportError, ExportFormat, PdfExporter};
 use abf_ingest::{ingest, ingest_with_heading_policy, HeadingPolicy, IngestError};
 use abf_ir::{Book, BookMeta};
@@ -144,15 +148,6 @@ fn write_svg(dir: &Path, name: &str, svg: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-fn chapter_fingerprint(ch: &abf_ir::Chapter) -> String {    let mut s = String::new();
-    s.push_str(&ch.title);
-    for b in &ch.blocks {
-        s.push('\u{1}');
-        s.push_str(&b.text);
-    }
-    abf_ir::text_fingerprint(&s)
-}
-
 /// 执行一次构建。
 pub fn build_book(req: &BuildRequest) -> Result<BuildReport, PipelineError> {
     build_book_with_heading_policy(req, HeadingPolicy::Legacy, false)
@@ -185,36 +180,6 @@ fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy, sec
     let epub_path = req.out_dir.join(format!("{base}.epub"));
     let pdf_path = req.out_dir.join(format!("{base}.pdf"));
 
-    // 章节级指纹与聚合指纹。
-    let fps: Vec<String> = req.book.chapters.iter().map(chapter_fingerprint).collect();
-    let combined = match policy {
-        HeadingPolicy::Legacy => abf_ir::content_fingerprint(fps.join("|").as_bytes()),
-        HeadingPolicy::MarkdownAtxHierarchy => {
-            // Keep legacy output and cache independent. A heading-level-only edit must miss.
-            let mode = if section_navigation { "markdown-atx-section-navigation-v1" } else { "markdown-atx-hierarchy-v1" };
-            let mut typed = format!("{mode}|{:?}|{:?}|{}", req.preset, req.formats, fps.join("|"));
-            for chapter in &req.book.chapters {
-                // Length-prefixed chapter and block slots preserve exact kind alignment.
-                use std::fmt::Write;
-                let _ = write!(typed, "|{}:", chapter.blocks.len());
-                for block in &chapter.blocks {
-                    let level = if let abf_ir::BlockKind::Heading { level } = block.kind { level } else { 0 };
-                    typed.push(char::from(b'0' + level));
-                }
-            }
-            abf_ir::content_fingerprint(typed.as_bytes())
-        }
-    };
-
-    let cache_dir = req
-        .cache_dir
-        .clone()
-        .unwrap_or_else(|| req.out_dir.join(".abf-cache"));
-    let mut cache = IncrementalCache::open(&cache_dir)?;
-
-    let outputs_ok = (!need_epub || epub_path.is_file()) && (!need_pdf || pdf_path.is_file());
-    let fresh = cache.is_fresh("book", &combined) && outputs_ok;
-
     let cover_svg = render_cover(
         &req.book.meta,
         &CoverOptions {
@@ -226,6 +191,30 @@ fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy, sec
         },
     );
     let cover_path = req.out_dir.join(format!("{base}.cover.svg"));
+    let destination = std::fs::canonicalize(&req.out_dir)?;
+    let epub = need_epub.then_some(epub_path.as_path());
+    let pdf = need_pdf.then_some(pdf_path.as_path());
+    let (cache, fresh) = if let Some(primary) = epub.or(pdf) {
+        let cache_dir = req
+            .cache_dir
+            .clone()
+            .unwrap_or_else(|| req.out_dir.join(".abf-cache"));
+        let mut cache = IncrementalCache::open(&cache_dir)?;
+        let prefix = export_cache_key::request_prefix(
+            req, policy, section_navigation, &destination, &compiled, &cover_svg,
+            (need_epub, need_pdf),
+        );
+        let fresh = if cache.entry("book").is_some_and(|entry| entry.fingerprint.starts_with(&prefix)) {
+            export_cache_key::receipt(&prefix, epub, pdf)?
+                .is_some_and(|fingerprint| cache.is_fresh("book", &fingerprint))
+        } else {
+            false
+        };
+        let primary = destination.join(primary.file_name().expect("generated artifact has a name"));
+        (Some((cache, prefix, primary)), fresh)
+    } else {
+        (None, false)
+    };
     std::fs::write(&cover_path, &cover_svg)?;
 
     // 全书美术指导 + 三级成本路由 + 全套外壳视觉资产。
@@ -268,7 +257,7 @@ fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy, sec
         chapters_ingested: req.chapters_ingested,
         source_encoding: req.source_encoding.clone(),
         cache_hit: fresh,
-        changed_chapters: if fresh { 0 } else { fps.len() },
+        changed_chapters: if fresh { 0 } else { req.book.chapters.len() },
         cover: Some(cover_path.clone()),
         artworks,
         cost_tier: tier.as_str().to_string(),
@@ -310,17 +299,12 @@ fn build_book_with_heading_policy(req: &BuildRequest, policy: HeadingPolicy, sec
         exp.export(&req.book, &pdf_path)?;
     }
 
-    // 记录章节级与聚合指纹（幂等）。
-    for (i, fp) in fps.iter().enumerate() {
-        cache.mark(format!("chapter-{i}"), fp, "");
+    if let Some((mut cache, prefix, primary)) = cache {
+        if let Some(fingerprint) = export_cache_key::receipt(&prefix, epub, pdf)? {
+            cache.mark("book", fingerprint, primary.display().to_string());
+            cache.save()?;
+        }
     }
-    let primary = if need_epub {
-        epub_path.display().to_string()
-    } else {
-        pdf_path.display().to_string()
-    };
-    cache.mark("book", &combined, primary);
-    cache.save()?;
 
     report.elapsed_ms = start.elapsed().as_millis();
     Ok(report)
@@ -501,6 +485,38 @@ mod tests {
         // 第二次：指纹不变且产物存在 → 缓存命中。
         let r2 = build_book(&req).expect("二次构建");
         assert!(r2.cache_hit);
+
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn changed_export_inputs_or_artifact_invalidate_cache() {
+        let out = temp_out("freshness_options");
+        let mut req = BuildRequest {
+            book: sample_book(),
+            out_dir: out.clone(),
+            emit_artwork: false,
+            ..BuildRequest::default()
+        };
+        let first = build_book(&req).unwrap();
+        let first_epub = std::fs::read(first.epub.unwrap()).unwrap();
+        assert!(build_book(&req).unwrap().cache_hit);
+
+        req.palette = 1;
+        let recolored = build_book(&req).unwrap();
+        assert!(!recolored.cache_hit);
+        assert_ne!(std::fs::read(recolored.epub.unwrap()).unwrap(), first_epub);
+        assert!(build_book(&req).unwrap().cache_hit);
+
+        req.preset = "literary".into();
+        let restyled = build_book(&req).unwrap();
+        assert!(!restyled.cache_hit);
+
+        let epub = restyled.epub.unwrap();
+        std::fs::write(&epub, b"interrupted export").unwrap();
+        assert!(!build_book(&req).unwrap().cache_hit);
+        assert_ne!(std::fs::read(&epub).unwrap(), b"interrupted export".as_slice());
+        assert!(build_book(&req).unwrap().cache_hit);
 
         let _ = std::fs::remove_dir_all(&out);
     }

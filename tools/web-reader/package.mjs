@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {parseReaderInput, validateCatalog} from '../../web/reader/catalog.mjs';
 import {loadPublicAnnotations} from './public-annotations.mjs';
 import {loadPublicInlineFigures} from './public-inline-figure.mjs';
-import {loadPublicTranslation} from './public-translation.mjs';
+import {loadPublicTranslations} from './public-translation.mjs';
 
 const READER=fileURLToPath(new URL('../../web/reader/',import.meta.url));
 const FILES=['app.mjs','catalog.mjs','feedback.mjs','inlineFigure.mjs','notes.mjs','pagination.mjs','pictures.mjs','reader.css','readingStats.mjs','revisionDelta.mjs','revisions.mjs'];
@@ -69,7 +69,11 @@ function prepare(source,options,publicAnnotations,inlineFigures,publicTranslatio
     const notes=publicAnnotations?.get(index+1)?.filter(note=>note.paragraph<=chapter.paragraphs.length);
     if(notes?.length)chapter.annotations=notes;
     if(inlineFigures?.has(index+1))chapter.inline_figure=inlineFigures.get(index+1);
-    if(publicTranslation?.chapter===index+1)chapter.public_translation=publicTranslation.pair;
+    const pairs=publicTranslation?.published.get(index+1);
+    if(pairs?.length){
+      if(publicTranslation.grouped)chapter.public_translations=pairs;
+      else chapter.public_translation=pairs[0];
+    }
   }
   const selectedCount=chosen.reduce((n,ch)=>n+ch.paragraphs.length,0);
   const wholeCount=edition.chapters.reduce((n,ch)=>n+ch.paragraphs.length,0);
@@ -163,7 +167,7 @@ if(process.argv.includes('--help')){
     const selected=(chapter,paragraph)=>options.full || chapter<options.chapters ||
       (chapter===options.chapters && (options.paragraphs===null || paragraph<=options.paragraphs));
     const chapters=source.works[0].editions[0].chapters;
-    const translated=options.publicTranslation ? await loadPublicTranslation(options.publicTranslation,bytes,chapters,selected) : null;
+    const translated=options.publicTranslation ? await loadPublicTranslations(options.publicTranslation,bytes,chapters,selected) : null;
     const figure=options.publicFigure ? await loadPublicInlineFigures(options.publicFigure,bytes,chapters,selected) : null;
     const catalog=prepare(source,options,notes,figure,translated);
     const output=await publish(catalog,options);

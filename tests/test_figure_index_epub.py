@@ -5,12 +5,17 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from autobookforge.core.chapter_figure import InlineFigureCollection
 from autobookforge.core.epub_builder import build_epub
-from autobookforge.core.figure_index import FIGURE_INDEX_PATH, FIGURE_INDEX_SCHEMA, load_figure_index
+from autobookforge.core.figure_index import (
+    FIGURE_INDEX_PATH, FIGURE_INDEX_RETURN_LABEL, FIGURE_INDEX_SCHEMA, FIGURE_INDEX_TITLE,
+    load_figure_index,
+)
+from autobookforge.core.fonts import FontPlan, FontRegistry
 from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
 
 from test_figure_index import entry, make_fixture
@@ -42,6 +47,41 @@ class FigureIndexEpubTest(unittest.TestCase):
             manifest.write_bytes(b"x"*(32*1024+1))
             with self.assertRaises(ValueError):
                 load_figure_index(manifest)
+
+    def test_font_plan_receives_only_validated_visible_figure_and_index_text(self):
+        _, fixtures = make_fixture()
+        titles = ("第一章 正文", "第二章 正文", "第三章 正文")
+        figures = tuple(replace(spec, chapter_title=title, caption=f"精确图注 {i}", alt=f"替代描述 {i}")
+                        for i, (spec, title) in enumerate(zip(fixtures, titles, strict=True)))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "book.txt"
+            source.write_text("\n\n".join(title + "\n\n" + "此处是一段足以识别的原文。\n" * 25
+                                         for title in titles), encoding="utf-8")
+            declaration = root / "figure-index.json"
+            declaration.write_text(json.dumps({"schema": FIGURE_INDEX_SCHEMA, "entries": [entry(figures[2])]}),
+                                   encoding="utf-8")
+            selection = load_figure_index(declaration)
+            plain = PipelineOptions(title="标题", author="作者", correct_level=0, cover=False, font_embed="full",
+                                    output_dir=str(root / "plain"))
+            marked = replace(plain, output_dir=str(root / "marked"), inline_figure=InlineFigureCollection(figures),
+                             figure_index=selection)
+            planned = SimpleNamespace(roles_for_style=lambda *_: {}, plan=unittest.mock.Mock(return_value=FontPlan()))
+            pipeline = AutoBookPipeline(cache_dir=str(root / "cache"))
+            with patch.object(FontRegistry, "load", return_value=planned):
+                control = pipeline.run(str(source), plain)
+                indexed = pipeline.run(str(source), marked)
+                self.assertTrue(control.success, control.message)
+                self.assertTrue(indexed.success, indexed.message)
+                old_call, new_call = planned.plan.call_args_list
+                self.assertEqual(new_call.args[0], old_call.args[0] + [
+                    text for spec in figures for text in (spec.alt, spec.caption)
+                ] + [FIGURE_INDEX_TITLE, FIGURE_INDEX_RETURN_LABEL])
+                stale = replace(selection, entries=(replace(selection.entries[0], caption="不应进入字体计划"),))
+                held = pipeline.run(str(source), replace(marked, figure_index=stale, output_dir=str(root / "held")))
+                self.assertFalse(held.success)
+                self.assertEqual(planned.plan.call_count, 2)
+                self.assertFalse((root / "held").exists())
 
     def test_actual_native_three_images_two_links_one_rear_leaf(self):
         _, figs = make_fixture()

@@ -1,5 +1,6 @@
 
 import { useRef, useState } from 'react';
+import { StudioApprovedCleanerEpub } from './StudioApprovedCleanerEpub';
 import {
   buildCleanerApprovalHandoff, cleanerProductionPreviewCommand, CLEANER_DRAFT_MAX, CLEANER_REPORT_MAX, verifyProductionCleaner,
   type CleanerOriginal, type ProductionCleanerOptions,
@@ -112,6 +113,8 @@ export function StudioProductionCleanerReview({ original }: { original: CleanerO
           <label>生成新副本命令 <textarea name="production-cleaner-approve-command" rows={3} value={approval.command} readOnly
             onFocus={event => event.currentTarget.select()} /></label>
           <p>保存 UTF-8 决定 JSON 为 abf-cleaner-decision.json，保留原样报告及原稿。Python 会再独立核验并只写新的 TXT；不是发布批准。</p>
+          {report && <StudioApprovedCleanerEpub key={verified.draftSha+':'+verified.reportSha+':'+report.name}
+            pins={{sourceName:original.name,sourceSha:original.sha,reportName:report.name,reportSha:verified.reportSha,candidateSha:verified.draftSha}} />}
         </>}
       </>}
       {status && <p role="status">{status}</p>}

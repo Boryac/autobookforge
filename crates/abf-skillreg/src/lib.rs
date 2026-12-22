@@ -11,11 +11,13 @@
 //! - [`submission`]：提交/审核状态机与审核清单。
 //! - [`registry`]：社区索引（`skills.json`）+ 检索 + 分发校验和。
 
+pub mod intake;
 pub mod pack;
 pub mod registry;
 pub mod submission;
 pub mod validate;
 
+pub use intake::{review_local_intake, IntakeMember, IntakeReview, IntakeSource, INTAKE_SCHEMA};
 pub use pack::{pack_checksum, SkillPack, SkillPackManifest};
 pub use registry::{CommunityEntry, CommunityIndex};
 pub use submission::{ReviewChecklist, ReviewEvent, Submission, SubmissionState};

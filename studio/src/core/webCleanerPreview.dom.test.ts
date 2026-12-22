@@ -159,3 +159,104 @@ it('downloads a separate unapproved TXT only after a live receipt and explicit c
     vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';
   }
 });
+
+it('only downloads a hash-bound EPUB after explicit review and refuses stale or corrupted responses', async () => {
+  document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+  const {createHash} = await vi.importActual<{
+    createHash: (algorithm: string) => { update: (input: Uint8Array) => { digest: () => Uint8Array } };
+  }>('node:crypto');
+  const digest=(input: ArrayBufferLike)=>Uint8Array.from(createHash('sha256').update(new Uint8Array(input)).digest());
+  const pin=(bytes:ArrayBufferLike)=>Array.from(digest(bytes), n=>n.toString(16).padStart(2,'0')).join('');
+  vi.stubGlobal('crypto',{subtle:{digest:async (_kind:string, bytes:ArrayBufferLike)=>digest(bytes).buffer}});
+  vi.useFakeTimers();
+  const href=vi.fn(()=> 'blob:epub-preview');
+  vi.stubGlobal('URL',class extends URL {
+    static createObjectURL = href;
+    static revokeObjectURL = vi.fn();
+  });
+  const clicked: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){clicked.push(this.download);});
+  const src = new File(['private source bytes'],'author.txt');
+  const scopeBytes = new TextEncoder().encode('exact scope').buffer;
+  const scope = new File([scopeBytes],'scope.json');
+  Object.defineProperty(scope,'arrayBuffer',{value:async ()=>scopeBytes});
+  const artifact = new Uint8Array([80,75,3,4]).buffer;
+  const posted:FormData[]=[];
+  const pending:Array<(value:unknown)=>void>=[];
+  const calls:string[]=[];
+  const sourceSha='a'.repeat(64), draftSha='d'.repeat(64), tag='b'.repeat(64);
+  let truncated=false;
+  vi.stubGlobal('fetch',vi.fn(async (url:string, opts?:RequestInit)=>{
+    calls.push(url);
+    if(url==='/api/cleaner-preview/epub'){
+      posted.push(opts!.body as FormData);return new Promise(resolve=>pending.push(resolve));
+    }
+    return {ok:true,json:async()=>({schema:'autobookforge.web-cleaner-preview.v1',source_bytes:src.size,draft_bytes:4,
+      export_created:false,llm_used:false,draft_download_receipt:tag,report:{
+        kind:'cleaner-fidelity-review-v1',source_sha256:sourceSha,draft_utf8_sha256:draftSha,
+        disposition:'human_review_required_no_source_changes_or_approved_deletions',
+        options:{remove_ads:false,normalize_spaces:false,smart_linebreak:false,paragraph_indent:false},
+        changed_span_count:truncated?65:0,truncated,changed_spans:truncated?Array.from({length:64},(_,i)=>({
+          alignment:'delete',source:{first_line:i+1,end_line_exclusive:i+2},
+          draft:{first_line:i+1,end_line_exclusive:i+1}})):[]}})};
+  }));
+  const response=(epubSha=pin(artifact))=>({ok:true,headers:new Headers({
+    'Content-Type':'application/epub+zip','Content-Length':String(artifact.byteLength),
+    'X-Cleaner-Export-State':'reviewed-candidate','X-Source-SHA256':sourceSha,'X-Draft-SHA256':draftSha,
+    'X-Scope-SHA256':pin(scopeBytes),'X-EPUB-SHA256':epubSha,'X-Chapter-Count':'2',
+    'X-Second-Cleaning':'false','X-Publication-Approved':'false'}),arrayBuffer:async()=>artifact});
+  try {
+    new Function('document',script+'\nbind();')(document);
+    const query=<El extends HTMLElement>(name:string)=>document.querySelector<El>('#'+name)!;
+    const files=(element:HTMLInputElement, selected:File)=>{
+      Object.defineProperty(element,'files',{value:[selected],configurable:true});
+      element.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    const edit=(name:string,value:string)=>{
+      const element=query<HTMLInputElement>(name);
+      element.value=value;
+      element.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    const flush=()=>vi.advanceTimersByTimeAsync(0);
+    const preview=query<HTMLButtonElement>('btnCleanerPreview');
+    const confirm=query<HTMLInputElement>('cleanerExportConfirmed');
+    const button=query<HTMLButtonElement>('btnCleanerExport');
+    files(query<HTMLInputElement>('fileInput'),src);
+    preview.click();await flush();
+    expect(query('cleanerReviewedExport').hidden).toBe(false);
+    files(query<HTMLInputElement>('cleanerExportScope'),scope);
+    edit('cleanerExportTitle','候选书名');
+    edit('cleanerExportAuthor','原作者');
+    expect(button.disabled).toBe(true);
+    button.click();await flush();
+    expect(posted).toHaveLength(0);
+    confirm.click();
+    button.click();await flush();
+    expect(posted[0].get('scope_file')).toBe(scope);
+    expect(posted[0].get('file')).toBe(src);
+    expect(posted[0].get('confirmed')).toBe('true');
+    expect(posted[0].get('download_receipt')).toBe(tag);
+    edit('cleanerExportAuthor','改了作者');
+    expect(confirm.checked).toBe(false);
+    pending[0](response());await flush();
+    expect(href).not.toHaveBeenCalled();
+
+    confirm.click();
+    button.click();await flush();
+    pending[1](response('0'.repeat(64)));await flush();
+    expect(href).not.toHaveBeenCalled();
+    expect(query('cleanerExportStatus').textContent).toContain('没有发起下载');
+    button.click();await flush();
+    pending[2](response());await flush();
+    expect(clicked).toEqual(['reviewed-cleaner-'+draftSha.slice(0,12)+'.epub']);
+    expect(query('cleanerExportStatus').textContent).toContain('2 章');
+    expect(calls).not.toContain('/api/upload');
+
+    truncated = true;
+    preview.click();await flush();
+    expect(query('cleanerReviewedExport').hidden).toBe(true);
+    expect(query<HTMLButtonElement>('btnCleanerDraft').hidden).toBe(false);
+  } finally {
+    vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';
+  }
+});

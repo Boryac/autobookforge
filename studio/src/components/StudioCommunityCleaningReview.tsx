@@ -1,5 +1,6 @@
 
 import { useRef, useState } from 'react';
+import { StudioCommunityProfilePreview } from './StudioCommunityProfilePreview';
 import type { CleanerOriginal } from '../core/studioProductionCleaner';
 import { buildCommunityFetchCommand, buildCommunityPreflightCommand, COMMUNITY_LIMITS, inspectCommunityLiteral,
   readCommunityFile, RULE_STATES, verifyCommunityInventory, verifyCommunityVersion,
@@ -127,6 +128,10 @@ export function StudioCommunityCleaningReview({ original }: { original?: Cleaner
               <dt>规则字面替换</dt><dd>{comparison.after || '（空）'}</dd></dl>
           </> : rule && line && <p>所选行不是准确可比较的原文。不会模糊匹配或跳过首个正文行。</p>}
         </>}
+        {original && inventory.effects && inventory.effects.size > 0 && version &&
+          files.rules && files.inventory && files.provenance && files.version &&
+          <StudioCommunityProfilePreview key={inventory.inventorySha+':'+version.sha} original={original} inventory={inventory}
+            version={version} files={{rules:files.rules,inventory:files.inventory,provenance:files.provenance,version:files.version}} />}
         {inventory.effects === null && <p>部分规则无法可靠映射到原样记录（例如超大整数 ID），仅展示禁用盘点，不提供字面比较。</p>}
       </>}
       {status && <p role="status">{status}</p>}
