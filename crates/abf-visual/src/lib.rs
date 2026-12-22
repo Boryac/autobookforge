@@ -17,8 +17,14 @@
 //! [`PatternKind::Geo`] 确定性实现，其余风格回退到 Geo，保证零外部依赖可编译。
 
 pub mod chrome;
+pub mod isbn_barcode;
+pub mod promo;
+pub mod offline_cover;
 pub mod raster;
 pub mod stylesheet;
+pub mod theme;
+
+pub use theme::{ThemeError, ThemeOverrides, ThemeVariables};
 
 use abf_ir::BookMeta;
 
@@ -27,6 +33,7 @@ pub use chrome::{
     render_volume_opening, ArtworkKind, BannerOptions, BookArtwork, DividerOptions,
     EndpieceOptions, OpeningOptions,
 };
+pub use promo::{render_promo_kit, PromoItem, PromoKit};
 pub use raster::{
     feather_alpha, fuse_adaptive, luminance_to_alpha, trace_to_svg, AlphaOptions, FeatherOptions,
     FuseOptions, VectorizeOptions, Vectorizer,
@@ -225,6 +232,15 @@ fn render_pattern(kind: PatternKind, opts: &CoverOptions, seed: &str) -> String 
 
 /// 生成封面 SVG。
 pub fn render_cover(meta: &BookMeta, opts: &CoverOptions) -> String {
+    render_cover_with_sheet(meta, opts, None)
+}
+
+fn render_cover_with_sheet(
+    meta: &BookMeta, opts: &CoverOptions, theme: Option<&VisualStyleSheet>,
+) -> String {
+    let palette = theme.map_or(&opts.palette, |sheet| &sheet.palette);
+    let display_font = theme.map_or("'Noto Serif SC','Source Han Serif SC',serif", |sheet| &sheet.typography.display_family);
+    let body_font = theme.map_or("'Noto Sans SC',sans-serif", |sheet| &sheet.typography.body_family);
     let w = opts.width;
     let h = opts.height;
     let title = if meta.title.trim().is_empty() {
@@ -232,7 +248,27 @@ pub fn render_cover(meta: &BookMeta, opts: &CoverOptions) -> String {
     } else {
         meta.title.trim()
     };
-    let seed = format!("{title}|{}", opts.palette.background);
+    let seed = format!("{title}|{}", palette.background);
+    let (pattern, separator_weight) = match theme {
+        None => (render_pattern(opts.pattern, opts, &seed), "3".to_owned()),
+        Some(sheet) => {
+            let mut motifs = String::new();
+            if sheet.density > 0.0 {
+                let mut rng = Rng::new(&seed);
+                let count = (f64::from(sheet.density) * 3.0).ceil() as u32;
+                let wf = f64::from(w);
+                let hf = f64::from(h);
+                let size = (wf * 0.08).min(hf * 0.10);
+                motifs.push_str("<g data-theme-motif=\"inherited\" opacity=\"0.48\">\n");
+                for i in 0..count {
+                    let x = wf * (f64::from(i + 1) / f64::from(count + 1));
+                    motifs.push_str(&chrome::motif_ornament(sheet, x, hf * 0.16, size, &mut rng));
+                }
+                motifs.push_str("</g>\n");
+            }
+            (motifs, format!("{:.2}", 3.0 * sheet.line_weight))
+        }
+    };
 
     let lines = wrap_text(title, opts.title_wrap);
     let title_font = (h as f64 / 16.0).clamp(40.0, 150.0);
@@ -244,10 +280,10 @@ pub fn render_cover(meta: &BookMeta, opts: &CoverOptions) -> String {
     for (i, line) in lines.iter().enumerate() {
         let y = start_y + i as f64 * line_gap;
         texts.push_str(&format!(
-            "<text x=\"{cx}\" y=\"{y:.1}\" font-family=\"'Noto Serif SC','Source Han Serif SC',serif\" font-size=\"{fs:.1}\" fill=\"{fg}\" text-anchor=\"middle\">{t}</text>\n",
+            "<text x=\"{cx}\" y=\"{y:.1}\" font-family=\"{display_font}\" font-size=\"{fs:.1}\" fill=\"{fg}\" text-anchor=\"middle\">{t}</text>\n",
             cx = w / 2,
             fs = title_font,
-            fg = opts.palette.foreground,
+            fg = palette.foreground,
             t = xml_escape(line)
         ));
     }
@@ -258,11 +294,11 @@ pub fn render_cover(meta: &BookMeta, opts: &CoverOptions) -> String {
     let mut author_text = String::new();
     if !author.trim().is_empty() {
         author_text.push_str(&format!(
-            "<text x=\"{cx}\" y=\"{y:.1}\" font-family=\"'Noto Sans SC',sans-serif\" font-size=\"{fs:.1}\" fill=\"{accent}\" text-anchor=\"middle\">{t}</text>\n",
+            "<text x=\"{cx}\" y=\"{y:.1}\" font-family=\"{body_font}\" font-size=\"{fs:.1}\" fill=\"{accent}\" text-anchor=\"middle\">{t}</text>\n",
             cx = w / 2,
             y = h as f64 * 0.90,
             fs = title_font * 0.5,
-            accent = opts.palette.accent,
+            accent = palette.accent,
             t = xml_escape(author)
         ));
     }
@@ -272,19 +308,18 @@ pub fn render_cover(meta: &BookMeta, opts: &CoverOptions) -> String {
 <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" preserveAspectRatio=\"{par}\">\n\
 <rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n\
 {pattern}\
-<line x1=\"{lx1}\" y1=\"{ay:.1}\" x2=\"{lx2}\" y2=\"{ay:.1}\" stroke=\"{accent}\" stroke-width=\"3\"/>\n\
+<line x1=\"{lx1}\" y1=\"{ay:.1}\" x2=\"{lx2}\" y2=\"{ay:.1}\" stroke=\"{accent}\" stroke-width=\"{separator_weight}\"/>\n\
 {texts}\
 {author}\
 </svg>\n",
         w = w,
         h = h,
         par = SVG_PRESERVE_ASPECT,
-        bg = opts.palette.background,
-        pattern = render_pattern(opts.pattern, opts, &seed),
+        bg = palette.background,
         lx1 = w / 4,
         lx2 = w * 3 / 4,
         ay = accent_y,
-        accent = opts.palette.accent,
+        accent = palette.accent,
         texts = texts,
         author = author_text,
     )
@@ -318,6 +353,7 @@ mod tests {
             title: title.into(),
             author: author.map(str::to_string),
             language: None,
+            ..Default::default()
         }
     }
 

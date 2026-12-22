@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "authors": [
+    {
+      "id": "lin-zhou",
+      "name": "林舟"
+    }
+  ],
+  "works": [
+    {
+      "id": "old-lighthouse",
+      "title": "旧灯塔",
+      "author": "lin-zhou",
+      "editions": [
+        {
+          "id": "revision-two",
+          "label": "修订版",
+          "format": "web",
+          "supersedes": "revision-one",
+          "revision_note": "修正第二章的归航地名，整理章节标题。",
+          "chapters": [
+            {
+              "id": "dawn",
+              "title": "第一章 · 清晨",
+              "paragraphs": [
+                "清晨，海水退到礁石外。小林把手里的旧图摊开，指着墨迹最淡的一段。"
+              ]
+            },
+            {
+              "id": "return",
+              "title": "第二章 · 归航（修订）",
+              "paragraphs": [
+                "天黑时，阿澄把小船泊在北栈桥旁。潮水已经漫过旧足迹。",
+                "图上空白的位置，原来写的是一段归路。"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

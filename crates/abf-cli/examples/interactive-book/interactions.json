@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "interactions": [
+    {
+      "chapter_id": "ch000",
+      "interaction": {
+        "type": "quiz",
+        "prompt": "岔路口的右边是什么？",
+        "choices": [
+          "竹林",
+          "溪流"
+        ],
+        "answer": 1,
+        "explanation": "原文里右边是溪流。"
+      }
+    },
+    {
+      "chapter_id": "ch000",
+      "interaction": {
+        "type": "glossary",
+        "term": "岔路口",
+        "definition": "一条路分向两条或更多路径的地方。"
+      }
+    },
+    {
+      "chapter_id": "ch000",
+      "interaction": {
+        "type": "branch",
+        "prompt": "接着怎么读？",
+        "choices": [
+          {
+            "label": "重读山路",
+            "target_chapter_id": "ch000"
+          },
+          {
+            "label": "前往溪边",
+            "target_chapter_id": "ch001"
+          }
+        ]
+      }
+    }
+  ]
+}

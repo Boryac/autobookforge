@@ -1,1 +1,67 @@
-{"version":1,"authors":[],"works":[]}
+{
+  "version": 1,
+  "authors": [
+    {
+      "id": "lin-zhou",
+      "name": "林舟",
+      "bio": "本书库使用虚构作者和书稿，供本地演示。"
+    }
+  ],
+  "series": [
+    {
+      "id": "tide-notes",
+      "title": "潮汐小书",
+      "description": "几篇写风和水的短故事。"
+    }
+  ],
+  "works": [
+    {
+      "id": "old-lighthouse",
+      "title": "旧灯塔",
+      "author": "lin-zhou",
+      "series": "tide-notes",
+      "description": "退潮那天，两个旅人从一卷旧图里找到一条路。",
+      "editions": [
+        {
+          "id": "sample",
+          "label": "公开样章",
+          "format": "web",
+          "sample": true,
+          "chapters": [
+            {
+              "id": "dawn",
+              "title": "第一章 · 清晨",
+              "paragraphs": [
+                "清晨，海水退到礁石外。小林把手里的旧图摊开，指着墨迹最淡的一段。",
+                "远处的灯塔不再亮灯，窗口却传出来一阵细碎的响声。"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "revision-one",
+          "label": "第一版",
+          "format": "web",
+          "chapters": [
+            {
+              "id": "dawn",
+              "title": "第一章 · 清晨",
+              "paragraphs": [
+                "清晨，海水退到礁石外。小林把手里的旧图摊开，指着墨迹最淡的一段。",
+                "远处的灯塔不再亮灯，窗口却传出来一阵细碎的响声。"
+              ]
+            },
+            {
+              "id": "return",
+              "title": "第二章 · 归航",
+              "paragraphs": [
+                "天黑时，阿澄把小船泊在栈桥旁。潮水已经漫过旧足迹。",
+                "图上空白的位置，原来写的是一段归路。"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

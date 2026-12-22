@@ -1,20 +1,23 @@
-//! 启发式结构重建：把纯文本 / Markdown 还原为 Book IR（章 / 标题 / 段落）。
+//! 启发式结构重建：把纯文本 / Markdown 还原为 Book IR（章 / 标题 / 段落 / 诗行组）。
 //!
 //! 段落策略（面向中文 TXT 常见的“硬折行”）：连续的、不以句末标点结尾的行视为
 //! 同一段落的折行并合并；以句末标点结尾的行（或空行 / 标题 / 段首全角缩进）结束
 //! 当前段落。从而在缺少空行分隔的存量文本上也能重建自然段。
+//!
+//! 诗行策略：合并之前先做「短行成组」判定（见 [`verse_run`]），齐言或自由体的
+//! 连续短行保留为诗行组块，按行渲染，不被折行合并吞掉。
 
 use std::sync::OnceLock;
 
-use abf_ir::{Block, Book, BookMeta, Chapter, Span};
+use abf_ir::{Block, BlockKind, Book, BookMeta, Chapter, Span};
 use regex::Regex;
 
 fn heading_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        // 第X章 / 第X回 / 第X节 / 第X卷 / 第X篇 / 第X部 / 第X集，或常见特殊章名。
+        // 第X章 / 第X回 / 第X节 / 第X卷 / 第X篇 / 第X部 / 第X集 / 第X辑，或常见特殊章名。
         Regex::new(
-            r"^(第[〇零一二三四五六七八九十百千万0-9０-９两壹贰叁肆伍陆柒捌玖拾佰仟]+[章回节卷篇部集]|序章|楔子|前言|序言|引子|后记|尾声|附录|番外)",
+            r"^(第[〇零一二三四五六七八九十百千万0-9０-９两壹贰叁肆伍陆柒捌玖拾佰仟]+[章回节卷篇部集辑]|序章|楔子|前言|序言|引子|后记|尾声|附录|番外)",
         )
         .expect("章节正则编译失败")
     })
@@ -65,6 +68,92 @@ pub struct StructureStats {
     pub chapters: usize,
     pub paragraphs: usize,
     pub headings: usize,
+    /// 识别出的诗行组数量。
+    pub verses: usize,
+    /// 识别出的语义块数量（对话 / 舞台指示 / 习题 / 知识点 / 旁注）。
+    pub semantic: usize,
+}
+
+/// 语义标签前缀 → 块类型（教材教辅与剧本组件）。
+fn tagged_kind(trimmed: &str) -> Option<BlockKind> {
+    const TABLE: &[(&str, BlockKind)] = &[
+        ("【舞台】", BlockKind::StageDirection),
+        ("【舞台指示】", BlockKind::StageDirection),
+        ("【习题】", BlockKind::Exercise),
+        ("【练习】", BlockKind::Exercise),
+        ("【例题】", BlockKind::Exercise),
+        ("【答案】", BlockKind::Exercise),
+        ("【思考题】", BlockKind::Exercise),
+        ("【知识点】", BlockKind::KnowledgeBox),
+        ("【要点】", BlockKind::KnowledgeBox),
+        ("【提要】", BlockKind::KnowledgeBox),
+        ("【小结】", BlockKind::KnowledgeBox),
+        ("【旁注】", BlockKind::Sidebar),
+        ("【边注】", BlockKind::Sidebar),
+        ("【侧栏】", BlockKind::Sidebar),
+    ];
+    TABLE
+        .iter()
+        .find(|(tag, _)| trimmed.starts_with(tag))
+        .map(|(_, kind)| *kind)
+}
+
+fn block_of_kind(kind: BlockKind, text: impl Into<String>) -> Block {
+    match kind {
+        BlockKind::StageDirection => Block::stage_direction(text),
+        BlockKind::Exercise => Block::exercise(text),
+        BlockKind::KnowledgeBox => Block::knowledge(text),
+        BlockKind::Sidebar => Block::sidebar(text),
+        BlockKind::Dialogue => Block::dialogue(text),
+        _ => Block::paragraph(text),
+    }
+}
+
+/// 剧本台词行：`角色名：台词`（角色名 1–6 字，不含标点；行首非标签 / 引号）。
+fn dialogue_speaker(line: &str) -> Option<usize> {
+    let t = line.trim();
+    if t.starts_with('【') || t.starts_with('（') || t.starts_with('「') || t.chars().count() > 120 {
+        return None;
+    }
+    let colon = t.find(['：', ':'])?;
+    let speaker = &t[..colon];
+    let n = speaker.chars().count();
+    if n == 0 || n > 6 {
+        return None;
+    }
+    if !speaker.chars().all(|c| c.is_alphanumeric() || c == '·' || c == ' ') {
+        return None;
+    }
+    let colon_ch = t[colon..].chars().next()?;
+    let rest = t[colon + colon_ch.len_utf8()..].trim();
+    if rest.is_empty() {
+        return None;
+    }
+    Some(colon)
+}
+
+/// 连续 ≥3 行 `角色：台词` 判为剧本对白组，返回行数（0 = 不是对白）。
+fn dialogue_run(lines: &[Line], idx: usize, heading: impl Fn(&Line<'_>) -> Option<(u8, String)>) -> usize {
+    let mut n = 0usize;
+    for line in &lines[idx..] {
+        let t = line.content.trim();
+        if t.is_empty() || heading(line).is_some() {
+            break;
+        }
+        if dialogue_speaker(t).is_some() {
+            n += 1;
+        } else {
+            break;
+        }
+    }
+    if n >= 3 { n } else { 0 }
+}
+
+/// 源文本中的一行：内容与在原文中的字节区间。
+struct Line<'a> {
+    content: &'a str,
+    start: usize,
+    end: usize,
 }
 
 /// 行末是否为句末标点（结束一个段落）。
@@ -297,12 +386,28 @@ pub fn reconstruct_with_meta(text: &str, meta: BookMeta) -> (Book, StructureStat
     reconstruct_inner(text, meta, HeadingPolicy::Legacy)
 }
 
-/// Explicit Markdown hierarchy, separate from the legacy heuristic.
+/// Opt-in source hierarchy. Legacy and ordinary imports retain their current behavior.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HeadingPolicy {
     #[default]
     Legacy,
     MarkdownAtxHierarchy,
+}
+
+impl HeadingPolicy {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::MarkdownAtxHierarchy => "markdown_atx_hierarchy",
+        }
+    }
+
+    fn heading(self, line: &str) -> Option<(u8, String)> {
+        match self {
+            Self::Legacy => heading_of(line),
+            Self::MarkdownAtxHierarchy => atx_heading(line).map(|(level,title)| (level as u8,title.to_owned())),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -410,6 +515,8 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
         };
     }
 
+    // 先切行并保留偏移，以便向前看待判定「短行成组」的诗行。
+    let mut lines: Vec<Line> = Vec::new();
     let episode_marks = if policy == HeadingPolicy::Legacy {
         episode_offsets(text)
     } else {
@@ -418,12 +525,31 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
     let mut fenced: Option<(Fence, usize)> = None;
     let mut offset = 0usize;
     for raw in text.split_inclusive('\n') {
-        let start = offset;
         let content = raw.strip_suffix('\n').unwrap_or(raw);
         let content = content.strip_suffix('\r').unwrap_or(content);
-        let end = start + content.len();
+        lines.push(Line {
+            content,
+            start: offset,
+            end: offset + content.len(),
+        });
         offset += raw.len();
+    }
 
+    let heading = |line: &Line<'_>| {
+        if episode_marks.binary_search(&line.start).is_ok() {
+            Some((2, line.content.trim().to_owned()))
+        } else {
+            policy.heading(line.content)
+        }
+    };
+    let mut i = 0usize;
+    while i < lines.len() {
+        let Line {
+            content,
+            start,
+            end,
+        } = lines[i];
+        i += 1;
         if let Some((fence, fence_start)) = fenced {
             if fence.closes(content) {
                 para_start = fence_start;
@@ -448,18 +574,13 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
             continue;
         }
 
-        let heading = match policy {
-            HeadingPolicy::Legacy if episode_marks.binary_search(&start).is_ok() =>
-                Some((2, trimmed.to_owned())),
-            HeadingPolicy::Legacy => heading_of(content),
-            HeadingPolicy::MarkdownAtxHierarchy => atx_heading(content).map(|(level, title)| (level as u8, title.to_owned())),
-        };
-        if let Some((level, heading_title)) = heading {
+        if let Some((level, heading_title)) = heading(&lines[i - 1]) {
             flush_para!();
-            if policy == HeadingPolicy::MarkdownAtxHierarchy && level != 1 {
-                if let Some(c) = cur.as_mut() {
-                    c.blocks.push(Block::heading(level, heading_title).with_span(Span::new(start, end)));
-                    stats.headings += 1;
+            stats.headings += 1;
+            if policy == HeadingPolicy::MarkdownAtxHierarchy && level > 1 {
+                // The opt-in validation above requires a preceding # chapter.
+                if let Some(chapter) = cur.as_mut() {
+                    chapter.blocks.push(Block::heading(level, heading_title).with_span(Span::new(start, end)));
                 }
                 continue;
             }
@@ -467,13 +588,69 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
                 book.push(build_chapter(counter, c.title, c.start, start, c.blocks));
                 counter += 1;
             }
-            stats.headings += 1;
             let blocks = vec![Block::heading(level, heading_title.clone()).with_span(Span::new(start, end))];
             cur = Some(Cur {
                 title: heading_title,
                 start,
                 blocks,
             });
+            continue;
+        }
+
+        let verse_len = verse_run(&lines, i - 1, heading);
+
+        // 语义标签块：教材组件（习题 / 知识点 / 旁注）与剧本舞台指示。
+        if let Some(kind) = tagged_kind(trimmed) {
+            flush_para!();
+            if cur.is_none() {
+                cur = Some(Cur {
+                    title: "正文".to_string(),
+                    start,
+                    blocks: Vec::new(),
+                });
+            }
+            let block = block_of_kind(kind, trimmed).with_span(Span::new(start, end));
+            cur.as_mut().unwrap().blocks.push(block);
+            stats.semantic += 1;
+            continue;
+        }
+
+        // 剧本对白组：连续 ≥3 行 `角色：台词`。
+        let dialogue_len = dialogue_run(&lines, i - 1, heading);
+        if dialogue_len > 0 {
+            flush_para!();
+            if cur.is_none() {
+                cur = Some(Cur {
+                    title: "正文".to_string(),
+                    start,
+                    blocks: Vec::new(),
+                });
+            }
+            let run_end = i - 1 + dialogue_len;
+            for line in &lines[i - 1..run_end] {
+                let block = Block::dialogue(line.content.trim()).with_span(Span::new(line.start, line.end));
+                cur.as_mut().unwrap().blocks.push(block);
+                stats.semantic += 1;
+            }
+            i = run_end;
+            continue;
+        }
+
+        if verse_len > 0 {
+            flush_para!();
+            if cur.is_none() {
+                cur = Some(Cur {
+                    title: "正文".to_string(),
+                    start,
+                    blocks: Vec::new(),
+                });
+            }
+            let last = &lines[i - 1 + verse_len - 1];
+            let block = Block::verse(lines[i - 1..i - 1 + verse_len].iter().map(|l| l.content.trim()))
+                .with_span(Span::new(start, last.end));
+            cur.as_mut().unwrap().blocks.push(block);
+            stats.verses += 1;
+            i += verse_len - 1;
             continue;
         }
 
@@ -510,6 +687,93 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
     (book, stats)
 }
 
+/// 诗行单行上限（字符数）：超过即按折行正文处理。
+const VERSE_MAX_CHARS: usize = 16;
+
+fn char_count(s: &str) -> usize {
+    s.chars().count()
+}
+
+fn ends_clause(s: &str) -> bool {
+    matches!(
+        s.chars().next_back(),
+        Some(
+            '，' | '。' | '、' | '；' | '：' | '！' | '？' | '…' | '—' | '」' | '』' | '”' | '）'
+                | ',' | ';' | '!' | '?'
+        )
+    )
+}
+
+/// 去掉首尾标点后的长度，用于判断「齐言」。
+fn bare_len(s: &str) -> usize {
+    s.trim_matches(|c: char| !c.is_alphanumeric()).chars().count().max(1)
+}
+
+/// 首尾与主体标点风格相反的行视为紧邻的正文（如诗后紧跟的短句），返回诗行的区间。
+fn trim_outliers(flags: &[bool]) -> (usize, usize) {
+    let n = flags.len();
+    let (mut lo, mut hi) = (0, n);
+    if n > 3 && flags[..n - 1].iter().all(|f| *f != flags[n - 1]) {
+        hi = n - 1;
+    }
+    if hi - lo > 3 && flags[lo + 1..hi].iter().all(|f| *f != flags[lo]) {
+        lo += 1;
+    }
+    (lo, hi)
+}
+
+/// 行首是否为承接标点（折行正文的续行、对话的收尾引号等）——诗行不会这样起头。
+fn starts_with_continuation(s: &str) -> bool {
+    matches!(
+        s.chars().next(),
+        Some(
+            '，' | '。' | '、' | '；' | '：' | '！' | '？' | '…' | '—' | '」' | '』' | '”' | '）'
+                | '》' | ',' | '.' | ';' | ':' | ')' | '"'
+        )
+    )
+}
+
+/// 从 `lines[idx]` 起识别诗行组，返回行数（0 = 不是诗行）。
+///
+/// 短行成组的两种形态，任一成立即判为诗行：
+/// - 齐言：连续 ≥ 3 行去首尾标点后等长（五言 / 七言 / 三字经等，可不带标点）；
+/// - 自由体：连续 ≥ 4 行，至少三分之二以标点收尾。
+///
+/// 全角缩进行视为小说段首（对话常见），以承接标点起头的行视为折行正文，含冒号的
+/// 行（剧本对白 / 标签）不计入诗行；无法与折行正文区分的无标点不等长短行，仍按
+/// 原有段落策略合并。
+fn verse_run(lines: &[Line], idx: usize, heading: impl Fn(&Line<'_>) -> Option<(u8, String)>) -> usize {
+    let mut shapes: Vec<(usize, bool)> = Vec::new();
+    for line in &lines[idx..] {
+        let content = line.content;
+        let t = content.trim();
+        if content.starts_with('\u{3000}')
+            || t.starts_with('【')
+            || starts_with_continuation(t)
+            || t.contains(['：', ':'])
+            || !(2..=VERSE_MAX_CHARS).contains(&char_count(t))
+            || heading(line).is_some()
+        {
+            break;
+        }
+        shapes.push((bare_len(t), ends_clause(t)));
+    }
+    let (lo, hi) = trim_outliers(&shapes.iter().map(|s| s.1).collect::<Vec<_>>());
+    if lo > 0 {
+        return 0;
+    }
+    let run = &shapes[lo..hi];
+    let n = run.len();
+    let bare = run.first().map(|s| s.0).unwrap_or(0);
+    let equal_len = run.iter().all(|s| s.0 == bare && bare >= 3);
+    let punctuated = run.iter().filter(|s| s.1).count();
+    if (equal_len && n >= 3) || (n >= 4 && punctuated * 3 >= n * 2) {
+        n
+    } else {
+        0
+    }
+}
+
 fn build_chapter(
     index: usize,
     title: String,
@@ -544,6 +808,13 @@ mod tests {
         let (explicit, _) = reconstruct_inner(&markdown, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy);
         assert_eq!(explicit.chapters.len(), 1);
         assert_eq!(explicit.chapters[0].title, "主章");
+    }
+
+    #[test]
+    fn episode_heading_ends_dialogue_lookahead() {
+        let (book, _) = reconstruct("第一话：序曲\n\n甲：等等\n乙：慢走\n丙：再见\n第二话：归途\n\n完。", "测试");
+        assert_eq!(book.chapters.len(), 2);
+        assert_eq!(book.chapters[1].title, "第二话：归途");
     }
 
     #[test]
@@ -667,6 +938,109 @@ mod tests {
         let ch = &book.chapters[0];
         assert_eq!(ch.span, Some(Span::new(0, text.len())));
         assert_eq!(ch.blocks[1].span, Some(Span::new("第一章\n".len(), "第一章\n正文。".len())));
+    }
+
+    #[test]
+    fn regular_verse_keeps_lines_without_punctuation() {
+        // 齐言五言：无标点也不被折行合并；诗题行保持独立段落。
+        let text = "第一章\n《登鹳雀楼》\n白日依山尽\n黄河入海流\n欲穷千里目\n更上一层楼\n他望了很久。\n";
+        let (book, stats) = reconstruct(text, "诗集");
+        let blocks = &book.chapters[0].blocks;
+        assert_eq!(stats.verses, 1);
+        assert_eq!(stats.paragraphs, 2);
+        assert_eq!(blocks[1].text, "《登鹳雀楼》");
+        assert!(matches!(blocks[2].kind, BlockKind::Verse));
+        assert_eq!(blocks[2].text, "白日依山尽\n黄河入海流\n欲穷千里目\n更上一层楼");
+        assert_eq!(
+            blocks[2].span,
+            Some(Span::new("第一章\n《登鹳雀楼》\n".len(), text.len() - "他望了很久。\n".len() - 1))
+        );
+        assert_eq!(blocks[3].text, "他望了很久。");
+    }
+
+    #[test]
+    fn free_verse_needs_punctuated_lines() {
+        let text = "轻轻的我走了，\n正如我轻轻的来；\n我轻轻的招手，\n作别西天的云彩。\n";
+        let (book, stats) = reconstruct(text, "诗");
+        assert_eq!(stats.verses, 1);
+        assert_eq!(stats.paragraphs, 0);
+        assert_eq!(book.chapters[0].blocks[0].text, "轻轻的我走了，\n正如我轻轻的来；\n我轻轻的招手，\n作别西天的云彩。");
+
+        // 无标点的自由体短行不能与折行正文区分，按原有段落策略合并。
+        let (book, stats) = reconstruct("明月几时有\n把酒问青天\n不知天上宫阙\n今夕是何年\n", "词");
+        assert_eq!(stats.verses, 0);
+        assert_eq!(book.chapters[0].blocks[0].text, "明月几时有把酒问青天不知天上宫阙今夕是何年");
+    }
+
+    #[test]
+    fn indented_dialogue_stays_paragraphs() {
+        let text = "　　「你叫什么名字？」\n　　「沈遇。」\n　　「多大了？」\n";
+        let (book, stats) = reconstruct(text, "对话");
+        assert_eq!(stats.verses, 0);
+        assert_eq!(stats.paragraphs, 3);
+        assert!(book.chapters[0].blocks.iter().all(|b| b.kind == BlockKind::Paragraph));
+    }
+
+    #[test]
+    fn tagged_textbook_blocks_are_classified() {
+        let text = "第一课\n【知识点】比喻：把甲物比作乙物。\n【例题】「月光如流水一般」用了什么修辞？\n【习题】仿写一个比喻句。\n【旁注】参见第三课。\n正文继续。\n";
+        let (book, stats) = reconstruct(text, "教材");
+        let blocks = &book.chapters[0].blocks;
+        assert_eq!(stats.semantic, 4);
+        assert_eq!(blocks[1].kind, BlockKind::KnowledgeBox);
+        assert_eq!(blocks[2].kind, BlockKind::Exercise);
+        assert_eq!(blocks[3].kind, BlockKind::Exercise);
+        assert_eq!(blocks[4].kind, BlockKind::Sidebar);
+        assert_eq!(blocks[5].kind, BlockKind::Paragraph);
+        assert!(blocks[1].text.starts_with("【知识点】"));
+    }
+
+    #[test]
+    fn script_dialogue_runs_become_dialogue_blocks() {
+        let text = "【舞台】灯光渐亮，书童上场。\n先生：今日讲哪一首？\n书童：讲《山行》。\n先生：好，先读一遍。\n台下掌声。\n";
+        let (book, stats) = reconstruct(text, "剧本");
+        let blocks = &book.chapters[0].blocks;
+        assert_eq!(stats.semantic, 4);
+        assert_eq!(blocks[0].kind, BlockKind::StageDirection);
+        assert_eq!(blocks[1].kind, BlockKind::Dialogue);
+        assert_eq!(blocks[1].text, "先生：今日讲哪一首？");
+        assert_eq!(blocks[2].kind, BlockKind::Dialogue);
+        assert_eq!(blocks[3].kind, BlockKind::Dialogue);
+        assert_eq!(blocks[4].kind, BlockKind::Paragraph);
+
+        // 单行 / 两行 `他说：……` 不足以判为剧本，保持普通段落。
+        let (book, stats) = reconstruct("他说：今天天气不错。\n她说：确实不错。\n然后两人出门了。\n", "小说");
+        assert_eq!(stats.semantic, 0);
+        assert!(book.chapters[0].blocks.iter().all(|b| b.kind == BlockKind::Paragraph));
+    }
+}
+
+#[cfg(test)]
+mod atx_hierarchy_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_hierarchy_preserves_subsection_levels_spans_and_chapter_ids() {
+        let source = "# Title ###\r\n\r\nFirst body.\r\n\r\n## Nested ##\r\n\r\n### Details\r\n\r\n# Second\r\n";
+        let policy = HeadingPolicy::MarkdownAtxHierarchy;
+        let (book, stats) = reconstruct_with_heading_policy(source, BookMeta::default(), policy).unwrap();
+        assert_eq!(stats.headings, 4);
+        assert_eq!(book.chapters.len(), 2);
+        assert_eq!(book.chapters[0].title, "Title");
+        assert_eq!(book.chapters[1].id, "ch001");
+        let nested = book.chapters[0].blocks.iter().find(|block| block.text == "Nested").unwrap();
+        assert_eq!(nested.kind, BlockKind::Heading { level: 2 });
+        let span = nested.span.unwrap();
+        assert_eq!(&source[span.start..span.end], "## Nested ##");
+    }
+
+    #[test]
+    fn explicit_hierarchy_rejects_fence_orphan_and_indented_headings() {
+        let parse = |text| reconstruct_with_heading_policy(text, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy);
+        assert!(matches!(parse("## Unknown\n# Chapter\n"), Err(MarkdownHierarchyError::ContentBeforeChapter(1))));
+        assert!(matches!(parse("# Chapter\n    ## Code\n"), Err(MarkdownHierarchyError::IndentedHeading(2))));
+        assert!(matches!(parse("# Chapter\n~~~md\n## Example\n~~~\n"), Err(MarkdownHierarchyError::Fence(2))));
+        assert!(matches!(parse("Not a chapter\n"), Err(MarkdownHierarchyError::ContentBeforeChapter(1))));
     }
 
     #[test]

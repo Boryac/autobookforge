@@ -3,12 +3,12 @@ import { useStudio } from './state/store';
 import { QuickMode } from './components/QuickMode';
 import { StudioMode } from './components/StudioMode';
 
-export function App() {
+export function App({ onPublish }: { onPublish?: () => void } = {}) {
   const { mode, setMode, error, setError } = useStudio();
 
   return (
     <div className="abf-app">
-      <header className="abf-topbar">
+      <header className="abf-topbar" data-tauri-drag-region>
         <div className="abf-brand">
           <span className="abf-logo" aria-hidden>著</span>
           <div>
@@ -39,6 +39,7 @@ export function App() {
         <span className={`abf-env ${isTauri() ? 'native' : 'web'}`} title="当前运行环境">
           {isTauri() ? 'Tauri 原生' : '浏览器 Mock'}
         </span>
+        {onPublish && <button type="button" className="switch-workspace" onClick={onPublish}>出版工作台</button>}
       </header>
 
       {error && (

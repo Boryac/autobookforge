@@ -17,21 +17,41 @@
 pub mod chapter_review;
 pub mod cleaning;
 pub mod dictionary;
+pub mod editorial;
+pub mod editorial_audit;
 pub mod engine;
 pub mod firewall;
 pub mod llm;
+pub mod mechanical;
 pub mod model;
+pub mod offline_review;
+pub mod source_projection;
 pub mod patch;
 pub mod review;
+pub mod review_queue;
 mod thread_review;
 pub mod util;
 
-pub use engine::{detect_protect_regions, ProofreadConfig, ProofreadEngine};
+pub use editorial::{EditorialAuditEvent, EditorialError, EditorialPreview, EditorialSession};
+pub use editorial_audit::{
+    restore_audit_checkpoint, save_audit_checkpoint, AuditAnchor, AuditCheckpoint,
+    AuditCheckpointError, CheckpointRecord,
+};
+pub use engine::{
+    detect_category_regions, detect_poetry_regions, detect_protect_regions, ProofreadConfig,
+    ProofreadEngine,
+};
 pub use firewall::{FirewallPolicy, Verdict};
 pub use llm::{LlmProvider, LlmRequest, LlmRouter, LlmSuggestion, LlmTier};
+pub use mechanical::{derive_mechanical_edition, MechanicalAudit, MechanicalChange, MechanicalEdition, MechanicalRule};
 pub use model::{LocalModel, ModelSuggestion, NoopLocalModel};
+pub use offline_review::{scan_offline_review, OfflineReviewItem, OfflineReviewRule, OfflineReviewSkips, OfflineReviewSummary};
 pub use patch::{PatchKind, PatchStatus, ProofLevel, ProofPatch, ProofreadReport, ProofreadStats};
 pub use review::{diff_lines, unified_diff, DiffLine, DiffTag, ReviewConsole};
+pub use review_queue::{
+    review_queue, ReviewAllowlist, ReviewAllowlistEntry, ReviewAllowlistError, ReviewCategory,
+    ReviewEntry, ReviewFilter, ReviewRule,
+};
 pub use thread_review::{
     review_authored_threads, ThreadFinding, ThreadLocation, ThreadReview, ThreadReviewError,
     ThreadStatus, THREAD_REVIEW_SCHEMA,

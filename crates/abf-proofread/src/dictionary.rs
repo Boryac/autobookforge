@@ -4,6 +4,7 @@
 use abf_ir::Span;
 
 use crate::firewall::levenshtein;
+use crate::offline_review::OfflineReviewRule;
 use crate::patch::{ProofLevel, ProofPatch};
 use crate::util::overlaps_any;
 
@@ -67,7 +68,14 @@ pub fn run(
     terms: &[String],
     next_id: &mut u32,
 ) -> Vec<ProofPatch> {
-    let mut patches: Vec<ProofPatch> = Vec::new();
+    run_review_tagged(text, regions, taken, terms, next_id)
+        .into_iter().map(|(_, patch)| patch).collect()
+}
+
+pub(crate) fn run_review_tagged(
+    text: &str, regions: &[Span], taken: &[Span], terms: &[String], next_id: &mut u32,
+) -> Vec<(Option<OfflineReviewRule>, ProofPatch)> {
+    let mut patches = Vec::new();
     let mut claimed: Vec<Span> = Vec::new();
 
     let free = |span: Span, claimed: &[Span]| -> bool {
@@ -81,7 +89,7 @@ pub fn run(
             if !free(span, &claimed) {
                 continue;
             }
-            patches.push(ProofPatch::review(
+            patches.push((Some(OfflineReviewRule::IdiomTypo), ProofPatch::review(
                 *next_id,
                 span,
                 wrong,
@@ -89,7 +97,7 @@ pub fn run(
                 ProofLevel::L2,
                 "成语/固定搭配错字",
                 0.99,
-            ));
+            )));
             *next_id += 1;
             claimed.push(span);
         }
@@ -118,7 +126,7 @@ pub fn run(
                 if window[0] == tchars[0]
                     && levenshtein(&window.iter().collect::<String>(), term) == 1
                 {
-                    patches.push(ProofPatch::review(
+                    patches.push((None, ProofPatch::review(
                         *next_id,
                         span,
                         text[span.start..span.end].to_string(),
@@ -126,7 +134,7 @@ pub fn run(
                         ProofLevel::L2,
                         "专有名词一致性（疑似笔误）",
                         0.8,
-                    ));
+                    )));
                     *next_id += 1;
                     claimed.push(span);
                 }
@@ -151,13 +159,13 @@ pub fn run(
                 } else {
                     "叠字笔误"
                 };
-                patches.push(ProofPatch::strip(
+                patches.push((Some(if is_dup_punct(c) { OfflineReviewRule::RepeatedPunctuation } else { OfflineReviewRule::RepeatedCharacter }), ProofPatch::strip(
                     *next_id,
                     span,
                     c.to_string(),
                     ProofLevel::L2,
                     reason,
-                ));
+                )));
                 *next_id += 1;
                 claimed.push(span);
             }
@@ -172,13 +180,13 @@ pub fn run(
             let last = chars[i + 3];
             let span = Span::new(chars[i + 2].0, last.0 + last.1.len_utf8());
             if free(span, &claimed) {
-                patches.push(ProofPatch::strip(
+                patches.push((Some(OfflineReviewRule::RepeatedWord), ProofPatch::strip(
                     *next_id,
                     span,
                     text[span.start..span.end].to_string(),
                     ProofLevel::L2,
                     "叠词笔误（ABAB）",
-                ));
+                )));
                 *next_id += 1;
                 claimed.push(span);
                 i += 3;

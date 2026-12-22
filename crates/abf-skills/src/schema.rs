@@ -116,8 +116,79 @@ pub fn schema_for(id: &str) -> Option<Schema> {
         "art-direction" => Some(art_direction()),
         "semantic-chapter" => Some(semantic_chapter()),
         "format-normalizer" => Some(format_normalizer()),
-        _ => None,
+        _ => editorial_schema(id),
     }
+}
+
+/// Contracts for source-grounded editorial skills.
+fn editorial_schema(id: &str) -> Option<Schema> {
+    let (key, fields) = match id {
+        "dialogue-classifier" => (
+            "dialogues",
+            vec![
+                ("line", Schema::Number, true),
+                ("excerpt", Schema::String, true),
+                ("kind", Schema::String, true),
+            ],
+        ),
+        "system-panel" | "poetry-detector" => (
+            if id == "system-panel" {
+                "panels"
+            } else {
+                "poems"
+            },
+            vec![
+                ("start_line", Schema::Number, true),
+                ("end_line", Schema::Number, true),
+                ("kind", Schema::String, true),
+            ],
+        ),
+        "historical-annotator" => (
+            "references",
+            vec![
+                ("line", Schema::Number, true),
+                ("token", Schema::String, true),
+                ("status", Schema::String, true),
+            ],
+        ),
+        "glossary-extractor" => (
+            "terms",
+            vec![
+                ("line", Schema::Number, true),
+                ("term", Schema::String, true),
+                ("definition", Schema::String, true),
+            ],
+        ),
+        "anti-piracy-cleaner" => (
+            "candidates",
+            vec![
+                ("line", Schema::Number, true),
+                ("excerpt", Schema::String, true),
+                ("reason", Schema::String, true),
+            ],
+        ),
+        "alt-text-writer" => (
+            "images",
+            vec![
+                ("id", Schema::String, true),
+                ("alt", Schema::String, true),
+                ("status", Schema::String, true),
+            ],
+        ),
+        "de-censorship" => (
+            "redactions",
+            vec![
+                ("line", Schema::Number, true),
+                ("marker", Schema::String, true),
+                ("status", Schema::String, true),
+            ],
+        ),
+        _ => return None,
+    };
+    Some(obj(
+        vec![(key, Schema::Array(Box::new(obj(fields, FORBID))), true)],
+        FORBID,
+    ))
 }
 
 /// 美术指导输出 Schema：`{ style_sheet: VisualStyleSheet }`。

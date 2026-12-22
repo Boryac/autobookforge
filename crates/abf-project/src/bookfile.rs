@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use abf_layout::{Category, TemplateDef};
+
 use crate::ProjectError;
 
 /// 默认工程文件名。
@@ -38,7 +40,7 @@ pub struct Bookfile {
     pub chapters: Vec<ChapterEntry>,
 }
 
-/// `[book]` 段：书籍元信息。
+/// `[book]` 段：书籍元信息。扩展字段为可选，写入 EPUB OPF 并驱动版权页生成。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BookSection {
     /// 书名（必填，不可为空）。
@@ -49,6 +51,30 @@ pub struct BookSection {
     pub language: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// 副标题。
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    /// 出版社。
+    #[serde(default)]
+    pub publisher: Option<String>,
+    /// ISBN（原样写入 dc:identifier，不校验校验位）。
+    #[serde(default)]
+    pub isbn: Option<String>,
+    /// 出版日期（如 2026-01）。
+    #[serde(default)]
+    pub publish_date: Option<String>,
+    /// 版权声明。
+    #[serde(default)]
+    pub rights: Option<String>,
+    /// 主题分类（dc:subject）。
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// 丛书名（EPUB belongs-to-collection）。
+    #[serde(default)]
+    pub series_name: Option<String>,
+    /// 丛书序号。
+    #[serde(default)]
+    pub series_index: Option<String>,
 }
 
 /// 排版预设。
@@ -75,6 +101,16 @@ pub struct StyleSection {
     /// 基准字号（pt），必须大于 0。
     #[serde(default = "default_font_size")]
     pub base_font_size: u16,
+    /// 内容品类（叠加品类模板包：令牌覆盖与专属块样式），默认 `novel`。
+    #[serde(default)]
+    pub category: Category,
+    /// 精排模板 id（PRD §4 的 40 套模板之一，如 `penguin-minimal`、`textbook-exercises`）；
+    /// 缺省时使用品类默认模板包。模板优先于 `category`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// 是否生成扉页；缺省沿用品类模板的默认值（诗集 / 童书为开）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_page: Option<bool>,
 }
 
 fn default_font_size() -> u16 {
@@ -86,6 +122,9 @@ impl Default for StyleSection {
         Self {
             preset: StylePreset::default(),
             base_font_size: default_font_size(),
+            category: Category::default(),
+            template: None,
+            title_page: None,
         }
     }
 }
@@ -99,6 +138,9 @@ pub struct AssetsSection {
     /// 字体文件相对路径列表。
     #[serde(default)]
     pub fonts: Vec<String>,
+    /// BibTeX 文献库相对路径（存在时替换正文 `[@key]` 引用并在书末生成参考文献章）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bibliography: Option<String>,
 }
 
 /// `[layout]` 段：布局设置。
@@ -187,6 +229,15 @@ pub struct ExportSection {
     /// 是否注入排印 CSS 约束。
     #[serde(default = "default_true")]
     pub inject_typography: bool,
+    /// 是否生成标准版权页（EPUB 正文末尾）。
+    #[serde(default)]
+    pub colophon: bool,
+    /// 发行渠道预设：kdp / apple-books / wechat-read / jd-read / dangdang / publisher。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// 试读样章：仅导出前 N 章并追加试读尾页（`None` = 完整导出）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_chapters: Option<usize>,
 }
 
 fn default_formats() -> Vec<String> {
@@ -198,6 +249,9 @@ impl Default for ExportSection {
         Self {
             formats: default_formats(),
             inject_typography: true,
+            colophon: false,
+            channel: None,
+            sample_chapters: None,
         }
     }
 }
@@ -302,6 +356,14 @@ impl Bookfile {
                 "基准字号必须大于 0",
             ));
         }
+        if let Some(tpl) = &self.style.template {
+            if TemplateDef::parse(tpl).is_none() {
+                errors.push(ValidationError::new(
+                    "style.template",
+                    format!("未知精排模板: {tpl}（可用 `abf templates` 查看内置模板）"),
+                ));
+            }
+        }
         for (i, ch) in self.chapters.iter().enumerate() {
             if ch.source.trim().is_empty() {
                 errors.push(ValidationError::new(
@@ -356,6 +418,23 @@ impl Bookfile {
                 ));
             }
         }
+        if let Some(ch) = &self.export.channel {
+            const KNOWN: &[&str] = &["kdp", "apple-books", "wechat-read", "jd-read", "dangdang", "publisher"];
+            if !KNOWN.contains(&ch.trim().to_ascii_lowercase().as_str()) {
+                errors.push(ValidationError::new(
+                    "export.channel",
+                    format!("未知发行渠道: {ch}（可选 {}）", KNOWN.join(" / ")),
+                ));
+            }
+        }
+        if let Some(n) = self.export.sample_chapters {
+            if n == 0 {
+                errors.push(ValidationError::new(
+                    "export.sample_chapters",
+                    "试读样章章数必须大于 0（完整导出请删除该字段）",
+                ));
+            }
+        }
 
         // 精校设置校验。
         for (i, lv) in self.proofread.levels.iter().enumerate() {
@@ -406,6 +485,53 @@ fn aggregate_validation(errors: Vec<ValidationError>) -> ProjectError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_example_bookfile_parses() {
+        // 防止示例文件与 schema 漂移：随编译嵌入仓库根的 Bookfile.example.toml。
+        let example = include_str!("../../../Bookfile.example.toml");
+        let bf = Bookfile::parse(example).expect("仓库示例应能被当前 schema 解析");
+        bf.validate().map_err(|e| panic!("示例校验失败: {e:?}")).unwrap();
+        assert_eq!(bf.style.category, Category::Novel);
+        assert_eq!(bf.chapters.len(), 2);
+    }
+
+    #[test]
+    fn style_category_is_optional_and_typed() {
+        let minimal = Bookfile::parse(MINIMAL).unwrap();
+        assert_eq!(minimal.style.category, Category::Novel);
+        assert_eq!(minimal.style.title_page, None);
+
+        // 与 preset 一致：Bookfile 里的品类为小写标识。
+        let poetry = Bookfile::parse(
+            "[book]\ntitle = \"x\"\n\n[style]\ncategory = \"poetry\"\ntitle_page = false\n",
+        )
+        .unwrap();
+        assert_eq!(poetry.style.category, Category::Poetry);
+        assert_eq!(poetry.style.title_page, Some(false));
+
+        // 未知品类在解析阶段即报错，不会静默回退。
+        let err = Bookfile::parse("[book]\ntitle = \"x\"\n\n[style]\ncategory = \"comic\"\n")
+            .expect_err("未知品类应报错");
+        assert!(err.to_string().contains("comic"));
+    }
+
+    #[test]
+    fn style_template_is_validated() {
+        let ok = Bookfile::parse(
+            "[book]\ntitle = \"x\"\n\n[style]\npreset = \"simple\"\ntemplate = \"penguin-minimal\"\n",
+        )
+        .unwrap();
+        assert_eq!(ok.style.template.as_deref(), Some("penguin-minimal"));
+        assert!(ok.validate().is_ok());
+
+        let bad = Bookfile::parse(
+            "[book]\ntitle = \"x\"\n\n[style]\npreset = \"simple\"\ntemplate = \"no-such\"\n",
+        )
+        .unwrap();
+        let errors = bad.validate().expect_err("未知模板应校验失败");
+        assert!(errors.iter().any(|e| e.field == "style.template"));
+    }
 
     const MINIMAL: &str = r#"
 [book]

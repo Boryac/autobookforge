@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "print": {
+    "trim_width_mm": 100,
+    "trim_height_mm": 100,
+    "bleed_mm": 3,
+    "inner_margin_mm": 10,
+    "outer_margin_mm": 10,
+    "top_margin_mm": 10,
+    "bottom_margin_mm": 10,
+    "paper_caliper_mm": 0.1,
+    "page_count": 4
+  },
+  "spread_index": 1,
+  "grid": {
+    "columns_per_page": 2,
+    "column_gap_mm": 4,
+    "line_height_mm": 5,
+    "minimum_run_mm": 10
+  },
+  "lines": [
+    { "page": 2, "column": 0, "run": 0, "text": "左页：山间杂志" },
+    { "page": 3, "column": 0, "run": 0, "text": "右页：续读" }
+  ],
+  "artwork": {
+    "description": "跨页示意图",
+    "placement": {
+      "bounds": { "x": 53, "y": 23, "width": 100, "height": 40 },
+      "allow_outer_bleed": false,
+      "fold_keepout_mm": 3,
+      "wrap_shape": "ellipse",
+      "wrap_padding_mm": 2
+    }
+  }
+}

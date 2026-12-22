@@ -97,8 +97,34 @@ fn tool_defs() -> Value {
                 "properties": {
                     "path": {"type": "string", "description": "文本文件路径"},
                     "text": {"type": "string", "description": "直接传入的原文（优先于 path）"},
-                    "levels": {"type": "array", "items": {"type": "string"}, "description": "精校层级，默认 [L1,L2]"}
+                    "levels": {"type": "array", "items": {"type": "string"}, "description": "精校层级，默认 [L1,L2]"},
+                    "review_filter": {"type":"object","description":"Optional view-only category, level, and status filters.","properties":{
+                        "categories":{"type":"array","items":{"enum":["spelling","punctuation","terminology","consistency","format","other"]}},
+                        "levels":{"type":"array","items":{"enum":["L1","L2","L3","L4"]}},
+                        "statuses":{"type":"array","items":{"enum":["Proposed","Accepted","Rejected"]}},
+                        "include_allowlisted":{"type":"boolean"}
+                    },"additionalProperties":false},
+                    "review_allowlist": {"type":"array","maxItems":128,"description":"Exact proposed patch exceptions only; original report remains unchanged.","items":{
+                        "type":"object","required":["rule","original"],"additionalProperties":false,"properties":{
+                            "rule":{"enum":["idiom_typo","repeated_character","repeated_word","repeated_punctuation","canonical_term"]},
+                            "original":{"type":"string"},"replacement":{"type":["string","null"]}
+                        }
+                    }}
                 }
+            }
+        },
+        {
+            "name": "editorial_preview",
+            "description": "Read-only offline editorial proposals for supplied text. Requires human review; cannot apply, open files or publish. Coordinates are UTF-8 bytes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type":"string"},
+                    "start_byte": {"type":"integer","minimum":0},
+                    "end_byte": {"type":"integer","minimum":0}
+                },
+                "required": ["text"],
+                "additionalProperties": false
             }
         },
         {
@@ -184,6 +210,7 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
         verse_review::TOOL => verse_review::call(&args),
         chapter_source_review::CLEANUP_TOOL => chapter_source_review::cleanup_call(&args),
         "preflight" => tool_preflight(&args),
+        "editorial_preview" => tool_editorial_preview(&args),
         "run_skill" => tool_run_skill(&args),
         "list_skills" => tool_list_skills(),
         "diff_review" => tool_diff_review(&args),
@@ -240,10 +267,62 @@ fn tool_proofread(args: &Value) -> Result<Value, String> {
     let report = abf_proofread::ProofreadEngine::run(&src, &cfg, None, None);
     let revised = report.apply(&src).map_err(|e| format!("合成失败：{e}"))?;
     let diff = abf_proofread::unified_diff(&text, &revised, 3);
-    Ok(json!({
+    let review = if args.get("review_filter").is_some() || args.get("review_allowlist").is_some() {
+        let filter = args
+            .get("review_filter")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| format!("review_filter: {error}"))?
+            .unwrap_or_default();
+        let allowlist = args
+            .get("review_allowlist")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| format!("review_allowlist: {error}"))?
+            .unwrap_or_default();
+        Some(abf_proofread::review_queue(
+            &report.patches,
+            &filter,
+            &allowlist,
+        ))
+    } else {
+        None
+    };
+    let mut response = json!({
         "stats": report.stats,
         "patches": report.patches,
         "diff": diff
+    });
+    if let Some(review) = review {
+        response["review"] = json!(review);
+    }
+    Ok(response)
+}
+
+fn tool_editorial_preview(args: &Value) -> Result<Value, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        text: String,
+        start_byte: Option<usize>,
+        end_byte: Option<usize>,
+    }
+    let input: Input = serde_json::from_value(args.clone()).map_err(|error| error.to_string())?;
+    let source = abf_ir::AuthorSource::new(input.text);
+    let scope = abf_ir::Span::new(
+        input.start_byte.unwrap_or(0),
+        input.end_byte.unwrap_or(source.len()),
+    );
+    let mut session =
+        abf_proofread::EditorialSession::new(source, scope).map_err(|error| error.to_string())?;
+    let preview = session.preview(scope).map_err(|error| error.to_string())?;
+    Ok(json!({
+        "requires_human_review": true,
+        "scope": preview.scope,
+        "patches": preview.patches,
+        "truncated": preview.truncated
     }))
 }
 
@@ -319,4 +398,62 @@ fn ok_response(id: Value, result: Value) -> String {
 
 fn err_response(id: Value, code: i64, message: &str) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proofread_review_filter_is_additive_and_cannot_change_report() {
+        let text = "这是是迫不急待。。";
+        let before = tool_proofread(&json!({"text":text})).unwrap();
+        let filtered = tool_proofread(&json!({
+            "text":text,"review_filter":{"categories":["punctuation"]},
+            "review_allowlist":[{"rule":"repeated_punctuation","original":"。","replacement":null}]
+        }))
+        .unwrap();
+        assert_eq!(filtered["patches"], before["patches"]);
+        assert_eq!(filtered["stats"], before["stats"]);
+        assert_eq!(filtered["diff"], before["diff"]);
+        assert_eq!(filtered["review"], json!([]));
+        let included = tool_proofread(&json!({
+            "text":text,"review_filter":{"categories":["punctuation"],"include_allowlisted":true},
+            "review_allowlist":[{"rule":"repeated_punctuation","original":"。","replacement":null}]
+        }))
+        .unwrap();
+        assert_eq!(included["review"][0]["allowlisted"], true);
+        assert_eq!(included["review"][0]["patch"]["status"], "Proposed");
+    }
+
+    #[test]
+    fn editorial_preview_tools_cannot_read_a_path_or_approve() {
+        let result = call_tool(
+            &json!({"name":"editorial_preview","arguments":{"text":"甲迫不急待","start_byte":3}}),
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(result["isError"], false);
+        let value: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(value["requires_human_review"], true);
+        assert_eq!(value["patches"][0]["span"]["start"], 3);
+        assert_eq!(value["patches"][0]["status"], "Proposed");
+
+        for args in [
+            json!({"path":"secret.txt"}),
+            json!({"text":"甲迫不急待","start_byte":1}),
+            json!({"text":"甲","approve":true}),
+        ] {
+            let error = call_tool(&json!({"name":"editorial_preview","arguments":args}))
+                .ok()
+                .unwrap();
+            assert_eq!(error["isError"], true);
+        }
+
+        let error = call_tool(&json!({"name":"editorial_approve","arguments":{}}))
+            .ok()
+            .unwrap();
+        assert_eq!(error["isError"], true);
+    }
 }

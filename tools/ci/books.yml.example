@@ -1,0 +1,32 @@
+# GitHub Actions 批量出包示例（复制到 .github/workflows/books.yml 使用）
+# 用法：把各书稿的 Bookfile.toml 放到 books/<书名>/ 下，推送后自动批量构建并上传产物。
+name: Build Books
+
+on:
+  push:
+    paths:
+      - "books/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build CLI
+        run: cargo build --release -p abf-cli
+      - name: Batch build all Bookfiles
+        run: ./target/release/abf batch books
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: books-output
+          path: |
+            books/**/output/*.epub
+            books/**/output/*.pdf
+            books/**/output/*.cover.svg
+            books/**/output/promo/*.svg

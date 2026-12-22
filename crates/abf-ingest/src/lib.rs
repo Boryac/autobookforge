@@ -7,10 +7,12 @@
 //!
 //! 输出统一为 [`abf_ir::Book`]。
 
+pub mod bilingual;
 pub mod encoding;
 pub mod epub;
 pub mod structure;
 
+pub use bilingual::pair_bilingual;
 pub use encoding::{decode, detect_encoding, EncodingGuess, StrictEncoding};
 pub use structure::{HeadingPolicy, MarkdownHierarchyError, StructureStats};
 
@@ -286,3 +288,5 @@ mod tests {
         ));
     }
 }
+
+pub mod tmx;

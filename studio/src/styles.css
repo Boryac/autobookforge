@@ -270,3 +270,42 @@ input, select, textarea { font-family: inherit; font-size: inherit; color: inher
   .abf-grid3, .abf-grid4 { grid-template-columns: repeat(2, 1fr); }
   .abf-kv { grid-template-columns: 1fr; }
 }
+
+.abf-topbar { padding-right: 148px; gap: 12px; flex-wrap: wrap; }
+.switch-workspace { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--accent); }
+.window-controls { position: absolute; top: 14px; right: 12px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
+    padding-left: 10px;
+    border-left: 1px solid var(--border);
+  }
+  .win-btn {
+    width: 36px;
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.18s ease, color 0.18s ease;
+  }
+  .win-btn:hover {
+    background: rgba(17, 17, 19, 0.07);
+    color: var(--text);
+  }
+  .win-btn:active {
+    background: rgba(17, 17, 19, 0.12);
+  }
+  .win-btn.win-close:hover {
+    background: #E81123;
+    color: #FFFFFF;
+  }
+  .win-btn.win-close:active {
+    background: #C50F1F;
+    color: #FFFFFF;
+  }

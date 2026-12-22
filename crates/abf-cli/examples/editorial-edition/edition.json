@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source_fingerprint_blake3": "936aaaa45bbf025d9212b25edea8e16769d7178f4a910b0213f4bff067333c04",
+  "edition": {
+    "motif": "linen",
+    "dialogue": "bubbles",
+    "system": "panel",
+    "chapters": [
+      {
+        "chapter_id": "ch001",
+        "motif": "ledger"
+      },
+      {
+        "chapter_id": "ch002",
+        "motif": "orbit"
+      }
+    ]
+  }
+}

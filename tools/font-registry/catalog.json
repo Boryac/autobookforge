@@ -1,0 +1,311 @@
+{
+  "schema": 1,
+  "origin": "AutoBookForge PRD v2.0 §5.3",
+  "status": "planning-hints-unverified",
+  "fonts": [
+    {
+      "number": 1,
+      "id": "noto-serif-cjk-sc",
+      "family": "Noto Serif CJK SC",
+      "group": "中文宋体 / 衬线",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/notofonts/noto-cjk",
+      "chineseName": "思源宋体"
+    },
+    {
+      "number": 2,
+      "id": "noto-serif-cjk-tc",
+      "family": "Noto Serif CJK TC",
+      "group": "中文宋体 / 衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/notofonts/noto-cjk",
+      "chineseName": "思源宋体繁"
+    },
+    {
+      "number": 3,
+      "id": "lxgw-neo-zhisong",
+      "family": "LXGW Neo ZhiSong",
+      "group": "中文宋体 / 衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/LxgwNeoZhiSong",
+      "chineseName": "霞鹜新致宋"
+    },
+    {
+      "number": 4,
+      "id": "genryumin",
+      "family": "GenRyuMin",
+      "group": "中文宋体 / 衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/ButTaiwan/genryumin-font",
+      "chineseName": "源流明体"
+    },
+    {
+      "number": 5,
+      "id": "genyomin",
+      "family": "GenYoMin",
+      "group": "中文宋体 / 衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/ButTaiwan/genyog-font",
+      "chineseName": "源样明体"
+    },
+    {
+      "number": 6,
+      "id": "genwanmin",
+      "family": "GenWanMin",
+      "group": "中文宋体 / 衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/ButTaiwan/genwan-font",
+      "chineseName": "源云明体"
+    },
+    {
+      "number": 7,
+      "id": "huiwen-mincho",
+      "family": "Huiwen-Mincho",
+      "group": "中文宋体 / 衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/HuiwenMincho",
+      "chineseName": "汇文明朝体"
+    },
+    {
+      "number": 8,
+      "id": "zhuque-fangsong",
+      "family": "Zhuque Fangsong",
+      "group": "中文宋体 / 衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/TrionesType/zhuque",
+      "chineseName": "朱雀仿宋"
+    },
+    {
+      "number": 9,
+      "id": "noto-sans-cjk-sc",
+      "family": "Noto Sans CJK SC",
+      "group": "中文黑体 / 无衬线",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/notofonts/noto-cjk",
+      "chineseName": "思源黑体"
+    },
+    {
+      "number": 10,
+      "id": "lxgw-neo-xihei",
+      "family": "LXGW Neo XiHei",
+      "group": "中文黑体 / 无衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/LxgwNeoXiHei",
+      "chineseName": "霞鹜新晰黑"
+    },
+    {
+      "number": 11,
+      "id": "sarasa-gothic",
+      "family": "Sarasa Gothic",
+      "group": "中文黑体 / 无衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/be5invis/Sarasa-Gothic",
+      "chineseName": "更纱黑体"
+    },
+    {
+      "number": 12,
+      "id": "gensenrounded",
+      "family": "GenSenRounded",
+      "group": "中文黑体 / 无衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/ButTaiwan/gensen-font",
+      "chineseName": "源泉圆体"
+    },
+    {
+      "number": 13,
+      "id": "gensekigothic",
+      "family": "GenSekiGothic",
+      "group": "中文黑体 / 无衬线",
+      "plan": "sync",
+      "sourceHint": "https://github.com/ButTaiwan/genseki-font",
+      "chineseName": "源石黑体"
+    },
+    {
+      "number": 14,
+      "id": "smiley-sans",
+      "family": "Smiley Sans",
+      "group": "中文黑体 / 无衬线",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/atelier-anchor/smiley-sans",
+      "chineseName": "得意黑"
+    },
+    {
+      "number": 15,
+      "id": "lxgw-wenkai",
+      "family": "LXGW WenKai",
+      "group": "中文楷体 / 手写 / 书信体",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/lxgw/LxgwWenKai",
+      "chineseName": "霞鹜文楷"
+    },
+    {
+      "number": 16,
+      "id": "lxgw-wenkai-screen",
+      "family": "LXGW WenKai Screen",
+      "group": "中文楷体 / 手写 / 书信体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/LxgwWenKai-Screen",
+      "chineseName": "霞鹜文楷屏幕版"
+    },
+    {
+      "number": 17,
+      "id": "lxgw-marker-gothic",
+      "family": "LXGW Marker Gothic",
+      "group": "中文楷体 / 手写 / 书信体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/LxgwMarkerGothic",
+      "chineseName": "霞鹜漫黑"
+    },
+    {
+      "number": 18,
+      "id": "lxgw-zhenkai",
+      "family": "LXGW ZhenKai",
+      "group": "中文楷体 / 手写 / 书信体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/LxgwZhenKai",
+      "chineseName": "霞鹜臻楷"
+    },
+    {
+      "number": 19,
+      "id": "xiaolai-sc",
+      "family": "Xiaolai SC",
+      "group": "中文楷体 / 手写 / 书信体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/kose-font",
+      "chineseName": "小赖字体"
+    },
+    {
+      "number": 20,
+      "id": "yozai-font",
+      "family": "Yozai Font",
+      "group": "中文楷体 / 手写 / 书信体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/lxgw/yozai-font",
+      "chineseName": "悠哉字体"
+    },
+    {
+      "number": 21,
+      "id": "ma-shan-zheng",
+      "family": "Ma Shan Zheng",
+      "group": "古典书法 / 标题展示体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/google/fonts -> ofl/mashanzheng",
+      "chineseName": "马善政毛笔"
+    },
+    {
+      "number": 22,
+      "id": "zcool-xiaowei",
+      "family": "ZCOOL XiaoWei",
+      "group": "古典书法 / 标题展示体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/google/fonts -> ofl/zcoolxiaowei",
+      "chineseName": "站酷小薇"
+    },
+    {
+      "number": 23,
+      "id": "long-cang",
+      "family": "Long Cang",
+      "group": "古典书法 / 标题展示体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/google/fonts -> ofl/longcang",
+      "chineseName": "龙藏体"
+    },
+    {
+      "number": 24,
+      "id": "zhi-mang-xing",
+      "family": "Zhi Mang Xing",
+      "group": "古典书法 / 标题展示体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/google/fonts -> ofl/zhimangxing",
+      "chineseName": "志莽行书"
+    },
+    {
+      "number": 25,
+      "id": "eb-garamond",
+      "family": "EB Garamond",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/octaviopardo/EBGaramond12"
+    },
+    {
+      "number": 26,
+      "id": "source-serif-4",
+      "family": "Source Serif 4",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "sync",
+      "sourceHint": "https://github.com/adobe-fonts/source-serif"
+    },
+    {
+      "number": 27,
+      "id": "libre-baskerville",
+      "family": "Libre Baskerville",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "sync",
+      "sourceHint": "https://github.com/impallari/Libre-Baskerville"
+    },
+    {
+      "number": 28,
+      "id": "inter",
+      "family": "Inter",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/rsms/inter"
+    },
+    {
+      "number": 29,
+      "id": "newsreader",
+      "family": "Newsreader",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "sync",
+      "sourceHint": "https://github.com/productiontype/Newsreader"
+    },
+    {
+      "number": 30,
+      "id": "jetbrains-mono",
+      "family": "JetBrains Mono",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/JetBrains/JetBrainsMono"
+    },
+    {
+      "number": 31,
+      "id": "fira-code",
+      "family": "Fira Code",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "sync",
+      "sourceHint": "https://github.com/tonsky/FiraCode"
+    },
+    {
+      "number": 32,
+      "id": "cascadia-code",
+      "family": "Cascadia Code",
+      "group": "西文出版衬线、无衬线与等宽代码",
+      "plan": "sync",
+      "sourceHint": "https://github.com/microsoft/cascadia-code"
+    },
+    {
+      "number": 33,
+      "id": "im-fell-flowers",
+      "family": "IM Fell Flowers",
+      "group": "装饰花边与首字下沉字体",
+      "plan": "builtin",
+      "sourceHint": "https://github.com/google/fonts -> ofl/imfellflowers"
+    },
+    {
+      "number": 34,
+      "id": "typographer-woodcut-initials",
+      "family": "Typographer Woodcut Initials",
+      "group": "装饰花边与首字下沉字体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/google/fonts 或公版镜像"
+    },
+    {
+      "number": 35,
+      "id": "cinzel",
+      "family": "Cinzel",
+      "group": "装饰花边与首字下沉字体",
+      "plan": "sync",
+      "sourceHint": "https://github.com/NDISCOVER/Cinzel"
+    }
+  ]
+}

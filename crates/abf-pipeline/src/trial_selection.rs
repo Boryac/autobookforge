@@ -69,6 +69,7 @@ mod tests {
                 title: "Master".into(),
                 author: Some("Author".into()),
                 language: Some("en".into()),
+                ..BookMeta::default()
             },
             chapters: vec![
                 chapter("ch-1", "One"),
@@ -83,6 +84,7 @@ mod tests {
             title: "Trial".into(),
             author: None,
             language: Some("zh".into()),
+            ..BookMeta::default()
         }
     }
 
@@ -120,6 +122,7 @@ mod tests {
             title: "   ".into(),
             author: None,
             language: None,
+            ..BookMeta::default()
         };
         assert_eq!(
             select_trial_prefix(&source, 1, blank).err(),

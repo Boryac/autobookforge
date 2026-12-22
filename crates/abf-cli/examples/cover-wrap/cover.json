@@ -1,0 +1,31 @@
+{
+  "spec": {
+    "trim_width_um": 148000,
+    "trim_height_um": 210000,
+    "spine_width_um": 12500,
+    "bleed_um": 3000,
+    "safe_inset_um": 6000
+  },
+  "front": {
+    "background": "#202e44",
+    "ink": "#ffffff",
+    "lines": [
+      "书名：山行小记",
+      "作者：示例作者"
+    ]
+  },
+  "back": {
+    "background": "#e4e5e7",
+    "ink": "#192534",
+    "lines": [
+      "A5 封面尺寸校样",
+      "此页仅检查裁切线与书脊位置。"
+    ]
+  },
+  "spine": {
+    "background": "#914939",
+    "ink": "#ffffff",
+    "title": "山行小记"
+  },
+  "show_proof_guides": true
+}

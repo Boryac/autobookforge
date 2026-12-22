@@ -5,6 +5,7 @@
 use abf_ir::Span;
 use unicode_normalization::{is_nfc, UnicodeNormalization};
 
+use crate::offline_review::OfflineReviewRule;
 use crate::patch::{ProofLevel, ProofPatch};
 use crate::util::{inside_any, overlaps_any};
 
@@ -12,6 +13,12 @@ use crate::util::{inside_any, overlaps_any};
 ///
 /// `regions` 为受保护区（诗歌 / 代码 / ASCII 表等），区内不做任何改动。
 pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
+    run_review_tagged(text, regions, next_id).into_iter().map(|(_, patch)| patch).collect()
+}
+
+pub(crate) fn run_review_tagged(
+    text: &str, regions: &[Span], next_id: &mut u32,
+) -> Vec<(Option<OfflineReviewRule>, ProofPatch)> {
     let mut patches = Vec::new();
     let mut offset = 0usize;
     let mut lines = text.split_inclusive('\n').peekable();
@@ -41,7 +48,7 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
             // Isolated copied UI is a review proposal, never an automatic strip.
             if isolated {
                 if let Some(reason) = copied_web_line(content) {
-                    patches.push(ProofPatch::review(
+                    patches.push((None, ProofPatch::review(
                         *next_id,
                         line_span,
                         content,
@@ -49,7 +56,7 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
                         ProofLevel::L1,
                         reason,
                         0.9,
-                    ));
+                    )));
                     *next_id += 1;
                     continue;
                 }
@@ -57,7 +64,7 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
 
             if let Some(fixed) = repair_mojibake(content) {
                 if fixed != content {
-                    patches.push(ProofPatch::review(
+                    patches.push((Some(OfflineReviewRule::MojibakeCandidate), ProofPatch::review(
                         *next_id,
                         line_span,
                         content,
@@ -65,7 +72,7 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
                         ProofLevel::L1,
                         "Mojibake 反向修复（UTF-8 误按 Latin-1/Windows-1252 解码）",
                         0.95,
-                    ));
+                    )));
                     *next_id += 1;
                 }
                 continue;
@@ -80,7 +87,7 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
                     )
                 })
             {
-                patches.push(ProofPatch::review(
+                patches.push((None, ProofPatch::review(
                     *next_id,
                     line_span,
                     content,
@@ -88,7 +95,7 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
                     ProofLevel::L1,
                     "Unicode NFC 归一化",
                     1.0,
-                ));
+                )));
                 *next_id += 1;
                 continue;
             }
@@ -106,13 +113,13 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
             if overlaps_any(span, regions) {
                 continue;
             }
-            patches.push(ProofPatch::strip(
+            patches.push((Some(OfflineReviewRule::InvisibleControlCandidate), ProofPatch::strip(
                 *next_id,
                 span,
                 ch.to_string(),
                 ProofLevel::L1,
                 format!("剥离隐形/零宽控制字符 U+{:04X}", ch as u32),
-            ));
+            )));
             *next_id += 1;
         }
     }
@@ -432,6 +439,35 @@ mod tests {
         let patches = run(text, &[], &mut id);
         assert!(!patches.is_empty(), "应至少产生 NFC 补丁");
     }
+
+    #[test]
+    fn whole_line_repairs_never_cross_literal_protection() {
+        use crate::{ProofreadConfig, ProofreadEngine};
+        use abf_ir::AuthorSource;
+
+        let literal = "\x60e\u{0301}\x60";
+        let line = format!("{literal} 迫不急待\u{200B}。");
+        let source = AuthorSource::new(line.as_str());
+        let report = ProofreadEngine::run(&source, &ProofreadConfig::default(), None, None);
+        assert_eq!(report.patches.len(), 2);
+        let typo = line.find("迫不急待").unwrap();
+        let hidden = line.find('\u{200B}').unwrap();
+        assert!(report.patches.iter().any(|p| p.level == ProofLevel::L2
+            && p.span == Span::new(typo, hidden)));
+        assert!(report.patches.iter().any(|p| p.level == ProofLevel::L1
+            && p.span == Span::new(hidden, hidden + 3)));
+        assert!(report.patches.iter().all(|p| p.span.start >= literal.len()));
+        assert_eq!(source.as_str().as_bytes(), line.as_bytes());
+
+        let mojibake = "\u{00E4}\u{00B8}\u{00AD}\u{00E6}\u{2013}\u{2021}";
+        let fixed = run(mojibake, &[], &mut 0);
+        assert_eq!(fixed[0].replacement.as_deref(), Some("中文"));
+        let partial = run(mojibake, &[Span::new(0, 2)], &mut 0);
+        assert!(partial.iter().all(|p| p.span.start >= 2 && p.replacement.is_none()));
+        let plain = run("e\u{0301}", &[], &mut 0);
+        assert_eq!(plain[0].replacement.as_deref(), Some("é"));
+    }
+
 
     #[test]
     fn protected_region_untouched() {

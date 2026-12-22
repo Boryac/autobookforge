@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "asset_key": "cma-1978.49",
+  "status": "verified_open_content",
+  "allowed_role": "illustrated_half_title_proof_only",
+  "title": "Plum Blossoms in Moonlight",
+  "title_original": "月梅圖",
+  "artist": "Yan Hui",
+  "date": "first half of the 1300s",
+  "medium": "Album leaf, ink on silk",
+  "institution": "The Cleveland Museum of Art",
+  "accession": "1978.49",
+  "object_url": "https://www.clevelandart.org/art/1978.49",
+  "image_metadata": "https://openaccess-api.clevelandart.org/api/artworks/1978.49",
+  "source_url": "https://openaccess-cdn.clevelandart.org/1978.49/1978.49_print.jpg",
+  "rights": "CC0-1.0",
+  "rights_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "credit": "The Cleveland Museum of Art, Andrew R. and Martha Holden Jennings Fund",
+  "filename": "cma-1978.49-original.jpg",
+  "bytes": 9600792,
+  "width_px": 3400,
+  "height_px": 3210,
+  "sha256": "8427967cb5a1d61ea85403994975c286c2db72c1b91f9e55415cf238353f19a0",
+  "blake3": "18e712cde0b3464f41398542bea841810883c4403ff15f86f267d654b3da7334",
+  "source": "Exact museum Open Access print-rendition JPEG bytes (not TIFF master, no locally applied change).",
+  "usage_context": "Centered archival vignette below live half-title; preserve frame and readable credit; not background or bleed. No native EPUB selector.",
+  "observed_cdn_headers": {
+    "content_length": 9600792,
+    "last_modified": "Tue, 02 Jun 2026 07:41:21 GMT"
+  },
+  "api_advertised_bytes": 9597378
+}

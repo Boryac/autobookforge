@@ -7,7 +7,6 @@ use std::{
 };
 
 use abf_ingest::HeadingPolicy;
-use abf_ir::BlockKind;
 use abf_layout::CompiledStyles;
 use blake3::Hasher;
 
@@ -19,13 +18,6 @@ const VERSION: &str = "abf-export-v2";
 fn field(hash: &mut Hasher, bytes: &[u8]) {
     hash.update(&(bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
-}
-
-fn optional_text(hash: &mut Hasher, text: Option<&str>) {
-    hash.update(&[u8::from(text.is_some())]);
-    if let Some(text) = text {
-        field(hash, text.as_bytes());
-    }
 }
 
 pub(crate) fn request_prefix(
@@ -64,26 +56,7 @@ pub(crate) fn request_prefix(
     field(&mut hash, compiled.body_class.as_bytes());
     field(&mut hash, cover_svg.as_bytes());
 
-    let book = &req.book;
-    field(&mut hash, book.meta.title.as_bytes());
-    optional_text(&mut hash, book.meta.author.as_deref());
-    optional_text(&mut hash, book.meta.language.as_deref());
-    hash.update(&(book.chapters.len() as u64).to_le_bytes());
-    for chapter in &book.chapters {
-        field(&mut hash, chapter.id.as_bytes());
-        field(&mut hash, chapter.title.as_bytes());
-        hash.update(&(chapter.blocks.len() as u64).to_le_bytes());
-        for block in &chapter.blocks {
-            let kind = match block.kind {
-                BlockKind::Heading { level } => [0, level],
-                BlockKind::Paragraph => [1, 0],
-                BlockKind::Quote => [2, 0],
-                BlockKind::Separator => [3, 0],
-            };
-            hash.update(&kind);
-            field(&mut hash, block.text.as_bytes());
-        }
-    }
+    serde_json::to_writer(&mut hash, &req.book).expect("Book IR has a JSON representation");
     format!("{VERSION}:{}:", hash.finalize().to_hex())
 }
 

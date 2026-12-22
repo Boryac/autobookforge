@@ -12,9 +12,12 @@ mod ad_review;
 mod alt_text_review;
 mod art_review;
 pub mod builtin;
+mod editorial;
+pub mod execute;
+pub mod layout_advice;
+pub mod playground;
 mod chapter_plan;
 mod dialogue_review;
-pub mod execute;
 mod glossary_review;
 mod historical_note_review;
 mod restoration_review;
@@ -52,6 +55,9 @@ pub use dialogue_review::{
     VerifiedDialogueTurn, DIALOGUE_REVIEW_NAME, DIALOGUE_REVIEW_SCHEMA,
 };
 pub use execute::{style_sheet_from_output, SkillEngine, SkillOutput};
+pub use playground::{
+    PlaygroundDiagnostic, PlaygroundReport, PlaygroundRequest, PlaygroundStage, PlaygroundTrial,
+};
 pub use glossary_review::{
     AuthoredGlossaryPlan, GlossaryAnchor, GlossaryDisposition, GlossaryEntryPlan, GlossaryLocation,
     GlossaryReview, GlossarySelection, GLOSSARY_REVIEW_NAME, GLOSSARY_REVIEW_SCHEMA,

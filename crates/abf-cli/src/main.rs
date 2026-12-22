@@ -1,12 +1,56 @@
 //! AutoBookForge Headless CLI（CI/CD 批量构建）。
 
+mod assets_sync;
+mod authoring_io;
+mod batch;
+mod distribution;
+mod editorial_edition;
+mod glossary;
+mod editions;
+mod epub_art_bundle;
+mod epub_accessibility;
+mod init;
+mod channel_pack;
+mod cover_wrap;
+mod import_preflight;
+mod foldout_proof;
+mod interactive_book;
+mod magazine_print_proof;
+mod media_overlay;
+mod package_credits;
+mod package_assets;
+mod pdf_endnotes;
+mod pdf_interior_proof;
+mod picture_book;
+mod publisher;
+mod review_package;
+mod review_feedback_check;
+mod quality_review;
+mod review_round;
+mod reader_witness;
+mod sample_bio;
+mod ssml_pacing;
+mod ssml_pronunciation;
+mod ssml_voice;
+mod structure_review;
+mod translation;
+mod visual_theme;
+mod workspace;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use abf_export::ExportFormat;
-use abf_pipeline::{build_from_bookfile, build_from_input_with_heading_options, BuildReport};
+use abf_export::{
+    accessibility_report, check_channel, render_a11y_markdown, summarize_channel,
+    Channel, ExportFormat, IssueSeverity,
+};
+use abf_layout::{Category, DesignTokens, TemplateDef, TemplateFamily};
+use abf_pipeline::{
+    build_from_bookfile_selected, build_from_input_selected_with_headings, BuildReport,
+    BuildSelection, SampleLimit, SampleOptions, TextbookEdition,
+};
 use abf_ingest::HeadingPolicy;
 
 use abf_assets::museum::{CuratedIndex, MuseumProvider, StaticMuseumProvider};
@@ -32,12 +76,85 @@ struct Cli {
     cmd: Cmd,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum TextbookArg {
+    Student,
+    Teacher,
+    AnswerBooklet,
+}
+
+#[derive(Default, clap::Args)]
+struct PublicationArgs {
+    /// 教材版次；不指定则不做条件过滤。
+    #[arg(long, value_enum)]
+    textbook_edition: Option<TextbookArg>,
+    /// 试读样章：保留前 N 章；N 必须小于总章数。
+    #[arg(long, conflicts_with = "sample_percent")]
+    sample: Option<usize>,
+    /// 试读比例 1–99；只保留预算内的完整段落。
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
+    sample_percent: Option<u8>,
+    /// 试读尾页显示的 HTTPS 购买网址，不会访问。
+    #[arg(long)]
+    purchase_url: Option<String>,
+    /// 将明确选择的本地 UTF-8 .txt 作者简介写入试读尾页。
+    #[arg(long)]
+    sample_author_bio_file: Option<PathBuf>,
+    /// 可选的简介源文件 BLAKE3；内容不匹配时拒绝构建。
+    #[arg(long, requires = "sample_author_bio_file")]
+    sample_author_bio_blake3: Option<String>,
+}
+
+impl PublicationArgs {
+    fn selection(self) -> authoring_io::Result<BuildSelection> {
+        let limit = self.sample.map(SampleLimit::Chapters)
+            .or_else(|| self.sample_percent.map(SampleLimit::Percent));
+        if self.purchase_url.is_some() && limit.is_none() {
+            return Err("--purchase-url requires --sample or --sample-percent".into());
+        }
+        if self.sample_author_bio_file.is_some() && limit.is_none() {
+            return Err("--sample-author-bio-file requires --sample or --sample-percent".into());
+        }
+        let author_bio = self.sample_author_bio_file.as_deref().map(|p|
+            sample_bio::read(p, self.sample_author_bio_blake3.as_deref())
+        ).transpose()?;
+        let textbook_edition = self.textbook_edition.map(|edition| match edition {
+            TextbookArg::Student => TextbookEdition::Student,
+            TextbookArg::Teacher => TextbookEdition::Teacher,
+            TextbookArg::AnswerBooklet => TextbookEdition::AnswerBooklet,
+        });
+        Ok(BuildSelection {
+            textbook_edition,
+            sample: limit.map(|limit| SampleOptions { limit, purchase_url: self.purchase_url, author_bio }),
+        })
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
+    /// 创建全新的品类书稿工程（不覆盖）。
+    Init(init::Args),
+    /// 查看本地书系和单书有效配置，或显式构建继承后的单书。
+    Workspace(workspace::Args),
+    /// 查看出版版本谱系，或给既有本地快照添加版本记录。
+    Editions(editions::Args),
+    /// Compare two local Bookfile manifests without reading referenced manuscript or asset files.
+    CompareBookfiles { before: PathBuf, after: PathBuf },
+    /// 管理本地出版审批记录（不验证真实身份，不执行发布或归档）。
+    Publisher(publisher::Args),
+    /// 管理本地 ISBN、SKU、渠道标记及价格计划（不连接发行平台）。
+    Distribution(distribution::Args),
+    /// 维护本地译文草稿、审阅并导出已审阅译文。
+    Translation(translation::Args),
     /// 从 Bookfile.toml 构建
     Build {
         #[arg(short, long)]
         bookfile: PathBuf,
+        /// 本地视觉主题 JSON（64 KiB 上限，显式启用）。
+        #[arg(long)]
+        visual_theme: Option<PathBuf>,
+        #[command(flatten)]
+        publication: PublicationArgs,
     },
     /// 单文件转换（TXT / MD / EPUB）
     Convert {
@@ -55,6 +172,200 @@ enum Cmd {
         /// Add linked ##/### entries to the EPUB contents; requires explicit Markdown ATX hierarchy.
         #[arg(long)]
         section_navigation: bool,
+        /// 内容品类（叠加品类模板包）：novel / textbook / poetry / academic / children
+        #[arg(short = 'c', long, default_value = "novel")]
+        category: String,
+        /// 精排模板 id（40 套内置模板之一，优先于品类；`abf templates` 查看列表）
+        #[arg(short = 't', long)]
+        template: Option<String>,
+        /// 发行渠道预设：kdp / apple-books / wechat-read / jd-read / dangdang / publisher
+        #[arg(long)]
+        channel: Option<String>,
+        #[command(flatten)]
+        publication: PublicationArgs,
+        /// BibTeX 文献库文件：替换正文 `[@key]` 引用并生成参考文献章
+        #[arg(long)]
+        bib: Option<PathBuf>,
+    },
+    /// 35 字族登记/同步、13 官方开源资产源、公版博物馆检索与个人素材库
+    AssetRegistry {
+        #[command(subcommand)]
+        cmd: assets_sync::AssetsCmd,
+    },
+    /// 列出内置发行渠道预设（Channel Profiles）
+    Channels,
+    /// 校验现有出版产物，生成供人工提交的本地渠道包（不上传）
+    ChannelPack(channel_pack::Args),
+    /// 按渠道规则检查书稿元数据（导出前预检）
+    ChannelCheck {
+        input: PathBuf,
+        #[arg(long)]
+        channel: String,
+    },
+    /// 生成本地无障碍检查记录；默认检查书稿，--package 读取 EPUB 实件。
+    A11y {
+        input: PathBuf,
+        /// 检查 EPUB 实件的导航、声明语言和图片替代文字；输出 JSON。
+        #[arg(long)]
+        package: bool,
+        /// Also inspect bounded resident PNG/JPEG structures; this does not decode pixels.
+        #[arg(long, requires = "package")]
+        check_raster_envelopes: bool,
+        #[arg(short, long, default_value = "classic")]
+        preset: String,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// 生成审阅交付包（自包含 HTML，含精校批注对比）
+    Review(review_package::Args),
+    /// Verify feedback against one exact historical local review package without rereading manuscripts.
+    ReviewFeedbackCheck(review_feedback_check::Args),
+    /// 查看内容块，或同步封装本地 MP3 与 EPUB 正文。
+    #[command(subcommand)]
+    MediaOverlay(media_overlay::Action),
+    /// 生成可离线阅读的互动 HTML，或查看书稿章 ID。
+    #[command(subcommand)]
+    InteractiveBook(interactive_book::Action),
+    /// Review normalized metadata and notes before importing a local book.
+    ImportPreflight(import_preflight::Args),
+    /// Copy supported local EPUB raster assets into a fresh, opt-in audit bundle.
+    EpubArtBundle(epub_art_bundle::Args),
+    /// Export a fresh Typst PDF with one book-endnotes section.
+    PdfEndnotes(pdf_endnotes::Args),
+    /// Export a fresh offline Typst interior proof (not print certification).
+    PdfInteriorProof(pdf_interior_proof::Args),
+    /// Preview or publish a chapter-routed editorial EPUB edition.
+    #[command(subcommand)]
+    EditorialEdition(editorial_edition::Action),
+    /// Inspect literal preferred/alias glossary matches without editing the manuscript.
+    Glossary(glossary::Args),
+    /// Inspect or export an explicit local whole-book EPUB edition.
+    #[command(subcommand)]
+    WholeBook(editorial_edition::whole_book::Action),
+    /// 输出物理尺寸的两页杂志校样 SVG。
+    MagazinePrintProof(magazine_print_proof::Args),
+    /// Render a nominal front-side SVG proof of one right fold-in flap.
+    FoldoutProof(foldout_proof::Args),
+    /// 构建仅包含显式素材署名的书及版权页（不执行包内容）。
+    PackageCredits(package_credits::Args),
+    /// Compare explicitly selected local raster assets and declared credits across projects, without copying.
+    PackageAssets(package_assets::Args),
+    /// 评估本地质量证据是否足以进入内部复核（不是认证）。
+    QualityReview(quality_review::Args),
+    /// Exchange an offline editorial request and advisory decision for one exact EPUB.
+    ReviewRound(review_round::Args),
+    /// 生成分章 SSML 脚本（本地、不生成音频）
+    Ssml {
+        input: PathBuf,
+        /// 不得已存在的输出目录
+        #[arg(short, long)]
+        out: PathBuf,
+        /// 可选的语言标签，例如 zh-CN 或 en-GB
+        #[arg(long)]
+        language: Option<String>,
+        /// 本地 JSON 节奏计划（Markdown/TXT）；不与语音角色或发音计划混用
+        #[arg(long)]
+        pacing_plan: Option<PathBuf>,
+        /// Exact local UTF-8 prose IPA/alias plan. No voices, audio or remote service.
+        #[arg(long, conflicts_with = "pacing_plan")]
+        pronunciation_plan: Option<PathBuf>,
+        /// Explicit local structured roles and caller-chosen downstream voice identifiers; no synthesis.
+        #[arg(long, conflicts_with_all = ["pacing_plan", "pronunciation_plan"])]
+        voice_plan: Option<PathBuf>,
+    },
+    /// 用 JSON 清单生成印刷展开封面 SVG 校样
+    CoverWrap {
+        manifest: PathBuf,
+        /// 新的 SVG 文件路径（不覆盖）
+        #[arg(short, long)]
+        out: PathBuf,
+        /// 可选的 ISBN-13，封底安全区须能容纳条码和文案。
+        #[arg(long)]
+        isbn: Option<String>,
+    },
+    /// 用 JSON 清单导出固定版式绘本 EPUB
+    PictureBook {
+        manifest: PathBuf,
+        /// 新的 EPUB 文件路径（不覆盖）
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// 查看输出目录的导出历史与快照
+    History {
+        out: PathBuf,
+        /// Inspect one registered local snapshot without restoring any file.
+        #[arg(long)]
+        inspect_snapshot: Option<String>,
+        /// Optional exact previously retained snapshot digest.
+        #[arg(long, requires = "inspect_snapshot")]
+        snapshot_blake3: Option<String>,
+        /// Copy verified historical files to one explicitly new local directory.
+        #[arg(long, requires_all = ["inspect_snapshot", "snapshot_blake3"])]
+        recover_to: Option<PathBuf>,
+    },
+    /// 回滚到指定快照（恢复该次导出的产物）
+    Rollback { out: PathBuf, snapshot: String },
+    /// 书稿体检 BI 报告（章节节奏 / 可读性 / 对白占比 / 重复段 / 结构建议）
+    Bi {
+        input: PathBuf,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// 解析 BibTeX 文献库并列出格式化后的参考文献
+    Bib { file: PathBuf },
+    /// Prepare a separate read-only structure packet against exact local UTF-8 source.
+    StructureReview {
+        input: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Include exact original-byte offline proofreading observations (UTF-8 TXT or restricted ATX Markdown).
+        #[arg(long)]
+        source_proofread: bool,
+    },
+    /// 生成宣发物料五件套（电商主图 / 详情长图 / 社媒分享 / 有声书方图 / Banner）
+    Promo {
+        #[arg(short, long)]
+        bookfile: Option<PathBuf>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long)]
+        genre: Option<String>,
+        /// In legacy mode only, omitted output defaults to "promo".
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Write to an explicit new Windows NTFS directory; never overwrite an existing target.
+        #[arg(long, conflicts_with = "bookfile")]
+        fresh: bool,
+        #[arg(long, default_value_t = 0)]
+        palette: usize,
+    },
+    /// 批量构建：传入 Bookfile 路径或包含 Bookfile.toml 的目录（递归一层）
+    Batch(batch::Args),
+    /// 阅读器兼容性矩阵（版式特性 × 主流阅读器）
+    Compat {
+        input: PathBuf,
+        /// Print the exact local EPUB digest and size before manual reader testing (Windows NTFS).
+        #[arg(long, conflicts_with_all = ["reported_witness", "vertical", "template"])]
+        artifact_receipt: bool,
+        /// Verify a self-reported native EPUB witness against the selected EPUB only.
+        #[arg(long, conflicts_with_all = ["vertical", "template"])]
+        reported_witness: Option<PathBuf>,
+        /// 版式竖排（也可用 --template 指定竖排模板）
+        #[arg(long)]
+        vertical: bool,
+        /// 精排模板 id（影响竖排 / 多栏 / 字体判定）
+        #[arg(short = 't', long)]
+        template: Option<String>,
+    },
+    /// 列出内置精排模板（40 套，按家族分组）与品类模板包
+    Templates {
+        /// 仅列出指定家族：classic / academic / genre / practical
+        #[arg(short, long)]
+        family: Option<String>,
     },
     /// 查看摄取信息
     Info { input: PathBuf },
@@ -104,6 +415,9 @@ enum Cmd {
         /// 逗号分隔专有名词表
         #[arg(long)]
         terms: Option<String>,
+        /// 逗号分隔受保护区类别：poetry,code,ascii_table
+        #[arg(long)]
+        protect: Option<String>,
         /// 将统一 diff 写入文件（缺省打印到标准输出）
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -113,10 +427,17 @@ enum Cmd {
     },
     /// 出版前体检（Diagnostic & Fix Bus），绿灯才签发
     Preflight {
-        input: PathBuf,
+        #[arg(required_unless_present = "bookfile")]
+        input: Option<PathBuf>,
+        /// Inspect one configured local project and emit static JSON without writing.
+        #[arg(long, conflicts_with_all = ["input", "commercial"])]
+        bookfile: Option<PathBuf>,
         /// 商用语境（额外提示许可红线）
         #[arg(long)]
         commercial: bool,
+        /// 一键自动执行全部低风险修复，修复后重新体检判定签发
+        #[arg(long)]
+        fix: bool,
     },
     /// 列出内置 Editorial Skills
     Skills,
@@ -140,7 +461,7 @@ enum Cmd {
         action: SkillsRepoCmd,
     },
     /// 无障碍合规报告（EPUB Accessibility 1.1 / EAA / WCAG 2.1）
-    A11y {
+    A11yAudit {
         input: PathBuf,
         /// 样式预设（对比度取样）
         #[arg(short, long, default_value = "simple")]
@@ -208,6 +529,11 @@ fn parse_formats(s: &str) -> Vec<ExportFormat> {
         .collect()
 }
 
+fn parse_category(s: &str) -> Result<Category, Box<dyn std::error::Error>> {
+    let known: Vec<&str> = Category::ALL.iter().map(|c| c.id()).collect();
+    Category::parse(s).ok_or_else(|| format!("未知品类: {s}（可选 {}）", known.join(" / ")).into())
+}
+
 fn print_report(r: &BuildReport) {
     println!("书名      : {}", r.book_title);
     println!("章节/块数 : {} 章 / {} 块", r.chapters, r.blocks);
@@ -246,11 +572,93 @@ fn print_report(r: &BuildReport) {
     println!("耗时      : {} ms", r.elapsed_ms);
 }
 
+fn write_ssml_bundle(
+    out: &std::path::Path,
+    chapters: &[abf_export::SsmlChapter],
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Write};
+
+    if chapters.is_empty() {
+        return Err(Error::new(ErrorKind::InvalidInput, "书稿没有可导出的章节"));
+    }
+    // Requiring a new destination protects existing exports. Chapter IDs and manuscript
+    // titles are only written as JSON data, never interpreted as filenames.
+    std::fs::create_dir(out)?;
+    let mut entries = Vec::with_capacity(chapters.len());
+    for (i, chapter) in chapters.iter().enumerate() {
+        let name = format!("chapter-{:04}.ssml", i + 1);
+        std::fs::File::create_new(out.join(&name))?.write_all(chapter.document.as_bytes())?;
+        entries.push(serde_json::json!({
+            "file": name,
+            "chapter_id": chapter.chapter_id,
+            "title": chapter.title
+        }));
+    }
+    let manifest = serde_json::json!({"format": "ssml-1.1", "chapters": entries});
+    let mut file = std::fs::File::create_new(out.join("manifest.json"))?;
+    serde_json::to_writer_pretty(&mut file, &manifest).map_err(Error::other)?;
+    file.write_all(b"\n")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod ssml_bundle_tests {
+    use super::*;
+
+    #[test]
+    fn bundle_does_not_use_manuscript_ids_for_paths_or_replace_existing_files() {
+        let out = std::env::temp_dir().join(format!("abf-ssml-bundle-{}", std::process::id()));
+        let scripts = vec![abf_export::SsmlChapter {
+            chapter_id: "../outside".into(),
+            title: "样章".into(),
+            document: "<speak/>".into(),
+        }];
+        write_ssml_bundle(&out, &scripts).unwrap();
+        let script = out.join("chapter-0001.ssml");
+        let manifest = out.join("manifest.json");
+        assert_eq!(write_ssml_bundle(&out, &[]).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(write_ssml_bundle(&out, &scripts).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "<speak/>");
+        let parsed: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+        assert_eq!(parsed["chapters"][0]["chapter_id"], "../outside");
+        assert_eq!(parsed["chapters"][0]["file"], "chapter-0001.ssml");
+        std::fs::remove_file(script).unwrap();
+        std::fs::remove_file(manifest).unwrap();
+        std::fs::remove_dir(out).unwrap();
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Build { bookfile } => {
-            let r = build_from_bookfile(&bookfile)?;
+        Cmd::Init(args) => init::run(args)?,
+        Cmd::Workspace(args) => workspace::run(args)?,
+        Cmd::Editions(args) => editions::run(args)?,
+        Cmd::CompareBookfiles { before, after } => {
+            use abf_project::bookfile_diff::{compare_bookfile_manifests, MANIFEST_COMPARE_MAX_BYTES};
+            let load = |path: &std::path::Path| -> authoring_io::Result<Vec<u8>> {
+                let path = std::path::absolute(path)?;
+                #[cfg(windows)]
+                if !matches!(path.components().next(), Some(std::path::Component::Prefix(p))
+                    if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) {
+                    return Err("Bookfile comparison requires local drive paths".into());
+                }
+                authoring_io::bounded(&authoring_io::input(&path)?, MANIFEST_COMPARE_MAX_BYTES as u64)
+            };
+            let before = load(&before)?;
+            let after = load(&after)?;
+            let diff = compare_bookfile_manifests(std::str::from_utf8(&before)?, std::str::from_utf8(&after)?)?;
+            println!("{}", serde_json::to_string_pretty(&diff)?);
+        }
+        Cmd::Publisher(args) => publisher::run(args)?,
+        Cmd::Distribution(args) => distribution::run(args)?,
+        Cmd::Translation(args) => translation::run(args)?,
+        Cmd::Build { bookfile, publication, visual_theme } => {
+            let selection = publication.selection()?;
+            let r = match visual_theme {
+                Some(theme) => visual_theme::build(&bookfile, &selection, &theme)?,
+                None => build_from_bookfile_selected(&bookfile, &selection)?,
+            };
             print_report(&r);
         }
         Cmd::Convert {
@@ -260,6 +668,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             formats,
             heading_policy,
             section_navigation,
+            category,
+            template,
+            channel,
+            publication,
+            bib,
         } => {
             let policy = match heading_policy {
                 ConvertHeadingPolicy::Legacy => HeadingPolicy::Legacy,
@@ -268,8 +681,397 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if section_navigation && !formats.trim().eq_ignore_ascii_case("epub") {
                 return Err("Section navigation requires --formats epub".into());
             }
-            let r = build_from_input_with_heading_options(&input, &out, parse_formats(&formats), &preset, policy, section_navigation)?;
+            let selection = publication.selection()?;
+            let category = parse_category(&category)?;
+            let template = match &template {
+                Some(t) => {
+                    if TemplateDef::parse(t).is_none() {
+                        return Err(format!("未知模板: {t}（可用 `abf templates` 查看内置模板）").into());
+                    }
+                    Some(t.as_str())
+                }
+                None => None,
+            };
+            let channel = match &channel {
+                Some(c) => Some(
+                    Channel::parse(c)
+                        .ok_or_else(|| format!("未知渠道: {c}（可用 `abf channels` 查看内置渠道）"))?,
+                ),
+                None => None,
+            };
+            if let Some(ch) = channel {
+                let ingested = abf_ingest::ingest_with_heading_policy(&input, policy)?;
+                let issues = check_channel(&ingested.book, ch);
+                let (errors, warns, _infos) = summarize_channel(&issues);
+                println!(
+                    "渠道检查  : {}（{} 错误 / {} 警告）",
+                    ch.name().0,
+                    errors,
+                    warns
+                );
+                for i in issues.iter().filter(|i| i.severity != IssueSeverity::Info) {
+                    println!("  - {:?}: {}", i.severity, i.message);
+                }
+                if errors > 0 {
+                    return Err(format!("{} 渠道元数据检查未通过（{} 项错误）", ch.name().0, errors).into());
+                }
+            }
+            let citations = match &bib {
+                Some(path) => {
+                    let src = std::fs::read_to_string(path)?;
+                    let entries = abf_layout::parse_bibtex(&src);
+                    println!("文献库    : {} 条（{}）", entries.len(), path.display());
+                    entries
+                }
+                None => Vec::new(),
+            };
+            let r = build_from_input_selected_with_headings(
+                &input,
+                &out,
+                parse_formats(&formats),
+                &preset,
+                category,
+                template,
+                channel,
+                None,
+                citations,
+                &selection,
+                policy,
+                section_navigation,
+            )?;
             print_report(&r);
+        }
+        Cmd::Channels => {
+            println!("内置发行渠道预设: {} 个", Channel::ALL.len());
+            for c in Channel::ALL {
+                let (zh, en) = c.name();
+                let (blurb_zh, _) = c.blurb();
+                println!(
+                    "- {:<12} {} / {}  格式={:?}  必填={:?}",
+                    c.id(),
+                    zh,
+                    en,
+                    c.formats(),
+                    c.required_fields()
+                );
+                println!("    {blurb_zh}");
+            }
+        }
+        Cmd::ChannelPack(args) => channel_pack::run(args)?,
+        Cmd::ChannelCheck { input, channel } => {
+            let ch = Channel::parse(&channel)
+                .ok_or_else(|| format!("未知渠道: {channel}（可用 `abf channels` 查看内置渠道）"))?;
+            let ingested = abf_ingest::ingest(&input)?;
+            let issues = check_channel(&ingested.book, ch);
+            let (errors, warns, infos) = summarize_channel(&issues);
+            println!("渠道      : {} ({})", ch.name().0, ch.id());
+            println!("结果      : {} 错误 / {} 警告 / {} 提示", errors, warns, infos);
+            for i in &issues {
+                let tag = match i.severity {
+                    IssueSeverity::Error => "错误",
+                    IssueSeverity::Warn => "警告",
+                    IssueSeverity::Info => "提示",
+                };
+                println!("  [{tag}] {} : {}", i.field, i.message);
+            }
+            if errors > 0 {
+                std::process::exit(2);
+            }
+        }
+        Cmd::A11y { input, preset, out, package, check_raster_envelopes } => {
+            if package { return epub_accessibility::run(&input, out.as_deref(), check_raster_envelopes); }
+            let ingested = abf_ingest::ingest(&input)?;
+            let tokens = DesignTokens::from_preset(&preset);
+            let lang = ingested
+                .book
+                .meta
+                .language
+                .clone()
+                .unwrap_or_else(|| "zh-CN".into());
+            let report = accessibility_report(&ingested.book, &tokens, &lang);
+            println!(
+                "无障碍检查: {} 通过 / {} 改进 / {} 阻断（{}）",
+                report.passed, report.warnings, report.failures, report.standard
+            );
+            for p in &report.contrast {
+                println!(
+                    "  对比度 {:<6}: {:.2}:1  {}  {} on {}",
+                    p.label, p.ratio, p.level, p.fg, p.bg
+                );
+            }
+            let md = render_a11y_markdown(&ingested.book.meta.title, &report);
+            if let Some(path) = out {
+                std::fs::write(&path, &md)?;
+                println!("报告已写入: {}", path.display());
+            } else {
+                print!("{md}");
+            }
+        }
+        Cmd::CoverWrap { manifest, out, isbn } => {
+            cover_wrap::export(&manifest, &out, isbn.as_deref())?;
+            println!("已生成展开封面 SVG 校样：{}", out.display());
+        }
+        Cmd::PictureBook { manifest, out } => {
+            let report = picture_book::export(&manifest, &out)?;
+            println!("已导出 {} 页固定版式 EPUB：{}", report.chapters, report.path.display());
+        }
+        Cmd::MediaOverlay(args) => media_overlay::run(args)?,
+        Cmd::InteractiveBook(args) => interactive_book::run(args)?,
+        Cmd::ImportPreflight(args) => import_preflight::run(args)?,
+        Cmd::EpubArtBundle(args) => epub_art_bundle::run(args)?,
+        Cmd::PdfEndnotes(args) => pdf_endnotes::run(args)?,
+        Cmd::PdfInteriorProof(args) => pdf_interior_proof::run(args)?,
+        Cmd::EditorialEdition(args) => editorial_edition::run(args)?,
+        Cmd::Glossary(args) => glossary::run(args)?,
+        Cmd::WholeBook(args) => editorial_edition::whole_book::run(args)?,
+        Cmd::MagazinePrintProof(args) => magazine_print_proof::run(args)?,
+        Cmd::FoldoutProof(args) => foldout_proof::run(args)?,
+        Cmd::PackageCredits(args) => package_credits::run(args)?,
+        Cmd::PackageAssets(args) => package_assets::run(args)?,
+        Cmd::QualityReview(args) => quality_review::run(args)?,
+        Cmd::ReviewRound(args) => review_round::run(args)?,
+        Cmd::Ssml { input, out, language, pacing_plan, pronunciation_plan, voice_plan } => {
+            let (out, chapters) = if let Some(plan) = voice_plan {
+                ssml_voice::prepare(&input, &plan, &out, language.as_deref())?
+            } else if let Some(plan) = pronunciation_plan {
+                ssml_pronunciation::prepare(&input, &plan, &out, language.as_deref())?
+            } else if let Some(plan) = pacing_plan {
+                ssml_pacing::prepare(&input, &plan, &out, language.as_deref())?
+            } else {
+                let ingested = abf_ingest::ingest(&input)?;
+                (out, abf_export::render_ssml_chapters(&ingested.book, language.as_deref()))
+            };
+            write_ssml_bundle(&out, &chapters)?;
+            println!("已导出 {} 章 SSML 脚本：{}", chapters.len(), out.display());
+        }
+        Cmd::Review(args) => review_package::run(args)?,
+        Cmd::ReviewFeedbackCheck(args) => review_feedback_check::run(args)?,
+        Cmd::History { out, inspect_snapshot, snapshot_blake3, recover_to } => {
+            if let Some(snapshot) = inspect_snapshot {
+                if let Some(destination) = recover_to {
+                    let expected = snapshot_blake3.as_deref().ok_or("retained snapshot digest required")?;
+                    let recovered = abf_pipeline::batch_release::recover_snapshot_directory(&out, &snapshot, expected, &destination)?;
+                    println!("{}", serde_json::to_string_pretty(&recovered)?);
+                    return Ok(());
+                }
+                #[cfg(windows)]
+                let out = abf_pipeline::batch_release::check_local_selection(&out)?;
+                let preview = abf_project::history::preview::inspect_snapshot(&out, &snapshot, snapshot_blake3.as_deref())?;
+                println!("{}", serde_json::to_string_pretty(&preview)?);
+                return Ok(());
+            }
+            let hist = abf_project::history::load_history(&out);
+            if hist.entries.is_empty() {
+                println!("暂无导出历史: {}", out.display());
+            } else {
+                println!("导出历史（{} 条，最新在前）:", hist.entries.len());
+                for e in &hist.entries {
+                    println!(
+                        "- {}  {}  格式={:?}  {} 章 / {} 块  {} 文件 [{}]",
+                        &e.snapshot[..e.snapshot.len().min(12)],
+                        e.timestamp,
+                        e.formats,
+                        e.chapters,
+                        e.blocks,
+                        e.files.len(),
+                        e.title
+                    );
+                }
+            }
+        }
+        Cmd::Rollback { out, snapshot } => {
+            let restored = abf_project::history::restore_snapshot(&out, &snapshot)?;
+            println!("已回滚快照 {}，恢复 {} 个文件:", snapshot, restored.len());
+            for p in restored {
+                println!("  - {}", p.display());
+            }
+        }
+        Cmd::StructureReview { input, out, source_proofread } => structure_review::run(&input, &out, source_proofread)?,
+        Cmd::Bi { input, out } => {
+            let ingested = abf_ingest::ingest(&input)?;
+            let report = abf_bi::analyze(&ingested.book);
+            println!("书名      : {}", report.title);
+            println!(
+                "全书      : {} 字 / {} 段 / 对白占比 {:.1}% / 可读性 {:.0}/100 / {}",
+                report.total_chars,
+                report.total_paragraphs,
+                report.dialogue_ratio * 100.0,
+                report.readability,
+                report.rhythm
+            );
+            for c in &report.chapters {
+                println!(
+                    "  {:>2}. {:<16} {:>6} 字  段 {:>3}  对白 {:>3.0}%  句长 {:>4.1}  可读性 {:>3.0}",
+                    c.index + 1,
+                    c.title,
+                    c.chars,
+                    c.paragraphs,
+                    c.dialogue_ratio * 100.0,
+                    c.avg_sentence_len,
+                    c.readability
+                );
+            }
+            if !report.repeated_paragraphs.is_empty() {
+                println!("重复段落  : {} 处", report.repeated_paragraphs.len());
+            }
+            for s in &report.suggestions {
+                println!("  建议 [{}] {}", s.kind, s.message);
+            }
+            let md = abf_bi::render_markdown(&report);
+            if let Some(path) = out {
+                std::fs::write(&path, &md)?;
+                println!("报告已写入: {}", path.display());
+            }
+        }
+        Cmd::Bib { file } => {
+            let src = std::fs::read_to_string(&file)?;
+            let entries = abf_layout::parse_bibtex(&src);
+            println!("文献条目  : {} 条（{}）", entries.len(), file.display());
+            for (i, e) in entries.iter().enumerate() {
+                println!("  [{}] {}", i + 1, abf_layout::format_reference(e));
+            }
+        }
+        Cmd::Promo {
+            bookfile,
+            title,
+            author,
+            description,
+            genre,
+            out,
+            palette,
+            fresh,
+        } => {
+            let out = if fresh {
+                let chosen = out.ok_or("fresh promo requires an explicit --out directory")?;
+                let valid = |value: Option<&str>, cap: usize| value.is_none_or(|text|
+                    !text.trim().is_empty() && text.len() <= cap && !text.chars().any(|c|
+                        c.is_control() || (c as u32 & 0xffff) >= 0xfffe));
+                if title.is_none() || !valid(title.as_deref(), 256) || !valid(author.as_deref(), 256)
+                    || !valid(description.as_deref(), 1024) || !valid(genre.as_deref(), 128)
+                {
+                    return Err("fresh promo requires a bounded explicit title and plain metadata".into());
+                }
+                chosen
+            } else {
+                out.unwrap_or_else(|| PathBuf::from("promo"))
+            };
+            let mut meta = abf_ir::BookMeta {
+                title: title.unwrap_or_else(|| "未命名".into()),
+                author,
+                description,
+                ..Default::default()
+            };
+            let mut genre_hint = genre;
+            if let Some(bf_path) = bookfile {
+                let bf = abf_project::Bookfile::load(&bf_path)?;
+                meta.title = bf.book.title.clone();
+                meta.author = bf.book.author.clone();
+                meta.description = bf.book.description.clone();
+                if genre_hint.is_none() {
+                    genre_hint = bf.visual.art_direction.clone();
+                }
+            }
+            let sheet = style_sheet(&ArtBrief {
+                title: meta.title.clone(),
+                author: meta.author.clone(),
+                genre: genre_hint,
+                palette_index: palette,
+            });
+            let kit = abf_visual::render_promo_kit(&meta, &sheet);
+            if fresh {
+                abf_pipeline::batch_release::write_fresh_promo_directory(&out, &kit)?;
+                println!("Wrote five local promotional SVGs to a new directory; nothing published.");
+                return Ok(());
+            }
+            std::fs::create_dir_all(&out)?;
+            println!("宣发物料  : {} 件（{}）", kit.items.len(), meta.title);
+            for item in &kit.items {
+                let p = out.join(format!("{}.svg", item.id));
+                std::fs::write(&p, &item.svg)?;
+                println!("  {:<18} {}×{}  {}", item.id, item.width, item.height, p.display());
+            }
+        }
+        Cmd::Batch(args) => {
+            if !batch::run(args)? { std::process::exit(2); }
+        }
+        Cmd::Compat {
+            input,
+            vertical,
+            template,
+            artifact_receipt,
+            reported_witness,
+        } => {
+            if artifact_receipt || reported_witness.is_some() {
+                return reader_witness::run(&input, reported_witness.as_deref());
+            }
+            let ingested = abf_ingest::ingest(&input)?;
+            let mut flags = abf_preflight::FeatureFlags::detect(&ingested.book);
+            flags.custom_fonts = true;
+            flags.vertical |= vertical;
+            if let Some(t) = &template {
+                let def = TemplateDef::parse(t)
+                    .ok_or_else(|| format!("未知模板: {t}（可用 `abf templates` 查看内置模板）"))?;
+                flags.vertical |= def.vertical;
+                if def.id == "magazine-columns" {
+                    flags.multi_column = true;
+                }
+            }
+            let m = abf_preflight::analyze_compat(&ingested.book, flags);
+            let header: Vec<&str> = m.readers.iter().map(|r| r.name_zh.as_str()).collect();
+            println!("阅读器兼容性矩阵: {} 项特性 × {} 个阅读器", m.rows.len(), m.readers.len());
+            println!("{:<34} {}", "特性", header.join("  "));
+            for row in &m.rows {
+                let cells: Vec<String> = row
+                    .cells
+                    .iter()
+                    .map(|c| format!("{:<4}", c.status.tag()))
+                    .collect();
+                println!("{:<34} {}", format!("{} ({})", row.label_zh, row.feature), cells.join("  "));
+                for (r, c) in m.readers.iter().zip(row.cells.iter()) {
+                    if c.status != abf_preflight::CompatStatus::Pass {
+                        println!("    - {}：{}", r.name_zh, c.note);
+                    }
+                }
+            }
+            println!("汇总: {} 通过 / {} 警告 / {} 不兼容", m.passed, m.warned, m.failed);
+        }
+        Cmd::Templates { family } => {
+            let filter = match &family {
+                Some(f) => Some(
+                    TemplateFamily::parse(f)
+                        .ok_or_else(|| format!("未知家族: {f}（可选 classic / academic / genre / practical）"))?,
+                ),
+                None => None,
+            };
+            println!("内置精排模板: {} 套（4 个家族）", TemplateDef::all().len());
+            for fam in TemplateFamily::ALL {
+                if let Some(f) = filter {
+                    if f != fam {
+                        continue;
+                    }
+                }
+                let (zh, en) = fam.name();
+                println!("\n【{zh} · {en}】");
+                for t in TemplateDef::by_family(fam) {
+                    let (name_zh, name_en) = t.name;
+                    let flags = format!(
+                        "字号 x{:<4} 扉页={} 竖排={}",
+                        t.tokens.font_scale,
+                        if t.title_page { "是" } else { "否" },
+                        if t.vertical { "是" } else { "否" },
+                    );
+                    println!("- {:<22} {} / {}  [{}]", t.id, name_zh, name_en, flags);
+                    println!("    {}", t.blurb.0);
+                }
+            }
+            if filter.is_none() {
+                println!("\n品类默认模板包（[style] category）: {}", Category::ALL.len());
+                for c in Category::ALL {
+                    let (zh, en) = c.name();
+                    let (blurb_zh, _) = c.blurb();
+                    println!("- {:<10} {} / {}  {blurb_zh}", c.id(), zh, en);
+                }
+            }
         }
         Cmd::Info { input } => {
             let o = abf_ingest::ingest(&input)?;
@@ -281,6 +1083,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("书名      : {}", o.book.meta.title);
             println!("章节      : {}", o.book.chapters.len());
             println!("块数      : {}", o.book.total_blocks());
+            if o.stats.verses > 0 {
+                println!("诗行组    : {}", o.stats.verses);
+            }
             println!("字数(字符): {}", o.book.word_count());
         }
         Cmd::Visual {
@@ -392,6 +1197,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input,
             levels,
             terms,
+            protect,
             out,
             l4,
         } => {
@@ -405,6 +1211,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .filter(|s| !s.is_empty())
                             .collect()
                     })
+                    .unwrap_or_default(),
+                protect_categories: protect
+                    .map(|p| abf_proofread::ProofreadConfig::parse_protect_categories(&p))
                     .unwrap_or_default(),
                 enable_l4: l4,
                 ..Default::default()
@@ -446,14 +1255,41 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 println!("无差异（未产生改动）");
             }
         }
-        Cmd::Preflight { input, commercial } => {
-            let o = abf_ingest::ingest(&input)?;
+        Cmd::Preflight {
+            input,
+            bookfile,
+            commercial,
+            fix,
+        } => {
+            if let Some(path) = bookfile {
+                let report = abf_pipeline::batch_release::preflight_configured_project(&path, fix)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !report.ready_for_export_review {
+                    return Err("configured project has unresolved static preflight blockers".into());
+                }
+                return Ok(());
+            }
+            let input = input.ok_or("a local input or --bookfile is required")?;
+            let mut o = abf_ingest::ingest(&input)?;
             let opts = abf_preflight::PreflightOptions {
                 commercial,
                 ..Default::default()
             };
-            let gate = abf_preflight::PreflightCenter::run(&o.book, &opts);
+            let mut gate = abf_preflight::PreflightCenter::run(&o.book, &opts);
             println!("文件      : {}", input.display());
+            if fix {
+                let outcome = abf_preflight::FixBusExec::auto_fix(&mut o.book, &gate);
+                println!(
+                    "自动修复  : 执行 {} 条，跳过 {} 条",
+                    outcome.applied, outcome.skipped
+                );
+                for d in &outcome.details {
+                    println!("  - {d}");
+                }
+                if outcome.applied > 0 {
+                    gate = abf_preflight::PreflightCenter::run(&o.book, &opts);
+                }
+            }
             for d in &gate.diagnostics {
                 println!("[{}] {:<18} {}", d.severity.as_str(), d.code, d.message);
             }
@@ -502,9 +1338,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 print!("{d}");
             }
         }
+        Cmd::AssetRegistry { cmd } => {
+            assets_sync::run(cmd).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+        }
         Cmd::Plugin { action } => run_plugin(action)?,
         Cmd::SkillsRepo { action } => run_skills_repo(action)?,
-        Cmd::A11y {
+        Cmd::A11yAudit {
             input,
             preset,
             level,
@@ -740,6 +1579,7 @@ fn run_ci(bookfile: &std::path::Path, out: &std::path::Path) -> Result<(), Box<d
         title: bf.book.title.clone(),
         author: bf.book.author.clone(),
         language: bf.book.language.clone(),
+        ..Default::default()
     });
     for ch in &bf.chapters {
         let o = abf_ingest::ingest(base_dir.join(&ch.source))?;

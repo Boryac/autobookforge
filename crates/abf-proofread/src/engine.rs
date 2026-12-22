@@ -21,6 +21,8 @@ pub struct ProofreadConfig {
     pub levels: Vec<ProofLevel>,
     /// 专有名词表（L2 一致性 / L4 动态术语表）。
     pub terms: Vec<String>,
+    /// 受保护区类别（`poetry` / `code` / `ascii_table`），自动探测为字节区间后并入。
+    pub protect_categories: Vec<String>,
     /// 额外的受保护区（字节区间），与自动探测结果合并。
     pub protect_regions: Vec<Span>,
     /// 是否按需触发 L4（默认关闭）。
@@ -38,6 +40,7 @@ impl Default for ProofreadConfig {
         Self {
             levels: vec![ProofLevel::L1, ProofLevel::L2],
             terms: Vec::new(),
+            protect_categories: Vec::new(),
             protect_regions: Vec::new(),
             enable_l4: false,
             l4_max_chars: 1200,
@@ -51,6 +54,14 @@ impl ProofreadConfig {
     /// 解析逗号分隔的层级串，如 `"L1,L2,L4"`；忽略无法识别的项。
     pub fn parse_levels(s: &str) -> Vec<ProofLevel> {
         s.split(',').filter_map(ProofLevel::parse).collect()
+    }
+
+    /// 解析逗号分隔的受保护区类别串，如 `"poetry,code"`；忽略无法识别的项。
+    pub fn parse_protect_categories(s: &str) -> Vec<String> {
+        s.split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| matches!(x.as_str(), "poetry" | "code" | "ascii_table"))
+            .collect()
     }
 
     pub fn has(&self, level: ProofLevel) -> bool {
@@ -71,6 +82,7 @@ impl ProofreadEngine {
     ) -> ProofreadReport {
         let text = source.as_str();
         let mut regions = detect_protect_regions(text);
+        regions.extend(detect_category_regions(text, &cfg.protect_categories));
         regions.extend_from_slice(&cfg.protect_regions);
         regions.sort_by_key(|s| s.start);
 
@@ -274,6 +286,119 @@ pub fn detect_protect_regions(text: &str) -> Vec<Span> {
         regions.push(Span::new(start, text.len()));
     }
     flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
+
+    // Block spans are in source order and have priority over inline spans.
+    let mut inline = Vec::new();
+    let mut blocks = regions.iter().peekable();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let end = offset + line.len();
+        while blocks.peek().is_some_and(|span| span.end <= offset) {
+            blocks.next();
+        }
+        if !blocks.peek().is_some_and(|span| span.start < end) && line.contains('\x60') {
+            inline_code_spans(line, offset, &mut inline);
+        }
+        offset = end;
+    }
+    regions.extend(inline);
+    regions.sort_unstable_by_key(|span| span.start);
+
+    regions
+}
+
+// Same-line code spans only. Index matching runs from right to left to
+// avoid repeatedly scanning the remainder for unmatched delimiters.
+fn inline_code_spans(line: &str, offset: usize, into: &mut Vec<Span>) {
+    let bytes = line.as_bytes();
+    let mut runs = Vec::new();
+    let (mut i, mut escape) = (0, false);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\x60' => {
+                let start = i;
+                while i < bytes.len() && bytes[i] == b'\x60' {
+                    i += 1;
+                }
+                runs.push((start, i - start, escape, None));
+                escape = false;
+            }
+            b'\\' => {
+                escape = !escape;
+                i += 1;
+            }
+            _ => {
+                escape = false;
+                i += 1;
+            }
+        }
+    }
+    let mut next = std::collections::HashMap::new();
+    for (i, (_, len, _, matching)) in runs.iter_mut().enumerate().rev() {
+        *matching = next.insert(*len, i);
+    }
+    let mut i = 0;
+    while i < runs.len() {
+        let (start, _, escaped_open, matching) = runs[i];
+        if let Some(j) = matching.filter(|_| !escaped_open) {
+            let (close, len, _, _) = runs[j];
+            into.push(Span::new(offset + start, offset + close + len));
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+
+/// 按类别探测受保护区。`code` / `ascii_table` 已由 [`detect_protect_regions`]
+/// 恒开探测，这里只补充 `poetry`：保守的短行群启发式——空行围定的 ≥4 行连续短行
+/// （每行 ≤20 字符）视为诗节；任何长行或空行都会中断判定，宁漏勿误。
+pub fn detect_category_regions(text: &str, categories: &[String]) -> Vec<Span> {
+    let mut regions = Vec::new();
+    if categories.iter().any(|c| c == "poetry") {
+        regions.extend(detect_poetry_regions(text));
+    }
+    regions
+}
+
+/// 诗歌短行群启发式探测（字节区间，面向原始 AuthorSource 文本）。
+pub fn detect_poetry_regions(text: &str) -> Vec<Span> {
+    const MAX_LINE_CHARS: usize = 20;
+    const MIN_RUN_LINES: usize = 4;
+
+    let mut regions = Vec::new();
+    let mut run_start: Option<usize> = None;
+    let mut run_lines = 0usize;
+    let mut offset = 0usize;
+
+    for chunk in text.split_inclusive('\n') {
+        let line_start = offset;
+        let line_end = offset + chunk.len();
+        offset = line_end;
+        let trimmed = chunk.trim_end_matches(['\n', '\r']).trim();
+
+        let is_verse = !trimmed.is_empty()
+            && trimmed.chars().count() <= MAX_LINE_CHARS
+            && !trimmed.starts_with('|')
+            && !trimmed.starts_with("```");
+        if is_verse {
+            if run_start.is_none() {
+                run_start = Some(line_start);
+            }
+            run_lines += 1;
+        } else {
+            if run_lines >= MIN_RUN_LINES {
+                let start = run_start.unwrap_or(line_start);
+                regions.push(Span::new(start, line_start));
+            }
+            run_start = None;
+            run_lines = 0;
+        }
+    }
+    if run_lines >= MIN_RUN_LINES {
+        regions.push(Span::new(run_start.unwrap_or(0), text.len()));
+    }
     regions
 }
 
@@ -342,6 +467,87 @@ mod tests {
         let mut id = 0;
         let patches = cleaning::run(src.as_str(), &regions, &mut id);
         assert!(patches.is_empty(), "代码块内的零宽字符不应被处理");
+    }
+
+    #[test]
+    fn exact_fences_protect_l1_l2_until_matching_closer() {
+        for (opening, body, closing) in [
+            ("   ~~~text", "\x60\x60\x60\n~~\n~~~ not a closer", "  ~~~~  "),
+            ("\x60\x60\x60\x60text", "\x60\x60\x60\n~~~~\n\x60\x60\x60\x60 not a closer", "\x60\x60\x60\x60\x60"),
+        ] {
+            let fenced = format!("{opening}\r\n{body}\n迫不急待\u{200B}。\n{closing}\n");
+            let outside = "迫不急待\u{200B}。";
+            let src = AuthorSource::new(format!("{fenced}{outside}"));
+            assert_eq!(detect_protect_regions(src.as_str()), vec![Span::new(0, fenced.len())]);
+            let report = ProofreadEngine::run(&src, &ProofreadConfig::default(), None, None);
+            assert_eq!(report.patches.len(), 2);
+            assert!(report.patches.iter().any(|p| p.level == ProofLevel::L2
+                && p.span == Span::new(fenced.len(), fenced.len() + "迫不急待".len())));
+            assert!(report.patches.iter().any(|p| p.level == ProofLevel::L1
+                && p.span == Span::new(fenced.len() + "迫不急待".len(), fenced.len() + "迫不急待\u{200B}".len())));
+            assert!(src.as_str().starts_with(&fenced));
+        }
+
+        let unclosed = "~~~text\n~~~ not a closer\n迫不急待\u{200B}。";
+        assert_eq!(detect_protect_regions(unclosed), vec![Span::new(0, unclosed.len())]);
+        let report = ProofreadEngine::run(&AuthorSource::new(unclosed), &ProofreadConfig::default(), None, None);
+        assert!(report.patches.is_empty());
+    }
+
+
+    #[test]
+    fn inline_code_pairs_preserve_literals_and_exact_outside_offsets() {
+        let word = "迫不急待\u{200B}";
+        let line = format!("标题 \x60\x60 {word} \x60 byte \x60\x60 ， {word}。");
+        let source = AuthorSource::new(line.as_str());
+        let start = line.find("\x60\x60").unwrap();
+        let end = line.rfind("\x60\x60").unwrap() + 2;
+        assert_eq!(detect_protect_regions(&line), vec![Span::new(start, end)]);
+        let report = ProofreadEngine::run(&source, &ProofreadConfig::default(), None, None);
+        let outside = line.rfind(word).unwrap();
+        assert_eq!(report.patches.len(), 2);
+        let typo_end = outside + "迫不急待".len();
+        assert!(report.patches.iter().any(|p| p.level == ProofLevel::L2
+            && p.span == Span::new(outside, typo_end)));
+        assert!(report.patches.iter().any(|p| p.level == ProofLevel::L1
+            && p.span == Span::new(typo_end, outside + word.len())));
+        assert_eq!(source.as_str().as_bytes(), line.as_bytes());
+
+        assert!(detect_protect_regions("escaped \\\x60first\x60\nunclosed \x60\x60\nnext \x60\x60").is_empty());
+        let multiple = "plain \x60one\x60 and \x60\x60two\x60two\x60\x60";
+        let regions = detect_protect_regions(multiple);
+        assert_eq!(regions.iter().map(|s| &multiple[s.start..s.end]).collect::<Vec<_>>(),
+            vec!["\x60one\x60", "\x60\x60two\x60two\x60\x60"]);
+        let block = "~~~text\nliteral \x60one\x60\n~~~\n| a \x60b\x60 |\n| --- |\n";
+        assert_eq!(detect_protect_regions(block).len(), 2);
+    }
+
+
+    #[test]
+    fn poetry_category_protects_short_line_runs() {
+        let text = "序言说明文字。\n\n白日依山尽，\n黄河入海流。\n欲穷千里目，\n更上一层楼。\n\n这是一段很长的正文叙述文字，用来确认散文段落不会被误判为诗歌区域。";
+        let cfg = ProofreadConfig {
+            protect_categories: vec!["poetry".into()],
+            ..Default::default()
+        };
+        let src = AuthorSource::new(text);
+        let rep = ProofreadEngine::run(&src, &cfg, None, None);
+        // 诗节整体落入保护区（受保护字节数覆盖四行诗）。
+        let poem_bytes = "白日依山尽，\n黄河入海流。\n欲穷千里目，\n更上一层楼。\n".len();
+        assert!(
+            rep.stats.protected_bytes >= poem_bytes,
+            "诗歌区应受保护，protected={}",
+            rep.stats.protected_bytes
+        );
+        // 无类别时不保护。
+        let rep2 = ProofreadEngine::run(&src, &ProofreadConfig::default(), None, None);
+        assert!(rep2.stats.protected_bytes < rep.stats.protected_bytes);
+    }
+
+    #[test]
+    fn parse_protect_categories_filters_unknown() {
+        let cats = ProofreadConfig::parse_protect_categories("poetry, code, x, ascii_table");
+        assert_eq!(cats, vec!["poetry", "code", "ascii_table"]);
     }
 
     #[test]

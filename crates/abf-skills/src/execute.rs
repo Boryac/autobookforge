@@ -320,6 +320,19 @@ impl SkillEngine {
     /// 执行一个技能：对 LLM 返回的 JSON 依次做幻觉防火墙 + Schema 校验。
     ///
     /// 只接受**结构化指令**；被拦截或不合规即失败，绝不透传。
+    /// Run one of the rule-based editorial skills without a model or resource access.
+    /// The result passes the same firewall and schema as a model's suggested output.
+    pub fn preview_offline(
+        &self,
+        skill_name: &str,
+        input: &Value,
+    ) -> Result<SkillOutput, SkillError> {
+        self.find(skill_name)
+            .ok_or_else(|| SkillError::UnknownSkill(skill_name.into()))?;
+        let output = crate::editorial::run(skill_name, input)?;
+        self.apply(skill_name, &output.to_string())
+    }
+
     pub fn apply(&self, skill_name: &str, llm_json: &str) -> Result<SkillOutput, SkillError> {
         let skill = self
             .find(skill_name)
@@ -417,6 +430,81 @@ mod tests {
         let sheet = style_sheet_from_output(&out.output).unwrap();
         assert_eq!(sheet.motif, Motif::Landscape);
         assert_eq!(sheet.accent(), "#38bdf8");
+    }
+
+    #[test]
+    fn deterministic_preview_skills_return_valid_source_grounded_rows() {
+        let engine = SkillEngine::with_builtins();
+        let cases = [
+            (
+                "dialogue-classifier",
+                json!({"text":"Narration\nALICE: Hi\n“你好”"}),
+                "dialogues",
+                2,
+            ),
+            (
+                "system-panel",
+                json!({"text":":::system\nHP: 10\n:::\n:::system\nUnclosed"}),
+                "panels",
+                1,
+            ),
+            (
+                "poetry-detector",
+                json!({"text":":::poem\nwind\n:::\n:::system\nHP: 10\n:::"}),
+                "poems",
+                1,
+            ),
+            (
+                "historical-annotator",
+                json!({"text":"1911 年 · 2025 年 · 123456"}),
+                "references",
+                2,
+            ),
+            (
+                "glossary-extractor",
+                json!({"text":"Proof\n: A test impression.\nFolio::Page number"}),
+                "terms",
+                2,
+            ),
+            (
+                "anti-piracy-cleaner",
+                json!({"text":"版权：关注公众号下载\n加入QQ群 123 下载"}),
+                "candidates",
+                1,
+            ),
+            (
+                "alt-text-writer",
+                json!({"images":[{"id":"cover","description":"Blue circle"},{"id":"fig-a"}]}),
+                "images",
+                2,
+            ),
+            (
+                "de-censorship",
+                json!({"text":"这里有[删节]，但 *** 不是有来源的删节。"}),
+                "redactions",
+                1,
+            ),
+        ];
+        for (skill, input, key, count) in cases {
+            let out = engine.preview_offline(skill, &input).unwrap();
+            assert_eq!(out.output[key].as_array().unwrap().len(), count, "{skill}");
+            assert!(engine.apply(skill, &out.output.to_string()).is_ok());
+            assert!(engine.apply(skill, "{}").is_err());
+        }
+        let alt = engine
+            .preview_offline("alt-text-writer", &json!({"images":[{"id":"figure"}]}))
+            .unwrap();
+        assert_eq!(alt.output["images"][0]["alt"], "");
+        assert_eq!(alt.output["images"][0]["status"], "needs-review");
+        assert!(engine
+            .preview_offline(
+                "alt-text-writer",
+                &json!({"images":[{"id":"figure","description":123}]})
+            )
+            .is_err());
+        assert!(engine
+            .preview_offline("dialogue-classifier", &json!({"text":123}))
+            .is_err());
     }
 
     #[test]

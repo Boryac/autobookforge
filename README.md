@@ -6,9 +6,17 @@
 
 ---
 
+## 先从这里开始
+
+- **只想排一本书**：用 Windows 的 Studio 工作台打开 TXT、Markdown 或 EPUB，先核对章节、再预览版式，最后到「印前预检」检查并导出。试用包需要让 EXE 与 `WebView2Loader.dll` 同目录；构建方式见下方 [Studio](#桌面工作台studio-桌面端)。
+- **想把 EPUB 交给别人审阅**：用 [离线审阅指南](OFFLINE-REVIEW.md) 核对意见对应的版本。不需要连账号，也不会改动原稿或发布。
+- **想试离线合成样例**：打开 [独立漫画编辑器](web/comics/index.html) 可试分镜、可编辑 JSON 和离线阅读 HTML。命令行用户可按 [互动书与杂志校样示例](RUST.md#互动书与杂志校样) 生成真实输出，不用准备自己的书稿。
+- **维护项目**：Rust 桌面及 CLI 见 [RUST.md](RUST.md) 和 [STUDIO.md](STUDIO.md)；实际验收、试用版本与未满足项见 [PRD v2.0 交付清单](PRD-v2-DELIVERY.md)。本地导出不是平台发布或正式认证。下方 Python 安装和 Web UI 是另外一条使用路径。
+
 ## 目录
 
 - [特性](#特性)
+- [桌面工作台（Studio 桌面端）](#桌面工作台studio-桌面端)
 - [安装](#安装)
 - [快速开始](#快速开始)
 - [Web UI](#web-ui)
@@ -42,6 +50,28 @@
 | Web UI | FastAPI + 原生前端 | 拖拽上传、六步导航、左右分栏 diff、进度轮询 |
 | 自动化 | watchdog | 目录监听，批量处理 |
 | LLM 增强（可选） | OpenAI 兼容客户端 | 章节命名、封面设计参数、语义级校对、去广告语境判定；批量合并 / 摘要输入 / 修改点输出 / 规则前置 / 前缀缓存六项降本机制 |
+
+---
+
+## 桌面工作台（Studio 桌面端）
+
+除 Python 无头管线外，仓库还包含 Rust 核心编译管线（`RUST.md`）与其上的桌面工作台
+**AutoBookForge Studio**（Tauri v2，界面完全对齐根目录高保真原型，无边框窗口：页面铺满窗口、顶栏可拖动、右上角自绘最小化 / 最大化 / 关闭；中英双语、默认中文，语言切换在「设置」视图）：
+七视图（总览 / 排版 / 封面 / 四层校对 / 印前预检 / 资产 / 设置）、命令面板（Ctrl+K 检索替换）、
+同源预览、品类模板包（novel/textbook/poetry/academic/children）、诗行组按行排版、
+脚注与版权页、40 套精排模板矩阵、语义块（对白 / 舞台指示 / 习题 / 知识点框 / 旁注）、
+发行渠道预设与试读样章、审阅交付包、无障碍报告、导出快照与回滚、书稿体检 BI、内嵌示例离线体验。细节见 `STUDIO.md`。
+
+构建并打包 Windows x64 桌面 exe（cargo 与工具链在 PATH 上）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\package-studio.ps1
+# 产出 dist/AutoBookForge-Studio-<版本>-win-x64/（autobookforge-studio.exe + WebView2Loader.dll + README.txt）与同名 zip
+```
+
+注意：exe 必须与 `WebView2Loader.dll` 同目录分发，并依赖系统 WebView2 运行时；若解压到带
+「Low Mandatory Level」完整性标签的目录（某些沙箱工具会这样标记），需按包内 README 执行
+`icacls … /setintegritylevel M` 后再启动，否则 WebView2 初始化会失败。
 
 ---
 

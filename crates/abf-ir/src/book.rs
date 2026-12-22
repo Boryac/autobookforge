@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::span::Span;
 
-/// 书籍元信息。
+/// 书籍元信息。扩展字段为可选：由 Bookfile `[book]` 或 Studio 元数据面板填入，
+/// 导出时写入 EPUB OPF 并驱动版权页生成。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BookMeta {
     pub title: String,
@@ -12,6 +13,25 @@ pub struct BookMeta {
     pub author: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// 内容简介：写入 EPUB `dc:description`，兼作封面工坊的封底文案。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isbn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_index: Option<String>,
 }
 
 /// 整本书的规范表示。
@@ -105,6 +125,18 @@ pub enum BlockKind {
     Quote,
     /// 分隔符（如 “* * *”）。
     Separator,
+    /// 诗行组：`text` 以 `\n` 分隔各行，按行渲染（不合并折行、不首行缩进）。
+    Verse,
+    /// 剧本角色台词（`角色：台词` 或 `角色　台词`），不首行缩进、左缩进排版。
+    Dialogue,
+    /// 舞台指示（`【舞台】……`），居中弱化显示。
+    StageDirection,
+    /// 教材习题 / 例题 / 答案块（`【习题】……`），带强调边线的独立框。
+    Exercise,
+    /// 知识点提要框（`【知识点】……`）。
+    KnowledgeBox,
+    /// 侧边栏 / 边注（`【旁注】……`），小字号弱化显示。
+    Sidebar,
 }
 
 /// 文本块。`span` 指向该块在 Author Source 中的原始区间。
@@ -114,6 +146,9 @@ pub struct Block {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<Span>,
+    /// 双语对照译文（`enable_bilingual` 时由摄取配对或调用方填入）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
 }
 
 impl Block {
@@ -123,6 +158,7 @@ impl Block {
             kind: BlockKind::Paragraph,
             text: text.into(),
             span: None,
+            translation: None,
         }
     }
 
@@ -132,12 +168,63 @@ impl Block {
             kind: BlockKind::Heading { level },
             text: text.into(),
             span: None,
+            translation: None,
         }
+    }
+
+    /// 诗行组块；各行以 `\n` 连接保存。
+    pub fn verse<'a>(lines: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            kind: BlockKind::Verse,
+            text: lines.into_iter().collect::<Vec<_>>().join("\n"),
+            span: None,
+            translation: None,
+        }
+    }
+
+    fn of_kind(kind: BlockKind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            span: None,
+            translation: None,
+        }
+    }
+
+    /// 剧本角色台词块。
+    pub fn dialogue(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::Dialogue, text)
+    }
+
+    /// 舞台指示块。
+    pub fn stage_direction(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::StageDirection, text)
+    }
+
+    /// 教材习题 / 例题块。
+    pub fn exercise(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::Exercise, text)
+    }
+
+    /// 知识点提要框块。
+    pub fn knowledge(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::KnowledgeBox, text)
+    }
+
+    /// 侧边栏 / 边注块。
+    pub fn sidebar(text: impl Into<String>) -> Self {
+        Self::of_kind(BlockKind::Sidebar, text)
     }
 
     /// 附加原始定位。
     pub fn with_span(mut self, span: Span) -> Self {
         self.span = Some(span);
+        self
+    }
+
+    /// 附加双语对照译文。
+    pub fn with_translation(mut self, translation: impl Into<String>) -> Self {
+        self.translation = Some(translation.into());
         self
     }
 
@@ -156,6 +243,7 @@ mod tests {
             title: "测试书".into(),
             author: Some("某作者".into()),
             language: Some("zh-CN".into()),
+            ..Default::default()
         });
 
         let mut ch1 = Chapter::new("ch1", "第一章").with_span(Span::new(0, 20));

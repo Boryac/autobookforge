@@ -1,0 +1,191 @@
+{
+  "fixtureSchemaVersion": 1,
+  "scope": "authored whole-book fixtures; sidecar expectation only, not a recognized build recipe",
+  "bookMetadata": {
+    "isbn": null,
+    "publisher": null,
+    "edition": "样稿 v1.0",
+    "rights": "原创虚构样稿；馆藏图版另列来源。",
+    "intendedLanguage": "zh-CN"
+  },
+  "books": [
+    {
+      "id": "frost-register",
+      "manuscript": "frost-register.md",
+      "title": "薄霜簿",
+      "subtitle": "三卷杂记",
+      "frontMatter": [
+        {
+          "role": "half-title",
+          "text": "薄霜簿"
+        },
+        {
+          "role": "title",
+          "text": "薄霜簿｜三卷杂记"
+        },
+        {
+          "role": "imprint",
+          "text": "原创排版样稿 v1.0；不对外发行。"
+        }
+      ],
+      "chapters": [
+        "卷一　薄霜",
+        "卷二　记水",
+        "卷三　归扇"
+      ],
+      "figures": [
+        {
+          "license": "CC0-1.0",
+          "rightsUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "sourceIndex": "assets/premium-open-art/provenance.json",
+          "institution": "The Metropolitan Museum of Art",
+          "requiresExplicitSelection": true,
+          "reuseScope": "historical artwork; not a depiction of the fictional scene",
+          "assetId": "met-70033",
+          "accession": "53.101.50",
+          "assetSha256": "6e67d6d230a544a03fb9b59618591a0ef75880ffcaf6c67873e0d7d3c491b095",
+          "sourceUrl": "https://www.metmuseum.org/art/collection/search/70033",
+          "chapterHeading": "卷一　薄霜",
+          "position": "after-paragraph",
+          "anchorText": "余将空窗半启，使糨糊慢干。午后见扇背隐有水纹，并非河流，乃叠纸年久所留下的光。此纹无须描浓。",
+          "alt": "日本十九世纪纸制波纹模板，弧形浪纹交错重复。",
+          "caption": "图版候选：波纹模板（日本，十九世纪），大都会艺术博物馆，53.101.50。仅作历史纹样对照。"
+        }
+      ],
+      "note": {
+        "sourceLabel": "1",
+        "optional": true,
+        "modeForWholeBookQA": "notes-backmatter",
+        "removeReferenceAndDefinitionTogether": true
+      },
+      "rearMatter": [
+        {
+          "role": "notes",
+          "title": "校注",
+          "presence": "when-note-retained"
+        },
+        {
+          "role": "credits",
+          "title": "图版来源",
+          "presence": "when-figure-selected"
+        },
+        {
+          "role": "edition",
+          "title": "版本记录",
+          "text": "样稿 v1.0；三卷原文及诗句均为原创，注释可成对移除。"
+        }
+      ],
+      "expectedPageRoles": [
+        "half-title",
+        "title",
+        "imprint",
+        "contents",
+        "chapter-opener",
+        "plain-body",
+        "historical-plate",
+        "verse",
+        "notes",
+        "asset-credits",
+        "edition"
+      ],
+      "assertions": {
+        "linearChapterOrder": true,
+        "bodyDialogueBlocks": 0,
+        "systemPanels": 0,
+        "verseLines": [
+          "霜薄收桥影，",
+          "船迟认旧灯。",
+          "水低石有字，",
+          "不刻是来春。"
+        ],
+        "maxSelectedPlates": 1,
+        "optionalNoteMustRemoveRefAndDefinition": true
+      }
+    },
+    {
+      "id": "east-station",
+      "manuscript": "east-station.md",
+      "title": "东站末班来信",
+      "subtitle": "三幕小叙事",
+      "frontMatter": [
+        {
+          "role": "title",
+          "text": "东站末班来信｜三幕小叙事"
+        },
+        {
+          "role": "imprint",
+          "text": "原创虚构样稿 v1.0；非铁路操作材料。"
+        }
+      ],
+      "chapters": [
+        "第一幕　东站来信",
+        "第二幕　没有号码的道岔",
+        "第三幕　把信重新封好"
+      ],
+      "actOpenerPattern": [
+        "letter-slip",
+        "track-divider",
+        "lamp-emblem"
+      ],
+      "figures": [
+        {
+          "license": "CC0-1.0",
+          "rightsUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "sourceIndex": "assets/premium-open-art/provenance.json",
+          "institution": "The Metropolitan Museum of Art",
+          "requiresExplicitSelection": true,
+          "reuseScope": "historical artwork; not a depiction of the fictional scene",
+          "assetId": "met-54400",
+          "accession": "JP1812",
+          "assetSha256": "ccbe9fc76e09a0f83688bfd51c8be8acf5e83ba84626ff2769bed097818af578",
+          "sourceUrl": "https://www.metmuseum.org/art/collection/search/54400",
+          "chapterHeading": "第二幕　没有号码的道岔",
+          "position": "after-scene-break",
+          "anchorText": "◇",
+          "alt": "窗格般的扇形图案，分别绘有梅花和波浪。",
+          "caption": "图版候选：鱼屋北溪《梅花与波浪的两件扇面设计》，大都会艺术博物馆，JP1812。独立图版，非场景再现。"
+        }
+      ],
+      "note": {
+        "sourceLabel": "1",
+        "optional": false,
+        "modeForWholeBookQA": "chapter-footnote"
+      },
+      "rearMatter": [
+        {
+          "role": "credits",
+          "title": "图片与来源",
+          "presence": "when-figure-selected"
+        },
+        {
+          "role": "edition",
+          "title": "版本记录",
+          "text": "样稿 v1.0；默认只保留文本，插图须经显式选择。"
+        }
+      ],
+      "expectedPageRoles": [
+        "title",
+        "imprint",
+        "contents",
+        "act-opener",
+        "plain-body",
+        "speaker-dialogue",
+        "system-panel",
+        "scene-break",
+        "optional-plate",
+        "chapter-footnote",
+        "asset-credits",
+        "edition"
+      ],
+      "assertions": {
+        "linearChapterOrder": true,
+        "bodyDialogueBlocks": 9,
+        "systemPanels": 2,
+        "sceneBreaks": 1,
+        "maxSelectedPlates": 1,
+        "unstyledSpeakerLabels": true,
+        "noterefBacklink": true
+      }
+    }
+  ]
+}

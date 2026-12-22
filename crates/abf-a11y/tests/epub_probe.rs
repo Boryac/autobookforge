@@ -12,6 +12,7 @@ fn sample_book() -> Book {
         title: "可达性样书".into(),
         author: Some("作者".into()),
         language: Some("zh-CN".into()),
+        ..Default::default()
     });
     let mut ch = Chapter::new("ch0", "第一章");
     ch.blocks = vec![Block::heading(1, "第一章"), Block::paragraph("正文一。")];

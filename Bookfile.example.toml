@@ -10,10 +10,14 @@ description = "这是一本用 AutoBookForge 精排的电子书。"
 [style]
 preset = "simple"       # simple | literary | business | classic
 base_font_size = 16
+category = "novel"      # novel | textbook | poetry | academic | children（品类模板包：令牌覆盖 + 专属样式）
+# template = "penguin-minimal"   # 精排模板（40 套内置，`abf templates` 查看；优先于 category）
+title_page = false      # 扉页；缺省沿品类默认（poetry / children 为开）
 
 [assets]
 cover = "assets/cover.png"
 fonts = ["assets/fonts/SourceHanSerif.ttf"]
+# bibliography = "assets/refs.bib"   # BibTeX 文献库：替换正文 [@key] 引用并生成参考文献章
 
 [layout]
 vertical = false
@@ -34,6 +38,8 @@ emit_artwork = true      # 输出卷首/章头/分隔/尾花（M2）
 [export]
 formats = ["epub", "pdf"]
 inject_typography = true
+# channel = "kdp"          # 发行渠道预设：kdp | apple-books | wechat-read | jd-read | dangdang | publisher
+# sample_chapters = 2      # 试读样章：仅导出前 N 章并追加试读尾页
 
 [[chapters]]
 source = "txt/ch01.txt"

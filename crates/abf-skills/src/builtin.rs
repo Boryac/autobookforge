@@ -104,6 +104,7 @@ pub fn builtin_skills() -> Result<Vec<Skill>, SkillError> {
         ALT_TEXT_REVIEW_MD,
     ]
     .into_iter()
+    .chain(crate::editorial::EDITORIAL_SKILLS.iter().copied())
     .map(parse_skill_md)
     .collect()
 }
@@ -113,7 +114,12 @@ mod tests {
     #[test]
     fn all_builtins_parse() {
         let skills = super::builtin_skills().unwrap();
-        assert_eq!(skills.len(), 13);
+        assert_eq!(skills.len(), 21);
+        let unique: std::collections::BTreeSet<_> =
+            skills.iter().map(|s| &s.manifest.name).collect();
+        assert_eq!(unique.len(), skills.len());
+        assert!(skills.iter().filter(|s| !s.manifest.name.starts_with("skill-"))
+            .all(|s| crate::schema::schema_for(&s.manifest.output_schema).is_some()));
         let names: Vec<_> = skills.iter().map(|s| s.manifest.name.as_str()).collect();
         assert!(names.contains(&"art-direction"));
         assert!(names.contains(&"semantic-chapter"));

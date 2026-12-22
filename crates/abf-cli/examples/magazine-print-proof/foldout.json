@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "spread_index": 1,
+  "print": {
+    "trim_width_mm": 100,
+    "trim_height_mm": 100,
+    "bleed_mm": 3,
+    "inner_margin_mm": 12,
+    "outer_margin_mm": 10,
+    "top_margin_mm": 10,
+    "bottom_margin_mm": 10,
+    "paper_caliper_mm": 0.1,
+    "page_count": 4
+  },
+  "flap": { "flap_width_mm": 55, "tuck_clearance_mm": 20 },
+  "flap_label": "右侧拉页：示意"
+}

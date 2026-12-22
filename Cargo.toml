@@ -21,6 +21,7 @@ members = [
     "crates/abf-skills",
     "crates/abf-preflight",
     "crates/abf-mcp",
+    "crates/abf-bi",
     # M4
     "crates/abf-plugins",
     "crates/abf-skillreg",
@@ -50,6 +51,7 @@ abf-studio-core = { path = "crates/abf-studio-core" }
 abf-proofread = { path = "crates/abf-proofread" }
 abf-skills = { path = "crates/abf-skills" }
 abf-preflight = { path = "crates/abf-preflight" }
+abf-bi = { path = "crates/abf-bi" }
 # M4
 abf-plugins = { path = "crates/abf-plugins" }
 abf-skillreg = { path = "crates/abf-skillreg" }
@@ -72,8 +74,8 @@ unicode-normalization = "0.1"
 
 # 标记解析 / 压缩容器
 regex = "1"
-zip = { version = "9", default-features = false, features = ["deflate"] }
-quick-xml = "0.42"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.36"
 
 # CLI
 clap = { version = "4", features = ["derive"] }

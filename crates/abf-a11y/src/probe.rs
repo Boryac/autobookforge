@@ -57,8 +57,7 @@ impl EpubProbe {
 
         let names: Vec<String> = archive
             .file_names()
-            .filter_map(|r| r.ok())
-            .map(|c| c.into_owned())
+            .map(|c| c.to_string())
             .collect();
 
         let opf_name = names
