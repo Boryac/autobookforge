@@ -13,7 +13,7 @@ import re
 from archive_epub_delivery import _digest, _local
 from check_pdf_print_geometry import inspect_pdf
 from check_publisher_asset import unique_fields
-from prepare_cover_wrap import MAX_PNG_BYTES, MAX_TOTAL_PNG, _dimensions, _number, _svg
+from prepare_cover_wrap import MAX_PNG_BYTES, MAX_TOTAL_PNG, _decode_cover, _dimensions, _number, _svg
 from prepare_registered_figure import read_regular
 
 _FORMAT = "autobookforge.print-handoff-consistency.v1"
@@ -50,7 +50,7 @@ def _records(receipt):
     return outputs
 
 
-def _cover(wrap, raw, receipt, wrap_sha):
+def _cover(wrap, raw, receipt, wrap_sha, cover_min_ppi):
     if (not isinstance(receipt,dict) or receipt.keys()!=_KEYS
             or receipt["schema"]!="autobookforge.cover-wrap-proof.v1" or receipt["units"]!="mm"
             or receipt["panel_order"]!=["back","spine","front"] or receipt["fit"]!="contain-inside-trim"
@@ -72,7 +72,7 @@ def _cover(wrap, raw, receipt, wrap_sha):
     matches=list(_IMAGE.finditer(raw))
     if not roles or roles[-1]!="front" or len(matches)!=len(roles):
         raise ValueError("Unexpected SVG cover panel count.")
-    art={}
+    art,artwork,panels_held={},{},[]
     for role,match in zip(roles,matches):
         record=receipt[role]
         if not isinstance(record,dict) or record.keys()!={"filename","sha256","pixels"} or not isinstance(record["sha256"],str):
@@ -87,21 +87,51 @@ def _cover(wrap, raw, receipt, wrap_sha):
         if (not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data)>MAX_PNG_BYTES
                 or sha256(data).hexdigest()!=_digest(record["sha256"])):
             raise ValueError("Embedded PNG does not match its receipt.")
+        pixels=record["pixels"]
+        if (not isinstance(pixels,list) or len(pixels)!=2 or any(type(n) is not int for n in pixels)
+                or pixels!=list(_decode_cover(data))):
+            raise ValueError("Embedded PNG pixel dimensions differ from its receipt.")
+        px_w,px_h=pixels
+        if w*px_h <= h*px_w:
+            placed_w,placed_h=w,w*px_h/px_w
+        else:
+            placed_w,placed_h=h*px_w/px_h,h
+        mm_per_inch=Decimal("25.4")
+        ppi=max(px_w*mm_per_inch/w,px_h*mm_per_inch/h)
+        rounded=lambda value:_number(value.quantize(Decimal("0.001")))
+        artwork[role]={"sha256":record["sha256"],"pixels":pixels,
+                       "inside_trim_mm":[rounded(placed_w),rounded(placed_h)],
+                       "inset_from_panel_trim_mm":[rounded((w-placed_w)/2),rounded((h-placed_h)/2)],
+                       "effective_ppi":f"{ppi:.2f}"}
+        if (cover_min_ppi is not None and px_w*mm_per_inch < w*cover_min_ppi
+                and px_h*mm_per_inch < h*cover_min_ppi):
+            panels_held.append(role)
         art[role]=data
     if sum(map(len,art.values()))>MAX_TOTAL_PNG or raw!=_svg(*geometry,art["front"],art.get("back"),_WRAP_OUTPUTS[wrap.name]):
         raise ValueError("SVG is not the exact supported cover-wrap geometry.")
     return {"trim_mm":[_number(w),_number(h)],"spine_mm":_number(spine),"bleed_mm":_number(bleed),
             "canvas_mm":canvas,"panel_order":["back","spine","front"],"has_back_art":"back" in art,
-            "nonprinting_guides":_WRAP_OUTPUTS[wrap.name],"bleed_content":"neutral-background-only"}
+            "nonprinting_guides":_WRAP_OUTPUTS[wrap.name],"bleed_content":"neutral-background-only",
+            "artwork":artwork}, panels_held
 
 
-def check_handoff(pdf,wrap,wrap_receipt,*,pdf_sha,wrap_sha,receipt_sha,width,height,spine,cover_bleed,interior_bleed,page_count):
+def check_handoff(pdf,wrap,wrap_receipt,*,pdf_sha,wrap_sha,receipt_sha,width,height,spine,cover_bleed,interior_bleed,
+                  page_count,selected_front_sha=None,cover_min_ppi=None):
     try:
         if type(page_count) is not int or not 1<=page_count<=500:
             return _hold("unsupported_page_count")
         expected=tuple(map(_number,_dimensions(width,height,spine,cover_bleed)))
     except ValueError:
         return _hold("unsupported_declared_geometry")
+    try:
+        if selected_front_sha is not None:
+            if not isinstance(selected_front_sha,str):
+                raise ValueError("Expected a selected front SHA-256 string.")
+            _digest(selected_front_sha)
+        if cover_min_ppi is not None and (type(cover_min_ppi) is not int or not 1<=cover_min_ppi<=2400):
+            raise ValueError("Expected a minimum cover PPI between 1 and 2400.")
+    except ValueError:
+        return _hold("unsupported_cover_art_criteria")
     try:
         if wrap.suffix.lower()!=".svg" or wrap_receipt.suffix.lower()!=".json":
             return _hold("unsupported_wrap_paths")
@@ -111,12 +141,17 @@ def check_handoff(pdf,wrap,wrap_receipt,*,pdf_sha,wrap_sha,receipt_sha,width,hei
         return _hold("wrap_or_receipt_missing_or_stale")
     try:
         receipt=json.loads(receipt_data.decode("utf-8"),object_pairs_hook=unique_fields)
-        cover=_cover(wrap,svg_data,receipt,wrap_sha)
+        cover,panels_held=_cover(wrap,svg_data,receipt,wrap_sha,cover_min_ppi)
     except (ValueError,RecursionError):
         return _hold("unsupported_wrap_or_receipt_geometry")
     exact_cover=(*cover["trim_mm"],cover["spine_mm"],cover["bleed_mm"])
     if exact_cover!=expected:
         return _hold("cover_geometry_differs",cover=cover)
+    if selected_front_sha is not None and cover["artwork"]["front"]["sha256"]!=selected_front_sha:
+        return _hold("selected_front_art_differs",cover=cover,selected_front_sha256=selected_front_sha)
+    if panels_held:
+        return _hold("cover_art_below_minimum_ppi",cover=cover,minimum_cover_ppi=cover_min_ppi,
+                     panels_held=panels_held)
     try:
         interior=inspect_pdf(pdf,pdf_sha,width,height,interior_bleed)
     except (ValueError,OSError):
@@ -124,7 +159,7 @@ def check_handoff(pdf,wrap,wrap_receipt,*,pdf_sha,wrap_sha,receipt_sha,width,hei
     details={"interior_sha256":pdf_sha,"wrap_svg_sha256":wrap_sha,"wrap_receipt_sha256":receipt_sha,
              "page_count":interior["page_count"],"expected_page_count":page_count,
              "interior_minimum_bleed_mm":_number(Decimal(interior_bleed)),"tolerance_interior_pt":interior["tolerance_pt"],
-             "cover":cover}
+             "cover":cover,"selected_front_sha256":selected_front_sha,"minimum_cover_ppi":cover_min_ppi}
     if interior["status"]!="match":
         return _hold("interior_geometry_held",**details,
                      interior_pages_held=[page["page"] for page in interior["pages"] if page["state"]!="match"])
@@ -141,6 +176,8 @@ def main():
     for name in ("pdf-sha","wrap-sha","receipt-sha","width","height","spine","cover-bleed","interior-bleed"):
         parser.add_argument("--"+name,required=True)
     parser.add_argument("--page-count",required=True,type=int)
+    parser.add_argument("--selected-front-sha", help="independent SHA-256 of the selected front PNG")
+    parser.add_argument("--cover-min-ppi", type=int, help="hold any embedded panel below this effective PPI")
     report=check_handoff(**vars(parser.parse_args()))
     print(json.dumps(report))
     return 0 if report["status"]=="match" else 1

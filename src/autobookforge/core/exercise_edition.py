@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .chapter_figure import _read_local_file
-from .epub_builder import build_epub, check_epub_structure
+from .epub_builder import build_epub, check_epub_structure, normalize_style
 from .splitter import BookSplit, Chapter
 
 _SOURCE_LIMIT = 128 * 1024
@@ -142,10 +142,18 @@ def prepare_teacher_worksheets(book: BookSplit, items: tuple[Exercise, ...]) -> 
     return blocks
 
 
-def build_exercise_edition(source: str | Path, manifest: str | Path, output: str | Path, edition: str) -> Path:
+def build_exercise_edition(
+    source: str | Path, manifest: str | Path, output: str | Path, edition: str,
+    *, teacher_style: str | None = None,
+) -> Path:
     """Publish exactly one approved local compartment; no original book metadata or reports."""
     if edition not in _TITLES:
         raise ValueError("Choose student, answer or teacher explicitly.")
+    if teacher_style is not None and (
+        edition != "teacher" or not isinstance(teacher_style, str)
+        or normalize_style(teacher_style) != "teacherfolio"
+    ):
+        raise ValueError("Teacher style requires the teacher edition and the explicit teacherfolio style.")
     target = _local(output, ".epub")
     if os.path.lexists(target):
         raise FileExistsError("Existing exercise EPUB was not replaced.")
@@ -156,8 +164,9 @@ def build_exercise_edition(source: str | Path, manifest: str | Path, output: str
     ]
     with TemporaryDirectory(dir=target.parent, prefix=".abf-exercise-") as temp:
         staged = Path(temp) / "edition.epub"
+        style = {"style": "teacherfolio"} if teacher_style is not None else {}
         build_epub(BookSplit(_TITLES[edition], chapters), str(staged), title_page=False,
-                   page_ornament="none", indent_mode="spacing",
+                   page_ornament="none", indent_mode="spacing", **style,
                    teacher_worksheets=tuple(items) if edition == "teacher" else None)
         result = check_epub_structure(str(staged))
         if not result.get("ok"):

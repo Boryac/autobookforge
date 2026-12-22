@@ -63,7 +63,7 @@ function render(data){
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">\n'+
     '<title>本地阅读汇总</title><style>body{font-family:system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;line-height:1.6}table{border-collapse:collapse;width:100%}th,td{border:1px solid #777;padding:.45em;text-align:start;overflow-wrap:anywhere}caption{text-align:start;margin:.75em 0}</style>\n'+
     '<main><h1>本地阅读汇总</h1><p>'+esc(data.work)+' · '+esc(data.edition)+'</p>'+
-    '<p>这些是已公开的事件计数，不是独立读者人数。每项只在达到 '+data.minimum+' 份不同报告的门槛后才公开。“未公开”不等于零。本页只校验书库版本与汇总范围，不证明报告来源或真实性。每份报告单项最多计入 100 次。</p>'+
+    '<p>这些是已公开的事件计数，不是独立读者人数。每项只在达到 '+data.minimum+' 份有效贡献不同的报告后才公开。“未公开”不等于零。本页只校验书库版本与汇总范围，不证明报告来源或真实性。每份报告单项最多计入 100 次。</p>'+
     table+'</main></html>\n';
 }
 

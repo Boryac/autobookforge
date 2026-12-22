@@ -45,3 +45,7 @@ autobookforge convert observations.txt --format epub --authored-sidenote sidenot
 
 用上方的 Python CLI 命令处理同一个原始 TXT 和下载的 JSON。两个导入器可能有不同的清洗或分章结果，最后以 CLI 对实际正文的重新核对为准。
 下载清单含两行原文；按原稿的私密级别保存。Studio 不会上传、修改原稿或在原生导出中自动应用此清单。
+
+## Web 本地工作台
+
+在「侧题」旁可上传旁注清单，也可在高级上传区直接选择。清单内两行必须在同一章相邻且只出现一次。先用不导出的选段检查，再手动转换。仅支持单独横排 EPUB，关闭 LLM 和分节页饰，不能混用其他清单；不会生成旁注。

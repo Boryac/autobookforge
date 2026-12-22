@@ -70,23 +70,39 @@ def create_draft(source: Path,declaration: Path,digest: str,accept: str,output: 
     return dict(plan,state="wrote_local_draft")
 
 
+def verify_draft(source: Path,declaration: Path,digest: str,accept: str,draft: Path) -> dict:
+    """Recheck a previously accepted complete local document without rewriting it."""
+    plan=_prepare(source,declaration,digest)
+    if accept!=plan["accept"]:
+        raise ValueError("Explicit prior acceptance does not match this artifact and declaration.")
+    current=json.loads(read_bounded(_local(draft),8192).decode("utf-8"),object_pairs_hook=_unique)
+    if _canonical(current)!=_canonical(plan):
+        raise ValueError("Saved draft differs from the independently accepted declaration.")
+    return {"schema":_SCHEMA,"state":"verified_local_draft","distribution_status":"draft_not_submitted",
+            "artifact_sha256":digest,"artifact_bytes":plan["artifact_bytes"],"package_isbn_status":"match"}
+
+
 def main() -> int:
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="action",required=True)
-    for action in ("preview","create"):
+    for action in ("preview","create","verify"):
         cli=sub.add_parser(action)
         cli.add_argument("source",type=Path)
         cli.add_argument("declaration",type=Path)
         cli.add_argument("--sha256",required=True)
-        if action=="create":
-            cli.add_argument("output",type=Path)
+        if action!="preview":
+            cli.add_argument("draft" if action=="verify" else "output",type=Path)
             cli.add_argument("--accept",required=True)
     args=parser.parse_args()
     try:
-        result=(preview(args.source,args.declaration,args.sha256) if args.action=="preview"
-                else create_draft(args.source,args.declaration,args.sha256,args.accept,args.output))
+        if args.action=="preview":
+            result=preview(args.source,args.declaration,args.sha256)
+        elif args.action=="create":
+            result=create_draft(args.source,args.declaration,args.sha256,args.accept,args.output)
+        else:
+            result=verify_draft(args.source,args.declaration,args.sha256,args.accept,args.draft)
     except (OSError,ValueError,RuntimeError,BadZipFile,NotImplementedError):
-        print(json.dumps({"state":"rejected","message":"Exact artifact, matching ISBN, supported declaration, acceptance or fresh output check failed."}))
+        print(json.dumps({"state":"rejected","message":"Exact artifact, matching ISBN, supported declaration, acceptance or local draft check failed."}))
         return 1
     print(json.dumps(result,ensure_ascii=False,indent=2))
     return 0

@@ -131,6 +131,16 @@ function acceptFile(file) {
 
 /* ---------------- 开始处理 ---------------- */
 const LAYOUT_STRUCTURES = Object.freeze({
+  marginal: {input:'#authoredSidenoteFile', label:'旁注', restriction:'只匹配原稿中紧接正文段落的作者旁注；仅单独横排 EPUB。'},
+  promptbook: {input:'#dramaticScriptFile', label:'剧本', restriction:'只使用作者指定的舞台动作与对白，不自动增补场记。'},
+  annotatedverse: {input:'#authoredVerseFile', asset:'#scholarlyNoteFile', assetLabel:'选择章节尾注 JSON', label:'诗行',
+    missing:'请同时选择诗行与章节尾注清单。',
+    restriction:'只核对明确提供的诗行和尾注锚点；不自动补写注释，也不为文献来源背书。'},
+  revisionledger: {input:'#publicHistoryFile', label:'公开版本历史',
+    restriction:'只核对作者明确标为公开的条目；检查不导出，实际转换前仍需确认把记录放在书末。'},
+  stepmanual: {input:'#authoredProcedureFile', label:'工序', restriction:'只排版原稿中已经明确写出的工序；仅单独横排 EPUB，不与其他清单混用。'},
+  referencefolio: {input:'#authoredBibliographyFile', label:'参考文献', restriction:'只连接作者明确提供的文献和原稿标记，不推断出版信息；不与公开版本历史或其他清单混用。'},
+  citationcabinet: {input:'#authoredBibliographyFile', label:'参考文献', restriction:'只连接作者明确提供的文献和原稿标记，不推断出版信息；不与公开版本历史或其他清单混用。'},
   gazetteer: {input:'#annalRecordFile', label:'纪事选段', restriction:'在原稿同一章直接选定连续且唯一的日期、正文与编者按。允许显式选择横排或竖排 EPUB，但不保证实际阅读器版式。'},
   workbenchfolio: {composition:true,
     hint:'并排布局需要 v2 主清单在同一章分别指定互不重叠的 procedure（步骤）和 reference-table（参考表），原稿中参考表要紧跟步骤。先检查选段，再确认同一稿件、清单和设置；不会自动配表。只有参考表可用本页参考表清单，单独的步骤请用 CLI 的 --authored-procedure。'},
@@ -148,12 +158,15 @@ const LAYOUT_STRUCTURES = Object.freeze({
   featuredesk: {label:'完整的特写标题、导语、署名、配图与图注', flow:'包含作者特写图文清单的 CLI 流程'},
   letterdesk: {input:'#authoredLetterFile', label:'书信', restriction:'只匹配原稿中连续且唯一的日期、称呼、正文及落款，不推断人物或日期。单独的时间线用时间线清单；如需多个作者结构，使用整书组合清单。'},
   versefolio: {input:'#authoredVerseFile', label:'诗行'},
-  openfolio: {label:'章首图与章题组合', flow:'带章首图清单的 CLI 流程'},
-  atlasfolio: {label:'插图与原图注', flow:'带作者插图清单的 CLI 流程'},
-  stepmanual: {label:'原生工序条目', flow:'Studio 或 CLI 的工序清单流程'},
+  openfolio: {input:'#inlineFigureFile', asset:'#inlineFigurePng', label:'章内插图',
+    restriction:'需要配套 PNG 与作者清单；按清单用确切章名定位章首，或按唯一原文段落定位，不检查版权。'},
+  atlasfolio: {input:'#inlineFigureFile', asset:'#inlineFigurePng', label:'章内插图',
+    restriction:'保留作者提供的图注和替代文本；核对图片指纹与原文选段，不检查视觉效果或版权。'},
+  interlinearfolio: {input:'#parallelTextFile', label:'双语对照', restriction:'保留原稿里的原文和译文以及作者明确填写的语言和方向，不自动生成译文。'},
+  labworksheet: {input:'#authoredProcedureFile', label:'工序', restriction:'仅整理原稿明确写出的准备、步骤、核验和可选注意事项，不补写任何数据。'},
   registryfolio: {input:'#referenceTableFile', label:'参考表', restriction:'参考表需横排，且不能与其他清单合用。'},
   taleschat: {input:'#authoredChatFile', label:'对白', restriction:'发言人、正文和左右位置由作者声明；仅可单独横排。'},
-  parallelfolio: {label:'明确配对的原文和译文', flow:'CLI 的双语对照清单流程'},
+  parallelfolio: {input:'#parallelTextFile', label:'双语对照', restriction:'只核对原稿中唯一相邻的原文和作者译文，不翻译、不改写。'},
 });
 
 function refreshLayoutStructure() {
@@ -162,7 +175,14 @@ function refreshLayoutStructure() {
   const hint = $('#layoutStructureHint');
   const choose = $('#layoutPickManifest');
   const check = $('#layoutCheckManifest');
-  $('#layoutPickAsset').hidden = !setup?.asset;
+  const pickAsset = $('#layoutPickAsset');
+  pickAsset.hidden = !setup?.asset;
+  if (setup?.asset) {
+    pickAsset.setAttribute('aria-controls', $(setup.asset).id);
+    pickAsset.textContent = setup.assetLabel || '选择清单中的 PNG';
+  } else {
+    pickAsset.removeAttribute('aria-controls');
+  }
   $('#layoutPickComposition').hidden = !setup?.alsoComposition;
   panel.hidden = !setup;
   check.hidden = !setup?.input;
@@ -190,7 +210,7 @@ function refreshLayoutStructure() {
   choose.setAttribute('aria-controls', input.id);
   check.disabled = !selected;
   hint.textContent = (selected ? '已选择' + setup.label + '清单，尚需核对原文。'
-    : (setup.asset ? '请同时选择清单和对应图片。' : '没有' + setup.label + '清单也可转书，但不会生成对应结构。'))
+    : (setup.asset ? (setup.missing || '请同时选择清单和对应图片。') : '没有' + setup.label + '清单也可转书，但不会生成对应结构。'))
     + '选段检查不导出、不验证视觉效果；格式仅选 EPUB、关闭 LLM，TXT 不超过 1 MiB。'
     + (setup.restriction || '');
 }
@@ -232,9 +252,65 @@ async function startConvert(preflight = false) {
   const annal = $('#annalRecordFile').files[0];
   const letter = $('#authoredLetterFile').files[0];
   const epigraph = $('#authoredEpigraphFile').files[0];
+  const bibliography = $('#authoredBibliographyFile').files[0];
+  const procedure = $('#authoredProcedureFile').files[0];
+  const sidenote = $('#authoredSidenoteFile').files[0];
+  const figure = $('#inlineFigureFile').files[0];
+  const figurePng = $('#inlineFigurePng').files[0];
+  const parallel = $('#parallelTextFile').files[0];
   const publicHistoryConfirmed = publicHistory && $('#publicHistoryConfirm').checked;
   const composition = $('#authoredCompositionFile').files[0];
   const children = [...$('#authoredCompositionChildren').files];
+  if (parallel && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
+    || annal || letter || epigraph || bibliography || procedure || sidenote || figure || figurePng
+    || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('双语对照仅支持单独横排 EPUB，请关闭 LLM 和分节页饰，不与其他清单并用。');
+    return;
+  }
+  if (figure || figurePng) {
+    if (!figure || !figurePng || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png$/i.test(figurePng.name)
+        || !figurePng.size || figurePng.size > 2 * 1024 * 1024) {
+      toast('请同时选择章内插图 JSON 和其声明的唯一 PNG，图像不超过 2 MiB。');
+      return;
+    }
+    if (dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+        || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
+        || annal || letter || epigraph || bibliography || procedure || sidenote || s.formats.length !== 1
+        || s.formats[0] !== 'epub' || s.vertical || s.llm || s.page_ornament === 'segment') {
+      toast('章内插图仅支持单独横排 EPUB，请关闭 LLM 和分节页饰，不与其他清单并用。');
+      return;
+    }
+  }
+  if (sidenote && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
+    || annal || letter || epigraph || bibliography || procedure || s.formats.length !== 1 || s.formats[0] !== 'epub'
+    || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('旁注仅支持单独横排 EPUB。请关闭 LLM 和分节页饰，不与其他清单或公开版本历史合用。');
+    return;
+  }
+  if (procedure && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
+    || annal || letter || epigraph || bibliography || s.formats.length !== 1 || s.formats[0] !== 'epub'
+    || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('工序仅支持单独横排 EPUB。请关闭 LLM 和分节页饰，不与其他清单或公开版本历史合用。');
+    return;
+  }
+  if (bibliography && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
+    || annal || letter || epigraph || s.formats.length !== 1 || s.formats[0] !== 'epub'
+    || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('参考文献仅支持单独横排 EPUB。请关闭 LLM 和分节页饰，不与其他清单或公开版本历史合用。');
+    return;
+  }
   if (epigraph && (
     dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
     || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory || annal || letter
@@ -367,9 +443,9 @@ async function startConvert(preflight = false) {
     return;
   }
   if (dramaticScript && (authoredVerse || scholarlyNote)) { toast('剧本清单不能与诗行或章末注释清单并用'); return; }
-  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, authoredTimeline, lesson, publicHistory, annal, letter, epigraph, composition].filter(Boolean);
+  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, authoredTimeline, lesson, publicHistory, annal, letter, epigraph, bibliography, procedure, sidenote, figure, parallel, composition].filter(Boolean);
   if (manifests.length) {
-    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > (manifest === authoredGlossary ? 32 : manifest === epigraph ? 8 : 16) * 1024)) {
+    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > (manifest === bibliography ? 48 : manifest === authoredGlossary ? 32 : manifest === epigraph ? 8 : 16) * 1024)) {
       toast('选段清单须为非空 .json 文件，且不超过各清单标注的限制');
       return;
     }
@@ -399,6 +475,12 @@ async function startConvert(preflight = false) {
   if (annal) fd.append('annal_record_file',annal);
   if (letter) fd.append('authored_letter_file',letter);
   if (epigraph) fd.append('authored_epigraph_file',epigraph);
+  if (bibliography) fd.append('authored_bibliography_file',bibliography);
+  if (procedure) fd.append('authored_procedure_file',procedure);
+  if (sidenote) fd.append('authored_sidenote_file',sidenote);
+  if (figure) fd.append('inline_figure_file',figure);
+  if (figurePng) fd.append('inline_figure_png',figurePng);
+  if (parallel) fd.append('parallel_text_file',parallel);
   if (publicHistory) {
     fd.append('public_history_file',publicHistory);
     if (!preflight && publicHistoryConfirmed) fd.append('public_history_confirmed','true');
@@ -453,6 +535,11 @@ async function startConvert(preflight = false) {
       && $('#annalRecordFile').files[0] === annal
       && $('#authoredLetterFile').files[0] === letter
       && $('#authoredEpigraphFile').files[0] === epigraph
+      && $('#authoredBibliographyFile').files[0] === bibliography
+      && $('#authoredProcedureFile').files[0] === procedure
+      && $('#authoredSidenoteFile').files[0] === sidenote
+      && $('#inlineFigureFile').files[0] === figure && $('#inlineFigurePng').files[0] === figurePng
+      && $('#parallelTextFile').files[0] === parallel
       && $('#authoredCompositionFile').files[0] === composition && sameChildren();
     status.textContent = "正在检查选段…";
     fd.append("authored_preflight", "true");
@@ -462,10 +549,22 @@ async function startConvert(preflight = false) {
       if (current()) {
         status.textContent = response.ok && typeof result.message === "string"
           ? result.message : (typeof result.detail === "string" ? result.detail : "选段检查失败。");
+        if (s.style === 'annotatedverse' && authoredVerse && scholarlyNote && response.ok
+            && result.ready === true && result.checked_verse_and_note === true) {
+          status.textContent += ' 诗行与章节尾注均已核对。';
+        }
         if (publicHistory && response.ok && result.ready === true
             && Number.isInteger(result.checked_public_history_entries)
             && result.checked_public_history_entries >= 2 && result.checked_public_history_entries <= 8) {
           status.textContent += ' 已检查 ' + result.checked_public_history_entries + ' 条公开版本。';
+        }
+        if (parallel && response.ok && result.ready === true && Number.isInteger(result.checked_parallel_pairs)
+            && result.checked_parallel_pairs >= 1 && result.checked_parallel_pairs <= 16) {
+          status.textContent += ' 已核对 ' + result.checked_parallel_pairs + ' 对原文和译文。';
+        }
+        if (figure && response.ok && result.ready === true
+            && typeof result.checked_figure_png_sha256 === 'string' && /^[a-f0-9]{64}$/.test(result.checked_figure_png_sha256)) {
+          status.textContent += ' 已核对的插图 SHA-256：' + result.checked_figure_png_sha256;
         }
         if (lesson && response.ok && result.ready === true
             && typeof result.checked_lesson_png_sha256 === 'string' && /^[a-f0-9]{64}$/.test(result.checked_lesson_png_sha256)) {
@@ -1140,6 +1239,58 @@ function normalizeEnteredIsbn(raw) {
       || Array.from(digits).reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10 !== 0) return null;
   return digits;
 }
+function spineLanguageControls(artifactJob,current,getReceipt) {
+  const node = document.createElement('section');
+  node.dataset.spineLanguage = '';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'chip';
+  button.textContent = '检查阅读顺序文档语言';
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  const reset = () => {button.disabled = false; status.textContent = '';};
+  node.append(button,status);
+  button.addEventListener('click',async () => {
+    const receipt = getReceipt();
+    if (!current() || !receipt) return;
+    const fresh = () => current() && getReceipt() === receipt;
+    const unavailable = '无法核对当前 EPUB 的文档语言。请重新核对文件指纹。';
+    button.disabled = true;
+    status.textContent = '正在核对当前 EPUB 的 XHTML 根语言声明。';
+    try {
+      const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob)
+        + '/artifact-spine-language?sha256=' + receipt.sha256,{cache:'no-store'});
+      const report = await response.json();
+      if (!fresh()) return;
+      const documents = report?.spine_documents;
+      const check = Array.isArray(report?.checks) && report.checks.length === 1 ? report.checks[0] : null;
+      const count = check?.findings;
+      const places = check?.locations;
+      const expectedState = count === 0 ? 'pass' : 'hold';
+      if (!response.ok || report?.schema !== 'autobookforge.epub-spine-language-advisory.v1'
+          || report.job_id !== artifactJob || report.sha256 !== receipt.sha256 || report.bytes !== receipt.bytes
+          || report.accessibility_certified !== false || !Number.isInteger(documents) || documents < 1 || documents > 256
+          || check?.id !== 'spine_document_language' || check.examined !== documents || check.not_checked !== 0
+          || !Number.isInteger(count) || count < 0 || count > documents
+          || report.state !== expectedState || check.state !== expectedState
+          || !Array.isArray(places) || places.length !== Math.min(count,8) || check.locations_truncated !== (count > 8)
+          || !places.every((place,index) => place?.scope === 'spine' && place.tag === 'html' && place.tag_ordinal === 1
+            && Number.isInteger(place.spine_ordinal) && place.spine_ordinal > (index ? places[index-1].spine_ordinal : 0)
+            && place.spine_ordinal <= documents)) {
+        status.textContent = unavailable;
+        return;
+      }
+      const summary = count === 0 ? '未发现问题' : '有 ' + count + ' 项待核对';
+      const locations = places.length ? '。位置：' + places.map(place => '阅读顺序第 ' + place.spine_ordinal + ' 项').join('、')
+        + (check.locations_truncated ? '（仅显示前 8 项）' : '') : '';
+      status.textContent = '已检查 ' + documents + ' 份 XHTML：' + summary + locations
+        + '。仅检查根节点 lang / xml:lang 是否存在、格式一致；不识别正文语言，不构成无障碍认证。';
+    } catch { if (fresh()) status.textContent = unavailable; }
+    finally { if (fresh()) button.disabled = false; }
+  });
+  return {node,reset};
+}
+
 function deliveryPreflightControls(job, current, readReceipt) {
   const node = document.createElement('li');
   node.dataset.epubReceipt = '';
@@ -1352,6 +1503,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       } catch { if (fresh()) channelStatus.textContent = '无法检查当前 EPUB 的本地审阅交付。'; }
       finally { if (fresh()) channelButton.disabled = false; }
     });
+    const spineLanguage = spineLanguageControls(artifactJob,current,() => activeReceipt);
     const accessibility = document.createElement('li');
     accessibility.dataset.epubReceipt = '';
     accessibility.hidden = true;
@@ -1371,7 +1523,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     accessibilityExport.textContent = '下载静态建议 JSON';
     const accessibilityExportStatus = document.createElement('p');
     accessibilityExportStatus.setAttribute('role','status');
-    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings,accessibilityExport,accessibilityExportStatus);
+    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings,accessibilityExport,accessibilityExportStatus,spineLanguage.node);
     let currentAccessibilityExport = null;
     const resetAccessibilityExport = () => {
       currentAccessibilityExport = null;
@@ -1913,6 +2065,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       accessibilityButton.disabled = false;
       accessibilityFindings.replaceChildren();
       resetAccessibilityExport();
+      spineLanguage.reset();
       isbn.hidden = true;
       isbn.style.display = 'none';
       isbnInput.value = '';
@@ -2256,13 +2409,14 @@ function bind() {
     startConvert(true);
     if ($('#authoredPreflightStatus').textContent) $('#authoredPreflightStatus').focus();
   });
-  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile', '#authoredTimelineFile', '#illustratedLessonFile', '#illustratedLessonPng', '#annalRecordFile', '#authoredLetterFile', '#authoredEpigraphFile']) {
+  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile', '#authoredTimelineFile', '#illustratedLessonFile', '#illustratedLessonPng', '#annalRecordFile', '#authoredLetterFile', '#authoredEpigraphFile', '#authoredBibliographyFile', '#authoredProcedureFile', '#authoredSidenoteFile', '#inlineFigureFile', '#inlineFigurePng', '#parallelTextFile']) {
     $(id).addEventListener('change', refreshLayoutStructure);
   }
   refreshLayoutStructure();
   $('#publicHistoryFile').addEventListener('change', () => {
     $('#publicHistoryConfirm').checked = false;
     $('#publicHistoryConfirmLabel').hidden = !$('#publicHistoryFile').files[0];
+    refreshLayoutStructure();
     invalidateAuthoredPreflight();
   });
   for (const event of ['input', 'change']) document.addEventListener(event, e => {
@@ -2291,6 +2445,12 @@ function bind() {
     $('#authoredTimelineFile').value = '';
     $('#illustratedLessonFile').value = '';
     $('#illustratedLessonPng').value = '';
+    $('#authoredBibliographyFile').value = '';
+    $('#authoredProcedureFile').value = '';
+    $('#authoredSidenoteFile').value = '';
+    $('#inlineFigureFile').value = '';
+    $('#inlineFigurePng').value = '';
+    $('#parallelTextFile').value = '';
     $('#authoredEpigraphFile').value = '';
     $('#authoredLetterFile').value = '';
     $('#annalRecordFile').value = '';

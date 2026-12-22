@@ -1,4 +1,5 @@
 import json
+from io import BytesIO
 import os
 import stat
 import subprocess
@@ -7,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from editorial_proposal import approve, encode_proposal, make_proposal, read_bounded
 
@@ -68,6 +69,29 @@ class EditorialProposalTests(unittest.TestCase):
             with patch.object(os.path, "samestat", return_value=False):
                 with self.assertRaisesRegex(ValueError, "changed"):
                     read_bounded(source, 1024)
+
+    def test_bounded_read_sizes_requests_from_descriptor_and_limits_late_growth(self):
+        def read_case(data, size, maximum, requests, expected):
+            info = SimpleNamespace(st_mode=stat.S_IFREG, st_dev=1, st_ino=2, st_size=size)
+            with BytesIO(data) as fake:
+                fake.fileno = Mock(return_value=42)
+                spy = Mock(wraps=fake.read)
+                fake.read = spy
+                with (patch.object(Path, "lstat", return_value=info),
+                      patch.object(os, "open", return_value=42),
+                      patch.object(os, "fdopen", return_value=fake),
+                      patch.object(os, "fstat", return_value=info)):
+                    if expected is None:
+                        with self.assertRaisesRegex(ValueError, "size"):
+                            read_bounded(Path("unopened"), maximum)
+                    else:
+                        self.assertEqual(read_bounded(Path("unopened"), maximum), expected)
+                self.assertEqual(spy.call_args_list, [call(n) for n in requests])
+
+        read_case(b"abc", 3, 128 * 1024**2, [4], b"abc")
+        read_case(b"abc", 3, 2, [], None)
+        read_case(b"abc", 1, 3, [2, 2, 1], b"abc")
+        read_case(b"abcd", 1, 3, [2, 2], None)
 
     def test_selected_literal_is_exact_once_and_other_occurrences_are_preserved(self):
         raw = b"The old bridge\r\n\r\nLook at the old bridge.\r\n"

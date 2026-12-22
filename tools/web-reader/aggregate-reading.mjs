@@ -46,12 +46,12 @@ function normalizedReport(report,scope,boundSha256){
     const counts=METRICS.map(metric=>row[metric]);
     if(counts.some(value=>!Number.isInteger(value)||value<0||value>9999))
       throw Error('报告次数必须为 0–9999 的整数。');
-    return [row.chapter_id,...counts];
-  }).sort((a,b)=>codePointOrder(a[0],b[0]));
+    return [row.chapter_id,...counts.map(value=>Math.min(PER_REPORT_COUNT_CAP,value))];
+  }).filter(([, ...counts])=>counts.some(Boolean)).sort((a,b)=>codePointOrder(a[0],b[0]));
 }
 
-/** Suppress each chapter × metric independently. Distinct means report
- * documents, not readers, devices, accounts or a consent-service record. */
+/** Suppress each chapter × metric independently. Threshold support counts distinguishable report
+ * contributions after clipping and dropping zero-only rows, not readers or devices. */
 export function aggregateReadingReports(reports,rawScope,minimum=THRESHOLD_MIN){
   return aggregateReports(reports,rawScope,minimum,null);
 }
@@ -66,6 +66,7 @@ function aggregateReports(reports,rawScope,minimum,boundSha256){
   for(const report of reports){
     const rows=normalizedReport(report,scope,boundSha256);
     // Canonical content is temporary memory only, not a fingerprint or output field.
+    if(!rows.length)continue;
     const canonical=JSON.stringify(rows);
     if(documents.has(canonical))continue;
     documents.add(canonical);
@@ -75,7 +76,7 @@ function aggregateReports(reports,rawScope,minimum,boundSha256){
       counts.forEach((value,i)=>{
         if(!value)return;
         bucket[i].support+=1;
-        bucket[i].total+=Math.min(PER_REPORT_COUNT_CAP,value);
+        bucket[i].total+=value;
       });
     }
   }

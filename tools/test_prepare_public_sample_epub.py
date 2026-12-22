@@ -19,6 +19,40 @@ from autobookforge.core.splitter import BookSplit, Chapter
 
 
 class PublicSampleTest(TestCase):
+    def test_explicit_editorial_trial_marker_is_live_and_acceptance_bound(self):
+        with TemporaryDirectory() as scratch:
+            root=Path(scratch)
+            source=root/"private.epub"; selection=root/"select.json"; public=root/"public.json"; output=root/"sample.epub"
+            build_epub(BookSplit("Internal",[Chapter(0,"Opening","Selected public original.\nInternal adjacent paragraph."),Chapter(1,"Internal chapter","Hidden source prose.")]),str(source),author="Internal author")
+            raw=source.read_bytes(); pin=sha256(raw).hexdigest()
+            order=inspect_epub_spine(raw,pin)["spine"]
+            ordinal=next(r["ordinal"] for r in order if r["title"]=="Opening")
+            selection.write_text(json.dumps({"schema":"autobookforge.epub-public-excerpt-selection.v1","chapters":[{"ordinal":ordinal,"title":"Opening","paragraphs":["Selected public original."]}]}),encoding="utf8")
+            info={"schema":"autobookforge.epub-public-sample.v1","title":"Public sample","author":"Public author","language":"en-GB","notice":"Selected excerpt only."}
+            public.write_text(json.dumps(info),encoding="utf8")
+            plain=preview(source,selection,public,pin)
+            info["presentation"]={"style":"editorial","sample_label":"Sample <only>"}
+            public.write_text(json.dumps(info),encoding="utf8")
+            plan=preview(source,selection,public,pin)
+            self.assertNotEqual(plain["accept"],plan["accept"])
+            with self.assertRaises(ValueError):
+                create_sample(source,selection,public,pin,plain["accept"],output)
+            self.assertFalse(output.exists())
+            result=create_sample(source,selection,public,pin,plan["accept"],output)
+            self.assertEqual(result["output_sha256"],sha256(output.read_bytes()).hexdigest())
+            with ZipFile(output) as archive:
+                files=archive.namelist()
+                self.assertIn("EPUB/styles/sample.css",files)
+                data=b"\n".join(archive.read(name) for name in files)
+                self.assertNotIn(b"Internal",data)
+                self.assertIn(b"Selected public original.",data)
+                for name in ("EPUB/notice.xhtml","EPUB/sample-01.xhtml"):
+                    doc=archive.read(name)
+                    self.assertIn(b'class="abf-public-sample-label">Sample &lt;only&gt;<',doc)
+                    self.assertIn(b'styles/sample.css',doc)
+                self.assertNotIn(b"position:fixed",archive.read("EPUB/styles/sample.css"))
+            self.assertEqual(raw,source.read_bytes())
+
     def test_real_standalone_public_metadata_exact_excerpts_and_one_approved_cta(self):
         with TemporaryDirectory() as scratch:
             root=Path(scratch)

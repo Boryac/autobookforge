@@ -1,0 +1,43 @@
+/* Public edition ledger: explicit versions and dates index the change lists. */
+body { font-family: var(--abf-font-body, serif); line-height: 1.8; }
+.chapter-body { box-sizing: border-box; max-width: 34em; margin-inline: auto; padding-inline: .6em; }
+h1.chapter-title {
+  font-family: var(--abf-font-title, serif);
+  max-width: 19em;
+  margin: 1.8em auto 1.5em;
+  text-align: center;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+section.abf-edition-history { box-sizing: border-box; max-width: 47em; padding-inline: 1em; }
+section.abf-edition-history > h1 { text-align: start; overflow-wrap: anywhere; }
+section.abf-edition-history > ol > li {
+  min-width: 0;
+  background: none;
+  border-inline-start: 0;
+  border-block-start: thin solid currentColor;
+  padding: .9em 0 1.15em;
+  margin: 0;
+}
+section.abf-edition-history > ol > li:last-child { border-block-end: thin solid currentColor; }
+section.abf-edition-history ul > li { overflow-wrap: anywhere; }
+@media screen and (min-width: 46em) {
+  section.abf-edition-history > ol > li {
+    display: grid;
+    grid-template-columns: minmax(0, 11em) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    column-gap: 1.4em;
+  }
+  section.abf-edition-history > ol > li > h2 { grid-column: 1; grid-row: 1; }
+  section.abf-edition-history > ol > li > .abf-edition-date { grid-column: 1; grid-row: 2; }
+  section.abf-edition-history > ol > li > ul {
+    min-width: 0;
+    grid-column: 2;
+    grid-row: 1 / 3;
+    border-inline-start: thin solid currentColor;
+    padding-inline-start: 1.65em;
+  }
+}

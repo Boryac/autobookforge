@@ -539,9 +539,9 @@ class AutoBookPipeline:
         if opts.authored_bibliography is not None and (
             [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
             or any(layout is not None for layout in (*attached_with_composition, opts.authored_system_panel))
-            or opts.page_ornament == "segment" or opts.dry_run
+            or opts.page_ornament == "segment"
         ):
-            return PipelineResult(False, input_path, "", "", message="参考文献仅支持无其他章内结构声明的离线横排 EPUB 导出。")
+            return PipelineResult(False, input_path, "", "", message="参考文献仅支持无其他章内结构声明的离线横排 EPUB。")
         explicit_layout = any(entry is not None for entry in (
             *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography
         ))

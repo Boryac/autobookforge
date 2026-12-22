@@ -83,13 +83,19 @@ class _CompiledRule:
     is_regex: bool  # True 用 expand，False 用字面量
 
 
-def load_rules(rules_path: Optional[str] = None) -> tuple[list[_CompiledRule], dict]:
+def load_rules(rules_path: Optional[str] = None, *,
+               rules_bytes: bytes | None = None) -> tuple[list[_CompiledRule], dict]:
     """加载规则库，返回 (编译规则列表, 原始数据)。"""
-    path = Path(rules_path) if rules_path else DEFAULT_RULES_PATH
-    if not path.exists():
-        return [], {}
-    with open(path, "r", encoding="utf-8") as fh:
-        data = json.load(fh)
+    if rules_bytes is not None:
+        if rules_path is not None:
+            raise ValueError("choose rule snapshot bytes or a path, not both")
+        data = json.loads(rules_bytes.decode("utf-8"))
+    else:
+        path = Path(rules_path) if rules_path else DEFAULT_RULES_PATH
+        if not path.exists():
+            return [], {}
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
 
     compiled: list[_CompiledRule] = []
     for item in data.get("literal", []):
@@ -143,8 +149,9 @@ class RuleEngine:
         min_confidence: float = 0.90,
         categories: Optional[Sequence[str]] = None,
         custom_rule_files: Optional[Sequence[str]] = None,
+        rules_bytes: bytes | None = None,
     ) -> None:
-        self.rules, self.raw = load_rules(rules_path)
+        self.rules, self.raw = load_rules(rules_path, rules_bytes=rules_bytes)
         self.min_confidence = min_confidence
         self.categories = set(categories) if categories else None
         for extra in custom_rule_files or []:

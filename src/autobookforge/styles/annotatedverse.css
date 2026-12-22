@@ -1,0 +1,54 @@
+/* Poetry and apparatus: stanzas read left to right, never flowed between columns. */
+body { font-family: var(--abf-font-body, serif); line-height: 1.8; }
+.chapter-body { box-sizing: border-box; max-width: 44em; margin-inline: auto; }
+.chapter-body > p { max-width: 31em; margin-inline: auto; }
+h1.chapter-title {
+  font-family: var(--abf-font-title, serif);
+  max-width: 21em;
+  margin: 2em auto 1.45em;
+  text-indent: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > .authored-verse {
+  margin: 1.5em 0;
+  padding: 1.25em .6em;
+  border-block: thin solid currentColor;
+}
+.chapter-body .verse-stanza {
+  min-width: 0;
+  margin: 0 0 1.1em;
+  text-align: start;
+  text-indent: 0;
+  break-inside: avoid;
+}
+.chapter-body .verse-stanza:last-child { margin-block-end: 0; }
+.chapter-body .verse-line {
+  line-height: 1.8;
+  padding-inline-start: 1em;
+  text-indent: -1em;
+  overflow-wrap: anywhere;
+  line-break: strict;
+}
+.chapter-body > aside.footnote[role="doc-footnote"] {
+  box-sizing: border-box;
+  margin: 2.1em 0 0;
+  padding: .8em .6em 0;
+  border-block-start: thin solid currentColor;
+  overflow-wrap: anywhere;
+}
+.chapter-body a[role="doc-noteref"]:focus-visible,
+.chapter-body .footnote-back:focus-visible { outline-offset: .18em; }
+@media screen and (min-width: 48em) {
+  div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body > .authored-verse {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 2em;
+    row-gap: 1.2em;
+    padding-inline: 1.25em;
+  }
+  div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body .verse-stanza { margin: 0; }
+  .chapter-body .verse-stanza:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

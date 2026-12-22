@@ -452,6 +452,7 @@ function readerIssuePanel(view,goToSource,currentPageAnchor,previewSource,exactB
     feedback.textContent='';
   }
   form.addEventListener('input',clearPreparedCard);
+  panel.addEventListener('toggle',()=>{if(!panel.open)clearPreparedCard();});
   const usePage=node('button','用本页起始段',{type:'button',class:'button','data-reader-issue-page-anchor':''});
   usePage.addEventListener('click',()=>{
     const anchor=currentPageAnchor();
@@ -515,15 +516,17 @@ function readerIssuePanel(view,goToSource,currentPageAnchor,previewSource,exactB
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     const exact=!!exactDownload&&event.submitter===exactDownload;
-    if(download.disabled||(!exact&&!downloadV1))return;
+    if(!panel.open||!same(issueCatalog,issueHash)||download.disabled||(!exact&&!downloadV1))return;
     const heldCatalog=catalog, hash=window.location.hash;
     download.disabled=true; if(exactDownload)exactDownload.disabled=true;
     clearPreparedCard();
     const requestedDraft=draft;
-    const stillCurrent=()=>draft===requestedDraft&&same(heldCatalog,hash);
+    const paragraphNumber=paragraph.valueAsNumber, issueKind=issue.value;
+    const stillCurrent=()=>panel.open&&draft===requestedDraft&&same(heldCatalog,hash)&&
+      paragraph.valueAsNumber===paragraphNumber&&issue.value===issueKind;
     try {
-      const raw=exact?makeReaderIssueCardV2(heldCatalog,exactBinding,route,paragraph.valueAsNumber,issue.value):
-        await makeReaderIssueCard(heldCatalog,route,paragraph.valueAsNumber,issue.value);
+      const raw=exact?makeReaderIssueCardV2(heldCatalog,exactBinding,route,paragraphNumber,issueKind):
+        await makeReaderIssueCard(heldCatalog,route,paragraphNumber,issueKind);
       if(!stillCurrent())return;
       exactJson.value=raw;
       fallback.hidden=false;
@@ -810,7 +813,7 @@ function readerCommentReview(view,binding,goToSource,clearReturn){
   return panel;
 }
 
-function readerCommentChecklist(view,binding,goToSource){
+function readerCommentChecklist(view,binding,goToSource,carried){
   const panel=node('details',null,{class:'contents','data-reader-comment-checklist':''});
   const origin=catalog,hash=window.location.hash;
   const route={workId:view.work.id,editionId:view.edition.id,chapterId:view.chapter.id};
@@ -822,6 +825,46 @@ function readerCommentChecklist(view,binding,goToSource){
     node('label','\u9009\u62e9\u5f53\u524d\u7248\u672c\u7684\u6838\u5bf9\u6e05\u5355 JSON',{for:input.id}),input,status,groups);
   let version=0;
   const current=ticket=>ticket===version&&panel.isConnected&&panel.open&&catalog===origin&&window.location.hash===hash;
+  function showChecklist(verified,ticket){
+    for(const {chapterId,paragraph,items} of verified.groups){
+      const chapter=view.edition.chapters.find(item=>item.id===chapterId);
+      const row=node('li',null,{'data-reader-comment-checklist-group':''});
+      const locate=node('button',chapter.title+' \u00b7 \u7b2c '+paragraph+' \u6bb5',{
+        type:'button',class:'button','data-reader-comment-checklist-locate':'',
+      });
+      locate.addEventListener('click',()=>{
+        if(!locate.isConnected||!current(ticket))return;
+        if(chapterId===view.chapter.id){goToSource(paragraph);return;}
+        const destination=readLink(view.work,view.edition,chapterId);
+        pendingIssueJump={catalog:origin,hash:destination,paragraph,checklist:{binding,verified}};
+        window.location.hash=destination;
+      });
+      row.append(locate,node('p','\u6e05\u5355\u6761\u76ee\uff1a'+items.map(item=>item.ordinal).join('\u3001')));
+      if(verified.included){
+        const disclosure=node('details',null,{'data-reader-comment-checklist-disclosure':''});
+        const content=node('ol');
+        disclosure.append(node('summary','\u67e5\u770b\u6e05\u5355\u968f\u9644\u7559\u8a00'),content);
+        disclosure.addEventListener('toggle',()=>{
+          content.replaceChildren();
+          if(!disclosure.open||!disclosure.isConnected||!current(ticket))return;
+          for(const {comment} of items){
+            const item=node('li');
+            const body=node('pre',comment);
+            body.style.whiteSpace='pre-wrap';
+            body.style.overflowWrap='anywhere';
+            item.append(body);content.append(item);
+          }
+        });
+        row.append(disclosure);
+      }
+      groups.append(row);
+    }
+    status.textContent='\u5df2\u6838\u5bf9\u7248\u672c\u548c\u6bb5\u843d\u4f4d\u7f6e\u3002';
+  }
+  if(carried?.binding===binding){
+    panel.open=true;
+    showChecklist(carried.verified,version);
+  }
   input.addEventListener('change',async()=>{
     const ticket=++version,file=input.files[0];
     input.value='';
@@ -835,40 +878,7 @@ function readerCommentChecklist(view,binding,goToSource){
       if(bytes.byteLength>MAX_READER_COMMENT_CHECKLIST_BYTES)throw Error();
       const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
       const verified=verifyReaderCommentChecklist(text,origin,binding,route);
-      for(const {chapterId,paragraph,items} of verified.groups){
-        const chapter=view.edition.chapters.find(item=>item.id===chapterId);
-        const row=node('li',null,{'data-reader-comment-checklist-group':''});
-        const locate=node('button',chapter.title+' \u00b7 \u7b2c '+paragraph+' \u6bb5',{
-          type:'button',class:'button','data-reader-comment-checklist-locate':'',
-        });
-        locate.addEventListener('click',()=>{
-          if(!locate.isConnected||!current(ticket))return;
-          if(chapterId===view.chapter.id){goToSource(paragraph);return;}
-          const destination=readLink(view.work,view.edition,chapterId);
-          pendingIssueJump={catalog:origin,hash:destination,paragraph};
-          window.location.hash=destination;
-        });
-        row.append(locate,node('p','\u6e05\u5355\u6761\u76ee\uff1a'+items.map(item=>item.ordinal).join('\u3001')));
-        if(verified.included){
-          const disclosure=node('details',null,{'data-reader-comment-checklist-disclosure':''});
-          const content=node('ol');
-          disclosure.append(node('summary','\u67e5\u770b\u6e05\u5355\u968f\u9644\u7559\u8a00'),content);
-          disclosure.addEventListener('toggle',()=>{
-            content.replaceChildren();
-            if(!disclosure.open||!disclosure.isConnected||!current(ticket))return;
-            for(const {comment} of items){
-              const item=node('li');
-              const body=node('pre',comment);
-              body.style.whiteSpace='pre-wrap';
-              body.style.overflowWrap='anywhere';
-              item.append(body);content.append(item);
-            }
-          });
-          row.append(disclosure);
-        }
-        groups.append(row);
-      }
-      status.textContent='\u5df2\u6838\u5bf9\u7248\u672c\u548c\u6bb5\u843d\u4f4d\u7f6e\u3002';
+      showChecklist(verified,ticket);
     }catch{
       if(current(ticket))status.textContent='\u6e05\u5355\u65e0\u6548\uff0c\u6216\u4e0e\u5f53\u524d\u7248\u672c\u4e0d\u5339\u914d\u3002';
     }
@@ -907,8 +917,13 @@ function notePanel(view,goToSource) {
       exportPending=true;
       download.disabled=true;
       try {
+        const revision=notes.revision;
         const backup=await makeVerifiedNoteBackup(notes.export(),sourceCatalog,{bindEditionContext:true});
         if (!download.isConnected || sourceCatalog!==catalog) return;
+        if (notes.revision!==revision) {
+          feedback.textContent='批注在导出准备期间已变更。未下载，请重新导出。';
+          return;
+        }
         const blob = new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
         if (blob.size>MAX_NOTE_BACKUP_BYTES) throw new Error('\u6279\u6ce8\u5907\u4efd\u8d85\u8fc7 2 MiB\u3002');
         const url = URL.createObjectURL(blob);
@@ -1736,6 +1751,7 @@ function prosePager(view,text,tocPosition,onEnd){
   const authored=new Map();
   const expandedAuthoredNotes=new Set();
   const currentDisclosures=new Map();
+  const directoryEntries=new Map();
   const disclosureWasOpen=new WeakMap();
   let noteReturnAnchor=null;
   for(const note of view.chapter.annotations){
@@ -1757,6 +1773,7 @@ function prosePager(view,text,tocPosition,onEnd){
           noteReturnAnchor=null;
           openAuthoredDisclosure(note.id);
         });
+        directoryEntries.set(note.id,{button,directory});
         item.append(button);entries.append(item);
       }
     }
@@ -1898,7 +1915,18 @@ function prosePager(view,text,tocPosition,onEnd){
           }
           focusOriginalFragment();
         });
-        details.append(node('summary',note.label),node('p',note.text),jumpBack);
+        const returnToDirectory=node('button','返回注释目录',{
+          type:'button',class:'button','data-authored-note-directory-return':note.id,
+        });
+        returnToDirectory.addEventListener('click',()=>{
+          if(!details.isConnected||!details.open||currentDisclosures.get(note.id)!==details)return;
+          const entry=directoryEntries.get(note.id);
+          if(!entry?.button.isConnected||!entry.directory.contains(entry.button))return;
+          entry.directory.open=true;
+          entry.button.focus({preventScroll:true});
+          entry.button.scrollIntoView({block:'nearest'});
+        });
+        details.append(node('summary',note.label),node('p',note.text),jumpBack,returnToDirectory);
         const wasOpen=expandedAuthoredNotes.has(note.id);
         disclosureWasOpen.set(details,wasOpen);
         if(wasOpen)details.open=true;
@@ -2358,7 +2386,8 @@ function render(focus=false) {
           reviewOrigin=origin;
           returnToReview.hidden=false;
         }
-      },clearReviewReturn),readerCommentChecklist(view,exactBinding,pager.locateParagraph));
+      },clearReviewReturn),readerCommentChecklist(view,exactBinding,pager.locateParagraph,
+        issueJump?.catalog===catalog&&issueJump.hash===window.location.hash?issueJump.checklist:null));
   }
   panels.push(notePanel(view,paragraph=>{
     if(paragraph>0){pager.locateParagraph(paragraph);return;}

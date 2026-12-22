@@ -46,7 +46,7 @@ def _read_bundle(path: Path) -> bytes:
             or (before.st_ino and named.st_ino and (before.st_dev,before.st_ino) != (named.st_dev,named.st_ino))
             or not 0 < before.st_size <= _BUNDLE_LIMIT):
             raise ValueError("Unsupported or changed local bundle.")
-        data = stream.read(_BUNDLE_LIMIT + 1)
+        data = stream.read(before.st_size + 1)
         if (len(data) != before.st_size or _identity(before) != _identity(os.fstat(stream.fileno()))
             or _identity(named) != _identity(_regular_leaf(path))):
             raise ValueError("Bundle changed during checking.")

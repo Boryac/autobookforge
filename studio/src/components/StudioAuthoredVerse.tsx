@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { prepareVerseManifest, type StudioVerseManifest } from '../core/authoredVerseManifest';
 
-export function StudioAuthoredVerse({ lines, current, busy, chapterTitle, save }: {
+export function StudioAuthoredVerse({ lines, current, busy, chapterTitle, save, companion }: {
   lines: readonly string[]; current: () => boolean; busy: boolean; chapterTitle: string;
   save: (manifest: StudioVerseManifest) => void;
+  companion?: (manifest: StudioVerseManifest) => ReactNode;
 }) {
   const [first, setFirst] = useState('');
   const [stanzas, setStanzas] = useState('');
@@ -57,6 +58,7 @@ export function StudioAuthoredVerse({ lines, current, busy, chapterTitle, save }
       <details><summary>核对诗节清单 JSON</summary><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(preview, null, 2)}</pre></details>
       <p>只核对诗行与诗节，不预览 EPUB 成品。CLI 会重新核对最终分章和原文。</p>
       <button type="button" disabled={busy} onClick={() => { if (!busy && current()) save(preview); }}>下载诗节清单 JSON</button>
+      {companion?.(preview)}
     </section>}
   </section>;
 }

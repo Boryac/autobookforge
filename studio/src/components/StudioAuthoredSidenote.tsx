@@ -17,6 +17,10 @@ import { MAX_SYSTEM_PANEL_BYTES, type StudioSystemPanelManifest } from '../core/
 import { compositionDraftRows, MAX_COMPOSITION_TXT_BYTES, verifyCompositionOriginal } from '../core/authoredCompositionManifest';
 import { StudioAuthoredSystemPanel } from './StudioAuthoredSystemPanel';
 import { StudioAuthoredEpigraph } from './StudioAuthoredEpigraph';
+import { StudioAnnotatedVerse } from './StudioAnnotatedVerse';
+import { StudioInlineFigure } from './StudioInlineFigure';
+import { StudioParallelText } from './StudioParallelText';
+import { StudioDramaticScript } from './StudioDramaticScript';
 import { StudioAuthoredVerse } from './StudioAuthoredVerse';
 import { StudioAuthoredReferenceTable } from './StudioAuthoredReferenceTable';
 import { StudioAuthoredProcedure } from './StudioAuthoredProcedure';
@@ -38,13 +42,26 @@ const modes = {
   interview: { label: '访谈', max: MAX_INTERVIEW_MANIFEST_BYTES },
   procedure: { label: '技术流程', max: MAX_PROCEDURE_MANIFEST_BYTES },
   'reference-table': { label: '双列参考表', max: MAX_REFERENCE_TABLE_MANIFEST_BYTES },
+  'inline-figure': { label: '段后插图', max: 16 * 1024 },
+  'parallel-text': { label: '双语对照', max: 16 * 1024 },
+  'dramatic-script': { label: '剧本场记', max: 16 * 1024 },
   verse: { label: '诗节', max: MAX_VERSE_MANIFEST_BYTES },
   epigraph: { label: '章前引语', max: MAX_EPIGRAPH_MANIFEST_BYTES },
   'system-panel': { label: '系统面板', max: MAX_SYSTEM_PANEL_BYTES },
 } as const;
 type Mode = keyof typeof modes;
-type Evidence = { current: () => boolean; lines: string[]; sourceName: string;
+type Evidence = { current: () => boolean; lines: string[]; sourceName: string; sourceSha?: string;
   system?: { original: string[]; index: number } };
+
+async function verifySourceDigest(bytes: ArrayBuffer) {
+  try {
+    if (globalThis.crypto?.subtle) {
+      const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
+      return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+  } catch { /* Unpinned individual manifest workflows remain available. */ }
+  return undefined;
+}
 
 export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; chapter?: ChapterDto }) {
   const { busy, dirty, importOrigin, captureStudioBuild } = useStudio();
@@ -63,13 +80,13 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
   const multiChapter = system && source.chapters.length > 1 && source.chapters.every(item =>
     item.blocks[0]?.kind === 'heading' && item.blocks[0].text === item.title);
   const allowed = single || system;
-  const activeMode = single ? mode : (mode === 'timeline' || mode === 'interview' || mode === 'annal-record') && multiChapter ? mode : 'system-panel';
+  const activeMode = single ? mode : (mode === 'timeline' || mode === 'interview' || mode === 'annal-record' || mode === 'dramatic-script' || mode === 'parallel-text' || mode === 'inline-figure' || mode === 'procedure') && multiChapter ? mode : 'system-panel';
   useLayoutEffect(() => {
     setEvidence(null); setSelection(''); setHandedOff(null); setStatus('');
     return () => { generation.current++; };
   }, [source, chapter, allowed, single, system, multiChapter]);
   if (!allowed || !chapter) return null;
-  const fullScope = (next: Mode) => next === 'system-panel' || (next === 'annal-record' && system) || !single;
+  const fullScope = (next: Mode) => next === 'system-panel' || ((next === 'annal-record' || next === 'dramatic-script' || next === 'parallel-text' || next === 'inline-figure' || next === 'procedure') && system) || !single;
   const active = open && evidence?.current() ? evidence : null;
   const preview = activeMode === 'sidenote' && active && selection !== '' ? prepareSidenoteManifest(active.lines, Number(selection)) : null;
 
@@ -92,11 +109,13 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
         const chapters = system ? compositionDraftRows(source) : null;
         const original = chapters && verifyCompositionOriginal(source, chapters, bytes);
         if (index < 0 || !chapters || !original || (!systemMode && chapters[index].length > 500)) throw new Error();
-        setEvidence({ current, lines: chapters[index], sourceName: file.name, system: { original, index } });
+        const sourceSha = await verifySourceDigest(bytes);
+        if (current()) setEvidence({ current, lines: chapters[index], sourceName: file.name, sourceSha, system: { original, index } });
       } else {
         const lines = verifySidenoteTxt(source, currentChapter, new TextDecoder('utf-8', { fatal: true }).decode(bytes));
         if (!lines) throw new Error();
-        setEvidence({ current, lines, sourceName: file.name });
+        const sourceSha = await verifySourceDigest(bytes);
+        if (current()) setEvidence({ current, lines, sourceName: file.name, sourceSha });
       }
     } catch {
       if (current()) setStatus(wholeBookMode && !systemMode ? '请选择完整 UTF-8 原稿，章标题及原段必须与当前书稿一致，所选章最多 500 个非空段。未生成' + modes[activeMode].label + '清单。' : systemMode ? '完整 UTF-8 原稿必须与已导入章题和非空行逐一一致。未生成面板清单。' :
@@ -126,7 +145,7 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
     <button type="button" className="abf-btn tiny" aria-expanded={open && (single || activeMode === 'system-panel')} disabled={busy} onClick={() => {
       ++generation.current; setOpen(!open || (!single && activeMode !== 'system-panel')); setMode(single ? 'sidenote' : 'system-panel'); setEvidence(null); setSelection(''); setHandedOff(null); setStatus('');
     }}>{single ? '制作作者旁注清单' : '制作系统面板清单'}</button>
-    {multiChapter && (['timeline', 'interview', 'annal-record'] as const).map(next => <button key={next} type="button" className="abf-btn tiny"
+    {multiChapter && (['timeline', 'interview', 'annal-record', 'dramatic-script', 'parallel-text', 'inline-figure', 'procedure'] as const).map(next => <button key={next} type="button" className="abf-btn tiny"
       disabled={busy} aria-expanded={open && activeMode === next} onClick={() => {
         ++generation.current; setOpen(!open || activeMode !== next); setMode(next); setEvidence(null);
         setSelection(''); setHandedOff(null); setStatus('');
@@ -168,14 +187,23 @@ export function StudioAuthoredSidenote({ source, chapter }: { source: BookAst; c
       {active && activeMode === 'annal-record' && <StudioAuthoredAnnal lines={active.lines} current={active.current} busy={busy}
         chapterTitle={chapter.title} chapterIndex={active.system?.index} save={download} />}
       {active && activeMode === 'interview' && <StudioAuthoredInterview lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} chapterIndex={active.system?.index} save={download} />}
-      {active && activeMode === 'procedure' && <StudioAuthoredProcedure lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} save={download} />}
+      {active && activeMode === 'procedure' && <StudioAuthoredProcedure lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title}
+        chapterIndex={active.system?.index} sourceName={active.sourceName} sourceSha={active.sourceSha} save={download} />}
       {active && activeMode === 'reference-table' && <StudioAuthoredReferenceTable lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} save={download} />}
-      {active && activeMode === 'verse' && <StudioAuthoredVerse lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} save={download} />}
+      {active && activeMode === 'inline-figure' && <StudioInlineFigure rows={active.lines} chapterIndex={active.system?.index ?? 0}
+        sourceName={active.sourceName} sourceSha={active.sourceSha} current={active.current} busy={busy} />}
+      {active && activeMode === 'parallel-text' && <StudioParallelText rows={active.lines} chapterIndex={active.system?.index ?? 0}
+        sourceName={active.sourceName} sourceSha={active.sourceSha} current={active.current} busy={busy} />}
+      {active && activeMode === 'dramatic-script' && <StudioDramaticScript rows={active.lines} chapterIndex={active.system?.index ?? 0}
+        sourceName={active.sourceName} sourceSha={active.sourceSha} current={active.current} busy={busy} />}
+      {active && activeMode === 'verse' && <StudioAuthoredVerse lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} save={download}
+        companion={verse => active.sourceSha && <StudioAnnotatedVerse key={JSON.stringify(verse)} verse={verse} rows={active.lines}
+          current={active.current} busy={busy} sourceName={active.sourceName} sourceSha={active.sourceSha} />} />}
       {active && activeMode === 'epigraph' && <StudioAuthoredEpigraph lines={active.lines} current={active.current} busy={busy} chapterTitle={chapter.title} save={download} />}
       {active?.system && activeMode === 'system-panel' &&
         <StudioAuthoredSystemPanel lines={active.lines} original={active.system.original} current={active.current} busy={busy}
           chapterIndex={active.system.index} chapterTitle={chapter.title} save={download} />}
-      {active && handedOff === activeMode && handedOff !== 'interview' &&
+      {active && handedOff === activeMode && handedOff !== 'interview' && handedOff !== 'dramatic-script' && handedOff !== 'parallel-text' && handedOff !== 'inline-figure' && handedOff !== 'procedure' &&
         <StudioPythonPreviewHandoff sourceName={active.sourceName} mode={handedOff} />}
       {status && <p role="status">{status}</p>}
     </>}

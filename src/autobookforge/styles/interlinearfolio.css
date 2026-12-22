@@ -1,0 +1,45 @@
+/* Parallel reading in stacked study units, not facing columns. A more
+ * specific selector overrides the shared wide grid without changing XHTML. */
+.abf-parallel .chapter-body {
+  max-width: 39em;
+  margin-inline: auto;
+}
+.abf-parallel .chapter-body > .parallel-text {
+  display: block;
+  box-sizing: border-box;
+  margin-block: 1.7em;
+  padding-block: .85em 1em;
+  border-block: thin solid currentColor;
+}
+.abf-parallel .chapter-body > .parallel-text > p {
+  margin: 0;
+  text-indent: 0;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+  orphans: 2;
+  widows: 2;
+}
+.abf-parallel .chapter-body > .parallel-text > p[dir="rtl"] {
+  text-align: right;
+  text-align: start;
+}
+.abf-parallel .chapter-body > .parallel-text > .parallel-source {
+  font-size: 1.14em;
+  line-height: 1.62;
+  break-after: avoid;
+}
+.abf-parallel .chapter-body > .parallel-text > .parallel-translation {
+  margin-block-start: .75em;
+  margin-inline: .45em;
+  padding-inline-start: .55em;
+  border-inline-start: thin dotted currentColor;
+  font-size: 1em;
+  line-height: 1.66;
+}
+@media screen and (min-width: 40em) {
+  .abf-parallel .chapter-body > .parallel-text > .parallel-translation {
+    margin-inline: 8%;
+    padding-inline-start: .9em;
+  }
+}

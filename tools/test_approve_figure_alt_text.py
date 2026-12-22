@@ -8,10 +8,12 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
 from approve_figure_alt_text import approve, PROPOSAL_SCHEMA, REVIEW_SCHEMA
+from prepare_registered_figure import prepare
 from autobookforge.core.chapter_figure import load_inline_figure
 from autobookforge.core.epub_builder import build_epub
 from autobookforge.core.splitter import BookSplit, Chapter
@@ -105,6 +107,25 @@ class AuthorAltReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "PNG bytes"):
                 approve(registry, proposal, review, "out.json")
             self.assertFalse((root / "out.json").exists())
+
+    def test_live_png_or_notice_changed_after_staging_holds_acceptance(self):
+        for leaf, mismatch in (("origin.txt", "evidence bytes"), ("plate.png", "PNG bytes")):
+            with self.subTest(leaf=leaf), TemporaryDirectory() as folder:
+                root = Path(folder)
+                registry, proposal, review, _, _, _ = self.fixture(root)
+                target = root / leaf
+                original = target.read_bytes()
+
+                def change_after_stage(*args, **kwargs):
+                    actual = prepare(*args, **kwargs)
+                    target.write_bytes(original + b"!")
+                    return actual
+
+                with patch("approve_figure_alt_text.prepare", side_effect=change_after_stage):
+                    with self.assertRaisesRegex(ValueError, mismatch):
+                        approve(registry, proposal, review, "out.json")
+                self.assertFalse((root / "out.json").exists())
+                self.assertFalse(list(root.glob("abf-alt-review-*.json")))
 
     def test_custom_registry_pack_shape_matches_local_companion(self):
         root = Path(__file__).resolve().parents[1] / "skills/examples/alt-text-review"

@@ -24,10 +24,10 @@ class CoverPromoTest(unittest.TestCase):
             image.save(self.cover)
         self.pin = sha256(self.cover.read_bytes()).hexdigest()
 
-    def cli(self, output, source=None, digest=None, scope="local synthetic proof"):
+    def cli(self, output, source=None, digest=None, scope="local synthetic proof", hero=False):
         return subprocess.run(
             [sys.executable, "-B", str(Path(__file__).with_name("prepare_cover_promos.py")),
-             str(source or self.cover), output, "--sha256", digest or self.pin, "--use", scope],
+             str(source or self.cover), output, "--sha256", digest or self.pin, "--use", scope] + (["--hero"] if hero else []),
             capture_output=True,
         )
 
@@ -58,6 +58,33 @@ class CoverPromoTest(unittest.TestCase):
             self.assertEqual((folder / row["file"]).read_bytes(), (self.root / "repeat" / row["file"]).read_bytes())
         self.assertEqual(self.cli("promo").returncode, 2)
         self.assertEqual(self.cover.read_bytes(), original)
+
+    def test_opt_in_hero_keeps_full_cover_pixels_and_legacy_defaults(self):
+        original = self.cover.read_bytes()
+        result = self.cli("hero", hero=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads((self.root / "hero" / "receipt.json").read_bytes())
+        self.assertFalse(receipt["added_copy"])
+        self.assertFalse(receipt["publication_approved"])
+        square, portrait, hero = receipt["outputs"]
+        self.assertEqual((hero["file"], hero["canvas_pixels"], hero["cover_rect_xywh"]),
+                         ("promo-hero.png", [1600, 900], [620, 180, 360, 540]))
+        path = self.root / "hero" / hero["file"]
+        self.assertLessEqual(path.stat().st_size, 8 * 1024 * 1024)
+        self.assertEqual(sha256(path.read_bytes()).hexdigest(), hero["sha256"])
+        with Image.open(path) as image, Image.open(self.cover) as source:
+            self.assertEqual((image.size, image.mode, image.info), ((1600, 900), "RGB", {}))
+            x, y, width, height = hero["cover_rect_xywh"]
+            with image.crop((x, y, x + width, y + height)) as fitted:
+                with source.resize((width, height), Image.Resampling.LANCZOS) as expected:
+                    self.assertEqual(fitted.tobytes(), expected.tobytes())
+        self.assertEqual(self.cli("legacy").returncode, 0)
+        legacy = json.loads((self.root / "legacy" / "receipt.json").read_bytes())
+        self.assertEqual(legacy["outputs"], [square, portrait])
+        self.assertFalse((self.root / "legacy" / "promo-hero.png").exists())
+        self.assertEqual(self.cover.read_bytes(), original)
+        self.assertEqual(self.cli("reject-hero", digest="0" * 64, hero=True).returncode, 2)
+        self.assertFalse((self.root / "reject-hero").exists())
 
     def test_wrong_digest_invalid_cover_and_rotated_input_leave_no_folder(self):
         truncated = self.root / "bad.png"

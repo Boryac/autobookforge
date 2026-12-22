@@ -14,8 +14,8 @@ class AuthoredPreflightInputError(ValueError):
     pass
 
 
-def preflight_authored_manuscript(stream, filename, options, *, script=None, verse=None, note=None, table=None, panel=None, composition=None, chat=None, glossary=None, self_check=None, timeline=None, lesson=None, history=None, annal=None, letter=None, epigraph=None):
-    if options.get("llm") or not any(x is not None for x in (script, verse, note, table, panel, composition, chat, glossary, self_check, timeline, lesson, history, annal, letter, epigraph)):
+def preflight_authored_manuscript(stream, filename, options, *, script=None, verse=None, note=None, table=None, panel=None, composition=None, chat=None, glossary=None, self_check=None, timeline=None, lesson=None, history=None, annal=None, letter=None, epigraph=None, bibliography=None, procedure=None, sidenote=None, figure=None, parallel=None):
+    if options.get("llm") or not any(x is not None for x in (script, verse, note, table, panel, composition, chat, glossary, self_check, timeline, lesson, history, annal, letter, epigraph, bibliography, procedure, sidenote, figure, parallel)):
         raise AuthoredPreflightInputError("请选择选段清单，并关闭 LLM 后再检查。")
     if (not filename.lower().endswith((".txt", ".text")) or len(filename) > 160 or re.search(r'[<>:"/\\|?*\x00-\x1f]', filename)
         or filename.split(".", 1)[0].rstrip(" ").upper() in {
@@ -25,12 +25,12 @@ def preflight_authored_manuscript(stream, filename, options, *, script=None, ver
     if not _CHECK_SLOT.acquire(blocking=False):
         raise AuthoredPreflightInputError("另一份稿件正在检查，请稍后再试。")
     try:
-        return _run_check(stream, filename, options, script, verse, note, table, panel, composition, chat, glossary, self_check, timeline, lesson, history, annal, letter, epigraph)
+        return _run_check(stream, filename, options, script, verse, note, table, panel, composition, chat, glossary, self_check, timeline, lesson, history, annal, letter, epigraph, bibliography, procedure, sidenote, figure, parallel)
     finally:
         _CHECK_SLOT.release()
 
 
-def _run_check(stream, filename, options, script, verse, note, table, panel, composition, chat, glossary, self_check, timeline, lesson, history, annal, letter, epigraph):
+def _run_check(stream, filename, options, script, verse, note, table, panel, composition, chat, glossary, self_check, timeline, lesson, history, annal, letter, epigraph, bibliography, procedure, sidenote, figure, parallel):
     data = stream.read(MANUSCRIPT_MAX_BYTES + 1)
     if not data or len(data) > MANUSCRIPT_MAX_BYTES:
         raise AuthoredPreflightInputError("选段检查要求非空 TXT，且不超过 1 MiB。")
@@ -47,12 +47,18 @@ def _run_check(stream, filename, options, script, verse, note, table, panel, com
             dramatic_script=script, authored_verse=verse, scholarly_note=note, reference_table=table,
             authored_system_panel=panel, authored_composition=composition, authored_chat=chat, authored_glossary=glossary,
             authored_self_check=self_check,
-            authored_timeline=timeline, illustrated_lesson=lesson, public_edition_history=history, annal_record=annal, authored_letter=letter, authored_epigraph=epigraph,
+            authored_timeline=timeline, illustrated_lesson=lesson, public_edition_history=history, annal_record=annal, authored_letter=letter, authored_epigraph=epigraph, authored_bibliography=bibliography, authored_procedure=procedure, authored_sidenote=sidenote, inline_figure=figure, parallel_text=parallel,
         ))
     response = {"ready": result.success, "message": (
         "选段匹配通过；本次未导出 EPUB。" if result.success
         else "选段未通过：请检查章节编号、原文是否唯一匹配，以及选段是否互相重叠。"
     )}
+    if verse is not None and note is not None and result.success:
+        response["checked_verse_and_note"] = True
+    if parallel is not None and result.success:
+        response["checked_parallel_pairs"] = len(parallel) if isinstance(parallel, tuple) else 1
+    if figure is not None and result.success:
+        response["checked_figure_png_sha256"] = figure.sha256
     if lesson is not None and result.success:
         response["checked_lesson_png_sha256"] = lesson.figure.sha256
     if history is not None:

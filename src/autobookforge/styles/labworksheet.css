@@ -1,0 +1,46 @@
+/* Instruction worksheet: preparation and procedure, then the sign-off row. */
+body { font-family: var(--abf-font-body, serif); line-height: 1.72; }
+.chapter-body { box-sizing: border-box; max-width: 51em; margin-inline: auto; padding-inline: .75em; }
+.chapter-body > p { max-width: 35em; margin-inline: auto; }
+h1.chapter-title {
+  max-width: 22em;
+  margin: 1.8em auto 1.2em;
+  font-family: var(--abf-font-title, serif);
+  text-indent: 0;
+  text-align: start;
+  line-height: 1.36;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > .abf-procedure { min-width: 0; border-block: thin solid currentColor; }
+.chapter-body > .abf-procedure > * {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: .72em .65em .84em;
+  border-block-end: thin solid currentColor;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-procedure > :last-child { border-block-end: 0; }
+.chapter-body > .abf-procedure > h2 { margin: 0; font-size: 1.23em; text-indent: 0; }
+.chapter-body > .abf-procedure > :is(div, aside) > h3 { margin: 0 0 .4em; break-after: avoid; }
+.chapter-body > .abf-procedure :is(ol, ul) { margin: 0; padding-inline-start: 1.42em; }
+.chapter-body > .abf-procedure :is(div, aside) > p { margin: 0; }
+.chapter-body > .abf-procedure .abf-procedure-caution { border-inline-start: 0; }
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body > .abf-procedure {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
+    .chapter-body > .abf-procedure > * { grid-column: 1 / -1; }
+    .chapter-body > .abf-procedure > .abf-procedure-preparation,
+    .chapter-body > .abf-procedure > .abf-procedure-verification:not(:last-child) {
+      grid-column: 1;
+      border-inline-end: thin solid currentColor;
+    }
+    .chapter-body > .abf-procedure > .abf-procedure-preparation + .abf-procedure-steps,
+    .chapter-body > .abf-procedure > .abf-procedure-caution { grid-column: 2; }
+    .chapter-body > .abf-procedure > .abf-procedure-verification,
+    .chapter-body > .abf-procedure > .abf-procedure-caution { border-block-end: 0; }
+  }
+}

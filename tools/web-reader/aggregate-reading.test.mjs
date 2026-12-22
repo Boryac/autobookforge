@@ -32,6 +32,16 @@ test('identical documents deduplicate across field order/row order, and do not e
  assert.equal('duplicates' in result,false);
  assert.throws(()=>aggregateReadingReports(items,scope,4),/最少 5/);
 });
+test('cap-equivalent values and zero-only padding do not inflate distinct contributions',()=>{
+ const extendedScope={...scope,chapter_ids:[...scope.chapter_ids,'padding-a','padding-b','padding-c','padding-d']};
+ const clones=Array.from({length:5},(_,i)=>report(row('common',100+i),
+  ...extendedScope.chapter_ids.slice(1,i+1).map(chapter=>row(chapter,0))));
+ assert.deepEqual(aggregateReadingReports(clones,extendedScope).chapters,[]);
+ assert.deepEqual(aggregateReadingReports([...clones,...fixture().slice(0,4)],extendedScope).chapters,
+  [{work_id:'atlas',edition_id:'first',chapter_id:'common',chapter_opens:500}]);
+ assert.throws(()=>aggregateReadingReports([...clones,report(row('outside',0))],extendedScope),/范围/);
+ assert.throws(()=>aggregateReadingReports([...clones,report(row('padding-a',0),row('padding-a',0))],extendedScope),/重复/);
+});
 test('forbids mixed work or edition, unknown chapters, extra/unsafe fields, duplicate rows and unbounded counts',()=>{
  for(const key of ['work_id','edition_id','chapter_id']){
   const data=report({...row('common',1),[key]:'unknown'});

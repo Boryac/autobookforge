@@ -52,6 +52,23 @@ class PrintHandoffTest(unittest.TestCase):
             self.assertFalse(match["spine_computed_from_pages"])
             self.assertEqual(match["cover"]["canvas_mm"],["314","216"])
             self.assertEqual(match["cover"]["panel_order"],["back","spine","front"])
+            selected = check(selected_front_sha=dig(front), cover_min_ppi=54)
+            self.assertEqual(selected["status"], "match")
+            front_geometry = selected["cover"]["artwork"]["front"]
+            self.assertEqual(front_geometry, {"sha256":dig(front), "pixels":[300,450],
+                "inside_trim_mm":["140","210"], "inset_from_panel_trim_mm":["4","0"],
+                "effective_ppi":"54.43"})
+            resolution_hold = check(cover_min_ppi=55)
+            self.assertEqual((resolution_hold["reason"], resolution_hold["panels_held"]),
+                             ("cover_art_below_minimum_ppi", ["back","front"]))
+            self.assertEqual(check(selected_front_sha=dig(back))["reason"], "selected_front_art_differs")
+            self.assertEqual(check(cover_min_ppi=True)["reason"], "unsupported_cover_art_criteria")
+            wrong_pixels = root / "wrong-pixels.json"
+            payload = json.loads(receipt.read_bytes())
+            payload["front"]["pixels"] = [3000,4500]
+            wrong_pixels.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(check(r=wrong_pixels,receipt_sha=dig(wrong_pixels))["reason"],
+                             "unsupported_wrap_or_receipt_geometry")
             self.assertTrue(check(w=guide,wrap_sha=dig(guide))["cover"]["nonprinting_guides"])
             self.assertEqual(check(page_count=3)["reason"],"interior_page_count_differs")
             self.assertEqual(check(spine="13")["reason"],"cover_geometry_differs")

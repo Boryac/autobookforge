@@ -6,10 +6,20 @@ from .chapter_figure import _read_local_file
 from .parallel_text import MAX_PARALLEL_PAIRS, ParallelSelection, ParallelText
 
 
+PARALLEL_TEXT_MANIFEST_BYTES = 16 * 1024
+
+
 def load_parallel_text(path: str | Path) -> ParallelSelection:
     path = Path(path)
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Parallel text manifest must be a local JSON file.")
+
+    return parse_parallel_text(_read_local_file(path, PARALLEL_TEXT_MANIFEST_BYTES))
+
+
+def parse_parallel_text(raw: bytes) -> ParallelSelection:
+    if type(raw) is not bytes or not 0 < len(raw) <= PARALLEL_TEXT_MANIFEST_BYTES:
+        raise ValueError("Parallel text manifest exceeds local limits.")
 
     def unique(pairs):
         fields = {}
@@ -20,7 +30,7 @@ def load_parallel_text(path: str | Path) -> ParallelSelection:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 16 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 parallel text manifest.") from exc
     if isinstance(data, dict) and data.keys() == {"pairs"}:

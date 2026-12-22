@@ -26,3 +26,7 @@ On 2026-12-22, the actual local proof folder `D:/AutoBookForge-Dot-Validation/la
 ## 补充五种当前样式
 
 另一个本地静态校样 D:/AutoBookForge-Dot-Validation/layout-portfolio-supplement-y2m3p9jk/review.html，95,326 字节，SHA-256 ee3b45646f4c378a24b8c89159e9b2c300f8cd724a3cfb9aa7dfd496d5a392b3，使用确切的书札、选集卷首、竖笺竖排、词目书末表和习读自测五种样书实际 spine。与前面十四种并列复看，不一次加载全部 19 个页面。习读仅保留原生 details/summary 展开状态，不执行原稿脚本，也不能保密答案。两个板不是视觉验收或出版批准。
+
+## 31 款原生候选静态校样
+
+本机 D:/AutoBookForge-Dot-Validation/layout-evidence-36-styles-vzuq6cou 中，review-1.html 包含 16 款（812952 字节，SHA-256 201b5a7e25cb5893f075d4f2a82097a40c15d413d6a7f75df934490b0ab34f64），review-2.html 包含 15 款（1065268 字节，SHA-256 ba8f12f3d8117e008c9c89870652a11afc02165ac16b95739d8842e8c7bc7cbb）。两板均从已通过当前 CSS/原文范围验证的实际 EPUB 抽取，不重新编造样章。本地 jsdom 核对 31 款×两个宽度×两个样式状态共 124 个控件状态，单个 iframe、所选文档与摘要一致。未执行图形浏览器、视觉认定、分页及纸书验收；可供接下来逐页人工审查。

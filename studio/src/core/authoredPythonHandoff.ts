@@ -1,3 +1,6 @@
+import { PROCEDURE_STYLES, type ProcedureStyle } from './authoredProcedureManifest';
+import { EXERCISE_EDITIONS, type ExerciseEdition } from './studioExerciseEdition';
+import { PARALLEL_STYLES, type ParallelStyle } from './studioParallelText';
 import { validCompositionChildName } from './authoredCompositionManifest';
 import { validLessonPngName } from './studioIllustratedLesson';
 
@@ -11,17 +14,21 @@ const flags = {
 } as const;
 export type PythonPreviewMode = keyof typeof flags;
 
+function validSourceName(sourceName: string) {
+  return /^[\p{L}\p{M}\p{N} ._'()-]{1,195}\.[tT][xX][tT](?![\s\S])/u.test(sourceName) &&
+    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(sourceName) && sourceName.trim() === sourceName;
+}
+const local = (name: string) => "'./" + name.replace(/'/g, "''") + "'";
+
 export function buildAuthoredPowerShell(sourceName: string, mode: PythonPreviewMode, style: PythonPreviewStyle,
   children: readonly string[] = []): string | null {
-  if (!/^[\p{L}\p{M}\p{N} ._'()-]{1,195}\.[tT][xX][tT](?![\s\S])/u.test(sourceName) ||
-      /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(sourceName) || sourceName.trim() !== sourceName ||
+  if (!validSourceName(sourceName) ||
       !Object.prototype.hasOwnProperty.call(flags, mode) || !PYTHON_PREVIEW_STYLES.includes(style)) return null;
   if (mode === 'composition' ? (children.length < 2 || children.length > 12 || children.some(name => !validCompositionChildName(name)) ||
       new Set(children.map(name => name.toLowerCase())).size !== children.length) : mode === 'illustrated-lesson' ?
       children.length !== 1 || !validLessonPngName(children[0]) : mode === 'chapter-openers' ?
       children.length < 1 || children.length > 8 || children.some(name => !validLessonPngName(name)) ||
       new Set(children.map(name => name.toLowerCase())).size !== children.length : children.length > 0) return null;
-  const local = (name: string) => "'./" + name.replace(/'/g, "''") + "'";
   const manifest = mode === 'composition' ? 'design.json' : mode + '.json';
   const inputs = [sourceName, manifest, ...children].map(local).join(', ');
   return [
@@ -34,6 +41,69 @@ export function buildAuthoredPowerShell(sourceName: string, mode: PythonPreviewM
     '  $null = New-Item -ItemType Directory -Path $abfOut -ErrorAction Stop',
     '  autobookforge convert ' + local(sourceName) + ' ' + flags[mode] + ' ' + local(manifest) +
       ' --style ' + style + ' --format epub --no-vertical --correct-level 0 --no-llm --no-cover --font-embed none --ornament none --output $abfOut',
+    '}',
+  ].join('\n');
+}
+
+export function buildAnnotatedVersePowerShell(sourceName: string, sourceSha: string): string | null {
+  return buildPinnedPreview(sourceName, sourceSha, ['./verse.json', './scholarly-note.json'], 'annotatedverse',
+    "--authored-verse './verse.json' --scholarly-note './scholarly-note.json'");
+}
+
+export function buildPromptbookPowerShell(sourceName: string, sourceSha: string): string | null {
+  return buildPinnedPreview(sourceName, sourceSha, ['./script.json'], 'promptbook', "--dramatic-script './script.json'");
+}
+
+export function buildParallelTextPowerShell(sourceName: string, sourceSha: string, style: ParallelStyle): string | null {
+  return PARALLEL_STYLES.includes(style) ?
+    buildPinnedPreview(sourceName, sourceSha, ['./parallel.json'], style, "--parallel-text './parallel.json'") : null;
+}
+
+export function buildInlineFigurePowerShell(sourceName: string, sourceSha: string, pngName: string, pngSha: string): string | null {
+  if (!validLessonPngName(pngName) || pngSha.length !== 64 || !/^[0-9a-f]+$/.test(pngSha)) return null;
+  return buildPinnedPreview(sourceName, sourceSha, ['./inline-figure.json', './' + pngName], 'literary',
+    "--inline-figure './inline-figure.json'", { name: pngName, sha: pngSha });
+}
+
+export function buildProcedurePowerShell(sourceName: string, sourceSha: string, style: ProcedureStyle): string | null {
+  return PROCEDURE_STYLES.includes(style) ?
+    buildPinnedPreview(sourceName, sourceSha, ['./procedure.json'], style, "--authored-procedure './procedure.json'") : null;
+}
+
+function buildPinnedPreview(sourceName: string, sourceSha: string, manifests: readonly string[], style: string, args: string,
+  image?: { name: string; sha: string }): string | null {
+  if (!validSourceName(sourceName) || sourceSha.length !== 64 || !/^[0-9a-f]+$/.test(sourceSha)) return null;
+  return [
+    '& {',
+    '  $abfSource = ' + local(sourceName),
+    '  foreach ($abfInput in @($abfSource, ' + manifests.map(name => "'" + name + "'").join(', ') + ')) {',
+    "    if (-not (Test-Path -LiteralPath $abfInput -PathType Leaf)) { throw ('Missing input: ' + $abfInput) }",
+    '  }',
+    "  if ((Get-FileHash -LiteralPath $abfSource -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -cne '" + sourceSha +
+      "') { throw 'Source TXT does not match the reviewed bytes.' }",
+    ...(image ? ["  if ((Get-FileHash -LiteralPath " + local(image.name) + " -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -cne '" +
+      image.sha + "') { throw 'PNG does not match the reviewed bytes.' }"] : []),
+    "  $abfOut = './abf-" + (image ? 'inline-figure' : style) + "-preview'",
+    "  if (Test-Path -LiteralPath $abfOut) { throw 'Output folder already exists. Choose a new folder name.' }",
+    '  $null = New-Item -ItemType Directory -Path $abfOut -ErrorAction Stop',
+    '  autobookforge convert $abfSource ' + args + ' --style ' + style +
+      ' --format epub --no-vertical --correct-level 0 --no-llm --no-cover --font-embed none --ornament none --output $abfOut',
+    '}',
+  ].join('\n');
+}
+
+export function buildExerciseEditionPowerShell(sourceName: string, sourceSha: string, edition: ExerciseEdition): string | null {
+  if (!validSourceName(sourceName) || sourceSha.length !== 64 || !/^[0-9a-f]+$/.test(sourceSha) ||
+      !EXERCISE_EDITIONS.includes(edition)) return null;
+  return [
+    '& {',
+    '  $abfSource = ' + local(sourceName),
+    "  foreach ($abfInput in @($abfSource, './workbook.json')) {",
+    "    if (-not (Test-Path -LiteralPath $abfInput -PathType Leaf)) { throw ('Missing input: ' + $abfInput) }",
+    '  }',
+    "  if ((Get-FileHash -LiteralPath $abfSource -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -cne '" + sourceSha +
+      "') { throw 'Exercise TXT does not match the reviewed bytes.' }",
+    "  autobookforge exercise-edition $abfSource './workbook.json' --edition " + edition + " -o './abf-workbook-" + edition + ".epub'",
     '}',
   ].join('\n');
 }

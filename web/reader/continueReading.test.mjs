@@ -57,7 +57,9 @@ test('continue reading resumes the last chapter only for its edition and active 
     const mode = await rendered('.pager select');
     mode.value='compact';
     mode.dispatchEvent(new window.Event('change'));
-    document.querySelector('.pager button:last-child').click();
+    const next=[...document.querySelectorAll('.pager button')].find(button=>button.textContent==='下一页');
+    assert.ok(next,'the prose pager exposes the next-page control');
+    next.click();
     assert.match(document.querySelector('.prose').textContent,/Last page\./);
     await rendered('#view > .edition-list',()=>{window.location.hash='#work/book';});
     const links = [...document.querySelectorAll('#view > .edition-list a')];

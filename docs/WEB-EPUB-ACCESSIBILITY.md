@@ -20,3 +20,11 @@ The report lists up to eight concrete locations per rule, independently of the c
 ## Export a local advisory handoff
 
 After a verified result appears, choose **Download static advisory JSON**. The Web page checks the current EPUB fingerprint again before exporting the already completed static advisory; it does not rescan the book. A missing, changed, or no-longer-current result is not downloaded. The JSON records exact artifact SHA-256 and byte count, the fixed static rule IDs, complete counts, and only the bounded locator fields listed above. It omits job IDs, titles, prose, file paths and private metadata. The file may list no findings within this scope; unchecked items remain explicit. Download is manual and local, with no upload, accessibility certification or publication approval.
+
+## 补查各阅读条目的文档语言（本地命令）
+
+    python -B tools/check_epub_spine_language.py .\book.epub --sha256 源 EPUB 摘要
+
+此项独立检查读取与摘要一致的实际 EPUB，报告每个 XHTML 根元素的 `lang` 或 `xml:lang` 是否存在并符合所支持的语言标签形状。如果两者同时声明，忽略大小写后必须相同。各阅读条目可以分别声明不同语言，RTL 也不会因不同于包的主语言而被拦截；不从正文、文字方向或字体猜测语言。报告只给出一基书脊位置，不回显原始标签、路径或书稿。不检查段内语言切换、语言标签注册有效性或阅读器朗读，不代表无障碍认证。退出码 0 为此项通过，1 为需核对或当前文件无法验证。
+
+Web 的「检查阅读顺序文档语言」使用同一个静态判定器，但不改变原六项无障碍线索报告。先核对当前 EPUB 的文件指纹，再主动点检查；服务器重新验证同一份快照、限制读取大小及文档数量，并只回报待核对的阅读顺序位置（最多八项）。替换任务或重新核对指纹会清除旧结果。检查不识别正文实际语言，不是无障碍认证。

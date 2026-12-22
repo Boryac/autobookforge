@@ -1,0 +1,54 @@
+/* Promptbook: a stage action spans the sheet; each spoken cue heads its copy. */
+body { font-family: var(--abf-font-body, serif); line-height: 1.75; }
+div.abf-script > .chapter-body {
+  box-sizing: border-box;
+  max-width: 46em;
+  margin-inline: auto;
+  padding-inline: .8em;
+}
+div.abf-script > h1.chapter-title {
+  max-width: 24em;
+  margin: 1.75em auto 1.2em;
+  font-family: var(--abf-font-title, serif);
+  text-indent: 0;
+  text-align: center;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+div.abf-script > h1.chapter-title::before,
+div.abf-script > h1.chapter-title::after { content: none; }
+div.abf-script > .chapter-body > p { max-width: 34em; margin-inline: auto; }
+div.abf-script .dramatic-script > .script-turn {
+  display: block;
+  min-width: 0;
+  max-width: 34em;
+  margin: 0 0 1em;
+  padding: .3em 0;
+}
+div.abf-script .dramatic-script .script-turn > p {
+  margin: 0;
+  text-indent: 0;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+div.abf-script .dramatic-script .script-turn > .script-cue {
+  margin-block-end: .18em;
+  break-after: avoid;
+}
+div.abf-script .dramatic-script > .script-stage {
+  margin: 1.1em 0;
+  padding: .52em .55em;
+  border-block: thin solid currentColor;
+  text-indent: 0;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+@media screen and (min-width: 47em), print {
+  div[class^="abf-indent-"]:not(.abf-vertical) .abf-script .dramatic-script > .script-turn {
+    margin-inline-start: 24%;
+    padding-inline-start: .8em;
+    border-inline-start: thin solid currentColor;
+  }
+}

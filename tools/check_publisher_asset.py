@@ -1,11 +1,13 @@
 """Offline exact-byte and authored-markup preflight; not approval or rights review."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import posixpath
 import re
+import stat
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, BadZipFile
 
@@ -24,10 +26,35 @@ def local_path(path):
 
 
 def bounded_read(stream, limit):
-    data = stream.read(limit + 1)
+    # Only use descriptor sizes for plain files; ZIP and other virtual streams
+    # may not have a descriptor, or may expose one for their backing container.
+    disk = type(stream) is io.FileIO or (
+        type(stream) is io.BufferedReader and type(stream.raw) is io.FileIO
+    )
+    requested = min(8192, limit + 1)
+    if disk:
+        info = os.fstat(stream.fileno())
+        if stat.S_ISREG(info.st_mode):
+            remaining = max(0, info.st_size - stream.tell())
+            if remaining > limit:
+                raise ValueError("input-too-large")
+            requested = remaining + 1
+    data = stream.read(requested)
     if len(data) > limit:
         raise ValueError("input-too-large")
-    return data
+    if not data or (disk and type(stream) is io.BufferedReader and len(data) < requested):
+        return data
+
+    # Virtual streams can return short non-EOF reads; files can grow after
+    # fstat. Keep the overflow sentinel while limiting each fallback read.
+    content = bytearray(data)
+    while True:
+        chunk = stream.read(min(64 * 1024, limit + 1 - len(content)))
+        if not chunk:
+            return bytes(content)
+        if len(content) + len(chunk) > limit:
+            raise ValueError("input-too-large")
+        content.extend(chunk)
 
 
 def check(epub, evidence, manifest):

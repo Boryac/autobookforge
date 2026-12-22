@@ -1,5 +1,6 @@
 """Prepare an explicit batch of static local PNG derivatives; no permission inference."""
 import argparse
+from contextlib import nullcontext
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -36,7 +37,7 @@ def _render(row, original, pixels_left):
     fit = "operation" in row
     if fit:
         bounds = row["fit_box"]
-        if (row["operation"] != "fit" or not isinstance(bounds, list) or len(bounds) != 2
+        if (row["operation"] not in ("fit", "grayscale-fit") or not isinstance(bounds, list) or len(bounds) != 2
                 or any(type(value) is not int or not 1 <= value <= 4096 for value in bounds)):
             raise ValueError("fit needs a [width, height] pixel box from 1 to 4096")
     else:
@@ -78,15 +79,18 @@ def _render(row, original, pixels_left):
                     region = cropped.convert(mode)
             with region:
                 with region.resize((width, height), Image.Resampling.LANCZOS) as render:
-                    render.info.clear()
-                    with BytesIO() as output:
-                        render.save(output, format="PNG", compress_level=6)
-                        derivative = output.getvalue()
+                    grayscale = row.get("operation") == "grayscale-fit"
+                    output_mode = "LA" if use_alpha else "L"
+                    with (render.convert(output_mode) if grayscale else nullcontext(render)) as final:
+                        final.info.clear()
+                        with BytesIO() as output:
+                            final.save(output, format="PNG", compress_level=6)
+                            derivative = output.getvalue()
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError("cannot decode a bounded static PNG or JPEG") from exc
     if len(derivative) > MAX_RENDER_FILE:
         raise ValueError("PNG derivative exceeds 4 MiB")
-    operation = {"operation": "fit", "fit_box": bounds} if fit else {"crop": box}
+    operation = {"operation": row["operation"], "fit_box": bounds} if fit else {"crop": box}
     return derivative, dict(source_size=list(source_size), **operation, resize=[width, height],
                             resize_method="lanczos", derivative_sha256=sha256(derivative).hexdigest())
 

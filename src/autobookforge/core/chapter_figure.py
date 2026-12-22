@@ -62,10 +62,26 @@ def _read_local_file(path: Path, limit: int) -> bytes:
         opened = os.fstat(stream.fileno())
         if not ordinary(opened) or not os.path.samestat(before, opened):
             raise ValueError("Inline figure input changed while being opened.")
-        data = stream.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError("Inline figure input is too large.")
-    return data
+        if opened.st_size > limit:
+            raise ValueError("Inline figure input is too large.")
+        # Size the common-case read from the actual descriptor, not the ceiling.
+        requested = opened.st_size + 1
+        data = stream.read(requested)
+        if len(data) > limit:
+            raise ValueError("Inline figure input is too large.")
+        if len(data) < requested:
+            return data
+
+        # The file grew after fstat. Continue to EOF without ever reading more
+        # than limit + 1 bytes in total, including the overflow sentinel.
+        grown = bytearray(data)
+        while True:
+            chunk = stream.read(min(64 * 1024, limit + 1 - len(grown)))
+            if not chunk:
+                return bytes(grown)
+            if len(grown) + len(chunk) > limit:
+                raise ValueError("Inline figure input is too large.")
+            grown.extend(chunk)
 
 
 def load_inline_figure(path: str | os.PathLike[str]) -> InlineFigureSpec | InlineFigureCollection:

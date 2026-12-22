@@ -1,0 +1,47 @@
+/* Teaching desk: question and worked answer align; teaching notes read below. */
+body { font-family: var(--abf-font-body, serif); line-height: 1.76; }
+.chapter-body { box-sizing: border-box; max-width: 46em; margin-inline: auto; padding-inline: .8em; }
+h1.chapter-title {
+  max-width: 24em;
+  margin: 1.55em auto 1.25em;
+  font-family: var(--abf-font-title, serif);
+  text-align: start;
+  text-indent: 0;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > .teacher-worksheet {
+  border-block: thin solid currentColor;
+}
+.chapter-body > .teacher-worksheet > * {
+  min-width: 0;
+  padding: .72em .6em .86em;
+}
+.chapter-body > .teacher-worksheet > * > h2 {
+  font-size: 1.16em;
+  line-height: 1.35;
+  margin: 0 0 .45em;
+}
+.chapter-body > .teacher-worksheet > * > p { margin: 0; }
+.chapter-body > .teacher-worksheet > .teacher-worksheet-guidance {
+  border-inline-start: 0;
+  border-block-start: thin solid currentColor;
+}
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    .chapter-body > div.teacher-worksheet {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0;
+      align-items: stretch;
+    }
+    .chapter-body > .teacher-worksheet > .teacher-worksheet-prompt {
+      grid-column: 1;
+      border-inline-end: thin solid currentColor;
+      border-block-end: 0;
+    }
+    .chapter-body > .teacher-worksheet > .teacher-worksheet-solution { grid-column: 2; }
+    .chapter-body > .teacher-worksheet > .teacher-worksheet-guidance { grid-column: 1 / -1; }
+  }
+}

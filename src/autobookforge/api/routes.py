@@ -50,7 +50,7 @@ from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub
 from .artifact_spine import ArtifactSpineError, inspect_epub_spine
 from .artifact_comparison import compare_uploaded_epub, view_epub_pair
 from .artifact_channel import LOCAL_REVIEW_PRESET, check_local_editorial_channel
-from .artifact_accessibility import advise_epub_accessibility
+from .artifact_accessibility import advise_epub_accessibility, advise_epub_spine_language
 from .artifact_delivery import preflight_epub_delivery
 from .artifact_isbn import isbn13, review_epub_isbn
 from .artifact_review import REVIEW_CARD_LIMIT, ReviewCardError, make_review_request, validate_review_response
@@ -67,6 +67,11 @@ from .public_history_upload import read_uploaded_public_history
 from .annal_upload import read_uploaded_annal
 from .authored_letter_upload import read_uploaded_authored_letter
 from .authored_epigraph_upload import read_uploaded_authored_epigraph
+from .authored_bibliography_upload import read_uploaded_authored_bibliography
+from .authored_procedure_upload import read_uploaded_authored_procedure
+from .authored_sidenote_upload import read_uploaded_authored_sidenote
+from .inline_figure_upload import read_uploaded_inline_figure
+from .parallel_text_upload import read_uploaded_parallel_text
 from .composition_upload import (
     bind_composition_source, issue_composition_approval, matches_composition_approval, read_uploaded_composition,
 )
@@ -236,6 +241,12 @@ def upload(
     annal_record_file: Optional[UploadFile] = File(None),
     authored_letter_file: Optional[UploadFile] = File(None),
     authored_epigraph_file: Optional[UploadFile] = File(None),
+    authored_bibliography_file: Optional[UploadFile] = File(None),
+    authored_procedure_file: Optional[UploadFile] = File(None),
+    authored_sidenote_file: Optional[UploadFile] = File(None),
+    parallel_text_file: Optional[UploadFile] = File(None),
+    inline_figure_file: Optional[UploadFile] = File(None),
+    inline_figure_png: Optional[UploadFile] = File(None),
     public_history_confirmed: bool = Form(False),
     authored_composition_file: Optional[UploadFile] = File(None),
     authored_composition_children: Optional[list[UploadFile]] = File(None),
@@ -249,7 +260,81 @@ def upload(
         raise HTTPException(status_code=400, detail="仅支持 TXT 文件")
 
     requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
-    script = verse = note = table = panel = chat = glossary = self_check = timeline = lesson = history = annal = letter = epigraph = None
+    script = verse = note = table = panel = chat = glossary = self_check = timeline = lesson = history = annal = letter = epigraph = bibliography = procedure = sidenote = figure = parallel = None
+    if parallel_text_file is not None:
+        try:
+            parallel = read_uploaded_parallel_text(
+                parallel_text_file.file, parallel_text_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file, annal_record_file, authored_letter_file, authored_epigraph_file, authored_bibliography_file,
+                    authored_procedure_file, authored_sidenote_file, inline_figure_file, inline_figure_png,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if inline_figure_file is not None or inline_figure_png is not None:
+        try:
+            figure = read_uploaded_inline_figure(
+                (inline_figure_file.filename, inline_figure_file.file) if inline_figure_file is not None else None,
+                (inline_figure_png.filename, inline_figure_png.file) if inline_figure_png is not None else None,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file, annal_record_file, authored_letter_file, authored_epigraph_file,
+                    authored_bibliography_file, authored_procedure_file, authored_sidenote_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_sidenote_file is not None:
+        try:
+            sidenote = read_uploaded_authored_sidenote(
+                authored_sidenote_file.file, authored_sidenote_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file, annal_record_file, authored_letter_file, authored_epigraph_file, authored_bibliography_file,
+                    authored_procedure_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_procedure_file is not None:
+        try:
+            procedure = read_uploaded_authored_procedure(
+                authored_procedure_file.file, authored_procedure_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file, annal_record_file, authored_letter_file, authored_epigraph_file, authored_bibliography_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_bibliography_file is not None:
+        try:
+            bibliography = read_uploaded_authored_bibliography(
+                authored_bibliography_file.file, authored_bibliography_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                    authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+                    public_history_file, annal_record_file, authored_letter_file, authored_epigraph_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     if authored_epigraph_file is not None:
         try:
             epigraph = read_uploaded_authored_epigraph(
@@ -468,7 +553,7 @@ def upload(
         try:
             result = preflight_authored_manuscript(
                 source_stream, file.filename, opts, script=script, verse=verse, note=note, table=table,
-                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check, timeline=timeline, lesson=lesson, history=history, annal=annal, letter=letter, epigraph=epigraph,
+                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check, timeline=timeline, lesson=lesson, history=history, annal=annal, letter=letter, epigraph=epigraph, bibliography=bibliography, procedure=procedure, sidenote=sidenote, figure=figure, parallel=parallel,
             )
             if composition_input_digest is not None and result["ready"]:
                 result["composition_approval"] = issue_composition_approval(composition_input_digest)
@@ -494,7 +579,7 @@ def upload(
                              authored_glossary=glossary, authored_self_check=self_check,
                              authored_timeline=timeline, illustrated_lesson=lesson,
                              public_edition_history=history, annal_record=annal, authored_letter=letter,
-                             authored_epigraph=epigraph)
+                             authored_epigraph=epigraph, authored_bibliography=bibliography, authored_procedure=procedure, authored_sidenote=sidenote, inline_figure=figure, parallel_text=parallel)
         return job, size
 
     try:
@@ -700,6 +785,11 @@ def import_epub_review_response(job_id: str, sha256: str = Form(...), request_ca
             response_card.file.read(REVIEW_CARD_LIMIT + 1), request_card.encode("utf-8"), data, digest,
         ),
     )
+
+
+@router.get("/jobs/{job_id}/artifact-spine-language")
+def get_epub_spine_language(job_id: str, sha256: str):
+    return _read_current_epub_view(job_id, sha256, advise_epub_spine_language)
 
 
 @router.get("/jobs/{job_id}/artifact-accessibility")

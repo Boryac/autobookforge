@@ -24,7 +24,9 @@ import { StudioAuthoredSidenote } from './StudioAuthoredSidenote';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { PortableStudioDraft } from './PortableStudioDraft';
+import { StudioExerciseEdition } from './StudioExerciseEdition';
 import { StudioPublicEditionHistory } from './StudioPublicEditionHistory';
+import { StudioPublicEpubSample } from './StudioPublicEpubSample';
 import { BookMetadataEditor } from './BookMetadataEditor';
 import { StudioImportProvenance } from './StudioImportProvenance';
 import { EpubImportDetails } from './EpubImportDetails';
@@ -498,6 +500,8 @@ export function StudioMode() {
       <StudioImportProvenance />
       <BookMetadataEditor source={ast} />
       <StudioPublicEditionHistory />
+      <StudioExerciseEdition />
+      <StudioPublicEpubSample />
       <StudioOfflineRuleReview />
       <StudioCorrectionEvidence />
       <StudioGoldReviewPacket />

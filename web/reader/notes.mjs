@@ -134,6 +134,7 @@ export async function verifyNoteBackup(payload,catalog) {
 export function createNoteSession() {
   let enabled = false;
   let sequence = 0;
+  let revision = 0;
   let entries = [];
   const forChapter = (entry, view) =>
     entry.work.id === view.work.id && entry.edition.id === view.edition.id &&
@@ -144,6 +145,7 @@ export function createNoteSession() {
   return {
     get enabled() { return enabled; },
     get size() { return entries.length; },
+    get revision() { return revision; },
     activate() { enabled = true; },
     add(view, paragraph, value) {
       requireEnabled();
@@ -156,6 +158,7 @@ export function createNoteSession() {
       if (entries.length >= MAX_NOTES) throw capacity();
       const entry = {id:++sequence,...location};
       entries.push(entry);
+      revision++;
       return entry;
     },
     restore(payload, catalog) {
@@ -178,6 +181,7 @@ export function createNoteSession() {
       }
       if (entries.length+staged.length>MAX_NOTES) throw capacity();
       for (const note of staged) entries.push({id:++sequence,...note});
+      if(staged.length)revision++;
       return {added:staged.length,duplicates};
     },
     update(view, id, value) {
@@ -192,10 +196,15 @@ export function createNoteSession() {
       if(entries.some((entry,i)=>i!==index&&matchKey(entry)===key))
         throw duplicate();
       entries[index]=updated;
+      revision++;
     },
     list(view) { return entries.filter(entry=>forChapter(entry,view)); },
-    remove(id) { entries = entries.filter(entry=>entry.id!==id); },
-    clear() { entries=[]; enabled=false; },
+    remove(id) {
+      const previous=entries.length;
+      entries=entries.filter(entry=>entry.id!==id);
+      if(entries.length!==previous)revision++;
+    },
+    clear() { if(entries.length)revision++; entries=[]; enabled=false; },
     export() { return {version:1, annotations: structuredClone(entries)}; },
   };
 }

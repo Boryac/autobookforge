@@ -28,10 +28,11 @@ def inspect(raw):
     source=raw.decode("utf-8-sig")
     if source.count("\n")>=12000:
         raise ValueError("source exceeds physical line limit")
-    rule_hash=sha256(read_bounded(DEFAULT_RULES_PATH,2*1024*1024)).hexdigest()
+    rule_snapshot=read_bounded(DEFAULT_RULES_PATH,2*1024*1024)
+    rule_hash=sha256(rule_snapshot).hexdigest()
     # Rule layer only: its offsets are original-text code points. Statistical
     # layer's approximate mapped offsets are not accepted in this exact workflow.
-    result=RuleEngine(min_confidence=MIN_CONFIDENCE).correct(source)
+    result=RuleEngine(min_confidence=MIN_CONFIDENCE,rules_bytes=rule_snapshot).correct(source)
     if sha256(read_bounded(DEFAULT_RULES_PATH,2*1024*1024)).hexdigest()!=rule_hash:
         raise ValueError("local bundled rule file changed during the review")
     offsets, paragraphs, bodies=[],[],[]

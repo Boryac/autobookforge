@@ -35,10 +35,24 @@ def read_bounded(path: Path, maximum: int) -> bytes:
         actual = os.fstat(stream.fileno())
         if not stat.S_ISREG(actual.st_mode) or reparse(actual) or not os.path.samestat(expected, actual):
             raise ValueError("input file changed before it could be read")
-        data = stream.read(maximum + 1)
-    if len(data) > maximum:
-        raise ValueError("input exceeds the supported size")
-    return data
+        if actual.st_size > maximum:
+            raise ValueError("input exceeds the supported size")
+        requested = actual.st_size + 1
+        data = stream.read(requested)
+        if len(data) > maximum:
+            raise ValueError("input exceeds the supported size")
+        if len(data) < requested:
+            return data
+
+        # A growing file still gets at most maximum + 1 bytes in total.
+        grown = bytearray(data)
+        while True:
+            chunk = stream.read(min(64 * 1024, maximum + 1 - len(grown)))
+            if not chunk:
+                return bytes(grown)
+            if len(grown) + len(chunk) > maximum:
+                raise ValueError("input exceeds the supported size")
+            grown.extend(chunk)
 
 
 def check_pair(original: str, replacement: str) -> None:

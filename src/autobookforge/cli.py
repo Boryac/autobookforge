@@ -54,7 +54,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选) / rehearsal(排演候选) / lightserial(轻文候选) / criticalfolio(笺注候选) / featuredesk(特写候选) / letterdesk(书札候选) / anthology(选集候选) / columnleaf(竖笺候选) / lexiconfolio(词目候选) / practicefolio(习读候选) / chronograph(年谱候选) / interviewdesk(访谈候选) / readalong(共读候选) / thresholdfolio(题辞候选) / workbenchfolio(作业台候选) / gazetteer(方志候选) / referencefolio(文献候选)"
+_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选) / rehearsal(排演候选) / lightserial(轻文候选) / criticalfolio(笺注候选) / featuredesk(特写候选) / letterdesk(书札候选) / anthology(选集候选) / columnleaf(竖笺候选) / lexiconfolio(词目候选) / practicefolio(习读候选) / chronograph(年谱候选) / interviewdesk(访谈候选) / readalong(共读候选) / thresholdfolio(题辞候选) / workbenchfolio(作业台候选) / gazetteer(方志候选) / referencefolio(文献候选) / annotatedverse(诗注候选) / revisionledger(版纪候选) / promptbook(场记候选) / interlinearfolio(行译笺候选) / labworksheet(实验单候选) / citationcabinet(引证匣候选)"
 
 
 def _parse_llm_tasks(spec: Optional[str]) -> Optional[dict]:
@@ -544,12 +544,13 @@ def exercise_edition(
     manifest: Path = typer.Argument(..., help="题目、答案与可选教师说明的本地 JSON"),
     edition: str = typer.Option(..., "--edition", help="student、answer 或 teacher"),
     output: Path = typer.Option(..., "--output", "-o", help="尚不存在的 EPUB 文件"),
+    teacher_style: Optional[str] = typer.Option(None, "--teacher-style", help="仅教师册可选：teacherfolio（讲席候选）"),
 ) -> None:
     """按编者清单分开导出学生册、答案册或教师用册。"""
     from .core.exercise_edition import build_exercise_edition
 
     try:
-        artifact = build_exercise_edition(source, manifest, output, edition)
+        artifact = build_exercise_edition(source, manifest, output, edition, teacher_style=teacher_style)
     except (OSError, ValueError) as exc:
         typer.secho(f"练习分册无法导出：{exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
@@ -737,7 +738,7 @@ def fonts(
         )
     typer.echo("")
     typer.echo("风格默认角色字体：")
-    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio", "rehearsal", "lightserial", "criticalfolio", "featuredesk", "letterdesk", "anthology", "columnleaf", "lexiconfolio", "practicefolio", "chronograph", "interviewdesk", "readalong", "thresholdfolio", "workbenchfolio", "gazetteer", "referencefolio"):
+    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio", "rehearsal", "lightserial", "criticalfolio", "featuredesk", "letterdesk", "anthology", "columnleaf", "lexiconfolio", "practicefolio", "chronograph", "interviewdesk", "readalong", "thresholdfolio", "workbenchfolio", "gazetteer", "referencefolio", "annotatedverse", "revisionledger", "promptbook", "interlinearfolio", "labworksheet", "citationcabinet"):
         mark = " <=" if style and style == sid else ""
         typer.echo("  %-9s %s%s" % (sid, reg.roles_for_style(sid), mark))
     typer.echo("")

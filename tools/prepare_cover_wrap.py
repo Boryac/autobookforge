@@ -40,13 +40,7 @@ def _dimensions(trim_width_mm, trim_height_mm, spine_mm, bleed_mm):
     return w, h, spine, bleed
 
 
-def _cover(path, digest, *, limit):
-    if (str(path).startswith(("\\\\", "//")) or not leaf(path.name) or path.suffix.lower() != ".png"
-            or not isinstance(digest, str) or not DIGEST.fullmatch(digest)):
-        raise ValueError("cover art must be explicitly named local PNG with a lowercase SHA-256")
-    data = read_regular(path, limit)
-    if sha256(data).hexdigest() != digest:
-        raise ValueError("cover art differs from its pinned SHA-256")
+def _decode_cover(data):
     try:
         with Image.open(BytesIO(data), formats=("PNG",)) as probe:
             size = probe.size
@@ -60,6 +54,17 @@ def _cover(path, digest, *, limit):
             image.load()
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError("cannot fully decode the selected cover PNG") from exc
+    return size
+
+
+def _cover(path, digest, *, limit):
+    if (str(path).startswith(("\\\\", "//")) or not leaf(path.name) or path.suffix.lower() != ".png"
+            or not isinstance(digest, str) or not DIGEST.fullmatch(digest)):
+        raise ValueError("cover art must be explicitly named local PNG with a lowercase SHA-256")
+    data = read_regular(path, limit)
+    if sha256(data).hexdigest() != digest:
+        raise ValueError("cover art differs from its pinned SHA-256")
+    size = _decode_cover(data)
     return data, {"filename": path.name, "sha256": digest, "pixels": list(size)}
 
 

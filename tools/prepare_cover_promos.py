@@ -1,4 +1,4 @@
-"""Render two bounded artwork-only promo PNGs from an explicitly selected local cover."""
+"""Render bounded artwork-only promo PNGs from an explicitly selected local cover."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -15,6 +15,7 @@ FORMATS = (
     ("promo-square.png", (1080, 1080), (780, 876)),
     ("promo-portrait.png", (1080, 1440), (900, 1194)),
 )
+HERO_FORMAT = ("promo-hero.png", (1600, 900), (920, 540))
 PAPER = (245, 241, 234)
 MAX_SOURCE = 8 * 1024 * 1024
 
@@ -49,7 +50,7 @@ def _render(cover, canvas_size, fit_box):
     return artifact, [x, y, width, height]
 
 
-def prepare(source, output, *, expected_sha256, scope):
+def prepare(source, output, *, expected_sha256, scope, hero=False):
     source = Path(source)
     expected_format = {".jpg":"JPEG", ".jpeg":"JPEG", ".png":"PNG"}.get(source.suffix.lower())
     if (str(source).startswith(("\\\\", "//")) or not leaf(source.name) or not expected_format
@@ -83,7 +84,8 @@ def prepare(source, output, *, expected_sha256, scope):
             if image.getexif().get(274, 1) != 1:
                 raise ValueError("cover is not stored upright; review and re-pin an upright derivative")
             with image.convert("RGBA") as cover:
-                for name, canvas_size, fit_box in FORMATS:
+                formats = (*FORMATS, HERO_FORMAT) if hero else FORMATS
+                for name, canvas_size, fit_box in formats:
                     artifact, placement = _render(cover, canvas_size, fit_box)
                     prepared.append((name, artifact, {"file":name,"canvas_pixels":list(canvas_size),
                                                       "cover_rect_xywh":placement,"sha256":sha256(artifact).hexdigest()}))
@@ -108,6 +110,7 @@ def main():
     parser.add_argument("output", help="new directory name beside the local cover")
     parser.add_argument("--sha256", required=True, dest="expected_sha256")
     parser.add_argument("--use", required=True, dest="scope")
+    parser.add_argument("--hero", action="store_true", help="also render a 1600x900 landscape hero")
     args = parser.parse_args()
     try:
         print(json.dumps(prepare(**vars(args)), ensure_ascii=False))

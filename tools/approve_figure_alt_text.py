@@ -10,7 +10,7 @@ import sys
 from unicodedata import category
 
 from editorial_proposal import read_bounded, write_new
-from prepare_registered_figure import DIGEST, KEY, leaf, prepare
+from prepare_registered_figure import DIGEST, KEY, leaf, prepare, registered_figure_row
 from check_publisher_asset import unique_fields
 
 
@@ -90,6 +90,16 @@ def approve(registry: Path, proposal: Path, review: Path, output: str) -> dict:
                 or receipt["evidence_sha256"] != entry["evidence_sha256"]
                 or read_bounded(registry, REGISTRY_LIMIT) != registry_raw):
             raise ValueError("registry preparation does not match the exact reviewed records")
+        # The staged sidecar contains a PNG pin, but no source-notice pin.
+        # Revalidate both live adjacent files against the reviewed registry
+        # before publishing the sidecar; the stage receipt alone is historical.
+        fresh, evidence_pin = registered_figure_row(
+            folder, registered["assets"], selected["asset_id"], accepted["human_use_scope"],
+            accepted["chapter_index"], anchor=accepted.get("after_paragraph"),
+            chapter_title=accepted.get("chapter_title"), alt=alt, caption=accepted["caption"],
+        )
+        if fresh != manifest or evidence_pin != entry["evidence_sha256"]:
+            raise ValueError("figure bytes no longer match the reviewed handoff")
         write_new(destination, final)
     finally:
         if written_stage:

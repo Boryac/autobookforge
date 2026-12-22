@@ -256,6 +256,13 @@
                 <button type="button" data-value="thresholdfolio" data-layout-candidate aria-pressed="false"><span>题辞</span><small>已选章首题辞与紧随正文在宽屏并排，后续诗节和正文仍按原顺序阅读。</small></button>
                 <button type="button" data-value="workbenchfolio" data-layout-candidate aria-pressed="false"><span>作业台</span><small>相邻的已选步骤和参考表在宽屏并排，窄屏按原稿顺序显示，表头随表保留。</small></button>
                 <button type="button" data-value="gazetteer" data-layout-candidate aria-pressed="false"><span>方志</span><small>明确选定的日期横条带出正文与编按，宽屏分栏，窄屏保持顺读。</small></button>
+                <button type="button" data-value="referencefolio" data-layout-candidate aria-pressed="false"><span>文献</span><small>已选文献的标记与记录宽屏分栏，逐条提供返回对应正文的链接。</small></button>
+                <button type="button" data-value="annotatedverse" data-layout-candidate aria-pressed="false"><span>诗注</span><small>保留诗行与节间留白，有作者指定的章末注释时才显示注释。</small></button>
+                <button type="button" data-value="revisionledger" data-layout-candidate aria-pressed="false"><span>版纪</span><small>书末公开版本历史宽屏采用版本日期栏与变更栏；不呈现私有条目。</small></button>
+                <button type="button" data-value="promptbook" data-layout-candidate aria-pressed="false"><span>场记</span><small>作者指定的舞台动作整行显示，对白标题靠上，对话保留场记侧边留白。</small></button>
+                <button type="button" data-value="interlinearfolio" data-layout-candidate aria-pressed="false"><span>行译笺</span><small>分段呈现作者明确配对的原文和译文，不生成翻译。</small></button>
+                <button type="button" data-value="labworksheet" data-layout-candidate aria-pressed="false"><span>实验单</span><small>宽屏分区显示作者已写明的准备、步骤、核验与注意事项。</small></button>
+                <button type="button" data-value="citationcabinet" data-layout-candidate aria-pressed="false"><span>引证匣</span><small>用清晰的条目分组排版作者已提供的文献及原文返回链接。</small></button>
               </div>
             </details>
             <p id="layoutSelection" class="layout-selection" role="status">当前版式：文艺</p>
@@ -300,6 +307,15 @@
           <label for="systemPanelFile">系统面板清单（可选，不能与其他清单合用）</label>
           <input type="file" id="systemPanelFile" accept=".json,application/json" aria-describedby="systemPanelHint">
           <small id="systemPanelHint">UTF-8 JSON 不超过 12 KiB，核对原稿中的准确章名、面板标题和 1–8 行，不自动识别或生成。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredSidenoteFile">旁注清单（可选，单独使用）</label>
+          <input type="file" id="authoredSidenoteFile" accept=".json,application/json" aria-describedby="authoredSidenoteHint">
+          <small id="authoredSidenoteHint">UTF-8 JSON 不超过 16 KiB；精确指定同章相邻的正文和作者旁注。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredProcedureFile">工序清单（可选，单独使用）</label>
+          <input type="file" id="authoredProcedureFile" accept=".json,application/json" aria-describedby="authoredProcedureHint">
+          <small id="authoredProcedureHint">UTF-8 JSON 不超过 16 KiB；指定原稿章号、准备事项、步骤、验证及可选注意事项。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredBibliographyFile">参考文献清单（可选，单独使用）</label>
+          <input type="file" id="authoredBibliographyFile" accept=".json,application/json" aria-describedby="authoredBibliographyHint">
+          <small id="authoredBibliographyHint">UTF-8 JSON 不超过 48 KiB，1–12 条作者明确提供的文献与出处标记。内容会随 EPUB 交付；不猜测作者、出版信息或修改原稿。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
           <label for="authoredEpigraphFile">章首题辞清单（可选，单独使用）</label>
           <input type="file" id="authoredEpigraphFile" accept=".json,application/json" aria-describedby="authoredEpigraphHint">
           <small id="authoredEpigraphHint">UTF-8 JSON 不超过 8 KiB。所选章的前两条非空原稿须唯一匹配引文和署名，之后有正文。仅单独横排 EPUB，关闭 LLM 和分节页饰。同章题辞与诗节使用整书 v2 清单。</small>
@@ -313,6 +329,14 @@
           <input type="file" id="publicHistoryFile" accept=".json,application/json" aria-describedby="publicHistoryHint">
           <small id="publicHistoryHint">UTF-8 JSON 不超过 16 KiB；须声明 public: true，并按时间顺序列出 2–8 个版本。内容会随 EPUB 交付；不要提供内部记录、私人校对或读者数据。可先检查，不会读取 Git 或推断版本历史。</small>
           <label id="publicHistoryConfirmLabel" hidden><input type="checkbox" id="publicHistoryConfirm"> 将所选公开版本历史附在 EPUB 书末。</label>
+          <label for="parallelTextFile">双语对照清单（可选，单独使用）</label>
+          <input type="file" id="parallelTextFile" accept=".json,application/json" aria-describedby="parallelTextHint">
+          <small id="parallelTextHint">UTF-8 JSON 不超过 16 KiB；1–16 对同章相邻且唯一的原文与译文，双方语言和阅读方向均由作者明确填写。</small>
+          <label for="inlineFigureFile">章内插图清单与 PNG（可选，单独使用）</label>
+          <input type="file" id="inlineFigureFile" accept=".json,application/json" aria-describedby="inlineFigureHint">
+          <label for="inlineFigurePng">清单指定的 PNG</label>
+          <input type="file" id="inlineFigurePng" accept=".png,image/png" aria-describedby="inlineFigureHint">
+          <small id="inlineFigureHint">单张静态 PNG（最多 2 MiB、400 万像素）与最多 16 KiB 的 UTF-8 JSON；章名或原文段落、文件名及 SHA-256 须精确一致。</small>
           <label for="illustratedLessonFile">亲子阅读清单（可选，不能与其他清单合用）</label>
           <input type="file" id="illustratedLessonFile" accept=".json,application/json" aria-describedby="illustratedLessonHint">
           <label for="illustratedLessonPng">清单中的一张 PNG</label>

@@ -55,7 +55,8 @@ test('an issue card can use the original paragraph where the current page starts
   mode.dispatchEvent(new window.Event('change'));
   usePage.click();
   assert.equal(paragraph.value,'1');
-  const next=document.querySelector('.pager button:last-child');
+  const next=[...document.querySelectorAll('.pager button')].find(button=>button.textContent==='下一页');
+  assert.ok(next,'the prose pager exposes the next-page control');
   next.click();
   next.click(); // Third page starts partway through paragraph 2.
   assert.equal(document.querySelector('.prose [data-paragraph]').dataset.paragraph,'2');

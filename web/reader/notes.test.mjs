@@ -162,3 +162,30 @@ test('new edition-bound note backups reject reused IDs across trial/full or auth
   assert.equal(legacy.version,2);
   assert.deepEqual(await verifyNoteBackup(legacy,loaded),session.export());
 });
+
+test('a pending export is stale after editing, deletion, restore or clearing, not after a no-op',()=>{
+ const catalog={works:[{...anchor.work,editions:[{...anchor.edition,chapters:[anchor.chapter]}]}]};
+ const notes=createNoteSession();
+ notes.activate();
+ const entry=notes.add(anchor,1,'Sensitive draft');
+ const before=notes.export();
+ assert.ok(Number.isSafeInteger(notes.revision));
+ let revision=notes.revision;
+ notes.update(anchor,entry.id,'Sensitive draft');
+ notes.remove(-1);
+ assert.equal(notes.revision,revision);
+ notes.update(anchor,entry.id,'Redacted text');
+ assert.notEqual(notes.revision,revision);
+ revision=notes.revision;
+ notes.remove(entry.id);
+ assert.notEqual(notes.revision,revision);
+ revision=notes.revision;
+ assert.deepEqual(notes.restore(before,catalog),{added:1,duplicates:0});
+ assert.notEqual(notes.revision,revision);
+ revision=notes.revision;
+ assert.deepEqual(notes.restore(before,catalog),{added:0,duplicates:1});
+ assert.equal(notes.revision,revision);
+ notes.clear();
+ assert.notEqual(notes.revision,revision);
+ assert.equal(notes.size,0);
+});

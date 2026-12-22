@@ -1,13 +1,16 @@
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
-from autobookforge.api.artifact_accessibility import advise_epub_accessibility
+from autobookforge.api.artifact_accessibility import advise_epub_accessibility, advise_epub_spine_language
 from autobookforge.api.artifact_spine import ArtifactSpineError, inspect_epub_spine
 from autobookforge.core.epub_builder import build_epub
 from autobookforge.core.scholarly_note import ScholarlyNote
@@ -129,3 +132,65 @@ class WebAccessibilityAdvisoryTest(TestCase):
         self.assertTrue(images["locations_truncated"])
         self.assertEqual([at["tag_ordinal"] for at in images["locations"]],list(range(1,9)))
         self.assertNotIn("No prose",str(result))
+
+    def test_spine_language_accepts_authored_bilingual_rtl_and_holds_ambiguous_roots(self):
+        with TemporaryDirectory() as scratch:
+            path=Path(scratch,'bilingual.epub')
+            build_epub(BookSplit('Language fixture',[Chapter(0,'Opening','Synthetic private prose.')]),str(path),
+                       language='en')
+            baseline=path.read_bytes()
+
+        def patch(declarations):
+            output=BytesIO()
+            with ZipFile(BytesIO(baseline)) as source, ZipFile(output,'w') as edited:
+                for row in source.infolist():
+                    data=source.read(row)
+                    if row.filename.endswith('chap_0000.xhtml'):
+                        root=ET.fromstring(data)
+                        for field in ('lang','{http://www.w3.org/XML/1998/namespace}lang'):
+                            root.attrib.pop(field,None)
+                        root.attrib.update(declarations)
+                        data=ET.tostring(root,encoding='utf-8')
+                    edited.writestr(row,data)
+            return output.getvalue()
+
+        xml_lang='{http://www.w3.org/XML/1998/namespace}lang'
+        for declarations, issue in (
+            ({'lang':'ar',xml_lang:'AR','dir':'rtl'}, False),
+            ({xml_lang:'fr-CA'}, False),
+            ({'lang':'en',xml_lang:'fr'}, True),
+            ({'lang':'private_lang!'}, True),
+            ({'lang':'',xml_lang:'en'}, True),
+            ({}, True),
+        ):
+            with self.subTest(declarations=declarations):
+                payload=patch(declarations)
+                expected=sha256(payload).hexdigest()
+                report=advise_epub_spine_language(payload,expected)
+                result=next(row for row in report['checks'] if row['id']=='spine_document_language')
+                self.assertFalse(report['accessibility_certified'])
+                self.assertEqual(result['examined'],report['spine_documents'])
+                self.assertEqual(result['findings'],int(issue))
+                self.assertEqual(result['state'],'hold' if issue else 'pass')
+                chapter=next(row["ordinal"] for row in inspect_epub_spine(payload,expected)["spine"]
+                             if row["title"]=="Opening")
+                self.assertEqual(result['locations'],
+                    [{'scope':'spine','spine_ordinal':chapter,'tag':'html','tag_ordinal':1}] if issue else [])
+                self.assertNotIn('private_lang',str(report))
+                self.assertNotIn('Synthetic private prose.',str(report))
+
+    def test_spine_language_cli_holds_stale_exact_snapshot_without_changing_it(self):
+        with TemporaryDirectory() as scratch:
+            path=Path(scratch,'book.epub')
+            build_epub(BookSplit('Fixture',[Chapter(0,'Opening','Not in diagnostic.')]),str(path))
+            payload=path.read_bytes()
+            cli=Path(__file__).resolve().parents[1]/'tools'/'check_epub_spine_language.py'
+            for pin, status, state in ((sha256(payload).hexdigest(),0,'pass'),('0'*64,1,'unavailable')):
+                run=subprocess.run([sys.executable,'-B',str(cli),str(path),'--sha256',pin],
+                                   capture_output=True,timeout=15,check=False)
+                self.assertEqual(run.returncode,status,run.stderr)
+                report=json.loads(run.stdout)
+                self.assertEqual(report['state'],state)
+                self.assertFalse(report['accessibility_certified'])
+                self.assertNotIn(b'Not in diagnostic.',run.stdout)
+                self.assertEqual(path.read_bytes(),payload)

@@ -8,6 +8,7 @@ from .artifact_spine import ArtifactSpineError, visit_epub_documents
 
 _DC = "{http://purl.org/dc/elements/1.1/}"
 _XHTML = "{http://www.w3.org/1999/xhtml}"
+_XML_LANG = '{http://www.w3.org/XML/1998/namespace}lang'
 _LANGUAGE_SHAPE = re.compile(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,8}")
 _MAX_NODES = 100_000
 _MAX_REFERENCES = 8_192
@@ -197,3 +198,24 @@ def advise_epub_accessibility(payload: bytes, expected_sha256: str) -> dict:
     return {"schema": "autobookforge.epub-accessibility-advisory.v1", "sha256": expected_sha256,
             "bytes": len(payload), "spine_documents": len(targets), "checks": checks,
             "state": "hold" if any(row["state"] == "hold" for row in checks) else "pass"}
+
+
+def advise_epub_spine_language(payload: bytes, expected_sha256: str) -> dict:
+    """Check authored language declarations on verified spine XHTML roots only."""
+    rule = {"id": "spine_document_language", "examined": 0, "findings": 0,
+            "not_checked": 0, "locations": [], "locations_truncated": False}
+
+    def observe(member, document):
+        if member is None:
+            return
+        rule["examined"] += 1
+        declarations = [document.attrib[name] for name in ("lang", _XML_LANG) if name in document.attrib]
+        if (not declarations or any(not _LANGUAGE_SHAPE.fullmatch(value) for value in declarations)
+            or len({value.lower() for value in declarations}) != 1):
+            _finding(rule, _spine_location(rule["examined"], "html", 1))
+
+    visit_epub_documents(payload, expected_sha256, observe)
+    rule["state"] = "hold" if rule["findings"] else "pass"
+    return {"schema": "autobookforge.epub-spine-language-advisory.v1", "sha256": expected_sha256,
+            "bytes": len(payload), "spine_documents": rule["examined"], "checks": [rule],
+            "state": rule["state"], "accessibility_certified": False}

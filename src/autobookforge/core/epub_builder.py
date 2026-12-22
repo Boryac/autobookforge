@@ -84,6 +84,13 @@ STYLE_ALIASES = {
     "workbenchfolio": "workbenchfolio.css",
     "gazetteer": "gazetteer.css",
     "referencefolio": "referencefolio.css",
+    "annotatedverse": "annotatedverse.css",
+    "revisionledger": "revisionledger.css",
+    "promptbook": "promptbook.css",
+    "interlinearfolio": "interlinearfolio.css",
+    "teacherfolio": "teacherfolio.css",
+    "labworksheet": "labworksheet.css",
+    "citationcabinet": "citationcabinet.css",
     "简约": "minimal.css",
     "文艺": "literary.css",
     "商务": "business.css",
@@ -115,6 +122,13 @@ STYLE_ALIASES = {
     "作业台": "workbenchfolio.css",
     "方志": "gazetteer.css",
     "文献": "referencefolio.css",
+    "诗注": "annotatedverse.css",
+    "版纪": "revisionledger.css",
+    "场记": "promptbook.css",
+    "行译笺": "interlinearfolio.css",
+    "讲席": "teacherfolio.css",
+    "实验单": "labworksheet.css",
+    "引证匣": "citationcabinet.css",
 }
 
 STYLE_LABELS = {
@@ -149,6 +163,13 @@ STYLE_LABELS = {
     "workbenchfolio": "作业台（候选）",
     "gazetteer": "方志（候选）",
     "referencefolio": "文献（候选）",
+    "annotatedverse": "诗注（候选）",
+    "revisionledger": "版纪（候选）",
+    "promptbook": "场记（候选）",
+    "interlinearfolio": "行译笺（候选）",
+    "teacherfolio": "讲席（教师用册候选）",
+    "labworksheet": "实验单（候选）",
+    "citationcabinet": "引证匣（候选）",
 }
 
 if TYPE_CHECKING:
@@ -184,7 +205,7 @@ def style_choices() -> list:
         if len(key) > 3:  # 跳过中文别名
             continue
         sid = fname[:-4]
-        if sid in [s["id"] for s in seen]:
+        if sid == "teacherfolio" or sid in [s["id"] for s in seen]:
             continue
         seen.append({"id": sid, "label": STYLE_LABELS.get(sid, sid), "file": fname})
     return seen
@@ -411,6 +432,9 @@ def build_epub(
     teacher_worksheets: tuple[Exercise, ...] | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
+    style = normalize_style(style)
+    if style == "teacherfolio" and teacher_worksheets is None:
+        raise ValueError("Teacherfolio requires a teacher exercise edition; use exercise-edition --edition teacher --teacher-style teacherfolio.")
     bibliography_blocks, bibliography_markup = {}, ""
     if authored_bibliography is not None:
         if vertical or page_ornament == "segment" or any(extra is not None for extra in (
@@ -635,7 +659,6 @@ def build_epub(
     out_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(out_dir, exist_ok=True)
 
-    style = normalize_style(style)
     if indent_mode not in INDENT_MODES:
         indent_mode = "space"
     if page_ornament not in ORNAMENT_MODES:

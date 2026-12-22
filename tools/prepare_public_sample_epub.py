@@ -25,6 +25,17 @@ _SCHEMA = "autobookforge.epub-public-sample-plan.v1"
 _DC = "{http://purl.org/dc/elements/1.1/}"
 _OPF = "{http://www.idpf.org/2007/opf}"
 _HTML = "{http://www.w3.org/1999/xhtml}"
+_SAMPLE_CSS_PATH = "styles/sample.css"
+_SAMPLE_CSS = b"""
+body { margin: 1.5em auto; padding-inline: .8em; max-width: 36em; line-height: 1.75; overflow-wrap: anywhere; }
+h1 { margin-block: .5em 1.25em; line-height: 1.35; }
+p { margin-block: .8em; }
+.abf-public-sample-label { display: inline-block; font-size: .85em; line-height: 1.4;
+    border-block-end: 1px solid currentColor; margin-block: .2em 1.1em; padding-block-end: .3em; }
+a { text-decoration: underline; }
+a:focus { outline: 2px solid currentColor; outline-offset: .15em; }
+"""
+
 
 
 def _require(condition,message):
@@ -39,7 +50,7 @@ def _canonical(data):
 def _public_info(path: Path) -> dict:
     data=json.loads(read_bounded(_local(path),8192).decode("utf-8"),object_pairs_hook=_unique)
     keys={"schema","title","author","language","notice"}
-    _require(isinstance(data,dict) and (data.keys()==keys or data.keys()==keys|{"cta"})
+    _require(isinstance(data,dict) and keys <= data.keys() <= keys|{"cta","presentation"}
              and data["schema"]==_INPUT_SCHEMA and _literal(data["title"],160)
              and _literal(data["author"],160) and _literal(data["notice"],400)
              and isinstance(data["language"],str) and data["language"] in _TAGS,
@@ -50,6 +61,11 @@ def _public_info(path: Path) -> dict:
                  "Use one authored public CTA label and HTTPS URL.")
         validate_public_url(link["url"])
         _require(link["label"] != link["url"],"Use a distinct link label.")
+    if "presentation" in data:
+        presentation=data["presentation"]
+        _require(isinstance(presentation,dict) and presentation.keys()=={"style","sample_label"}
+                 and presentation["style"]=="editorial" and _literal(presentation["sample_label"],64),
+                 "Use the explicit editorial presentation and a short authored sample label.")
     return data
 
 
@@ -84,6 +100,14 @@ def _build(path,plan,rows):
     notice=epub.EpubHtml(uid="sample-notice",title=public["title"],file_name="notice.xhtml",lang=language)
     notice.content=("<h1>"+escape(public["title"])+"</h1><p>"+escape(public["author"])
                     +"</p><p>"+escape(public["notice"])+"</p>")
+    presentation=public.get("presentation")
+    if presentation:
+        label='<p class="abf-public-sample-label">'+escape(presentation["sample_label"])+'</p>'
+        notice.content=("<h1>"+escape(public["title"])+"</h1>"+label+"<p>"+escape(public["author"])
+                        +"</p><p>"+escape(public["notice"])+"</p>")
+        css=epub.EpubItem(uid="sample-editorial-css",file_name=_SAMPLE_CSS_PATH,media_type="text/css",content=_SAMPLE_CSS)
+        book.add_item(css)
+        notice.add_item(css)
     items=[notice]
     for i,row in enumerate(rows,1):
         doc=epub.EpubHtml(uid=f"sample-{i:02d}",title=row["title"],file_name=f"sample-{i:02d}.xhtml",lang=language)
@@ -91,6 +115,12 @@ def _build(path,plan,rows):
         if i==len(rows) and "cta" in public:
             link=public["cta"]
             html+='<p><a href="'+escape(link["url"],quote=True)+'">'+escape(link["label"])+'</a></p>'
+        if presentation:
+            html="<h1>"+escape(row["title"])+"</h1>"+label+"".join("<p>"+escape(line)+"</p>" for line in row["paragraphs"])
+            if i==len(rows) and "cta" in public:
+                link=public["cta"]
+                html+='<p><a href="'+escape(link["url"],quote=True)+'">'+escape(link["label"])+'</a></p>'
+            doc.add_item(css)
         doc.content=html
         items.append(doc)
     for item in items:
@@ -102,15 +132,27 @@ def _build(path,plan,rows):
     epub.write_epub(str(path),book,{"raise_exceptions":True})
 
 
-def _document(archive,name,expected_title,paragraphs,link=None):
+def _document(archive,name,expected_title,paragraphs,link=None,presentation=None):
     page=ET.fromstring(archive.read(name))
     _require(page.findtext(_HTML+"head/"+_HTML+"title")==expected_title,"Unexpected generated document title.")
     body=page.find(_HTML+"body")
     children=list(body)
-    _require(len(children)==1+len(paragraphs)+(1 if link else 0)
+    _require(len(children)==1+len(paragraphs)+(1 if link else 0)+(1 if presentation else 0)
              and children[0].tag==_HTML+"h1" and children[0].text==expected_title and not len(children[0]),
              "Generated document structure changed.")
-    for node,line in zip(children[1:1+len(paragraphs)],paragraphs):
+    styles=page.findall(_HTML+"head/"+_HTML+"link")
+    start=1
+    if presentation:
+        marker=children[1]
+        _require(marker.tag==_HTML+"p" and marker.attrib=={"class":"abf-public-sample-label"}
+                 and marker.text==presentation["sample_label"] and not len(marker),"Generated sample label differs.")
+        _require(len(styles)==1 and styles[0].get("href")==_SAMPLE_CSS_PATH
+                 and styles[0].get("rel")=="stylesheet" and styles[0].get("type")=="text/css",
+                 "Generated public style link differs.")
+        start=2
+    else:
+        _require(not styles,"Unexpected style resource.")
+    for node,line in zip(children[start:start+len(paragraphs)],paragraphs):
         _require(node.tag==_HTML+"p" and node.text==line and not len(node) and not node.attrib,
                  "Generated public paragraph changed.")
     if link:
@@ -142,6 +184,11 @@ def _verify(path,plan,rows):
         names=["nav.xhtml","notice.xhtml",*chapters]
         expected_members={"mimetype","META-INF/container.xml",package_path,
                           *(prefix+name for name in ("toc.ncx",*names))}
+        presentation=public.get("presentation")
+        if presentation:
+            expected_members.add(prefix+_SAMPLE_CSS_PATH)
+            _require(archive.read(prefix+_SAMPLE_CSS_PATH)==_SAMPLE_CSS,
+                     "Generated public style bytes changed.")
         _require(set(members)==expected_members and len(index["spine"])==len(names),
                  "Unexpected extra EPUB archive members.")
         by_id={item.get("id"):item.get("href") for item in package.findall(_OPF+"manifest/"+_OPF+"item")}
@@ -150,10 +197,10 @@ def _verify(path,plan,rows):
         nav=ET.fromstring(archive.read(prefix+"nav.xhtml"))
         _require([node.get("href") for node in nav.iter(_HTML+"a")]==["notice.xhtml",*chapters],
                  "Unexpected generated navigation targets.")
-        _document(archive,prefix+"notice.xhtml",public["title"],[public["author"],public["notice"]])
+        _document(archive,prefix+"notice.xhtml",public["title"],[public["author"],public["notice"]],presentation=presentation)
         for i,(chapter,row) in enumerate(zip(chapters,rows),1):
             link=public.get("cta") if i==len(rows) else None
-            _document(archive,prefix+chapter,row["title"],row["paragraphs"],link)
+            _document(archive,prefix+chapter,row["title"],row["paragraphs"],link,presentation=presentation)
     return {"output_sha256":digest,"output_bytes":len(payload)}
 
 

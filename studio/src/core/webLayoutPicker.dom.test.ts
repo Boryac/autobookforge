@@ -24,7 +24,7 @@ it('keeps literary as default and sends an exact opt-in layout ID without choosi
     expect(picker.querySelectorAll('.on')).toHaveLength(1);
     const exact=[
       'marginal','openfolio','doublecolumn','versefolio','stepmanual','atlasfolio','taleschat',
-      'registryfolio','largeprint','parallelfolio','rehearsal','lightserial','criticalfolio','featuredesk','letterdesk','anthology','columnleaf','lexiconfolio','practicefolio','chronograph','interviewdesk','readalong','thresholdfolio','workbenchfolio','gazetteer',
+      'registryfolio','largeprint','parallelfolio','rehearsal','lightserial','criticalfolio','featuredesk','letterdesk','anthology','columnleaf','lexiconfolio','practicefolio','chronograph','interviewdesk','readalong','thresholdfolio','workbenchfolio','gazetteer','referencefolio','annotatedverse','revisionledger','promptbook','interlinearfolio','labworksheet','citationcabinet',
     ];
     const list=[...candidates.querySelectorAll<HTMLButtonElement>('button[data-layout-candidate]')];
     expect(list.map(button=>button.dataset.value)).toEqual(exact);

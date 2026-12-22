@@ -7,6 +7,6 @@ node tools/web-reader/aggregate-reading.mjs --catalog trial-reader/catalog.json 
 node tools/web-reader/render-reading-aggregate.mjs --catalog trial-reader/catalog.json --aggregate bound-aggregate.json --out local-report.html
 ```
 
-打开新的本地 HTML。只有达到报告份数门槛的章节指标会显示计数；缺失的指标写作「未公开」，不补零，也不计算可以反推缺失格的总计。章节没有任何可公开指标就不会列出。每份报告的单项贡献上限为 100；相同内容报告会在汇总时去重，但不同报告并不等于不同读者，计数也不表示独立读者人数。
+打开新的本地 HTML。只有达到报告份数门槛的章节指标会显示计数；缺失的指标写作「未公开」，不补零，也不计算可以反推缺失格的总计。章节没有任何可公开指标就不会列出。每份报告的单项贡献上限为 100。汇总时先校验全部字段，再将单项次数截到 100，并忽略全零章节行；有效贡献相同的报告只计一份。门槛按可区分的有效贡献计算，不代表独立读者人数。
 
 工具核对绑定的确切书库字节及作品／版本／章节范围，不证明报告来源、真实性或作者身份。不显示原稿、私人批注、原始报告内容、文件路径或账号信息，不追踪活动、不覆盖旧 HTML，也不上传。

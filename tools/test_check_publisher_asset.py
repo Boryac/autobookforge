@@ -8,10 +8,38 @@ from io import BytesIO
 import unittest
 from zipfile import ZipFile
 
-from check_publisher_asset import check
+from check_publisher_asset import bounded_read, check
 
 
 class PublisherAssetTest(unittest.TestCase):
+    def test_bounded_plain_file_reads_remaining_bytes_not_backing_size(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "asset"
+            path.write_bytes(b"prefixactual")
+            with path.open("rb") as stream:
+                stream.seek(6)
+                self.assertEqual(bounded_read(stream, 6), b"actual")
+                stream.seek(6)
+                with self.assertRaisesRegex(ValueError, "input-too-large"):
+                    bounded_read(stream, 5)
+
+    def test_virtual_short_reads_preserve_bytes_until_eof_or_overflow(self):
+        class ShortStream(BytesIO):
+            def read(self, requested):
+                self.requests.append(requested)
+                return super().read(min(requested, 2))
+
+        for limit in (4, 5, 32 * 1024**2):
+            with ShortStream(b"asset") as stream:
+                stream.requests = []
+                if limit == 4:
+                    with self.assertRaisesRegex(ValueError, "input-too-large"):
+                        bounded_read(stream, limit)
+                    self.assertEqual(stream.tell(), limit + 1)
+                else:
+                    self.assertEqual(bounded_read(stream, limit), b"asset")
+                self.assertLessEqual(max(stream.requests), 64 * 1024)
+
     def test_exact_evidence_and_visible_placement_are_independent(self):
         paper, artwork = b"declared evidence", b"pinned local derivative"
         chapter = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Anchor</p>'

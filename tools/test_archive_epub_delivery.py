@@ -4,16 +4,35 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tracemalloc
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from zipfile import ZipFile
 
-from archive_epub_delivery import create_archive, inspect_archive, restore_archive
+from archive_epub_delivery import create_archive, inspect_archive, restore_archive, _read_bundle
 from autobookforge.core.epub_builder import build_epub
 from autobookforge.core.splitter import BookSplit, Chapter
 
 
 class OfflineArchiveTest(TestCase):
+    def test_small_actual_snapshot_reads_verified_size_not_ceiling(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source, snapshot = root / 'book.epub', root / 'snapshot.zip'
+            build_epub(BookSplit('Archive', [Chapter(0, 'First', 'Short text.')]), str(source))
+            create_archive(source, snapshot, sha256(source.read_bytes()).hexdigest())
+            expected = snapshot.read_bytes()
+            self.assertLess(len(expected), 128 * 1024)
+            tracemalloc.start()
+            try:
+                actual = _read_bundle(snapshot)
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            self.assertEqual(actual, expected)
+            self.assertLess(peak, 2 * 1024 * 1024, f'peak allocation: {peak}')
+            self.assertEqual(inspect_archive(snapshot)[1], source.read_bytes())
+
     def test_exact_roundtrip_no_overwrite_and_direct_cli_compare(self):
         with TemporaryDirectory() as scratch:
             root=Path(scratch)
