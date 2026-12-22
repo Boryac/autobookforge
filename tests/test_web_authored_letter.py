@@ -62,23 +62,33 @@ class WebAuthoredLetterTest(unittest.TestCase):
             root=Path(directory)
             with patch("autobookforge.api.authored_preflight.TemporaryDirectory",
                        side_effect=lambda **kw: TemporaryDirectory(dir=root,**kw)):
-                for manuscript,ready in ((body,True),(body.replace(letter.signoff.encode(),b"Changed."),False),(duplicate,False)):
+                cases = [(body,True),(duplicate,False)]
+                cases.extend((body.replace(field.encode(),b"Changed."),False) for field in rows)
+                for manuscript,ready in cases:
                     result=preflight_authored_manuscript(BytesIO(manuscript),"letter.txt",opts,letter=letter)
                     self.assertIs(result["ready"],ready)
-                    self.assertNotIn(letter.signoff,json.dumps(result,ensure_ascii=False))
+                    self.assertEqual(result.get("checked_letter_body_paragraphs"),len(letter.paragraphs) if ready else None)
+                    for row in rows:
+                        self.assertNotIn(row,json.dumps(result,ensure_ascii=False))
             self.assertEqual(list(root.iterdir()),[])
             source=root/"letter.txt"
             source.write_bytes(body)
-            manager=JobManager()
-            job=manager.create(source.name,str(source),{**opts,"output_dir":str(root/"out"),
-                               "cover":False,"font_embed":"none"},authored_letter=letter)
-            self.assertNotIn(letter.signoff,json.dumps(job.as_dict(),ensure_ascii=False))
-            manager._run(job)
-            self.assertEqual(job.status,"done",job.error)
-            self.assertIsNone(job._authored_letter)
-            with ZipFile(job.result["output_files"]["epub"]) as artifact:
-                doc=ET.fromstring(artifact.read("EPUB/chap_0000.xhtml"))
-                self.assertIn(b"grid-template-columns: minmax(5em, 1fr) minmax(0, 4fr);",artifact.read("EPUB/style/main.css"))
-            node=doc.find(".//{*}section[@class='abf-letter']")
-            self.assertEqual([p.text for p in node.findall(".//{*}p")],rows)
+            markers = {"letterdesk": b"grid-template-columns: minmax(5em, 1fr) minmax(0, 4fr);",
+                       "correspondencedocket": b".abf-letter-body:has(> p:nth-child(3))"}
+            documents = []
+            for style, marker in markers.items():
+                manager=JobManager()
+                job=manager.create(source.name,str(source),{**opts,"style":style,"output_dir":str(root/style),
+                                   "cover":False,"font_embed":"none"},authored_letter=letter)
+                self.assertNotIn(letter.signoff,json.dumps(job.as_dict(),ensure_ascii=False))
+                manager._run(job)
+                self.assertEqual(job.status,"done",job.error)
+                self.assertIsNone(job._authored_letter)
+                with ZipFile(job.result["output_files"]["epub"]) as artifact:
+                    documents.append(artifact.read("EPUB/chap_0000.xhtml"))
+                    self.assertIn(marker,artifact.read("EPUB/style/main.css"))
+                doc=ET.fromstring(documents[-1])
+                node=doc.find(".//{*}section[@class='abf-letter']")
+                self.assertEqual([p.text for p in node.findall(".//{*}p")],rows)
+            self.assertEqual(documents[0],documents[1])
             self.assertEqual(source.read_bytes(),body)

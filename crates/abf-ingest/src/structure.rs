@@ -14,7 +14,7 @@ fn heading_re() -> &'static Regex {
     RE.get_or_init(|| {
         // 第X章 / 第X回 / 第X节 / 第X卷 / 第X篇 / 第X部 / 第X集，或常见特殊章名。
         Regex::new(
-            r"^(第[零一二三四五六七八九十百千万0-9０-９两]+[章回节卷篇部集]|序章|楔子|前言|序言|引子|后记|尾声|附录|番外)",
+            r"^(第[〇零一二三四五六七八九十百千万0-9０-９两壹贰叁肆伍陆柒捌玖拾佰仟]+[章回节卷篇部集]|序章|楔子|前言|序言|引子|后记|尾声|附录|番外)",
         )
         .expect("章节正则编译失败")
     })
@@ -104,6 +104,41 @@ fn starts_new_para(raw: &str) -> bool {
         || t.starts_with("内容简介")
         || t.starts_with("简介")
         || t.starts_with("书名")
+}
+
+// Root-level fence delimiters follow CommonMark 0.31.2 §4.5. This legacy
+// ingestion route preserves the source slice, not a CommonMark rendering.
+#[derive(Clone, Copy)]
+struct Fence {
+    marker: u8,
+    width: usize,
+}
+
+impl Fence {
+    fn delimiter(line: &str) -> Option<(Self, &str)> {
+        let rest = line.trim_start_matches(' ');
+        if line.len() - rest.len() > 3 {
+            return None;
+        }
+        let marker = *rest.as_bytes().first()?;
+        if !matches!(marker, b'`' | b'~') {
+            return None;
+        }
+        let width = rest.bytes().take_while(|&b| b == marker).count();
+        (width >= 3).then(|| (Self { marker, width }, &rest[width..]))
+    }
+
+    fn open(line: &str) -> Option<Self> {
+        let (fence, tail) = Self::delimiter(line)?;
+        (fence.marker != b'`' || !tail.contains('`')).then_some(fence)
+    }
+
+    fn closes(self, line: &str) -> bool {
+        Self::delimiter(line).is_some_and(|(fence, tail)| {
+            self.marker == fence.marker && fence.width >= self.width
+                && tail.bytes().all(|b| matches!(b, b' ' | b'\t'))
+        })
+    }
 }
 
 fn join_wrapped(buf: &mut String, next: &str) {
@@ -245,6 +280,7 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
         };
     }
 
+    let mut fenced: Option<(Fence, usize)> = None;
     let mut offset = 0usize;
     for raw in text.split_inclusive('\n') {
         let start = offset;
@@ -252,6 +288,24 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
         let content = content.strip_suffix('\r').unwrap_or(content);
         let end = start + content.len();
         offset += raw.len();
+
+        if let Some((fence, fence_start)) = fenced {
+            if fence.closes(content) {
+                para_start = fence_start;
+                para_end = end;
+                para.push_str(&text[para_start..para_end]);
+                flush_para!();
+                fenced = None;
+            }
+            continue;
+        }
+        if policy == HeadingPolicy::Legacy {
+            if let Some(fence) = Fence::open(content) {
+                flush_para!();
+                fenced = Some((fence, start));
+                continue;
+            }
+        }
 
         let trimmed = content.trim();
         if trimmed.is_empty() {
@@ -300,6 +354,11 @@ fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book
             join_wrapped(&mut para, trimmed);
             para_end = end;
         }
+    }
+    if let Some((_, fence_start)) = fenced {
+        para_start = fence_start;
+        para_end = text.len();
+        para.push_str(&text[para_start..para_end]);
     }
     flush_para!();
 
@@ -357,6 +416,47 @@ mod tests {
     }
 
     #[test]
+    fn legacy_fence_preserves_literal_rows_and_byte_span_between_regular_paragraphs() {
+        let preamble = "第一章 正文\r\n外部折行\r\n继续。\r\n";
+        let fence = "  ````lua\r\n# Not a chapter\r\n第二章 仍然是代码\r\n\r\n\tprint('山')  \r\n```\r\n~~~~\r\n```` fake\r\n  `````  ";
+        let source = format!("{preamble}{fence}\r\n随后仍是\r\n一段。\r\n第二章 真章节\r\n正文。");
+        let (book, stats) = reconstruct(&source, "试读");
+        assert_eq!(stats.headings, 2);
+        assert_eq!(stats.paragraphs, 4);
+        assert_eq!(book.chapters[1].title, "第二章 真章节");
+        let first = &book.chapters[0].blocks;
+        assert_eq!(first[1].text, "外部折行继续。");
+        assert_eq!(first[2].kind, BlockKind::Paragraph);
+        assert_eq!(first[2].text, fence);
+        assert_eq!(first[2].span, Some(Span::new(preamble.len(), preamble.len() + fence.len())));
+        assert_eq!(first[3].text, "随后仍是一段。");
+    }
+
+    #[test]
+    fn legacy_unclosed_tilde_fence_stays_literal_to_eof_but_strict_policy_still_rejects() {
+        let before = "# 开篇\n";
+        let fence = "~~~ text\n# 非标题\n逐字保留  \n";
+        let source = format!("{before}{fence}");
+        let (book, stats) = reconstruct(&source, "试读");
+        assert_eq!(stats.headings, 1);
+        assert_eq!(stats.paragraphs, 1);
+        assert_eq!(book.chapters[0].blocks[1].text, fence);
+        assert_eq!(book.chapters[0].blocks[1].span, Some(Span::new(before.len(), source.len())));
+        assert!(matches!(
+            reconstruct_with_heading_policy(&source, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy),
+            Err(MarkdownHierarchyError::Fence(2))
+        ));
+    }
+
+    #[test]
+    fn fence_like_inline_code_and_four_space_indentation_do_not_swallow_headings() {
+        let text = "```内联```\n    ```not-root\n\t~~~not-root\n# Real chapter\n可见正文。";
+        let (book, stats) = reconstruct(text, "试读");
+        assert_eq!(stats.headings, 1);
+        assert_eq!(book.chapters.last().unwrap().title, "Real chapter");
+    }
+
+    #[test]
     fn markdown_headings() {
         let text = "# 第一卷\n\n## 第一章\n正文甲。\n";
         let (book, _) = reconstruct(text, "md书");
@@ -394,5 +494,57 @@ mod tests {
         let ch = &book.chapters[0];
         assert_eq!(ch.span, Some(Span::new(0, text.len())));
         assert_eq!(ch.blocks[1].span, Some(Span::new("第一章\n".len(), "第一章\n正文。".len())));
+    }
+
+    #[test]
+    fn strict_decoded_historical_positional_headings_keep_all_one_hundred_source_boundaries() {
+        let digits = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+        let mut text = String::new();
+        let mut expected = Vec::new();
+        for number in 1..=100 {
+            let token = match number {
+                11 => "壹壹".into(),
+                14 => "十四".into(),
+                16 => "十六".into(),
+                21 => "二１".into(),
+                30 => "三零".into(),
+                57 => "５七".into(),
+                75 => "柒拾伍".into(),
+                87 => "八十七".into(),
+                100 => "一〇〇".into(),
+                other => other.to_string().bytes().map(|byte| digits[(byte - b'0') as usize]).collect::<String>(),
+            };
+            let title = format!("第{token}回 原题{number}");
+            let body = format!("本段保留第{number}回的原文𠮷；作者提到第一〇〇回。");
+            let start = text.len();
+            text.push_str(&title);
+            text.push_str("\r\n\r\n");
+            text.push_str(&body);
+            text.push_str("\r\n\r\n");
+            expected.push((title, body, Span::new(start, text.len())));
+        }
+
+        let signed = format!("\u{FEFF}{text}");
+        let (decoded, guess) = crate::encoding::decode_strict(signed.as_bytes(), None).unwrap();
+        assert_eq!(decoded, text);
+        assert!(guess.had_bom);
+        assert_eq!(guess.label, "utf-8");
+        let (book, stats) = reconstruct(&decoded, "章回体原稿");
+        assert_eq!((book.chapters.len(), stats.headings, stats.paragraphs), (100, 100, 100));
+        for (index, (chapter, (title, body, full_span))) in book.chapters.iter().zip(expected).enumerate() {
+            assert_eq!(chapter.id, format!("ch{index:03}"));
+            assert_eq!(chapter.title, title);
+            assert_eq!(chapter.span, Some(full_span));
+            let [heading, prose] = chapter.blocks.as_slice() else {
+                panic!("one heading and one paragraph expected at chapter {index}");
+            };
+            assert_eq!(heading.kind, BlockKind::Heading {level: 2});
+            assert_eq!(prose.kind, BlockKind::Paragraph);
+            assert_eq!(heading.span.unwrap().slice(&decoded), Some(title.as_str()));
+            assert_eq!(prose.span.unwrap().slice(&decoded), Some(body.as_str()));
+            assert_eq!(prose.text, body);
+        }
+        assert!(heading_of("作者写到第一〇〇回。").is_none());
+        assert!(heading_of("（壹壹）附带说明").is_none());
     }
 }

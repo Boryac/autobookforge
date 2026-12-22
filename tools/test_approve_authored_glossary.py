@@ -1,4 +1,5 @@
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -7,11 +8,13 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
 from approve_authored_glossary import PROPOSAL_SCHEMA, REVIEW_SCHEMA, run
 from autobookforge.core.authored_glossary import load_authored_glossary
+from autobookforge.pipeline.orchestrator import build_epub
 
 
 def digest(raw):
@@ -108,6 +111,29 @@ class GlossaryApprovalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run("approve", source, proposal, review, pending)
             self.assertFalse(pending.exists())
+            self.assertFalse(list(root.glob(".abf-reviewed-glossary-*")))
+
+    def test_actual_structure_failure_after_successful_build_never_writes_final_epub(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, proposal, review, _, _ = self.fixture(root)
+            approved, output = root / "approved.json", root / "must-not-export.epub"
+            run("approve", source, proposal, review, approved)
+
+            def malformed_epub(*args, **kwargs):
+                staged = Path(build_epub(*args, **kwargs))
+                replacement = BytesIO()
+                with ZipFile(staged) as good, ZipFile(replacement, "w") as malformed:
+                    for item in good.infolist():
+                        if item.filename != "META-INF/container.xml":
+                            malformed.writestr(item, good.read(item.filename))
+                staged.write_bytes(replacement.getvalue())
+                return str(staged)
+
+            with patch("autobookforge.pipeline.orchestrator.build_epub", side_effect=malformed_epub):
+                with self.assertRaisesRegex(ValueError, "structural export gate"):
+                    run("export", source, proposal, review, output, approved)
+            self.assertFalse(output.exists())
             self.assertFalse(list(root.glob(".abf-reviewed-glossary-*")))
 
     def test_skill_pack_custom_schema_shape(self):

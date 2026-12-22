@@ -1453,10 +1453,24 @@ function picturePreview(page, indexEntry = null) {
     transcript.append(description);
     printTranscript.append(description.cloneNode(true));
   }
+  let transcriptCue=null, revealCue=null;
   for(const panel of page.panels){
     const paragraph=node('p',panel.text,{lang:page.language,dir:'auto','data-reader-picture-field':panel.role});
     transcript.append(paragraph);
     printTranscript.append(paragraph.cloneNode(true));
+    if(Number.isSafeInteger(panel.at_ms)){
+      const cue=node('button','定位到 '+(panel.at_ms/1000).toFixed(3)+' 秒（暂停）',{
+        type:'button',class:'button','data-reader-transcript-cue':String(panel.at_ms),
+      });
+      cue.addEventListener('click',()=>{
+        if(!cue.isConnected||!transcript.open)return;
+        const source=catalog, route=window.location.hash;
+        transcriptCue={position:panel.at_ms,current:()=>region.isConnected&&catalog===source&&window.location.hash===route};
+        figure.open=true;
+        revealCue?.();
+      });
+      transcript.append(cue);
+    }
   }
   let player=null;
   if(indexEntry){
@@ -1473,7 +1487,7 @@ function picturePreview(page, indexEntry = null) {
   }else region.append(figure,transcript);
   region.append(printTranscript);
   figure.addEventListener('toggle',()=>{
-    if(!figure.open){player?.pause();return;}
+    if(!figure.open){transcriptCue=null;player?.pause();return;}
     if(player)return;
     const canvas=node('div',null,{class:'picture-page',lang:page.language});
     canvas.style.aspectRatio=page.width_px+'/'+page.height_px;
@@ -1555,6 +1569,19 @@ function picturePreview(page, indexEntry = null) {
     control.append(play,prev,next,reset);
     update(player.snapshot());
     figure.append(canvas,summary,control,slider,timestamp,state,marks,frame);
+    revealCue=()=>{
+      const request=transcriptCue;
+      transcriptCue=null;
+      if(!request?.current()||!figure.open)return;
+      for(const other of activePicturePlayers){if(other!==player)other.pause();}
+      player.seek(request.position);
+      frame.open=true;
+      refreshFrameText();
+      const frameSummary=frame.querySelector('summary');
+      frameSummary.focus({preventScroll:true});
+      frameSummary.scrollIntoView({block:'nearest'});
+    };
+    revealCue();
   });
   return region;
 }
@@ -2262,6 +2289,12 @@ function render(focus=false) {
         node('option','\u539f\u6587\u4e0e\u5df2\u6709\u516c\u5f00\u8bd1\u6587',{value:'with-approved'}));
       turns.push(node('label','\u9009\u62e9\u6253\u5370\u6587\u5b57\u8303\u56f4',{for:printScope.id}),printScope);
     }
+    const printQuiz=chapter.quizzes?.length?node('input',null,{type:'checkbox',id:'reader-print-quiz'}):null;
+    if(printQuiz){
+      const label=node('label',null,{for:printQuiz.id});
+      label.append(printQuiz,' 附上自测题（不含答案）');
+      turns.push(label);
+    }
     function chapterPrint(id,label,paper){
       const control=node('button',label,{type:'button',id,class:'button'});
       if(printScope){
@@ -2274,10 +2307,11 @@ function render(focus=false) {
       control.addEventListener('click',()=>{
         if(!control.isConnected||catalog!==printCatalog||window.location.hash!==printHash||(printScope&&(!chosenPrintScope||printScope.value!==chosenPrintScope)))return;
         const translationMode=chosenPrintScope??undefined;
-        const href=URL.createObjectURL(new Blob([printableChapter(view,{paper,translationMode})],{type:'text/html;charset=utf-8'}));
+        const includeQuiz=printQuiz?.checked===true;
+        const href=URL.createObjectURL(new Blob([printableChapter(view,{paper,translationMode,includeQuiz})],{type:'text/html;charset=utf-8'}));
         const save=link('',href);
         const scopeSuffix=!translationMode?'':translationMode==='source-only'?'-source':'-bilingual';
-        save.download=work.id+'-'+edition.id+'-'+chapter.id+scopeSuffix+(paper==='a5'?'-print-a5.html':'-print.html');
+        save.download=work.id+'-'+edition.id+'-'+chapter.id+scopeSuffix+(includeQuiz?'-worksheet':'')+(paper==='a5'?'-print-a5.html':'-print.html');
         save.hidden=true;
         try{stage.append(save);save.click();}
         finally{save.remove();setTimeout(URL.revokeObjectURL.bind(URL,href),1000);}

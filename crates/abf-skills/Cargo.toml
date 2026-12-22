@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+abf-ingest = { workspace = true }
 abf-visual = { workspace = true }
 abf-proofread = { workspace = true }
 serde = { workspace = true }

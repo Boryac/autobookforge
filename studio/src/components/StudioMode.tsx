@@ -19,11 +19,14 @@ import { StudioChapterArtStack } from './StudioChapterArtStack';
 import { StudioChapterOpeners } from './StudioChapterOpeners';
 import { StudioIllustratedLesson } from './StudioIllustratedLesson';
 import { StudioAuthoredBibliography } from './StudioAuthoredBibliography';
+import { StudioAuthoredCodeExample } from './StudioAuthoredCodeExample';
 import { StudioAuthoredGlossary } from './StudioAuthoredGlossary';
 import { StudioAuthoredSidenote } from './StudioAuthoredSidenote';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
 import { PortableStudioDraft } from './PortableStudioDraft';
+import { StudioStrictUtf8Intake } from './StudioStrictUtf8Intake';
+import { StudioTextCleaningWorkbench } from './StudioTextCleaningWorkbench';
 import { StudioExerciseEdition } from './StudioExerciseEdition';
 import { StudioPublicEditionHistory } from './StudioPublicEditionHistory';
 import { StudioPublicEpubSample } from './StudioPublicEpubSample';
@@ -48,7 +51,7 @@ type ReaderSampleRequest = {
   current: () => boolean;
 };
 
-type MarkdownImport = { book: BookAst; origin: DraftImportOrigin; current: () => boolean };
+type StagedImport = { book: BookAst; origin: DraftImportOrigin; current: () => boolean };
 type ImportConfirmation = { current: () => boolean };
 
 function trimOutlineLabel(text: string) {
@@ -80,8 +83,8 @@ export function StudioMode() {
   const [replacementOpen, setReplacementOpen] = useState(false);
   const [importConfirmation, setImportConfirmation] = useState<ImportConfirmation | null>(null);
   const pendingImportConfirmation = useRef<ImportConfirmation | null>(null);
-  const [markdownImport, setMarkdownImport] = useState<MarkdownImport | null>(null);
-  const pendingMarkdownImport = useRef<MarkdownImport | null>(null);
+  const [markdownImport, setMarkdownImport] = useState<StagedImport | null>(null);
+  const pendingMarkdownImport = useRef<StagedImport | null>(null);
   const [exportReceipt, setExportReceipt] = useState<{ path: string; vertical: boolean } | null>(null);
   const [restoreRequest, setRestoreRequest] = useState<{
     ast: BookAst;
@@ -92,6 +95,7 @@ export function StudioMode() {
   const building = useRef(false);
   const pendingImport = useRef<ReturnType<typeof beginStudioImport>>(null);
   const importPathRevision = useRef(0);
+  const importPathInput = useRef<HTMLInputElement>(null);
   const latestAst = useRef(ast);
   const latestOptions = useRef(options);
   const latestMode = useRef(mode);
@@ -206,7 +210,7 @@ export function StudioMode() {
     }
   }
 
-  function finishMarkdownImport(staged: MarkdownImport, apply: boolean) {
+  function finishMarkdownImport(staged: StagedImport, apply: boolean) {
     if (pendingMarkdownImport.current !== staged || (apply && busy)) return;
     pendingMarkdownImport.current = null;
     setMarkdownImport(null);
@@ -275,7 +279,8 @@ export function StudioMode() {
       const origin = path === null ? 'builtin' : isTauri() ? 'desktop-local' : 'browser-demo';
       const book = await api.ingestBook(path ?? BUILTIN_SAMPLE.source);
       if (!current()) return;
-      if (book.source_kind === 'markdown' || book.source_kind === 'epub') {
+      const isExplicitTxt = path !== null && /\.txt(?![\s\S])/i.test(path.trim()) && book.source_kind === 'txt';
+      if (book.source_kind === 'markdown' || book.source_kind === 'epub' || isExplicitTxt) {
         if (!previewCurrent()) return;
         const staged = { book, origin, current: previewCurrent } as const;
         pendingMarkdownImport.current = staged;
@@ -353,7 +358,7 @@ export function StudioMode() {
             <option value="path">自定义路径</option>
             <option value="sample">{BUILTIN_SAMPLE.label}</option>
           </select>
-          <input type="text" className="abf-input" aria-label="本地稿件路径" placeholder="或输入绝对路径" value={path ?? ''}
+          <input ref={importPathInput} type="text" className="abf-input" aria-label="本地稿件路径" placeholder="或输入绝对路径" value={path ?? ''}
             onChange={event => updateImportPath(event.target.value)} />
           {!staged && !confirmation && <button type="submit" className="abf-btn primary" disabled={busy || (path !== null && !path.trim())}>
             {busy ? '导入中…' : '导入稿件'}
@@ -365,8 +370,20 @@ export function StudioMode() {
           <button type="button" className="abf-btn primary" disabled={busy}
             onClick={() => confirmImport(confirmation)}>确认导入</button>
         </div>}
-        {staged && <section aria-label={staged.book.source_kind === 'epub' ? 'EPUB 导入预览' : 'Markdown 目录预览'} style={{ overflowWrap: 'anywhere' }}>
-          {staged.book.source_kind === 'epub' ? <EpubImportDetails book={staged.book} /> : <><h3>Markdown 目录预览 · 旧规则解析</h3>
+        <StudioStrictUtf8Intake onReturnToImport={() => {
+          if (busy || !mounted.current) return;
+          updateImportPath('');
+          importPathInput.current?.focus();
+        }} />
+        <StudioTextCleaningWorkbench fromImport entryLabel={staged?.book.source_kind === 'txt' ? '核对原始 TXT 后清洗' : '导入前清洗 TXT'} />
+        {staged && <section aria-label={staged.book.source_kind === 'epub' ? 'EPUB 导入预览' :
+          staged.book.source_kind === 'txt' ? 'TXT 导入预览' : 'Markdown 目录预览'} style={{ overflowWrap: 'anywhere' }}>
+          {staged.book.source_kind === 'epub' ? <EpubImportDetails book={staged.book} /> :
+            staged.book.source_kind === 'txt' ? <>
+              <h3>TXT 导入预览</h3>
+              <p>《{trimOutlineLabel(staged.book.title)}》，解析到 {staged.book.chapters.length} 章；未替换当前书稿。</p>
+              <p>这是解析结果，不是原始 TXT。清洗时请另行选择原文件；清洗后将新 TXT 的实际路径填入导入框。</p>
+            </> : <><h3>Markdown 目录预览 · 旧规则解析</h3>
           <p>《{trimOutlineLabel(staged.book.title)}》共 {staged.book.chapters.length} 章。请核对章节划分；应用后才会载入书稿。</p>
           <ol>{staged.book.chapters.slice(0, 8).map((chapter, index) =>
             <li key={index}>{trimOutlineLabel(chapter.title)}</li>)}</ol>
@@ -501,6 +518,7 @@ export function StudioMode() {
       <BookMetadataEditor source={ast} />
       <StudioPublicEditionHistory />
       <StudioExerciseEdition />
+      {!replacementOpen && <StudioTextCleaningWorkbench />}
       <StudioPublicEpubSample />
       <StudioOfflineRuleReview />
       <StudioCorrectionEvidence />
@@ -535,6 +553,7 @@ export function StudioMode() {
           <StudioAuthoredSidenote source={ast} chapter={chapter} />
           <StudioAuthoredGlossary ast={ast} />
           <StudioAuthoredBibliography ast={ast} />
+          <StudioAuthoredCodeExample />
           <StudioIllustratedLesson ast={ast} chapter={chapter} />
           <StudioChapterOpeners ast={ast} />
           <StudioChapterArtStack ast={ast} />

@@ -33,6 +33,7 @@ node tools/web-reader/aggregate-reading.mjs --scope scope.json --report report-a
 ## 其他本地操作
 
 - `revision-delta.mjs --before old/catalog.json --after new/catalog.json --out update.json --trial`：生成与确切旧版本绑定的试读修订；完整版本须明确使用 `--full`。读者手动审核并切换。
+  输入仅接受 8 MiB 以内且无重复字段的本地 UTF-8 JSON。输出将优先保留缩进；接近 Reader 的 8 MiB 导入上限时改为紧凑 JSON。若仍超限，则不写任何修订文件；请使用相同公开范围的完整新版书库，而不是截断内容。
 - `package-picture-book.mjs --manifest book.json --timeline timeline.json --out picture-reader`：按明确列出的页、时间点、图像校验值打包。时间表包含 `schema_version:1`、`manifest_sha256`、`pages`；每页指定零起算 `page`、`asset_sha256`、`child_ms`，有成人面板时指定较晚的 `parent_ms`。只复制通过校验的所选 PNG，不自动播放、合成声音或生成原生 EPUB。
 - `reading-scope.mjs --catalog trial-reader/catalog.json --work-id WORK --edition-id EDITION`：从明确选定的本地书库生成 `aggregate-reading.mjs` 所需的范围。默认仅输出到终端；可追加 `| Set-Content -Encoding utf8 scope.json` 保存。只输出作品、版本和章节 ID；同 ID 的不同书库内容不因此得到区分。
 

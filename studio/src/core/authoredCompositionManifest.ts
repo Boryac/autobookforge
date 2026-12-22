@@ -9,8 +9,9 @@ export const COMPOSITION_CHILD_LIMITS = {
 export type CompositionKind = keyof typeof COMPOSITION_CHILD_LIMITS;
 export type StudioCompositionSelection = {
   kind: CompositionKind; name: string; index: number; bytes: number; rows: string[]; chapterTitle?: string;
+  chatSides?: ('left' | 'right')[];
 };
-export type StoredCompositionSelection = StudioCompositionSelection & { chapter: ChapterDto };
+export type StoredCompositionSelection = StudioCompositionSelection & { chapter: ChapterDto; sha256?: string };
 
 export const MAX_COMPOSITION_PLACEMENTS = 12;
 export type CompositionVersion = 'v1' | 'v2';
@@ -164,7 +165,10 @@ export function parseCompositionChild(kind: CompositionKind, name: string, bytes
         typeof data.chapter_index !== 'number' || !Number.isSafeInteger(data.chapter_index) || data.chapter_index < 0) return null;
     const chapterTitle = kind === 'system-panel' && 'chapter_title' in data && typeof data.chapter_title === 'string' ?
       data.chapter_title : undefined;
-    return { kind, name, index: data.chapter_index, bytes: bytes.byteLength, rows, ...(chapterTitle ? { chapterTitle } : {}) };
+    const chatSides = kind === 'chat' && 'turns' in data && Array.isArray(data.turns)
+      ? data.turns.map((turn: { side: 'left' | 'right' }) => turn.side) : undefined;
+    return { kind, name, index: data.chapter_index, bytes: bytes.byteLength, rows,
+      ...(chapterTitle ? { chapterTitle } : {}), ...(chatSides ? { chatSides } : {}) };
   } catch {
     return null;
   }

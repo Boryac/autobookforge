@@ -6,16 +6,58 @@
 //!
 //! ## 双层解耦
 //! - 底层 Rust 确定性管线：永远在线、零幻觉；
-//! - 上层 Editorial Skills：仅在接入 LLM 时激活，输入=规范+原文，输出=结构化 JSON。
+//! - 上层 Editorial Skills：提供结构化 JSON 校验；来源绑定清洗审阅也可离线运行，不调用模型。
 
+mod ad_review;
+mod art_review;
 pub mod builtin;
+mod chapter_plan;
+mod dialogue_review;
 pub mod execute;
+mod glossary_review;
+mod restoration_review;
 pub mod schema;
 pub mod skill;
+mod verse_review;
 
-pub use builtin::{builtin_skills, ART_DIRECTION_MD, FORMAT_NORMALIZER_MD, SEMANTIC_CHAPTER_MD};
+pub use ad_review::{
+    AdReview, AdReviewCandidate, AdReviewDisposition, AdReviewReason, AdReviewSelection,
+    AD_REVIEW_NAME, AD_REVIEW_SCHEMA,
+};
+pub use art_review::{
+    ArtReview, ArtReviewDisposition, ArtReviewSelection, ArtReviewSource, CoverReviewDraft,
+    ART_REVIEW_NAME, ART_REVIEW_SCHEMA,
+};
+pub use builtin::{
+    builtin_skills, AD_REVIEW_MD, ART_DIRECTION_MD, ART_REVIEW_MD, CHAPTER_PLAN_MD,
+    DIALOGUE_REVIEW_MD, FORMAT_NORMALIZER_MD, GLOSSARY_REVIEW_MD, RESTORATION_REVIEW_MD,
+    SEMANTIC_CHAPTER_MD, VERSE_REVIEW_MD,
+};
+pub use chapter_plan::{
+    AuthoredChapterPlan, ChapterHeadingAnchor, ChapterPlanDisposition, ChapterPlanPolicy,
+    ChapterPlanReview, ChapterPlanSelection, VerifiedChapterLocation, CHAPTER_PLAN_NAME,
+    CHAPTER_PLAN_SCHEMA,
+};
+pub use dialogue_review::{
+    AuthoredDialoguePlan, DialogueDisposition, DialogueLine, DialoguePatchCounts,
+    DialogueProtectionAudit, DialogueReview, DialogueSelection, DialogueSide, DialogueTurnAnchor,
+    VerifiedDialogueTurn, DIALOGUE_REVIEW_NAME, DIALOGUE_REVIEW_SCHEMA,
+};
 pub use execute::{style_sheet_from_output, SkillEngine, SkillOutput};
+pub use glossary_review::{
+    AuthoredGlossaryPlan, GlossaryAnchor, GlossaryDisposition, GlossaryEntryPlan, GlossaryLocation,
+    GlossaryReview, GlossarySelection, GLOSSARY_REVIEW_NAME, GLOSSARY_REVIEW_SCHEMA,
+};
+pub use restoration_review::{
+    RestorationAnchor, RestorationCandidate, RestorationDisposition, RestorationLocation,
+    RestorationReview, RestorationSelection, RestorationSource, RESTORATION_REVIEW_NAME,
+    RESTORATION_REVIEW_SCHEMA,
+};
 pub use schema::{
     art_direction, firewall_check, format_normalizer, schema_for, semantic_chapter, Schema,
 };
 pub use skill::{parse_skill_md, Skill, SkillError, SkillManifest};
+pub use verse_review::{
+    AuthoredVersePlan, NativeVerseLineState, VerseDisposition, VerseIntegrityAudit, VerseLineAudit,
+    VerseReview, VerseSelection, VerseStanzaAudit, VERSE_REVIEW_NAME, VERSE_REVIEW_SCHEMA,
+};

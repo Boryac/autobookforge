@@ -58,7 +58,7 @@ class WebAuthoredSelfCheckTest(unittest.TestCase):
         body, raw = fixture()
         check = upload(raw)
         opts = {"formats": ["epub"], "title": "Synthetic", "author": "Author", "llm": False,
-                "correct_level": 0, "style": "practicefolio", "indent_mode": "space",
+                "correct_level": 0, "style": "reviewworksheet", "indent_mode": "space",
                 "page_ornament": "chapter", "vertical": False}
         with TemporaryDirectory() as directory:
             out = Path(directory)
@@ -78,6 +78,7 @@ class WebAuthoredSelfCheckTest(unittest.TestCase):
             manager._run(job)
             self.assertEqual(job.status, "done", job.error)
             with ZipFile(job.result["output_files"]["epub"]) as archive:
+                self.assertIn(b"ol:has(> li:nth-child(4))", archive.read("EPUB/style/main.css"))
                 chapter = ET.fromstring(archive.read(f"EPUB/chap_{check.chapter_index:04d}.xhtml"))
             block = chapter.find(".//{*}section[@class='abf-self-check']")
             self.assertEqual(block.findtext("{*}h2"), check.question)

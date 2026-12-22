@@ -30,8 +30,9 @@ import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence
 
+from .literal_fences import closed_code_fences, iter_unfenced_rows
 from .textutil import cn_to_arabic
 
 # --------------------------------------------------------------------------- #
@@ -41,6 +42,12 @@ from .textutil import cn_to_arabic
 CN = "0-9〇零一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟"
 CN_CLS = f"[{CN}]"
 _EXPLICIT_CN_CLS = f"[０-９{CN}]"
+_POSITIONAL_HEADING_FAMILIES = frozenset({"chap_di", "chap_book_num", "vol_di"})
+_POSITIONAL_DIGITS = str.maketrans({
+    **dict(zip("０１２３４５６７８９", "0123456789")),
+    **dict(zip("零〇一二三四五六七八九", "00123456789")),
+    **dict(zip("壹贰叁肆伍陆柒捌玖", "123456789")),
+})
 _FULLWIDTH_EN_CHAPTER = re.compile(r"^chapter\s*[0-9]*[０-９]", re.IGNORECASE)
 
 SENTENCE_END = set("。！？…!?；;")
@@ -249,7 +256,7 @@ def _bare(line: str) -> str:
     return line.strip().strip("\u3000 \t")
 
 
-def _to_int(token: Optional[str]) -> Optional[int]:
+def _to_int(token: Optional[str], *, positional_heading: bool = False) -> Optional[int]:
     if not token:
         return None
     token = token.strip()
@@ -257,6 +264,12 @@ def _to_int(token: Optional[str]) -> Optional[int]:
         return None
     if token.isdigit():
         return int(token)
+    if positional_heading and len(token) >= 2:
+        # Some exact historical headings spell out decimal digits (一〇, 二五).
+        # Any unit glyph keeps the established unit-based interpretation.
+        digits = token.translate(_POSITIONAL_DIGITS)
+        if digits.isascii() and digits.isdecimal():
+            return int(digits)
     return cn_to_arabic(token)
 
 
@@ -323,10 +336,12 @@ def render_title(m: Marker) -> str:
 def _iter_candidates(
     lines: Sequence[str],
     families: Sequence[MarkerFamily],
+    *,
+    literal_fences: Mapping[int, int] | None = None,
 ) -> list[Marker]:
     out: list[Marker] = []
     n = len(lines)
-    for i, raw in enumerate(lines):
+    for i, raw in iter_unfenced_rows(lines, literal_fences):
         s = _strip_line(raw)
         if not s or len(s) > MAX_LINE_LEN:
             continue
@@ -339,9 +354,16 @@ def _iter_candidates(
             m = fam.pattern.match(s)
             if not m:
                 continue
+            # The legacy special-heading fallback also reads prose beginning with
+            # the one-character prefix 序. Keep unframed, directly joined prose
+            # inside its authored chapter; leave explicit matter labels intact.
+            if (fam.name == "chap_special" and m.re.groups and m.group(1) == "序"
+                    and not framed and len(s) > 1 and s[1] not in LEAD_JUNK
+                    and not s[1].isspace() and _looks_like_prose(s)):
+                continue
             ng = fam.number_group
             raw_num = m.group(ng) if 0 < ng <= m.re.groups else None
-            number = _to_int(raw_num)
+            number = _to_int(raw_num, positional_heading=fam.name in _POSITIONAL_HEADING_FAMILIES)
             display = number
             ng2 = fam.number_group2
             if ng2 and 0 < ng2 <= m.re.groups:
@@ -363,12 +385,14 @@ def _iter_candidates(
     return out
 
 
-def discover_scene_titles(lines: Sequence[str], *, min_count: int = 5) -> list[Marker]:
+def discover_scene_titles(
+    lines: Sequence[str], *, min_count: int = 5, literal_fences: Mapping[int, int] | None = None,
+) -> list[Marker]:
     """评书体 / 无序号文本：自适应学习短标题行。"""
     n = len(lines)
     cands: list[str] = []
     idxs: list[int] = []
-    for i, raw in enumerate(lines):
+    for i, raw in iter_unfenced_rows(lines, literal_fences):
         s = _strip_line(raw)
         if not (2 <= len(s) <= 26):
             continue
@@ -529,7 +553,8 @@ def discover(
 ) -> DiscoverResult:
     """在给定行序列上发现章节标记。"""
     fams = list(families or default_families())
-    cands = _iter_candidates(lines, fams)
+    literal_fences = closed_code_fences(lines)
+    cands = _iter_candidates(lines, fams, literal_fences=literal_fences)
     notes: list[str] = []
 
     chap_cands = [m for m in cands if m.kind == CHAPTER]
@@ -554,7 +579,7 @@ def discover(
         strategy = "family"
 
     if len(chosen) < 2 and allow_scene_fallback:
-        scene = discover_scene_titles(lines)
+        scene = discover_scene_titles(lines, literal_fences=literal_fences)
         if len(scene) >= 4:
             chosen = scene
             strategy = "scene"

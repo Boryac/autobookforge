@@ -1,0 +1,21 @@
+/* An authored two-witness reading, with an optional separate editorial note. */
+.chapter-body { max-width: 50em; margin-inline: auto; }
+.abf-witness-comparison {
+  display: block;
+  margin-block: 1.6em;
+  border-block: thin solid currentColor;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.abf-witness-comparison > h2 { margin: .75em 0 .35em; }
+.abf-witness-reading { min-width: 0; padding: .6em .7em .72em; border: thin solid currentColor; }
+.abf-witness-reading + .abf-witness-reading { margin-block-start: .6em; }
+.abf-witness-reading > h3, .abf-witness-decision > h3 { margin: 0 0 .35em; }
+.abf-witness-comparison p { margin: 0; text-indent: 0; }
+.abf-witness-decision { margin-block: .85em; padding-block-start: .65em; border-block-start: thin solid currentColor; }
+.abf-witness-decision > .abf-witness-reason { margin-block-start: .35em; }
+@media screen and (min-width: 42em) {
+  .abf-witness-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65em; }
+  .abf-witness-comparison > h2, .abf-witness-decision { grid-column: 1 / -1; }
+  .abf-witness-reading + .abf-witness-reading { margin-block-start: 0; }
+}

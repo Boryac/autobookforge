@@ -1,5 +1,6 @@
 ---
 name: skill-de-censorship
+description: 依作者提供的合法参考底本核对明确异文，仅提出待审位置，不猜测或改写。
 domain: editorial
 requires: []
 output_schema: author-structure-choice-v1
@@ -15,7 +16,7 @@ output_schema: author-structure-choice-v1
 缺少作者依据、审美改善不明确或选段含歧义：输出 {"candidate_id":"keep-baseline"}。
 
 # JSON 输出
-只允许一个 candidate_id 字段。具体可用值由作者策略动态限定。伴随 schema.json 只是形状要求，真正的候选白名单、原稿及文件摘要由 Python 的 tools/propose_source_restoration.py 核对。
+只允许一个 candidate_id 字段。具体可用值由作者策略动态限定。伴随 schema.json 只是形状要求。Python 的 tools/propose_source_restoration.py 核对文件摘要和非空段号。Rust 的 SkillEngine::inspect_restoration 和 choose_restoration 使用一基物理行号、两份不可变原稿的字节与唯一上下文；两套候选不能互用。
 
 # 验收边界
-通过只表示精确双底本核验完成并允许生成待审替换提案，未生成成品，未认证事实、审美或出版权限。这是有独立 Python 验证入口的本地技能示例，不表示已接入 Rust SkillEngine、外部模型或发布沙箱。
+通过只表示精确双底本核验完成并允许生成待审替换提案，未生成成品，未认证事实、审美或出版权限。Rust 原生入口返回两份稿件的字节区间和待审状态，复用精校的保护区域检查，不接受补丁、不叠加 Overlay，也不会凭关键词推断应恢复什么。通用 run-skill 或 apply 会拒绝没有绑定两份原稿的选择。原稿、底本真实性及使用权仍由作者负责；不调用模型、不自动发布。

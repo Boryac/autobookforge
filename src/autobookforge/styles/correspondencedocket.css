@@ -1,0 +1,51 @@
+/* Correspondence docket: a filing header and signature enclose a letter spread. */
+body { font-family: var(--abf-font-body, serif); line-height: 1.78; }
+.chapter-body { box-sizing: border-box; max-width: 53em; margin-inline: auto; padding-inline: .8em; }
+.chapter-body > p { max-width: 34em; margin-inline: auto; }
+h1.chapter-title {
+  max-width: 24em;
+  margin: 1.8em auto 1.2em;
+  font-family: var(--abf-font-title, serif);
+  line-height: 1.35;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body > section.abf-letter {
+  box-sizing: border-box;
+  max-inline-size: 38em;
+  min-width: 0;
+  padding: .75em .75em .86em;
+}
+.chapter-body > .abf-letter > .abf-letter-date { margin-block: 0 .4em; text-align: start; }
+.chapter-body > .abf-letter > .abf-letter-salutation { margin-block: 0 .5em; text-align: start; }
+.chapter-body > .abf-letter > .abf-letter-body {
+  margin: 0;
+  padding-block: .68em;
+  border-block: thin solid currentColor;
+}
+.chapter-body .abf-letter-body > p { margin: 0 0 .48em; overflow-wrap: anywhere; }
+.chapter-body .abf-letter-body > p:last-child { margin-block-end: 0; }
+.chapter-body > .abf-letter > .abf-letter-signoff { margin: .62em 0 0; }
+@media screen and (min-width: 56em) {
+  @supports (column-count: 2) and (display: grid) and selector(.abf-letter:has(.abf-letter-body > p:nth-child(3))) {
+    .chapter-body > .abf-letter:has(> .abf-letter-body > p:nth-child(3)) {
+      max-inline-size: 51em;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      column-gap: 2.2em;
+      align-items: start;
+    }
+    .chapter-body > .abf-letter:has(> .abf-letter-body > p:nth-child(3)) > .abf-letter-date { grid-column: 1; }
+    .chapter-body > .abf-letter:has(> .abf-letter-body > p:nth-child(3)) > .abf-letter-salutation { grid-column: 2; }
+    .chapter-body > .abf-letter > .abf-letter-body:has(> p:nth-child(3)) {
+      grid-column: 1 / -1;
+      column-count: 2;
+      column-width: 18em;
+      column-gap: 2.2em;
+      column-rule: thin solid currentColor;
+    }
+    .chapter-body > .abf-letter > .abf-letter-signoff { grid-column: 1 / -1; }
+  }
+}

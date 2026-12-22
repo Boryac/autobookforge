@@ -30,6 +30,12 @@ from .public_edition_history import PublicEditionHistory, HISTORY_PATH, HISTORY_
 from .authored_letter import AuthoredLetter, LETTER_CSS, prepare_authored_letter
 from .authored_external_link import AuthoredExternalLink, EXTERNAL_LINK_CSS, prepare_authored_external_link
 from .authored_sidenote import AuthoredSidenote, SIDENOTE_CSS, prepare_authored_sidenote
+from .figure_index import (
+    FIGURE_INDEX_CSS, FIGURE_INDEX_PATH, FIGURE_INDEX_TITLE, FigureIndexSelection, link_indexed_native_figure,
+    prepare_figure_index,
+)
+from .authored_code_example import AuthoredCodeExample, locate_authored_code_example
+from .authored_witness_comparison import AuthoredWitnessComparison, prepare_authored_witness_comparison
 from .authored_self_check import AuthoredSelfCheck, SELF_CHECK_CSS, prepare_authored_self_check
 from .magazine_feature import MagazineFeature, FEATURE_CSS, FEATURE_IMAGE_PATH, prepare_magazine_feature
 from .authored_chat import AuthoredChat, CHAT_CSS, prepare_authored_chat
@@ -89,6 +95,11 @@ STYLE_ALIASES = {
     "promptbook": "promptbook.css",
     "interlinearfolio": "interlinearfolio.css",
     "teacherfolio": "teacherfolio.css",
+    "correspondencedocket": "correspondencedocket.css",
+    "transcriptfolio": "transcriptfolio.css",
+    "reviewworksheet": "reviewworksheet.css",
+    "witnessfolio": "witnessfolio.css",
+    "codefolio": "codefolio.css",
     "labworksheet": "labworksheet.css",
     "citationcabinet": "citationcabinet.css",
     "简约": "minimal.css",
@@ -127,6 +138,12 @@ STYLE_ALIASES = {
     "场记": "promptbook.css",
     "行译笺": "interlinearfolio.css",
     "讲席": "teacherfolio.css",
+    "函展": "correspondencedocket.css",
+    "对录": "transcriptfolio.css",
+    "复习页": "reviewworksheet.css",
+    "异文校勘": "witnessfolio.css",
+    "异文": "witnessfolio.css",
+    "代码例": "codefolio.css",
     "实验单": "labworksheet.css",
     "引证匣": "citationcabinet.css",
 }
@@ -168,6 +185,11 @@ STYLE_LABELS = {
     "promptbook": "场记（候选）",
     "interlinearfolio": "行译笺（候选）",
     "teacherfolio": "讲席（教师用册候选）",
+    "correspondencedocket": "函展（候选）",
+    "transcriptfolio": "对录（候选）",
+    "reviewworksheet": "复习页（候选）",
+    "witnessfolio": "异文校勘（候选）",
+    "codefolio": "代码例（候选）",
     "labworksheet": "实验单（候选）",
     "citationcabinet": "引证匣（候选）",
 }
@@ -331,9 +353,11 @@ def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str
                      _watermark_class: str = "",
                      _epigraph: dict[int, str] | None = None,
                      _bibliography: dict[int, str] | None = None,
+                     _witness: dict[int, str] | None = None,
+                     _code_example: AuthoredCodeExample | None = None,
                      _teacher_worksheet: dict[int, str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition or _system_panel or _teacher_worksheet or _bibliography
+    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition or _system_panel or _teacher_worksheet or _bibliography or _witness
     if _annal is not None:
         indices, markup = _annal
         blocks = dict.fromkeys(indices, "")
@@ -349,7 +373,7 @@ def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str
     opener = _figure[1] if _figure is not None and _figure[0] is None else ""
     inner = orn.chapter_xhtml(ch, ornament=ornament, _figure=inline, _authored_blocks=blocks,
                               _chapter_open=opener, _chapter_end=end, _watermark_credit=_watermark_credit,
-                              _watermark_class=_watermark_class)
+                              _watermark_class=_watermark_class, _code_example=_code_example)
     if _annal is not None and not vertical:
         inner = '<div class="abf-annals">' + inner + '</div>'
     if _parallel is not None and not vertical:
@@ -430,11 +454,51 @@ def build_epub(
     authored_system_panel: AuthoredSystemPanel | None = None,
     public_edition_history: PublicEditionHistory | None = None,
     teacher_worksheets: tuple[Exercise, ...] | None = None,
+    authored_witness_comparison: AuthoredWitnessComparison | None = None,
+    authored_code_example: AuthoredCodeExample | None = None,
+    figure_index: FigureIndexSelection | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
     style = normalize_style(style)
     if style == "teacherfolio" and teacher_worksheets is None:
         raise ValueError("Teacherfolio requires a teacher exercise edition; use exercise-edition --edition teacher --teacher-style teacherfolio.")
+    if figure_index is not None and (
+        not isinstance(inline_figure, InlineFigureCollection) or vertical or page_ornament.strip().lower() == "segment"
+        or any(extra is not None for extra in (
+            annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note, authored_epigraph,
+            authored_glossary, authored_bibliography, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check,
+            authored_sidenote, authored_external_link, authored_letter, authored_composition, authored_system_panel,
+            teacher_worksheets, public_edition_history, authored_witness_comparison, authored_code_example,
+        ))
+    ):
+        raise ValueError("Figure index requires an exact standalone inline figure collection in horizontal EPUB.")
+    if style == "codefolio" and authored_code_example is None:
+        raise ValueError("Codefolio requires an exact authored code example.")
+    if authored_code_example is not None:
+        if vertical or page_ornament.strip().lower() == "segment" or any(extra is not None for extra in (
+            inline_figure, annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, authored_bibliography, illustrated_lesson, reference_table,
+            chapter_watermark, authored_procedure, authored_timeline, authored_chat, magazine_feature,
+            authored_self_check, authored_sidenote, authored_external_link, authored_letter,
+            authored_composition, authored_system_panel, teacher_worksheets, public_edition_history,
+            authored_witness_comparison,
+        )):
+            raise ValueError("Code example requires standalone horizontal EPUB without segment ornaments.")
+        locate_authored_code_example(book, authored_code_example)
+    if style == "witnessfolio" and authored_witness_comparison is None:
+        raise ValueError("Witnessfolio requires an authored witness comparison.")
+    witness_blocks = None
+    if authored_witness_comparison is not None:
+        if vertical or page_ornament == "segment" or any(extra is not None for extra in (
+            inline_figure, annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, authored_bibliography, illustrated_lesson, reference_table,
+            chapter_watermark, authored_procedure, authored_timeline, authored_chat, magazine_feature,
+            authored_self_check, authored_sidenote, authored_external_link, authored_letter,
+            authored_composition, authored_system_panel, teacher_worksheets, public_edition_history,
+        )):
+            raise ValueError("Witness comparison requires standalone horizontal EPUB without segment ornaments.")
+        witness_blocks = prepare_authored_witness_comparison(book, authored_witness_comparison)
     bibliography_blocks, bibliography_markup = {}, ""
     if authored_bibliography is not None:
         if vertical or page_ornament == "segment" or any(extra is not None for extra in (
@@ -625,10 +689,16 @@ def build_epub(
     prepared_script = prepare_script(book, dramatic_script) if dramatic_script is not None else None
     prepared_parallel = prepare_parallel_selection(book, parallel_text) if parallel_text is not None else {}
     prepared_annal = prepare_annal(book, annal_record) if annal_record is not None else None
-    prepared_figures = prepare_figures(book, inline_figure) if inline_figure is not None else ()
+    index_plan = prepare_figure_index(book, inline_figure, figure_index) if figure_index is not None else None
+    prepared_figures = (index_plan.figures if index_plan else
+                        prepare_figures(book, inline_figure) if inline_figure is not None else ())
     if scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared_figures):
         raise ValueError("Scholarly note cannot be combined with a figure placed after a paragraph.")
     figures_by_chapter = {spec.chapter_index: placement for spec, _, _, placement in prepared_figures}
+    if index_plan is not None:
+        for link in index_plan.links:
+            anchor, markup = figures_by_chapter[link.chapter_index]
+            figures_by_chapter[link.chapter_index] = (anchor, link_indexed_native_figure(markup, link))
     validate_chapter_art_stacking(
         {spec.chapter_index: spec.sha256 for spec, _, _, _ in prepared_figures},
         {spec.chapter_index: spec.sha256 for spec, _, _, _, _ in prepared_watermarks},
@@ -643,6 +713,8 @@ def build_epub(
         reserved_paths.add(BIBLIOGRAPHY_PATH.casefold())
     if history_markup:
         reserved_paths.add(HISTORY_PATH.casefold())
+    if index_plan is not None:
+        reserved_paths.add(FIGURE_INDEX_PATH.casefold())
     if lesson_blocks is not None:
         reserved_paths.add(LESSON_IMAGE_PATH.casefold())
     if magazine_blocks is not None:
@@ -709,6 +781,7 @@ def build_epub(
                     + composition_css
                     + (SYSTEM_PANEL_CSS if system_panel_blocks is not None else "")
                     + (HISTORY_CSS if history_markup else "")
+                    + (FIGURE_INDEX_CSS if index_plan is not None else "")
                     + teacher_css,
         )
     )
@@ -817,6 +890,10 @@ def build_epub(
             _sidenote=sidenote_blocks if authored_sidenote is not None and ch.index == authored_sidenote.chapter_index else None,
             _composition=composition_blocks.get(ch.index),
             _teacher_worksheet=teacher_blocks.get(ch.index),
+            _code_example=(authored_code_example if authored_code_example is not None
+                           and ch.index == authored_code_example.chapter_index else None),
+            _witness=(witness_blocks if authored_witness_comparison is not None
+                      and ch.index == authored_witness_comparison.chapter_index else None),
             _system_panel=(system_panel_blocks
                 if authored_system_panel is not None and ch.index == authored_system_panel.chapter_index else None),
             _letter=letter_blocks if authored_letter is not None and ch.index == authored_letter.chapter_index else None,
@@ -852,6 +929,14 @@ def build_epub(
         eb.add_item(history_page)
         eb.toc.append(history_page)
         items.append(history_page)
+    if index_plan is not None:
+        index_page = epub.EpubHtml(uid="abf_illustration_index", title=FIGURE_INDEX_TITLE,
+                                  file_name=index_plan.path, lang=language)
+        index_page.content = index_plan.markup
+        _link_css(index_page)
+        eb.add_item(index_page)
+        eb.toc.append(index_page)
+        items.append(index_page)
     eb.spine = spine + front + items
     eb.add_item(epub.EpubNcx())
     eb.add_item(epub.EpubNav())

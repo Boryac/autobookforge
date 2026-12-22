@@ -16,7 +16,35 @@ _CODES = {
 
 
 def _read_baseline(baseline) -> bytes:
-    prior = baseline.read(MAX_ARCHIVE + 1)
+    # A multipart upload can already be a spooled disk file. Size this read
+    # via public stream positions, not fileno() (which forces spool rollover).
+    requested = min(64 * 1024, MAX_ARCHIVE + 1)
+    if getattr(baseline, "seekable", lambda: False)():
+        start = baseline.tell()
+        try:
+            baseline.seek(0, 2)
+            remaining = max(0, baseline.tell() - start)
+        finally:
+            baseline.seek(start)
+        if remaining > MAX_ARCHIVE:
+            raise ArtifactSpineError("Baseline outside input budget.")
+        requested = remaining + 1
+    first = baseline.read(requested)
+    if len(first) > MAX_ARCHIVE:
+        raise ArtifactSpineError("Baseline outside input budget.")
+    prior = first
+    if first:
+        chunk = baseline.read(min(64 * 1024, MAX_ARCHIVE + 1 - len(first)))
+        if chunk:
+            chunks = [first]
+            size = len(first)
+            while chunk:
+                size += len(chunk)
+                if size > MAX_ARCHIVE:
+                    raise ArtifactSpineError("Baseline outside input budget.")
+                chunks.append(chunk)
+                chunk = baseline.read(min(64 * 1024, MAX_ARCHIVE + 1 - size))
+            prior = b"".join(chunks)
     if not prior or len(prior) > MAX_ARCHIVE:
         raise ArtifactSpineError("Baseline outside input budget.")
     return prior

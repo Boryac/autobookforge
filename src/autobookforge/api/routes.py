@@ -20,7 +20,7 @@ from .. import __version__
 from ..core.scholarly_note_manifest import SCHOLARLY_NOTE_MAX_BYTES, parse_scholarly_note
 from ..core.verse_manifest import AUTHORED_VERSE_MAX_BYTES, parse_authored_verse
 from ..core.dramatic_script_manifest import DRAMATIC_SCRIPT_MAX_BYTES, parse_dramatic_script
-from ..core.epub_builder import INDENT_MODES, ORNAMENT_MODES, STYLE_ALIASES, style_choices
+from ..core.epub_builder import INDENT_MODES, ORNAMENT_MODES, STYLE_ALIASES, normalize_style, style_choices
 from ..core.fonts import list_font_options
 from ..core.mobi_converter import find_calibre
 from ..core.boilerplate import AdConfig
@@ -50,7 +50,11 @@ from .artifact_receipt import ArtifactReceiptError, read_epub_receipt, read_epub
 from .artifact_spine import ArtifactSpineError, inspect_epub_spine
 from .artifact_comparison import compare_uploaded_epub, view_epub_pair
 from .artifact_channel import LOCAL_REVIEW_PRESET, check_local_editorial_channel
+from .cleaner_preview_upload import (
+    CleanerDraftChanged, CleanerPreviewBusy, download_uploaded_cleaner, preview_uploaded_cleaner,
+)
 from .artifact_accessibility import advise_epub_accessibility, advise_epub_spine_language
+from .artifact_navigation import inspect_epub_toc
 from .artifact_delivery import preflight_epub_delivery
 from .artifact_isbn import isbn13, review_epub_isbn
 from .artifact_review import REVIEW_CARD_LIMIT, ReviewCardError, make_review_request, validate_review_response
@@ -60,6 +64,8 @@ from .artifact_role_review import make_role_round_bundle, role_check
 from .authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
 from .authored_chat_upload import read_uploaded_authored_chat
 from .authored_glossary_upload import read_uploaded_authored_glossary
+from .authored_standalone_upload import read_uploaded_authored_code_example
+from .authored_witness_upload import read_uploaded_authored_witness
 from .authored_self_check_upload import read_uploaded_authored_self_check
 from .authored_timeline_upload import read_uploaded_authored_timeline
 from .illustrated_lesson_upload import read_uploaded_illustrated_lesson
@@ -167,7 +173,7 @@ def get_config() -> dict:
     cfg = load_config()
     return {
         "version": __version__,
-        "styles": sorted(set(STYLE_ALIASES.keys())),
+        "styles": sorted(alias for alias in STYLE_ALIASES if normalize_style(alias) != "teacherfolio"),
         "style_choices": style_choices(),
         "fonts": list_font_options(),
         "indent_modes": list(INDENT_MODES),
@@ -245,6 +251,8 @@ def upload(
     authored_procedure_file: Optional[UploadFile] = File(None),
     authored_sidenote_file: Optional[UploadFile] = File(None),
     parallel_text_file: Optional[UploadFile] = File(None),
+    authored_witness_file: Optional[UploadFile] = File(None),
+    authored_code_example_file: Optional[UploadFile] = File(None),
     inline_figure_file: Optional[UploadFile] = File(None),
     inline_figure_png: Optional[UploadFile] = File(None),
     public_history_confirmed: bool = Form(False),
@@ -259,8 +267,38 @@ def upload(
     if not file.filename.lower().endswith((".txt", ".text")):
         raise HTTPException(status_code=400, detail="仅支持 TXT 文件")
 
+    style_id = normalize_style(style)
+    if style_id == "teacherfolio":
+        raise HTTPException(status_code=400, detail="讲席只用于命令行教师用册，不参与普通 Web 转换。")
+
     requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
     script = verse = note = table = panel = chat = glossary = self_check = timeline = lesson = history = annal = letter = epigraph = bibliography = procedure = sidenote = figure = parallel = None
+    witness = code_example = None
+    if style_id == "witnessfolio" and authored_witness_file is None:
+        raise HTTPException(status_code=400, detail="异文校勘版式需要作者异文清单。")
+    if style_id == "codefolio" and authored_code_example_file is None:
+        raise HTTPException(status_code=400, detail="代码例版式需要作者明确指定的代码清单。")
+    if authored_witness_file is not None or authored_code_example_file is not None:
+        competing = any(item is not None for item in (
+            dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+            authored_system_panel_file, authored_chat_file, authored_glossary_file,
+            authored_self_check_file, authored_timeline_file, illustrated_lesson_file, illustrated_lesson_png,
+            public_history_file, annal_record_file, authored_letter_file, authored_epigraph_file,
+            authored_bibliography_file, authored_procedure_file, authored_sidenote_file, parallel_text_file,
+            inline_figure_file, inline_figure_png, authored_composition_file,
+        )) or bool(authored_composition_children)
+        if authored_witness_file is not None and authored_code_example_file is not None:
+            raise HTTPException(status_code=400, detail="异文与代码例清单不可合用。")
+        uploaded = authored_witness_file if authored_witness_file is not None else authored_code_example_file
+        args = dict(formats=requested_formats, vertical=vertical, llm=llm, correct_level=correct_level,
+                    page_ornament=page_ornament, other_manifest=competing)
+        try:
+            if authored_witness_file is not None:
+                witness = read_uploaded_authored_witness(uploaded.file, uploaded.filename, **args)
+            else:
+                code_example = read_uploaded_authored_code_example(uploaded.file, uploaded.filename, **args)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     if parallel_text_file is not None:
         try:
             parallel = read_uploaded_parallel_text(
@@ -549,15 +587,19 @@ def upload(
         ):
             raise HTTPException(status_code=409, detail="整书选段需先通过检查，并确认同一稿件、清单与设置后再转换。")
 
-    if authored_preflight:
+    if authored_preflight or witness is not None or code_example is not None:
         try:
             result = preflight_authored_manuscript(
                 source_stream, file.filename, opts, script=script, verse=verse, note=note, table=table,
-                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check, timeline=timeline, lesson=lesson, history=history, annal=annal, letter=letter, epigraph=epigraph, bibliography=bibliography, procedure=procedure, sidenote=sidenote, figure=figure, parallel=parallel,
+                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check, timeline=timeline, lesson=lesson, history=history, annal=annal, letter=letter, epigraph=epigraph, bibliography=bibliography, procedure=procedure, sidenote=sidenote, figure=figure, parallel=parallel, witness=witness, code_example=code_example,
             )
             if composition_input_digest is not None and result["ready"]:
                 result["composition_approval"] = issue_composition_approval(composition_input_digest)
-            return result
+            if authored_preflight:
+                return result
+            if not result["ready"]:
+                raise HTTPException(status_code=409, detail=result["message"])
+            source_stream.seek(0)
         except AuthoredPreflightInputError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except (OSError, ValueError):
@@ -579,7 +621,7 @@ def upload(
                              authored_glossary=glossary, authored_self_check=self_check,
                              authored_timeline=timeline, illustrated_lesson=lesson,
                              public_edition_history=history, annal_record=annal, authored_letter=letter,
-                             authored_epigraph=epigraph, authored_bibliography=bibliography, authored_procedure=procedure, authored_sidenote=sidenote, inline_figure=figure, parallel_text=parallel)
+                             authored_epigraph=epigraph, authored_bibliography=bibliography, authored_procedure=procedure, authored_sidenote=sidenote, inline_figure=figure, parallel_text=parallel, authored_witness_comparison=witness, authored_code_example=code_example)
         return job, size
 
     try:
@@ -787,6 +829,14 @@ def import_epub_review_response(job_id: str, sha256: str = Form(...), request_ca
     )
 
 
+@router.get("/jobs/{job_id}/artifact-toc-preflight")
+def get_epub_toc_preflight(job_id: str, sha256: str):
+    return _read_current_epub_view(job_id, sha256, lambda data, digest: {
+        "schema": "autobookforge.epub-local-toc-preflight.v1", "sha256": digest,
+        "bytes": len(data), "publication_approved": False, **inspect_epub_toc(data, digest),
+    })
+
+
 @router.get("/jobs/{job_id}/artifact-spine-language")
 def get_epub_spine_language(job_id: str, sha256: str):
     return _read_current_epub_view(job_id, sha256, advise_epub_spine_language)
@@ -855,6 +905,53 @@ def get_cover(job_id: str):
     if cover is None:
         raise HTTPException(status_code=404, detail="封面文件当前不可下载")
     return FileResponse(cover, filename=cover.name)
+
+
+@router.post("/cleaner-preview")
+def get_cleaner_preview(
+    file: UploadFile = File(...), remove_ads: bool = Form(False), normalize_spaces: bool = Form(False),
+    smart_linebreak: bool = Form(False), paragraph_indent: bool = Form(False),
+):
+    try:
+        return preview_uploaded_cleaner(
+            file.file, file.filename, remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+            smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent,
+        )
+    except CleanerPreviewBusy:
+        raise HTTPException(status_code=429, detail="另一份清洗预览正在核对，请稍后重试。") from None
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="请选择 UTF-8 TXT：不超过 512 KiB 和 2400 行。") from None
+
+
+@router.post("/cleaner-preview/draft")
+def download_cleaner_preview_draft(
+    file: UploadFile = File(...), source_sha256: str = Form(...), draft_utf8_sha256: str = Form(...),
+    download_receipt: str = Form(...), remove_ads: bool = Form(False), normalize_spaces: bool = Form(False),
+    smart_linebreak: bool = Form(False), paragraph_indent: bool = Form(False),
+):
+    try:
+        draft = download_uploaded_cleaner(
+            file.file, file.filename, source_sha256=source_sha256, draft_utf8_sha256=draft_utf8_sha256,
+            download_receipt=download_receipt, remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+            smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent,
+        )
+    except CleanerPreviewBusy:
+        raise HTTPException(status_code=429, detail="另一份清洗预览正在核对，请稍后重试。") from None
+    except CleanerDraftChanged:
+        raise HTTPException(status_code=409, detail="原稿、选项或预览已变化，请重新检查再下载。") from None
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="请选择 UTF-8 TXT：不超过 512 KiB 和 2400 行。") from None
+    filename = f"cleaner-draft-unapproved-{draft_utf8_sha256[:12]}.txt"
+    if file.filename and file.filename.casefold() == filename:
+        filename = f"copy-{filename}"
+    return Response(content=draft, media_type="text/plain", headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Cleaner-Draft-State": "unapproved",
+        "X-Content-Type-Options": "nosniff",
+        "X-Source-SHA256": source_sha256,
+        "X-Draft-SHA256": draft_utf8_sha256,
+    })
 
 
 @router.post("/preview-correct")

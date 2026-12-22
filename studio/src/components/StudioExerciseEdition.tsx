@@ -11,14 +11,15 @@ export function StudioExerciseEdition() {
   const [source, setSource] = useState<{ rows: string[]; name: string; sha: string } | null>(null);
   const [groups, setGroups] = useState<(2 | 3)[]>([]);
   const [edition, setEdition] = useState<ExerciseEdition | ''>('');
+  const [teacherfolio, setTeacherfolio] = useState(false);
   const [confirmed, setConfirmed] = useState(false), [showPrivate, setShowPrivate] = useState(false);
   const generation = useRef(0);
   const next = groups.reduce<number>((sum, group) => sum + group, 0);
   const plan = source ? prepareStudioExerciseEdition(source.rows, groups) : null;
-  const command = plan && source && edition ? buildExerciseEditionPowerShell(source.name, source.sha, edition) : null;
+  const command = plan && source && edition ? buildExerciseEditionPowerShell(source.name, source.sha, edition, edition === 'teacher' && teacherfolio ? 'teacherfolio' : undefined) : null;
 
   function resetConsent() {
-    setEdition(''); setConfirmed(false); setShowPrivate(false);
+    setEdition(''); setTeacherfolio(false); setConfirmed(false); setShowPrivate(false);
   }
 
   async function load(file?: File) {
@@ -75,11 +76,14 @@ export function StudioExerciseEdition() {
           <label>仅预览一个分册 <select name="exercise-edition" value={edition} onChange={event => {
             const value = event.currentTarget.value;
             setEdition(EXERCISE_EDITIONS.find(item => item === value) ?? '');
-            setConfirmed(false); setShowPrivate(false);
+            setTeacherfolio(false); setConfirmed(false); setShowPrivate(false);
           }}>
             <option value="">请选择</option>
             {EXERCISE_EDITIONS.map(item => <option key={item} value={item}>{titles[item]}</option>)}
           </select></label>
+          {edition === 'teacher' && <label><input type="checkbox" name="teacherfolio-style" checked={teacherfolio} onChange={event => {
+            setTeacherfolio(event.currentTarget.checked); setConfirmed(false); setShowPrivate(false);
+          }} /> 使用教师席专用排版（teacherfolio）</label>}
           {edition && <section aria-label={titles[edition]} data-role-preview={edition}>
             <ol style={{ overflowWrap: 'anywhere' }}>
               {plan.items.map((item, index) => <li key={index}>

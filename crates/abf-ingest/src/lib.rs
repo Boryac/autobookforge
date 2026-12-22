@@ -11,7 +11,7 @@ pub mod encoding;
 pub mod epub;
 pub mod structure;
 
-pub use encoding::{decode, detect_encoding, EncodingGuess};
+pub use encoding::{decode, detect_encoding, EncodingGuess, StrictEncoding};
 pub use structure::{HeadingPolicy, MarkdownHierarchyError, StructureStats};
 
 use std::path::Path;
@@ -66,8 +66,35 @@ pub fn ingest(path: impl AsRef<Path>) -> Result<IngestedBook, IngestError> {
     ingest_with_heading_policy(path, HeadingPolicy::Legacy)
 }
 
-pub fn ingest_with_heading_policy(path: impl AsRef<Path>, policy: HeadingPolicy) -> Result<IngestedBook, IngestError> {
-    let p = path.as_ref();
+pub fn ingest_with_heading_policy(
+    path: impl AsRef<Path>,
+    policy: HeadingPolicy,
+) -> Result<IngestedBook, IngestError> {
+    ingest_with_decoding(path.as_ref(), policy, TextDecoding::Legacy)
+}
+
+/// Import a TXT/Markdown file without guessing a legacy codec or replacing bad bytes.
+/// If no codec is selected, only BOM-declared Unicode or BOM-less UTF-8 is accepted.
+/// Book source spans are UTF-8 byte offsets into the decoded text, not into the
+/// input charset's byte stream and not including the consumed BOM.
+pub fn ingest_with_strict_encoding(
+    path: impl AsRef<Path>,
+    policy: HeadingPolicy,
+    selected: Option<StrictEncoding>,
+) -> Result<IngestedBook, IngestError> {
+    ingest_with_decoding(path.as_ref(), policy, TextDecoding::Strict(selected))
+}
+
+enum TextDecoding {
+    Legacy,
+    Strict(Option<StrictEncoding>),
+}
+
+fn ingest_with_decoding(
+    p: &Path,
+    policy: HeadingPolicy,
+    decoding: TextDecoding,
+) -> Result<IngestedBook, IngestError> {
     let ext = p
         .extension()
         .and_then(|s| s.to_str())
@@ -83,29 +110,35 @@ pub fn ingest_with_heading_policy(path: impl AsRef<Path>, policy: HeadingPolicy)
         return Err(IngestError::MarkdownHierarchyRequiresMarkdown);
     }
     match ext.as_str() {
-        "txt" | "text" => {
+        "txt" | "text" | "md" | "markdown" => {
             let bytes = std::fs::read(p)?;
-            let (text, guess) = encoding::decode(&bytes);
-            let (book, stats) = structure::reconstruct(&text, &stem);
+            let (text, guess) = match decoding {
+                TextDecoding::Legacy => encoding::decode(&bytes),
+                TextDecoding::Strict(selected) => encoding::decode_strict(&bytes, selected)
+                    .map_err(|error| IngestError::Decode(error.to_string()))?,
+            };
+            let (book, stats) = structure::reconstruct_with_heading_policy(
+                &text,
+                abf_ir::BookMeta {
+                    title: stem,
+                    ..Default::default()
+                },
+                policy,
+            )?;
             Ok(IngestedBook {
                 book,
                 encoding: Some(guess),
-                source: SourceKind::Txt,
+                source: if matches!(ext.as_str(), "txt" | "text") {
+                    SourceKind::Txt
+                } else {
+                    SourceKind::Markdown
+                },
                 stats,
             })
         }
-        "md" | "markdown" => {
-            let bytes = std::fs::read(p)?;
-            let (text, guess) = encoding::decode(&bytes);
-            let (book, stats) = structure::reconstruct_with_heading_policy(&text,
-                abf_ir::BookMeta { title: stem, ..Default::default() }, policy)?;
-            Ok(IngestedBook {
-                book,
-                encoding: Some(guess),
-                source: SourceKind::Markdown,
-                stats,
-            })
-        }
+        "epub" if matches!(decoding, TextDecoding::Strict(_)) => Err(IngestError::Decode(
+            "Strict text encoding is only available for TXT and Markdown.".to_string(),
+        )),
         "epub" => {
             let book = epub::normalize_epub(p)?;
             Ok(IngestedBook {
@@ -149,5 +182,107 @@ mod tests {
         std::fs::write(&p, b"x").unwrap();
         assert!(matches!(ingest(&p), Err(IngestError::Unsupported(_))));
         let _ = std::fs::remove_file(&p);
+    }
+
+    // Run within the guarded TEMP root. Remove test bytes even on panic.
+    struct ScratchInput(std::path::PathBuf);
+
+    impl ScratchInput {
+        fn new(name: &str, bytes: &[u8]) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("abf_strict_{}_{}", std::process::id(), name));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            let input = Self(path);
+            file.write_all(bytes).unwrap();
+            input
+        }
+    }
+
+    impl Drop for ScratchInput {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn signed_strict_markdown_keeps_atx_hierarchy_and_decoded_source_spans() {
+        use abf_ir::BlockKind;
+
+        let text = "# 第一章\r\n\r\n正文𠮷e\u{0301}。\r\n\r\n## 作者小节\r\n\r\n第二段。\r\n";
+        let raw: Vec<_> = format!("\u{FEFF}{text}")
+            .chars()
+            .flat_map(|character| (character as u32).to_le_bytes())
+            .collect();
+        let input = ScratchInput::new("authored-markdown.MD", &raw);
+        let result =
+            ingest_with_strict_encoding(&input.0, HeadingPolicy::MarkdownAtxHierarchy, None)
+                .expect("signed strict Markdown should reconstruct a book");
+        assert_eq!(result.source, SourceKind::Markdown);
+        assert_eq!(result.encoding.unwrap().label, "utf-32le");
+        let [chapter] = result.book.chapters.as_slice() else {
+            panic!("expected exactly one chapter");
+        };
+        assert_eq!(chapter.title, "第一章");
+        let [heading, body, section, following] = chapter.blocks.as_slice() else {
+            panic!("chapter should retain its H1, authored body, H2 and following paragraph");
+        };
+        assert_eq!(heading.kind, BlockKind::Heading { level: 1 });
+        assert_eq!(section.kind, BlockKind::Heading { level: 2 });
+        assert_eq!(body.text, "正文𠮷e\u{0301}。");
+        for (block, exact) in
+            chapter
+                .blocks
+                .iter()
+                .zip(["# 第一章", "正文𠮷e\u{0301}。", "## 作者小节", "第二段。"])
+        {
+            let span = block.span.unwrap();
+            assert_eq!(&text[span.start..span.end], exact);
+        }
+        assert_eq!(following.text, "第二段。");
+        assert_eq!(std::fs::read(&input.0).unwrap(), raw);
+    }
+
+    #[test]
+    fn strict_txt_requires_explicit_legacy_codec_and_rejects_malformed_bom() {
+        let raw = b"\xA4\x40\xA4\xA4\xA4\x54\xA4\x57\xA4\x55";
+        let input = ScratchInput::new("big5.txt", raw);
+        assert!(matches!(
+            ingest_with_strict_encoding(&input.0, HeadingPolicy::Legacy, None),
+            Err(IngestError::Decode(_))
+        ));
+        let explicit = ingest_with_strict_encoding(
+            &input.0,
+            HeadingPolicy::Legacy,
+            Some(StrictEncoding::Big5),
+        )
+        .unwrap();
+        let legacy = ingest(&input.0).unwrap();
+        assert_eq!(explicit.source, SourceKind::Txt);
+        assert_eq!(explicit.encoding.unwrap().label, "big5");
+        assert_eq!(explicit.book, legacy.book);
+        assert_eq!(explicit.book.chapters[0].blocks[0].text, "一中三上下");
+
+        let signed = ScratchInput::new("invalid-signature.txt", b"\xEF\xBB\xBF\xFF");
+        assert!(matches!(
+            ingest_with_strict_encoding(&signed.0, HeadingPolicy::Legacy, None),
+            Err(IngestError::Decode(_))
+        ));
+        assert_eq!(
+            ingest(&signed.0).unwrap().book.chapters[0].blocks[0].text,
+            "\u{FFFD}"
+        );
+        assert!(matches!(
+            ingest_with_strict_encoding(&signed.0, HeadingPolicy::MarkdownAtxHierarchy, None),
+            Err(IngestError::MarkdownHierarchyRequiresMarkdown)
+        ));
+        let epub = ScratchInput::new("not-text.epub", b"not read as plain text");
+        assert!(matches!(
+            ingest_with_strict_encoding(&epub.0, HeadingPolicy::Legacy, Some(StrictEncoding::Utf8)),
+            Err(IngestError::Decode(_))
+        ));
     }
 }

@@ -70,3 +70,42 @@ test('real bound aggregation renders released cells only, legacy stays unchanged
     await fs.rm(owned,{recursive:true,force:true});
   }
 });
+
+test('a genuine bound aggregate can cover every chapter of a 1000-chapter edition',async()=>{
+  const parent=await fs.realpath(tmpdir()), dir=await fs.mkdtemp(path.join(parent,'abf-aggregate-html-wide-'));
+  try{
+    const work='w'.repeat(63),edition='e'.repeat(63);
+    const chapterId=i=>'c'.repeat(59)+String(i).padStart(4,'0');
+    const chapters=Array.from({length:1000},(_,i)=>({id:chapterId(i),title:'Chapter '+(i+1),paragraphs:['PRIVATE_BODY']}));
+    const raw={version:1,authors:[{id:'author',name:'Fixture'}],works:[{id:work,title:'Wide fixture',author:'author',
+      editions:[{id:edition,label:'Wide edition',format:'web',sample:false,chapters}]}]};
+    const catalog=path.join(dir,'catalog.json'),exact=JSON.stringify(raw), sha=hash(exact);
+    await fs.writeFile(catalog,exact);
+    const reports=[];
+    for(let batch=0;batch<4;batch++){
+      for(let reader=1;reader<=5;reader++){
+        const file=path.join(dir,'synthetic-'+batch+'-'+reader+'.json');
+        const rows=chapters.slice(batch*250,(batch+1)*250).map(ch=>({
+          work_id:work,edition_id:edition,chapter_id:ch.id,chapter_opens:reader,page_turns:2,authored_note_opens:1,
+        }));
+        await fs.writeFile(file,JSON.stringify({version:2,edition_catalog_sha256:sha,chapters:rows}));
+        reports.push('--report',file);
+      }
+    }
+    const bound=path.join(dir,'bound.json'), output=path.join(dir,'wide.html');
+    const emitted=run(aggregate,['--catalog',catalog,...reports,'--with-catalog-binding','--out',bound]);
+    assert.equal(emitted.status,0,emitted.stderr);
+    const payload=await fs.readFile(bound,'utf8');
+    assert.ok(Buffer.byteLength(payload)>256*1024);
+    assert.equal(JSON.parse(payload).chapters.length,1000);
+    const released=run(render,['--catalog',catalog,'--aggregate',bound,'--out',output]);
+    assert.equal(released.status,0,released.stderr);
+    const html=await fs.readFile(output,'utf8');
+    assert.equal([...html.matchAll(/<th scope="row">Chapter \d+<\/th><td>15<\/td><td>10<\/td><td>5<\/td>/g)].length,1000);
+    assert.doesNotMatch(html,/PRIVATE_BODY|synthetic-0-1.json/);
+  }finally{
+    const owned=await fs.realpath(dir);
+    assert.equal(path.dirname(owned),parent);assert.match(path.basename(owned),/^abf-aggregate-html-wide-/);
+    await fs.rm(owned,{recursive:true,force:true});
+  }
+});

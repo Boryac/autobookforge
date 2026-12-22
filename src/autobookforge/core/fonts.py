@@ -829,11 +829,18 @@ def cached_subset_font(src: str, chars: str, dst: str, flavor: Optional[str] = "
             if not (slot.is_symlink() or marker.is_symlink() or payload.is_symlink()):
                 with marker.open("rb") as handle:
                     expected = handle.read(33)
-                with payload.open("rb") as handle:
-                    blob = handle.read(FONT_CACHE_MAX_ENTRY_BYTES + 1)
-                if len(blob) <= FONT_CACHE_MAX_ENTRY_BYTES and expected == hashlib.sha256(blob).digest():
-                    Path(dst).write_bytes(blob)
-                    return True, ""
+                if len(expected) == 32:
+                    with payload.open("rb") as handle:
+                        info = os.fstat(handle.fileno())
+                        if (stat.S_ISREG(info.st_mode)
+                                and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                                and 0 < info.st_size <= FONT_CACHE_MAX_ENTRY_BYTES):
+                            # Cache slots are immutable. A size change or extra
+                            # byte is a miss, never a prefix of a trusted hit.
+                            blob = handle.read(info.st_size + 1)
+                            if len(blob) == info.st_size and expected == hashlib.sha256(blob).digest():
+                                Path(dst).write_bytes(blob)
+                                return True, ""
             return subset_font(src, chars, dst, flavor=flavor)
     except OSError:
         return subset_font(src, chars, dst, flavor=flavor)

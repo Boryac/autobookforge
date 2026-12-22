@@ -68,7 +68,16 @@ def checked_run(source: bytes, source_name: str, manifest: bytes, parent: Path, 
         )
         if not conversion.success:
             raise ValueError(conversion.message or "glossary anchors did not verify against the deterministic EPUB pipeline")
-        return read_bounded(Path(conversion.output_files["epub"]), EPUB_MAX) if render else None
+        if not render:
+            if conversion.output_files:
+                raise ValueError("glossary validation unexpectedly generated an artifact")
+            return None
+        if set(conversion.output_files) != {"epub"} or conversion.epub_check.get("ok") is not True:
+            raise ValueError("reviewed glossary EPUB did not pass the structural export gate")
+        staged = Path(conversion.output_files["epub"])
+        if staged.parent != temp / "epub" or staged.suffix.lower() != ".epub":
+            raise ValueError("glossary pipeline did not return a local staged EPUB")
+        return read_bounded(staged, EPUB_MAX)
 
 
 def run(action: str, source: Path, proposal: Path, review: Path, output: Path, manifest_path: Path | None = None):

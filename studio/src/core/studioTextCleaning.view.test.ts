@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+// @ts-ignore Vitest supplies Node crypto; Studio uses Web Crypto.
+import { createHash } from 'node:crypto';
+import { StudioTextCleaningWorkbench } from '../components/StudioTextCleaningWorkbench';
+import { applyStudioCleaning, CLEANING_TXT_MAX, decodeStudioCleaningSource, previewStudioCleaning } from './studioTextCleaning';
+
+const ascii = 'The small lantern burned beside the shelf while she listened to the steady sounds';
+const continuation = 'coming from the distant garden before sunrise.';
+const nav = '上一章 | 目录 | 下一章';
+const alternate = '【上一章】 【目录】 【下一章】';
+const quote = '"上一章 | 目录 | 下一章" is the sign that the author describes.';
+const text = '\ufeff' + nav + '\r\n' + quote + '\n' + alternate + '\r\n' + ascii + '\r\n' + continuation + '\n' + '※ First page.';
+const raw = new TextEncoder().encode(text).buffer;
+const sha = createHash('sha256').update(new Uint8Array(raw)).digest('hex');
+
+it('identifies exact whole-line navigation and only deep suggests conservative ASCII wrap merges', () => {
+  expect(decodeStudioCleaningSource(raw)).toBe(text);
+  expect(decodeStudioCleaningSource(new Uint8Array(CLEANING_TXT_MAX + 1).buffer)).toBeNull();
+  expect(decodeStudioCleaningSource(new Uint8Array([0xff]).buffer)).toBeNull();
+  expect(previewStudioCleaning(nav + '\u2028', 'conservative').edits).toHaveLength(0);
+  const conservative = previewStudioCleaning(text, 'conservative');
+  expect(conservative.edits.map(({ first, before, kind }) => ({ first, before, kind }))).toEqual([
+    { first: 1, before: nav + '\r\n', kind: 'navigation' },
+  ]);
+  const standard = previewStudioCleaning(text, 'standard');
+  expect(standard.edits.map(edit => edit.first)).toEqual([1, 3]);
+  const deep = previewStudioCleaning(text, 'deep');
+  expect(deep.edits.map(edit => [edit.first, edit.last, edit.kind])).toEqual([
+    [1, 1, 'navigation'], [3, 3, 'navigation'], [4, 5, 'reflow'],
+  ]);
+  expect(applyStudioCleaning(text, deep.edits, new Set(deep.edits.map(edit => edit.id)))).toBe(
+    '\ufeff' + quote + '\n' + ascii + ' ' + continuation + '\n※ First page.');
+  expect(applyStudioCleaning(text, deep.edits, new Set())).toBe(text);
+  expect(applyStudioCleaning(text.replace(nav, 'unsupported typo'), deep.edits, new Set([deep.edits[0].id]))).toBeNull();
+  expect(previewStudioCleaning((nav + '\n').repeat(129), 'standard').limited).toBe(true);
+  expect(previewStudioCleaning(text, 'custom', { custom: ['nav-expanded'] }).edits.map(edit => edit.rule)).toEqual(['nav-expanded']);
+  expect(previewStudioCleaning(text, 'deep', { protection: ['上一章', 'distant garden'] }).edits).toHaveLength(0);
+});
+
+it('isolates the file snapshot, separates decisions from applied edits, and restores the whole original', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('crypto', { subtle: { digest: async (_: string, bytes: ArrayBuffer) =>
+    Uint8Array.from(createHash('sha256').update(new Uint8Array(bytes)).digest()).buffer } });
+  const clipboard = vi.fn().mockResolvedValue(undefined);
+  const oldClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  const button = (label: string, scope: HTMLElement = host) => Array.from(scope.querySelectorAll('button')).find(node => node.textContent === label)!;
+  const result = () => host.querySelector<HTMLTextAreaElement>('[name=cleaning-result]')!.value;
+  try {
+    await act(async () => root.render(createElement(StudioTextCleaningWorkbench)));
+    await act(async () => button('文本清洗与重排').click());
+    const file = host.querySelector<HTMLInputElement>('[name=cleaning-source]')!;
+    Object.defineProperty(file, 'files', { configurable: true, value: [{ name: 'story.txt', size: raw.byteLength, arrayBuffer: async () => raw }] });
+    await act(async () => file.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(host.textContent).toContain(sha);
+    const select = host.querySelector<HTMLSelectElement>('[name=cleaning-profile]')!;
+    await act(async () => { select.value = 'standard'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const first = host.querySelector<HTMLElement>('details')!;
+    await act(async () => button('忽略此项', first).click());
+    await act(async () => button('接受其余候选').click());
+    expect(result()).toContain(alternate);
+    expect(clipboard).not.toHaveBeenCalled();
+    await act(async () => button('应用已接受项到工作副本').click());
+    expect(result()).toContain(nav);
+    expect(result()).not.toContain(alternate);
+    await act(async () => button('复制工作副本').click());
+    expect(clipboard).toHaveBeenCalledWith(text.replace(alternate + '\r\n', ''));
+    await act(async () => button('恢复原稿快照').click());
+    await act(async () => button('复制工作副本').click());
+    expect(clipboard).toHaveBeenLastCalledWith(text);
+    expect(host.textContent).toContain('已复制当前工作副本');
+
+    await act(async () => { select.value = 'custom'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelectorAll('details')).toHaveLength(0);
+    await act(async () => host.querySelector<HTMLInputElement>('[name=cleaning-rule-nav-exact]')!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('[name=cleaning-rule-nav-expanded]')!.click());
+    const filter = host.querySelector<HTMLSelectElement>('[name=cleaning-filter]')!;
+    await act(async () => { filter.value = 'nav-expanded'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelectorAll('details')).toHaveLength(1);
+    await act(async () => button('接受其余候选').click());
+    await act(async () => button('应用已接受项到工作副本').click());
+    expect(result()).toContain(nav);
+    expect(result()).not.toContain(alternate);
+    await act(async () => button('查看或隐藏清洗报告').click());
+    const reportField = host.querySelector<HTMLTextAreaElement>('[name=cleaning-report]')!;
+    expect(reportField.value).not.toContain(quote);
+    expect(JSON.parse(reportField.value).changes).toEqual([
+      { first_line: 1, last_line: 1, kind: 'navigation', rule: 'nav-exact', decision: 'unreviewed', applied: false },
+      { first_line: 3, last_line: 3, kind: 'navigation', rule: 'nav-expanded', decision: 'accept', applied: true },
+    ]);
+    await act(async () => button('复制清洗报告').click());
+    expect(clipboard).toHaveBeenLastCalledWith(reportField.value);
+    const white = host.querySelector<HTMLTextAreaElement>('[name=cleaning-protection]')!;
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => { set.call(white, '上一章'); white.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(host.querySelectorAll('details')).toHaveLength(0);
+    expect(result()).toContain(alternate);
+    expect(host.querySelector('[name=cleaning-report]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    if (oldClipboard) Object.defineProperty(navigator, 'clipboard', oldClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+    vi.unstubAllGlobals();
+  }
+});

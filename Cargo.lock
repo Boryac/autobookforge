@@ -186,6 +186,7 @@ dependencies = [
 name = "abf-skills"
 version = "0.1.0"
 dependencies = [
+ "abf-ingest",
  "abf-proofread",
  "abf-visual",
  "serde",

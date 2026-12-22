@@ -5,6 +5,9 @@ import { expect, it, vi } from 'vitest';
 import { StudioMode } from '../components/StudioMode';
 import { StudioProvider, useStudio } from '../state/store';
 import type { BookAst } from '../types';
+// @ts-ignore Vitest supplies Node crypto; Studio uses Web Crypto.
+import { createHash } from 'node:crypto';
+import { buildSelfCheckPowerShell } from './authoredPythonHandoff';
 import { prepareSelfCheckManifest } from './authoredSelfCheckManifest';
 
 const rows = ['Before', '哪一行是原稿答案？', '红色', '蓝色', '蓝色', '原稿明确写了蓝色。', 'After'];
@@ -15,6 +18,11 @@ const fixture: BookAst = { title: 'Authored question', source_kind: 'txt', total
 
 it('rejects duplicate windows or options, nonmatching answers, and format/size boundary failures', () => {
   expect(prepareSelfCheckManifest(rows, 1, 2)?.answer).toBe(rows[4]);
+  expect(prepareSelfCheckManifest(rows, 1, 2, 3)?.chapter_index).toBe(3);
+  expect(prepareSelfCheckManifest(rows, 1, 2, -1)).toBeNull();
+  const digest = 'ab'.repeat(32);
+  expect(buildSelfCheckPowerShell("Author's book.txt", digest, 'reviewworksheet')).toContain("--authored-self-check './self-check.json' --style reviewworksheet");
+  expect(buildSelfCheckPowerShell('../book.txt', digest, 'reviewworksheet')).toBeNull();
   expect(prepareSelfCheckManifest([...rows, ...rows], 1, 2)).toBeNull();
   expect(prepareSelfCheckManifest(['Q', 'A', 'A', 'A', 'Explain'], 0, 2)).toBeNull();
   expect(prepareSelfCheckManifest(['Q', 'A', 'B', 'C', 'Explain'], 0, 2)).toBeNull();
@@ -27,6 +35,8 @@ it('rejects duplicate windows or options, nonmatching answers, and format/size b
 it('downloads only exact verified self-check rows with the already authored answer and withholds the stale result', async () => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT; env.IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal('crypto', { subtle: { digest: async (_: string, bytes: ArrayBuffer) =>
+    Uint8Array.from(createHash('sha256').update(new Uint8Array(bytes)).digest()).buffer } });
   let captured: Blob | undefined;
   const create = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
   const revoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
@@ -79,6 +89,24 @@ it('downloads only exact verified self-check rows with the already authored answ
       reader.onerror = reject; reader.readAsText(captured!);
     });
     expect(JSON.parse(json)).toEqual({ chapter_index: 0, question: rows[1], options: rows.slice(2, 4), answer: rows[4], explanation: rows[5] });
+    const command = () => panel().querySelector<HTMLTextAreaElement>('[name=self-check-command]');
+    const consent = () => panel().querySelector<HTMLInputElement>('[name=self-check-consent]')!;
+    expect(panel().querySelector<HTMLSelectElement>('[name=self-check-style]')!.value).toBe('literary');
+    expect(command()).toBeNull();
+    await act(() => consent().click());
+    expect(command()!.value).toContain('--style literary');
+    expect(command()!.value).toContain(createHash('sha256').update(new Uint8Array(raw)).digest('hex'));
+    await act(() => select(2, 'practicefolio'));
+    expect(command()).toBeNull();
+    await act(() => consent().click());
+    expect(command()!.value).toContain('--style practicefolio');
+    await act(() => select(2, 'reviewworksheet'));
+    expect(command()).toBeNull();
+    await act(() => consent().click());
+    expect(command()!.value).toContain("--authored-self-check './self-check.json' --style reviewworksheet");
+    expect(JSON.parse(panel().querySelector<HTMLTextAreaElement>('[name=self-check-preview-json]')!.value).answer).toBe(rows[4]);
+    await act(() => select(1, ''));
+    expect(command()).toBeNull();
     expect(host.querySelector('#current')!.textContent).toBe(original);
     await act(() => host.querySelector<HTMLButtonElement>('#edit')!.click());
     expect(panel()).toBeNull();
@@ -87,6 +115,7 @@ it('downloads only exact verified self-check rows with the already authored answ
     await act(() => root.unmount()); host.remove(); anchor.mockRestore();
     if (create) Object.defineProperty(URL, 'createObjectURL', create); else Reflect.deleteProperty(URL, 'createObjectURL');
     if (revoke) Object.defineProperty(URL, 'revokeObjectURL', revoke); else Reflect.deleteProperty(URL, 'revokeObjectURL');
+    vi.unstubAllGlobals();
     env.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });

@@ -56,12 +56,44 @@ output_schema: format-normalizer
 遵循 output_schema=format-normalizer；每条规则含 find/replace，reason 可选。不得输出 html/final_text。
 "##;
 
+pub const AD_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-anti-piracy-cleaner/SKILL.md");
+
+pub const RESTORATION_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-de-censorship/SKILL.md");
+
+pub const CHAPTER_PLAN_MD: &str =
+    include_str!("../../../skills/examples/skill-semantic-chapter/SKILL.md");
+
+pub const GLOSSARY_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-glossary-extractor/SKILL.md");
+
+pub const DIALOGUE_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-dialogue-classifier/SKILL.md");
+
+pub const ART_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-art-director/SKILL.md");
+
+pub const VERSE_REVIEW_MD: &str =
+    include_str!("../../../skills/examples/skill-poetry-detector/SKILL.md");
+
 /// 全部内置技能（解析内嵌 SKILL.md）。
 pub fn builtin_skills() -> Result<Vec<Skill>, SkillError> {
-    [ART_DIRECTION_MD, SEMANTIC_CHAPTER_MD, FORMAT_NORMALIZER_MD]
-        .into_iter()
-        .map(parse_skill_md)
-        .collect()
+    [
+        ART_DIRECTION_MD,
+        SEMANTIC_CHAPTER_MD,
+        FORMAT_NORMALIZER_MD,
+        AD_REVIEW_MD,
+        RESTORATION_REVIEW_MD,
+        CHAPTER_PLAN_MD,
+        GLOSSARY_REVIEW_MD,
+        DIALOGUE_REVIEW_MD,
+        VERSE_REVIEW_MD,
+        ART_REVIEW_MD,
+    ]
+    .into_iter()
+    .map(parse_skill_md)
+    .collect()
 }
 
 #[cfg(test)]
@@ -69,10 +101,17 @@ mod tests {
     #[test]
     fn all_builtins_parse() {
         let skills = super::builtin_skills().unwrap();
-        assert_eq!(skills.len(), 3);
+        assert_eq!(skills.len(), 10);
         let names: Vec<_> = skills.iter().map(|s| s.manifest.name.as_str()).collect();
         assert!(names.contains(&"art-direction"));
         assert!(names.contains(&"semantic-chapter"));
         assert!(names.contains(&"format-normalizer"));
+        assert!(names.contains(&crate::AD_REVIEW_NAME));
+        assert!(names.contains(&crate::RESTORATION_REVIEW_NAME));
+        assert!(names.contains(&crate::CHAPTER_PLAN_NAME));
+        assert!(names.contains(&crate::GLOSSARY_REVIEW_NAME));
+        assert!(names.contains(&crate::DIALOGUE_REVIEW_NAME));
+        assert!(names.contains(&crate::VERSE_REVIEW_NAME));
+        assert!(names.contains(&crate::ART_REVIEW_NAME));
     }
 }

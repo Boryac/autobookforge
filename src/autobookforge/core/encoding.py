@@ -51,13 +51,22 @@ class DecodeResult:
         }
 
 
-_BOMS: tuple[tuple[bytes, str], ...] = (
-    (codecs.BOM_UTF8, "utf-8-sig"),
-    (codecs.BOM_UTF32_LE, "utf-32"),
-    (codecs.BOM_UTF32_BE, "utf-32"),
-    (codecs.BOM_UTF16_LE, "utf-16"),
-    (codecs.BOM_UTF16_BE, "utf-16"),
+# Wire signature, existing automatic-result label, and explicit payload codec.
+_BOMS: tuple[tuple[bytes, str, str], ...] = (
+    (codecs.BOM_UTF8, "utf-8-sig", "utf-8"),
+    (codecs.BOM_UTF32_LE, "utf-32", "utf-32-le"),
+    (codecs.BOM_UTF32_BE, "utf-32", "utf-32-be"),
+    (codecs.BOM_UTF16_LE, "utf-16", "utf-16-le"),
+    (codecs.BOM_UTF16_BE, "utf-16", "utf-16-be"),
 )
+
+
+def _signature(raw: bytes) -> Optional[tuple[bytes, str, str]]:
+    return next((row for row in _BOMS if raw.startswith(row[0])), None)
+
+
+def has_unicode_signature(raw: bytes) -> bool:
+    return _signature(raw) is not None
 
 
 def _strip_bom(text: str) -> str:
@@ -120,24 +129,58 @@ def detect_and_convert(
     fallbacks: Sequence[str] = DEFAULT_FALLBACKS,
     *,
     max_source_bytes: int | None = None,
+    strict: bool = False,
 ) -> DecodeResult:
-    """读取文件并返回解码后的文本与所用编码。
-
-    顺序：BOM 嗅探 -> charset-normalizer 最佳猜测 -> 逐级 fallback。
-    """
-    return _detect_bytes(read_bytes(filepath, max_source_bytes=max_source_bytes), filepath, fallbacks)
+    """Read one source snapshot; strict mode accepts only a valid BOM or UTF-8."""
+    return _detect_bytes(read_bytes(filepath, max_source_bytes=max_source_bytes), filepath, fallbacks, strict=strict)
 
 
-def _detect_bytes(raw: bytes, filepath: str, fallbacks: Sequence[str]) -> DecodeResult:
+def decode_bytes_strict(
+    raw: bytes, *, encoding: str | None = None, filepath: str = "<source bytes>",
+) -> DecodeResult:
+    """Decode one caller-owned byte snapshot without guessing or replacing text."""
+    try:
+        selected = codecs.lookup(encoding).name if encoding is not None else None
+    except (LookupError, TypeError) as exc:
+        raise EncodingDetectionError(f"不支持所选编码: {filepath}") from exc
+
+    signature = _signature(raw)
+    if signature is not None:
+        bom, label, payload_codec = signature
+        compatible = {label, payload_codec}
+        if selected is not None and selected not in compatible:
+            raise EncodingDetectionError(f"文件签名与所选编码冲突: {filepath}")
+        # Fixed-endian codecs interpret any subsequent U+FEFF as authored text.
+        text = _try_decode(raw[len(bom):], payload_codec)
+    else:
+        label = selected if selected is not None else "utf-8"
+        if label in {"utf-16", "utf-32"}:
+            raise EncodingDetectionError(f"无 BOM 时须明确指定 UTF-16/32 的字节序: {filepath}")
+        text = _try_decode(raw, label)
+    if text is None or "\x00" in text:
+        raise EncodingDetectionError(f"无法按确定的编码严格解码为文本: {filepath}")
+    return DecodeResult(text, encoding if encoding is not None else label, 1.0, False, filepath)
+
+
+def _detect_bytes(raw: bytes, filepath: str, fallbacks: Sequence[str], *, strict: bool = False) -> DecodeResult:
+    if strict:
+        return decode_bytes_strict(raw, filepath=filepath)
     if not raw:
         return DecodeResult("", "utf-8", 1.0, False, filepath)
 
-    # 1) BOM 优先
-    for bom, enc in _BOMS:
-        if raw.startswith(bom):
-            text = _try_decode(raw, enc)
-            if text is not None:
-                return DecodeResult(_strip_bom(text), enc, 1.0, False, filepath)
+    signature = _signature(raw)
+    if signature is not None:
+        bom, label, payload_codec = signature
+        text = _try_decode(raw[len(bom):], payload_codec)
+        if text is not None:
+            return DecodeResult(text, label, 1.0, False, filepath)
+
+    # NUL-heavy BOM-less UTF-16/32 may also decode as UTF-8. Keep legacy
+    # detection for those bytes, or request an explicit codec in strict mode.
+    if b"\x00" not in raw:
+        text = _try_decode(raw, "utf-8")
+        if text is not None:
+            return DecodeResult(text, "utf-8", 1.0, False, filepath)
 
     # 2) charset-normalizer 猜测
     if _HAS_CHARSET_NORMALIZER:
@@ -169,9 +212,13 @@ def _detect_bytes(raw: bytes, filepath: str, fallbacks: Sequence[str]) -> Decode
     )
 
 
-def decode_with_encoding(filepath: str, encoding: str, *, max_source_bytes: int | None = None) -> DecodeResult:
-    """按用户指定编码解码，失败时回退到自动检测。"""
+def decode_with_encoding(
+    filepath: str, encoding: str, *, max_source_bytes: int | None = None, strict: bool = False,
+) -> DecodeResult:
+    """Decode with the selected codec; only compatibility mode may auto-detect on failure."""
     raw = read_bytes(filepath, max_source_bytes=max_source_bytes)
+    if strict:
+        return decode_bytes_strict(raw, encoding=encoding, filepath=filepath)
     text = _try_decode(raw, encoding)
     if text is None:
         return _detect_bytes(raw, filepath, DEFAULT_FALLBACKS)

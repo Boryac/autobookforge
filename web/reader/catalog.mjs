@@ -365,7 +365,7 @@ export function findEditionPictureText(edition,input){
 const printEscape = value => value.replace(/[&<>]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[char]);
 
 // Use the already-authorized loaded chapter, never the catalog or private session.
-export function printableChapter({work,edition,chapter}, {paper,translationMode}={}){
+export function printableChapter({work,edition,chapter}, {paper,translationMode,includeQuiz}={}){
   // Reuse the closed schema: attribute values cannot contain HTML syntax.
   const {language,direction}=chapterLocale(chapter);
   const locale=(language?' lang="'+language+'"':'')+(direction?' dir="'+direction+'"':'');
@@ -399,6 +399,12 @@ export function printableChapter({work,edition,chapter}, {paper,translationMode}
   const sample=edition.sample?'<p class="sample" lang="zh-CN">\u8bd5\u8bfb\u00b7\u5f53\u524d\u7ae0\u8282</p>':'';
   const scopeLabel=translationMode==='source-only'?'\u539f\u6587\u7248\uff1a\u4e0d\u542b\u672c\u7ae0\u516c\u5f00\u8bd1\u6587\u3002'
     :translationMode==='with-approved'?'\u539f\u6587\u4e0e\u672c\u7ae0\u5df2\u6709\u516c\u5f00\u8bd1\u6587\uff1b\u672a\u914d\u5bf9\u6bb5\u843d\u4ecd\u4e3a\u539f\u6587\u3002':'';
+  const worksheet=includeQuiz===true&&chapter.quizzes?.length
+    ? '<section data-reader-print-quiz aria-labelledby="print-quiz-heading">'+
+      '<h2 id="print-quiz-heading" lang="zh-CN" dir="ltr">章末自测（不含答案）</h2><ol>'+
+      chapter.quizzes.map(({prompt,choices})=>'<li><p>'+esc(prompt)+'</p><ol type="A">'+
+        choices.map(choice=>'<li><p>'+esc(choice)+'</p></li>').join('')+'</ol></li>').join('')+
+      '</ol></section>' : '';
   const scope=scopeLabel?'<p class="translation-scope" lang="zh-CN">'+scopeLabel+'</p>':'';
   return '<!doctype html>\n<html lang="und"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">' +
@@ -408,7 +414,7 @@ export function printableChapter({work,edition,chapter}, {paper,translationMode}
     'figure{margin:1em 0;break-inside:avoid}figure img{max-width:100%;height:auto}aside{border-inline-start:2px solid;padding-inline-start:.8em}aside h2{font-size:1em}' +
     '@media print{body{max-width:none;margin:0;padding:0}}'+pageStyle+'</style>' +
     '<main'+locale+'><header'+headerLocale+'><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+scope+'</header>' +
-    body+pictureText+'</main></html>';
+    body+pictureText+worksheet+'</main></html>';
 }
 
 

@@ -24,8 +24,12 @@ def _check(condition, message):
         raise ValueError(message)
 
 
-def _prepare(source, selection, source_sha, font_file, font_sha, width, height, margin, bleed, font_size, illustration, profile):
+def _prepare(source, selection, source_sha, font_file, font_sha, width, height, margin, bleed, font_size,
+             illustration, profile, plate_layout):
     _check(profile in ('plain','editorial'), 'Unknown proof profile.')
+    _check(plate_layout in ("caption-above", "centered"), "Unknown illustration plate layout.")
+    _check(plate_layout == "caption-above" or (profile == "editorial" and illustration is not None),
+           "The centered plate requires the editorial profile and one exact registered illustration.")
     raw = verify_epub(source, source_sha)
     rows = read_selection(selection)
     selected = _select(raw, source_sha, rows)
@@ -78,15 +82,22 @@ def _prepare(source, selection, source_sha, font_file, font_sha, width, height, 
         pages=[[(y,line,s) for y,line in page] for page in pages]
     art_plan = None
     if art is not None:
-        from print_proof_registered_art import image_rect
+        from print_proof_registered_art import centered_plate, image_rect
         _check(len(pages) < _PAGES, "No page remains for the optional illustration.")
         proof_lines = [line for text in art_lines for line in _wrap(text, font, s, w-2*m)]
         _check(len(proof_lines) <= 8, "The illustration caption and recorded credit exceed eight lines.")
-        art_page = [(initial + n*leading,line,s) for n,line in enumerate(proof_lines)]
-        bottom = art_page[-1][0] - s*font.descender
-        rect = image_rect(art[0],w,h,m,b,bottom,s)
+        if plate_layout == "centered":
+            rect, caption_start = centered_plate(art[0], w, h, m, b, s, leading,
+                                                font.ascender, font.descender, len(proof_lines))
+            art_page = [(caption_start + n*leading,line,s) for n,line in enumerate(proof_lines)]
+        else:
+            art_page = [(initial + n*leading,line,s) for n,line in enumerate(proof_lines)]
+            bottom = art_page[-1][0] - s*font.descender
+            rect = image_rect(art[0],w,h,m,b,bottom,s)
         pages.append(art_page)
         art_plan = {**art[0],"page":len(pages),"box_pt":[round(v,5) for v in rect]}
+        if plate_layout != "caption-above":
+            art_plan["layout"] = plate_layout
         art = art[1],rect
     footer_y = h - m + s
     _check(footer_y - s*font.descender < h and footer_y - s*font.ascender >
@@ -185,9 +196,9 @@ def _editorial_pages(rows,font,size,leading,width,margin,end):
 
 
 def print_proof(source, selection, source_sha, font, font_sha, width, height, margin, bleed, size,
-                *, output=None, accept=None, illustration=None, profile="plain"):
+                *, output=None, accept=None, illustration=None, profile="plain", plate_layout="caption-above"):
     proof,pages,font_data,dimensions,footer_y,pdf,art = _prepare(
-        source,selection,source_sha,font,font_sha,width,height,margin,bleed,size,illustration,profile)
+        source,selection,source_sha,font,font_sha,width,height,margin,bleed,size,illustration,profile,plate_layout)
     if output is None:
         return {**proof,"state":"preview"}
     _check(accept == proof["accept"], "Public scope, font or proof settings changed; preview again.")
@@ -231,7 +242,10 @@ def print_proof(source, selection, source_sha, font, font_sha, width, height, ma
                     _check(not page.get_images() and not page.get_image_info(), "Unexpected image content.")
                 for word in page.get_text("words"):
                     if art is not None and i == len(pages) and word[1] < b+footer_y-s:
-                        _check(word[3] <= art[1][1]+0.05, "Illustration overlaps its caption or credit.")
+                        if plate_layout == "centered":
+                            _check(word[1] >= art[1][3]-0.05, "Illustration overlaps its caption or credit.")
+                        else:
+                            _check(word[3] <= art[1][1]+0.05, "Illustration overlaps its caption or credit.")
                     _check(word[0] >= b+m-0.25 and word[2] <= b+w-m+0.25 and
                            word[1] >= b-0.25 and word[3] <= b+h+0.25,
                            "Extracted proof text exceeds its box.")
@@ -249,6 +263,7 @@ def main():
     for name in ("sha256","font-sha256","trim-width-mm","trim-height-mm","inside-margin-mm","box-bleed-mm","font-size-mm"):
         parser.add_argument("--"+name,required=True)
     parser.add_argument("--profile",choices=("plain","editorial"),default="plain")
+    parser.add_argument("--plate-layout", choices=("caption-above", "centered"), default="caption-above")
     parser.add_argument("--accept")
     parser.add_argument("--output",type=Path)
     parser.add_argument("--art-registry",type=Path)
@@ -266,7 +281,8 @@ def main():
     try:
         report = print_proof(args.source,args.selection,args.sha256,args.font,args.font_sha256,
                              args.trim_width_mm,args.trim_height_mm,args.inside_margin_mm,args.box_bleed_mm,
-                             args.font_size_mm,output=args.output,accept=args.accept,illustration=illustration,profile=args.profile)
+                             args.font_size_mm,output=args.output,accept=args.accept,illustration=illustration,
+                             profile=args.profile,plate_layout=args.plate_layout)
     except (OSError,ValueError) as error:
         parser.exit(2,f"Not generated: {getattr(error,'strerror',None) or str(error)}\n")
     print(json.dumps(report,ensure_ascii=False))

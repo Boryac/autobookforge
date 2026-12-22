@@ -1,0 +1,161 @@
+import ast
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+from threading import BoundedSemaphore
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+ROOT=Path(__file__).resolve().parents[1]
+BODY=("\ufeff第一章 夜雨\r\n\r\n原稿私密内容。\r\n请记住本站域名：www.example.com\r\n远处还有一束光。\r\n").encode()
+FLAGS={"remove_ads":True,"normalize_spaces":False,"smart_linebreak":False,"paragraph_indent":False}
+
+
+def load():
+    from autobookforge.api import cleaner_preview_upload as adapter
+    return adapter
+
+
+def route(adapter,path="/cleaner-preview"):
+    class HTTPException(Exception):
+        def __init__(self,*,status_code,detail):
+            self.status_code=status_code
+            super().__init__(detail)
+    source=ROOT/"src/autobookforge/api/routes.py"
+    tree=ast.parse(source.read_text(encoding="utf-8"))
+    endpoint=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and any(
+        isinstance(dec,ast.Call) and getattr(dec.func,"attr",None)=="post"
+        and dec.args[0].value==path for dec in node.decorator_list))
+    endpoint.decorator_list=[]
+    env={"File":lambda default:default,"Form":lambda default:default,"UploadFile":SimpleNamespace,
+         "HTTPException":HTTPException,"CleanerPreviewBusy":adapter.CleanerPreviewBusy,
+         "preview_uploaded_cleaner":adapter.preview_uploaded_cleaner,
+         "Response":lambda **kwargs:SimpleNamespace(**kwargs)}
+    if path != "/cleaner-preview":
+        env.update(CleanerDraftChanged=adapter.CleanerDraftChanged,
+                   download_uploaded_cleaner=adapter.download_uploaded_cleaner)
+    exec(compile(ast.Module(body=[endpoint],type_ignores=[]),str(source),"exec"),env)
+    return env[endpoint.name],HTTPException
+
+
+class WebCleanerPreviewTest(unittest.TestCase):
+    def test_exact_route_uses_same_bounded_report_without_files_or_echo(self):
+        adapter=load()
+        from autobookforge.core.cleaner_fidelity import evaluate
+        endpoint,_=route(adapter)
+        local_report,draft=evaluate(BODY,"memo.txt",**FLAGS)
+        source=BytesIO(BODY)
+        response=endpoint(SimpleNamespace(file=source,filename="memo.txt"),**FLAGS)
+        self.assertEqual(response["report"],local_report)
+        self.assertEqual(response["report"]["source_sha256"],sha256(BODY).hexdigest())
+        self.assertEqual(response["report"]["draft_utf8_sha256"],sha256(draft).hexdigest())
+        self.assertEqual(response["source_bytes"],len(BODY))
+        self.assertEqual(response["draft_bytes"],len(draft))
+        self.assertFalse(response["export_created"])
+        self.assertFalse(response["llm_used"])
+        self.assertEqual(source.getvalue(),BODY)
+        self.assertEqual(response["report"]["production_cleaner_stats"]["ads_removed"],1)
+        span,=response["report"]["changed_spans"]
+        self.assertEqual((span["alignment"],span["source"]["first_line"]),("delete",4))
+        self.assertNotIn("私密",json.dumps(response,ensure_ascii=False))
+        self.assertNotIn("example.com",json.dumps(response,ensure_ascii=False))
+        self.assertFalse(endpoint(SimpleNamespace(file=BytesIO(BODY),filename="memo.txt"),
+                                  **{**FLAGS,"remove_ads":False})["report"]["production_cleaner_stats"]["ads_removed"])
+
+    def test_admission_byte_line_filename_and_single_in_flight_bounds(self):
+        adapter=load()
+        endpoint,error=route(adapter)
+        for invalid,name in ((b"","memo.txt"),(b"\xff","memo.txt"),(b"a\x00b","memo.txt"),
+                             (b"a"*(512*1024+1),"memo.txt"),(b"text\n"*2401,"memo.txt"),
+                             (b"one\n","../memo.txt"),(b"one","m.pdf")):
+            with self.assertRaises(error) as held:
+                endpoint(SimpleNamespace(file=BytesIO(invalid),filename=name),**FLAGS)
+            self.assertEqual(held.exception.status_code,400)
+        lock=BoundedSemaphore(1)
+        with lock, patch.object(adapter,"_SLOT",lock), self.assertRaises(error) as busy:
+            endpoint(SimpleNamespace(file=BytesIO(BODY),filename="memo.txt"),**FLAGS)
+        self.assertEqual(busy.exception.status_code,429)
+
+    def test_locator_report_caps_groups_instead_of_returning_entire_text(self):
+        adapter=load()
+        body="\n".join(row for i in range(70) for row in (f"Anchor {i}.",f"Text with  extra spaces {i}.")).encode()
+        response=adapter.preview_uploaded_cleaner(BytesIO(body),"memo.txt",**{**FLAGS,"normalize_spaces":True})
+        report=response["report"]
+        self.assertEqual(report["changed_span_count"],70)
+        self.assertEqual(len(report["changed_spans"]),64)
+        self.assertTrue(report["truncated"])
+        self.assertNotIn("Anchor",str(response))
+
+    def test_explicit_download_only_for_current_signed_source_options_and_draft(self):
+        adapter=load()
+        preview,_=route(adapter)
+        download,error=route(adapter,"/cleaner-preview/draft")
+        input_file=lambda raw=BODY, name="memo.txt": SimpleNamespace(file=BytesIO(raw),filename=name)
+        initial=preview(input_file(),**FLAGS)
+        report=initial["report"]
+        gate={"source_sha256":report["source_sha256"],"draft_utf8_sha256":report["draft_utf8_sha256"],
+              "download_receipt":initial["draft_download_receipt"]}
+        self.assertRegex(gate["download_receipt"],"^[0-9a-f]{64}$")
+        response=download(input_file(),**gate,**FLAGS)
+        from autobookforge.core.cleaner_fidelity import evaluate
+        expected_report,expected_bytes=evaluate(BODY,"memo.txt",**FLAGS)
+        self.assertEqual(response.content,expected_bytes)
+        self.assertEqual(sha256(response.content).hexdigest(),expected_report["draft_utf8_sha256"])
+        self.assertEqual(response.headers["Cache-Control"],"no-store")
+        self.assertEqual(response.headers["X-Cleaner-Draft-State"],"unapproved")
+        self.assertIn("cleaner-draft-unapproved-",response.headers["Content-Disposition"])
+        self.assertNotIn("memo.txt",response.headers["Content-Disposition"])
+        with self.assertRaises(error) as held:
+            download(input_file(),**gate,**{**FLAGS,"paragraph_indent":True})
+        self.assertEqual(held.exception.status_code,409)
+        # A different option must not be accepted even when its output bytes are identical.
+        same_draft=evaluate(BODY,"memo.txt",**{**FLAGS,"normalize_spaces":True})[1]
+        self.assertEqual(same_draft,expected_bytes)
+        with self.assertRaises(error) as denied:
+            download(input_file(),**gate,**{**FLAGS,"normalize_spaces":True})
+        self.assertEqual(denied.exception.status_code,409)
+        with patch.object(adapter,"_DOWNLOAD_KEY",b"restart"*5), self.assertRaises(error) as expired:
+            download(input_file(),**gate,**FLAGS)
+        self.assertEqual(expired.exception.status_code,409)
+        for req,fault in (
+            (input_file(BODY+b"\n"),{}),(input_file(name="moved.txt"),{}),
+            (input_file(),{"download_receipt":"0"*64}),
+            (input_file(),{"source_sha256":"0"*64}),
+            (input_file(),{"draft_utf8_sha256":"0"*64}),
+        ):
+            with self.assertRaises(error) as denied:
+                download(req,**{**gate,**fault},**FLAGS)
+            self.assertEqual(denied.exception.status_code,409)
+
+    def test_existing_draft_source_name_can_never_be_the_suggested_name(self):
+        adapter=load()
+        preview,_=route(adapter)
+        download,_=route(adapter,"/cleaner-preview/draft")
+        first=preview(SimpleNamespace(file=BytesIO(BODY),filename="original.txt"),**FLAGS)
+        guessed=f'cleaner-draft-unapproved-{first["report"]["draft_utf8_sha256"][:12]}.txt'
+        second=preview(SimpleNamespace(file=BytesIO(BODY),filename=guessed),**FLAGS)
+        report=second["report"]
+        response=download(SimpleNamespace(file=BytesIO(BODY),filename=guessed),**FLAGS,
+            source_sha256=report["source_sha256"],draft_utf8_sha256=report["draft_utf8_sha256"],
+            download_receipt=second["draft_download_receipt"])
+        self.assertEqual(response.headers["Content-Disposition"],f'attachment; filename="copy-{guessed}"')
+
+    def test_download_uses_same_single_slot_and_refuses_empty_candidate(self):
+        adapter=load()
+        preview,_=route(adapter)
+        download,error=route(adapter,"/cleaner-preview/draft")
+        empty=SimpleNamespace(file=BytesIO("上一章 下一章 返回目录".encode()),filename="only.txt")
+        result=preview(empty,**FLAGS)
+        self.assertEqual(result["draft_bytes"],0)
+        self.assertIsNone(result["draft_download_receipt"])
+        initial=preview(SimpleNamespace(file=BytesIO(BODY),filename="memo.txt"),**FLAGS)
+        report=initial["report"]
+        lock=BoundedSemaphore(1)
+        with lock, patch.object(adapter,"_SLOT",lock),self.assertRaises(error) as busy:
+            download(SimpleNamespace(file=BytesIO(BODY),filename="memo.txt"),**FLAGS,
+                     source_sha256=report["source_sha256"],draft_utf8_sha256=report["draft_utf8_sha256"],
+                     download_receipt=initial["draft_download_receipt"])
+        self.assertEqual(busy.exception.status_code,429)

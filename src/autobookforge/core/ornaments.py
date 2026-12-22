@@ -22,6 +22,9 @@ from __future__ import annotations
 import html
 from typing import Optional, Sequence
 
+from .authored_code_example import AuthoredCodeExample, locate_code_example_source, render_authored_code_example
+from .literal_fences import closed_code_fences
+
 # 装饰符号：全部取自 Unicode 几何符号 / Dingbats 区，默认文本呈现，
 # 不是 Emoji，中文字体字形覆盖良好。
 ORNAMENTS = {
@@ -97,6 +100,7 @@ def chapter_xhtml(
     ornament_kind: str = DEFAULT_ORNAMENT,
     _figure: tuple[int, str] | None = None,
     _authored_blocks: dict[int, str] | None = None,
+    _code_example: AuthoredCodeExample | None = None,
     _chapter_end: str = "",
     _chapter_open: str = "",
     _watermark_credit: str = "",
@@ -132,7 +136,42 @@ def chapter_xhtml(
 
     acc = 0
     seen = False
-    for line_index, raw in enumerate(content.split("\n")):
+    rows = content.split("\n")
+    fences = closed_code_fences(rows) if "```" in content or "~~~" in content else {}
+    example_span = None
+    if _code_example is not None:
+        if mode == "segment" or getattr(chapter, "index", None) != _code_example.chapter_index:
+            raise ValueError("Exact authored code example requires its own chapter without segment ornaments.")
+        example_span = locate_code_example_source(content, _code_example)
+        if (fences.get(example_span.opener) != example_span.closer
+            or (_figure is not None and example_span.first <= _figure[0] <= example_span.last)
+            or any(example_span.first <= index <= example_span.last for index in (_authored_blocks or {}))):
+            raise ValueError("Authored code example cannot overlap other authored markup or anchors.")
+    skip_through = -1
+    for line_index, raw in enumerate(rows):
+        if line_index <= skip_through:
+            continue
+        if example_span is not None and line_index == example_span.first:
+            parts.append(render_authored_code_example(_code_example))
+            seen = True
+            skip_through = example_span.last
+            continue
+        if line_index in fences:
+            closing = fences[line_index]
+            if ((_figure is not None and line_index <= _figure[0] <= closing)
+                or (_authored_blocks is not None and any(i in _authored_blocks for i in range(line_index, closing + 1)))):
+                raise ValueError("Authored markup cannot replace or anchor inside a literal code fence.")
+            if mode == "segment" and seen and segment_chars > 0 and acc >= segment_chars:
+                if mark := page_rule(ornament_kind):
+                    parts.append(mark)
+                    acc = 0
+            literal = "".join(row + "\n" for row in rows[line_index + 1:closing])
+            escaped = html.escape(literal, quote=False).replace("\r", "&#13;")
+            parts.append(f'<pre class="abf-literal-code"><code>{escaped}</code></pre>')
+            acc += len(literal)
+            seen = True
+            skip_through = closing
+            continue
         line = raw.strip()
         if not line:
             continue

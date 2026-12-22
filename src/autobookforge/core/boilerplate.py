@@ -6,7 +6,7 @@
 类别          典型形态                                    策略
 ============  ==========================================  ==========================
 元信息        《书名》作者：xxx【完结+番外】               解析为结构化元数据，行本身移除
-站点水印      久游书盟http://www.9ubook.com                整行删除 / 行内子串剥离
+站点水印      久游书盟http://www.9ubook.com                独占整行时删除
 推广导流语    读书，下载电子图书就来"久游书盟"，每天更新…  整行删除（多词共现判定）
 ============  ==========================================  ==========================
 
@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
-from typing import Optional, Sequence
+from typing import Iterable, Optional, Sequence
 
 from .markers import default_families, discover_scene_titles
 
@@ -28,7 +29,7 @@ from .markers import default_families, discover_scene_titles
 # --------------------------------------------------------------------------- #
 
 DEFAULT_SITE_NAMES: tuple[str, ...] = (
-    "久游书盟", "9ubook", "笔趣阁", "顶点小说", "无错小说", "全本小说", "熊猫小说",
+    "久游书盟", "久久书盟", "9ubook", "笔趣阁", "顶点小说", "无错小说", "全本小说", "熊猫小说",
     "熊熊小说", "书包网", "久久小说", "天天书吧", "言情小说吧", "潇湘书院", "起点中文网",
     "创世中文网", "纵横中文网", "17k", "晋江文学城", "飞卢小说", "刺猬猫", "塔读文学",
     "掌阅", "云起书院", "红袖添香", "逐浪小说", "看书网", "小说阅读网", "txt之家",
@@ -49,11 +50,27 @@ DEFAULT_AD_KEYWORDS: tuple[str, ...] = (
 )
 
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s\u4e00-\u9fff，。、；：！？）】”』]{3,}")
+_PAGE_PROMPT_RE = re.compile(r"本章未完\s*[,，!！]?\s*(?:请)?点击下一页继续阅读[。!！]?")
+_APP_PROMO_LABEL = r"(?:下载|安装)\s*(?:app|客户端)\s*[,，:：]?\s*全文免费阅读"
+_PROMO_LABEL_RE = re.compile(
+    r"(?:" + _APP_PROMO_LABEL + r"|扫码关注(?:微信)?公众号\s*[,，:：]?\s*(?:获取|查看)最新章节)[。!！]?",
+    re.IGNORECASE,
+)
+_DECLARED_APP_PROMO_RE = re.compile(
+    r"广告\s*[:：]\s*" + _APP_PROMO_LABEL + r"\s+https?://"
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}[a-z]{2,20}"
+    r"(?:/[a-z0-9_~%./?=&#+-]*)?",
+    re.IGNORECASE,
+)
+_SPACED_WWW_RE = re.compile(r"(?<![a-z0-9])w\s+w\s+w(?=\s*\.)", re.IGNORECASE)
+_QUOTED_PROMO_DOMAIN_RE = re.compile(
+    r"(?:(?:【更多精彩】|\[更多精彩\])|更多精彩(?:小说|章节|内容)?)\s*[,，:：]?\s*"
+    r'(?P<quote>["「“])(?P<host>[^"」”]+)(?P<end>["」”])'
+)
 _BARE_HOST_RE = re.compile(r"\b[a-z0-9\-]{2,30}\.(?:com|net|cn|org|cc|me|top|xyz|info|tv)\b", re.I)
 _QQ_RE = re.compile(r"(?:QQ|qq|企鹅)\s*群?\s*[:：]?\s*\d{5,}")
 _WECHAT_RE = re.compile(r"(?:微信|weixin|公众号|WeChat)\s*(?:号|id)?\s*[:：]?\s*[A-Za-z0-9_\-]{4,}")
 _SEP_LINE_RE = re.compile(r"^[\s\-=*_~·—─━#=]{4,}$")
-_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 _NOTICE_RE = re.compile(
@@ -63,19 +80,116 @@ _NOTICE_RE = re.compile(
     r"来源|出处|插图来源|图片来源|转载自|署名)(?:】|\]|[：:]|\s|$)|版权归|版权所有)",
     re.IGNORECASE,
 )
-_SPOKEN_URL_RE = re.compile(
-    r'^(?:他说|她说|我说|他说道|她说道|我说道|'
-    r'(?:he|she|i|they)\s+(?:said|wrote|asked))\s*[:：,，]',
+_SPOKEN_LINE_RE = re.compile(
+    r"^(?:(?:他说|她说|我说|他问|她问|我问)(?:道)?|"
+    r"(?:he|she|i|they)\s+(?:said|wrote|asked))\s*[:：,，]",
     re.IGNORECASE,
 )
-_QUOTED_OR_LINK_RE = re.compile(r'“[^“”]*”|「[^「」]*」|『[^『』]*』|"[^"]*"|\[[^\[\]]+\]\([^()]*\)')
-_DIRECT_AD_INTROS = (
-    "更多精彩", "全文免费阅读", "请收藏本站", "记住本站", "本站网址",
-    "电子书下载", "全集下载", "加入书友交流群", "欢迎加入书友交流群", "广告：", "广告:",
+_VERBATIM_CITATION_RE = re.compile(
+    r"^(?:引文|原文|原文引录|逐字引文|参考文献|参考资料|原文网址|出处链接)\s*[：:]"
 )
+_ATTRIBUTED_LINK_RE = re.compile(
+    r"^(?:项目主页|(?:学校|原文|官方)网址|官方网站|(?:出处|资料|项目)链接|联系地址)\s*[:：]?"
+)
+_AUTHORED_LINK_OPENERS = "“「『\x22[＂"
+_AUTHORED_LINK_RE = re.compile(
+    r'“[^“”]*”|「[^「」]*」|『[^『』]*』|"[^"]*"|\[[^\[\]]+\]\([^()]*\)'
+)
+_CHAPTER_HEADING_RE = re.compile(
+    r"^(?:第\s*[0-9０-９零〇一二三四五六七八九十百千万两]{1,12}\s*[章节回卷篇部集]"
+    r"|(?:chapter|part|volume)\s+(?:[0-9]+|[IVXLCDM]+)(?:\W|$))",
+    re.IGNORECASE,
+)
+_CODE_FENCE_RE = re.compile(r"^ {0,3}(?P<marker>`{3,}|~{3,})(?P<rest>[^\r\n]*)$")
+_WRAPPER_CHARS = {"(": ")", "[": "]", "【": "】", "〔": "〕"}
+_TRIM_UI = " \t|/·•<>‹›«»←→-—:;,，；。!"
+_NAV_RETURN = ("返回目录", "返回章节目录", "返回书架", "回到目录")
+_NAV_TOKEN_RE = re.compile(r"(?:返回章节目录|返回目录|回到目录|返回书架|上一章|下一章|上一页|下一页|前一章|后一章|章节目录|目录)")
+_HOST_RE = re.compile(
+    r"(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}"
+    r"(?:com|net|cn|org|cc|me|top|xyz|info|tv|vip|site|online)(?![\w.-])"
+    r"(?:/[a-z0-9!$&()*+,;=:@%_~/?#.-]*)?",
+    re.IGNORECASE | re.ASCII,
+)
+_DOT_VARIANT_RE = re.compile(
+    r"(?<=[a-z0-9])\s*(?:\.|\[\s*\.\s*\]|\(\s*dot\s*\)|[。点])\s*(?=[a-z0-9])",
+    re.IGNORECASE | re.ASCII,
+)
+_DOMAIN_LEAD_RE = re.compile(
+    r"(?:更多精彩(?:小说|章节|内容)?(?:(?:请)?(?:访问|浏览|登录|前往))?|"
+    r"(?:请)?(?:记住|收藏)(?:本站(?:(?:最新)?(?:网址|域名|地址))?|本书(?:首发)?(?:网址|域名|地址))|"
+    r"(?:本站(?:最新)?|本书首发|手机版(?:阅读)?)(?:网址|域名|地址)|网址发布页)"
+)
+_DIRECT_CTA_RE = re.compile(
+    r"(?:请|欢迎|扫码|搜索|立即|点击)?\s*(?:关注并添加|加(?:入)?|添加|关注|订阅)\s*"
+    r"(?:(?:QQ|企鹅|微信)(?:书友|交流|读者)?群|书友交流群|(?:微信)?公众号|微信(?:号)?)"
+    r"\s*[:：]?\s*[a-z0-9_\-]{4,30}"
+    r"(?:\s*[，,：:、]?\s*(?:欢迎加入(?:交流群|交流)?|进群交流|获取最新章节|领取电子书|免费看全集))?",
+    re.IGNORECASE,
+)
+_GROUP_CARD_RE = re.compile(
+    r"(?:QQ|企鹅)(?:书友|交流|读者)?群\s*[:：]?\s*[0-9]{5,15}"
+    r"(?:\s*[，,：:、]?\s*欢迎加入(?:交流群|交流)?)?",
+    re.IGNORECASE,
+)
+_INLINE_WRAPPED_RE = re.compile(r"(?:（([^（）]{1,240})）|\(([^()]{1,240})\)|【([^【】]{1,240})】|\[([^\[\]]{1,240})\])\s*$")
 
 
-_VERBATIM_CITATION_RE = re.compile(r"^(?:引文|原文|原文引录|逐字引文)\s*[：:]")
+_MATH_FENCES = {"$$": "$$", r"\[": r"\]"}
+_BACKTICK_RUN_RE = re.compile(r"`+")
+_FORMULA_SIGNAL_RE = re.compile(r"[=≤≥≠≈∑∫√∞²³⁰¹⁴⁵⁶⁷⁸⁹₀-₉^]")
+_FORMULA_CHARS_RE = re.compile(
+    r"[a-zA-Z0-9Α-Ωα-ω \t(){}\[\].,;:+*/=÷×−±<>≤≥≠≈∑∫√∞²³⁰¹⁴⁵⁶⁷⁸⁹₀-₉^_-]+"
+)
+_FORMULA_WORD_RE = re.compile(r"[A-Za-z]+")
+_FORMULA_OPERAND_RE = re.compile(r"[A-Za-z0-9Α-Ωα-ω]")
+
+
+def _is_opaque_inline_row(s: str) -> bool:
+    if "`" in s:
+        width = None
+        for token in _BACKTICK_RUN_RE.finditer(s):
+            count = token.end() - token.start()
+            if count == width:
+                return True
+            if width is None:
+                width = count
+    if s.startswith("$$") and len(s) > 4 and s.endswith("$$"):
+        return True
+    if s.startswith(r"\[") and len(s) > 4 and s.endswith(r"\]"):
+        return True
+    return (0 < len(s) <= 512 and bool(_FORMULA_SIGNAL_RE.search(s))
+            and bool(_FORMULA_CHARS_RE.fullmatch(s)) and bool(_FORMULA_OPERAND_RE.search(s))
+            and all(len(word) <= 3 or word in {"sqrt", "frac", "sinh", "cosh", "tanh"}
+                    for word in _FORMULA_WORD_RE.findall(s)))
+
+
+def fenced_code_rows(lines: Iterable[str]):
+    """Yield code/math fence rows and unambiguous inline literals without editing them."""
+    fence = ""
+    math_end = ""
+    for index, line in enumerate(lines):
+        line = line.rstrip("\r\n")
+        match = _CODE_FENCE_RE.match(line)
+        if fence:
+            yield index
+            if (match and match["marker"][0] == fence[0] and len(match["marker"]) >= len(fence)
+                    and not match["rest"].strip()):
+                fence = ""
+        elif math_end:
+            yield index
+            if line.strip() == math_end:
+                math_end = ""
+        elif match:
+            fence = match["marker"]
+            yield index
+        else:
+            stripped = line.strip()
+            if stripped in _MATH_FENCES:
+                math_end = _MATH_FENCES[stripped]
+                yield index
+            elif _is_opaque_inline_row(stripped):
+                yield index
 
 
 def is_verbatim_editorial_line(s: str) -> bool:
@@ -85,26 +199,71 @@ def is_verbatim_editorial_line(s: str) -> bool:
 
 
 def is_protected_watermark_line(s: str, cfg: AdConfig) -> bool:
-    """Keep explicit rights/credits and clearly authored link contexts out of ad processing."""
-    if is_verbatim_editorial_line(s) or any(word and word in s for word in cfg.protect_words):
+    """Protect authored context rather than treating URLs or contact tokens as ads."""
+    s = s.lstrip()
+    if (is_verbatim_editorial_line(s) or _CHAPTER_HEADING_RE.match(s) or _SPOKEN_LINE_RE.match(s)
+            or s.startswith(("“", "「", "『", '"')) or _ATTRIBUTED_LINK_RE.match(s)
+            or any(word and word in s for word in cfg.protect_words)):
         return True
-    if _SPOKEN_URL_RE.match(s):
-        return bool(URL_RE.search(s) or _BARE_HOST_RE.search(s))
-    if s.lstrip(" 　【[（(").startswith(_DIRECT_AD_INTROS):
+    if URL_RE.fullmatch(s) or _BARE_HOST_RE.fullmatch(s):
+        return True
+    if not any(opener in s for opener in _AUTHORED_LINK_OPENERS):
         return False
-    for quote in _QUOTED_OR_LINK_RE.finditer(s):
-        part = quote.group()
-        if URL_RE.search(part) or _BARE_HOST_RE.search(part):
-            if sum(1 for fragment in cfg.promo_fragments if fragment and fragment in s) < 2:
-                return True
-    return False
+    if len(s) <= 320 and _quoted_promo_domain(unicodedata.normalize("NFKC", s).casefold()):
+        return False
+    return any(URL_RE.search(match[0]) or _BARE_HOST_RE.search(match[0]) for match in _AUTHORED_LINK_RE.finditer(s))
 
 
-def _has_at_most_ten_cjk(s: str) -> bool:
-    for count, _ in enumerate(_CJK_RE.finditer(s), 1):
-        if count > 10:
-            return False
-    return True
+def _unwrap_ui(s: str) -> str:
+    s = s.strip()
+    if s and _WRAPPER_CHARS.get(s[0]) == s[-1]:
+        return s[1:-1].strip()
+    return s
+
+
+def _is_navigation(s: str) -> bool:
+    if s in _NAV_RETURN or _PAGE_PROMPT_RE.fullmatch(s):
+        return True
+    tokens = set(_NAV_TOKEN_RE.findall(s))
+    return len(tokens - {"目录"}) >= 2 and not _NAV_TOKEN_RE.sub("", s).strip(_TRIM_UI + "[]()【】〔〕")
+
+
+def _keyword_residue(s: str, terms) -> str:
+    for term in terms:
+        if term:
+            s = s.replace(term.casefold(), "")
+    return s.strip(_TRIM_UI)
+
+
+def _quoted_promo_domain(s: str) -> bool:
+    match = _QUOTED_PROMO_DOMAIN_RE.fullmatch(s)
+    return bool(match and {"\"": "\"", "「": "」", "“": "”"}[match["quote"]] == match["end"]
+                and _HOST_RE.fullmatch(_DOT_VARIANT_RE.sub(".", match["host"].strip())))
+
+
+def _is_explicit_promotion(s: str, cfg: AdConfig) -> bool:
+    """Match a complete short advertisement, never a domain alone."""
+    if (_DIRECT_CTA_RE.fullmatch(s.rstrip("!。！")) or _GROUP_CARD_RE.fullmatch(s)
+            or _PROMO_LABEL_RE.fullmatch(s) or _DECLARED_APP_PROMO_RE.fullmatch(s)
+            or _quoted_promo_domain(s)):
+        return True
+    s = _SPACED_WWW_RE.sub("www", _DOT_VARIANT_RE.sub(".", s))
+    host = _HOST_RE.search(s)
+    promo = tuple(fragment for fragment in cfg.promo_fragments if fragment and fragment.casefold() in s)
+    ads = tuple(term for term in cfg.ad_keywords if term and term.casefold() in s)
+    site = find_site(s[:host.start()] + s[host.end():] if host else s, cfg)
+    if host:
+        prefix, suffix = s[:host.start()].strip(_TRIM_UI), s[host.end():].strip(_TRIM_UI)
+        if _DOMAIN_LEAD_RE.fullmatch(prefix) and not suffix:
+            return True
+        residue = prefix + " " + suffix
+        if site and not _keyword_residue(residue, (site, "手机站", "手机版", "官方网站", *promo)):
+            return True
+        return len(promo) >= 2 and not _keyword_residue(residue, ("txt", *promo, *ads))
+    if site and len(s) <= 60 and not _keyword_residue(s, (site, "手机站", "手机版", *promo)):
+        return True
+    return ((len(promo) >= 2 or len(ads) >= 2)
+            and not _keyword_residue(s, (*promo, *ads)))
 
 
 @dataclass
@@ -154,44 +313,13 @@ def find_site(s: str, cfg: AdConfig) -> str:
     return ""
 
 
-def looks_like_watermark(s: str, cfg: AdConfig) -> bool:
-    """整行是否为站点水印 / 推广导流语。"""
-    if not s:
-        return False
-    n = len(s)
-    if _SEP_LINE_RE.match(s):
+def _looks_like_unprotected_watermark(s: str, cfg: AdConfig) -> bool:
+    if _SEP_LINE_RE.fullmatch(s):
         return True
-    if is_protected_watermark_line(s, cfg):
-        return False
-
-    if URL_RE.search(s) or _BARE_HOST_RE.search(s):
-        # 纯水印行（中文极少）整行删；正文夹带 URL 的行只做就地剥离
-        return n <= 24 or _has_at_most_ten_cjk(s)
-
-    if _QQ_RE.search(s) or _WECHAT_RE.search(s):
-        return True
-
-    site = find_site(s, cfg)
-    if site and n <= 60 and "《" not in s and "》" not in s:
-        promo_hits = sum(1 for f in cfg.promo_fragments if f in s)
-        if promo_hits >= 1:
+    if len(s) <= 320:
+        candidate = _unwrap_ui(unicodedata.normalize("NFKC", s).casefold())
+        if _is_navigation(candidate) or _is_explicit_promotion(candidate, cfg):
             return True
-        # 行内几乎只有站点名本身
-        residue = s
-        for token in (site, "手机站", "手机版", "网", "书盟", "小说", "阅读"):
-            residue = residue.replace(token, "")
-        residue = re.sub(r"[\[\]【】()（）\s\-—·|｜:：]+", "", residue)
-        if len(residue) <= 2:
-            return True
-
-    promo_hits = sum(1 for f in cfg.promo_fragments if f in s)
-    if promo_hits >= 2 and n <= 120:
-        return True
-
-    kw_hits = sum(1 for f in cfg.ad_keywords if f in s)
-    if kw_hits >= 2 and n <= 80:
-        return True
-
     for pat in cfg.extra_patterns:
         try:
             if re.search(pat, s):
@@ -201,27 +329,38 @@ def looks_like_watermark(s: str, cfg: AdConfig) -> bool:
     return False
 
 
+def _strip_unprotected_inline(s: str, cfg: AdConfig) -> str:
+    tail = s[-245:]
+    match = _INLINE_WRAPPED_RE.search(tail)
+    if not match:
+        return s
+    prefix = s[:len(s) - len(tail) + match.start()].rstrip()
+    tagged = next(x for x in match.groups() if x)
+    if (prefix and prefix[-1] in "。！？.!?"
+            and _is_explicit_promotion(unicodedata.normalize("NFKC", tagged).casefold().strip(), cfg)):
+        return prefix
+    return s
+
+
+def looks_like_watermark(s: str, cfg: AdConfig) -> bool:
+    """Remove only whole standalone navigation, watermark, or explicit promo lines."""
+    return bool(s and not is_protected_watermark_line(s, cfg) and _looks_like_unprotected_watermark(s, cfg))
+
+
 def strip_inline_watermarks(s: str, cfg: AdConfig) -> str:
-    """剥离段落内部的 URL 与句尾站点名，保留正文。"""
+    """Strip only an explicitly promotional bracketed suffix after a sentence."""
     if not s or is_protected_watermark_line(s, cfg):
         return s
-    out = URL_RE.sub("", s)
-    out = _BARE_HOST_RE.sub("", out)
-    out = _QQ_RE.sub("", out)
-    out = _WECHAT_RE.sub("", out)
-    # 句尾站点名（最多剥两层，避免误伤正文中的正常提及）
-    for _ in range(2):
-        out2 = out.rstrip()
-        for name in cfg.site_names:
-            if out2.lower().endswith(name.lower()):
-                out2 = out2[: len(out2) - len(name)]
-                break
-        else:
-            break
-        out = out2
-    out = re.sub(r"[\s\u3000]+$", "", out)
-    out = re.sub(r"[（(【\[]\s*[）)】\]]$", "", out)
-    return out
+    return _strip_unprotected_inline(s, cfg)
+
+
+def review_watermark_line(s: str, cfg: AdConfig) -> tuple[bool, str]:
+    """Return whole-line removal and inline revision with one protection check."""
+    if not s or is_protected_watermark_line(s, cfg):
+        return False, s
+    if _looks_like_unprotected_watermark(s, cfg):
+        return True, s
+    return False, _strip_unprotected_inline(s, cfg)
 
 
 # --------------------------------------------------------------------------- #
@@ -373,6 +512,7 @@ def parse_meta(
     *,
     cfg: Optional[AdConfig] = None,
     head_window: int = 48,
+    excluded_rows: frozenset[int] = frozenset(),
 ) -> BookMeta:
     """解析书籍元信息；返回被消费的行号（这些行应从正文移除）。"""
     cfg = cfg or AdConfig()
@@ -385,7 +525,13 @@ def parse_meta(
 
     fams = default_families()
     scanned = 0
-    for i, raw in enumerate(lines[:head_window]):
+    head = lines[:head_window]
+    if excluded_rows:
+        head = ["" if index in excluded_rows else line for index, line in enumerate(head)]
+    code_rows = set(fenced_code_rows(head))
+    for i, raw in enumerate(head):
+        if i in code_rows:
+            continue
         s = raw.replace("\u3000", " ").strip()
         if not s:
             continue
@@ -479,7 +625,9 @@ def parse_meta(
             break
 
     site = ""
-    for line in lines[:head_window]:
+    for index, line in enumerate(head):
+        if index in code_rows:
+            continue
         found = find_site(line, cfg)
         if found:
             site = found

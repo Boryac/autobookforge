@@ -71,3 +71,47 @@ test('CLI writes one explicitly new delta, full adds only new data, no overwrite
   await fs.rm(own,{recursive:true,force:true});
  }
 });
+
+test('revision CLI rejects ambiguous catalog keys and only writes deltas within the Reader file limit',async()=>{
+ const root=await fs.realpath(tmpdir()), scratch=await fs.mkdtemp(path.join(root,'abf-web-delta-limit-'));
+ try{
+  const before=path.join(scratch,'before.json'),after=path.join(scratch,'after.json'),out=path.join(scratch,'result.json');
+  const validBefore=JSON.stringify(release('v1',['ORIGINAL'],false));
+  const flags=['--before',before,'--after',after,'--out',out,'--full'];
+  const run=()=>spawnSync(process.execPath,[tool,...flags],{encoding:'utf8',timeout:20000});
+  await fs.writeFile(before,'{"\\u0076ersion":1,'+validBefore.slice(1));
+  await fs.writeFile(after,JSON.stringify(release('v2',['NEW'],false)));
+  const ambiguous=run();
+  const outputWasAbsent=await fs.stat(out).then(()=>false,error=>error.code==='ENOENT');
+  assert.equal(ambiguous.status,1,ambiguous.stderr);
+  assert.equal(outputWasAbsent,true);
+  await fs.writeFile(before,validBefore);
+
+  const {MAX_CATALOG_INPUT_BYTES}=await import('../../web/reader/catalog.mjs');
+  const expanded=length=>JSON.stringify(release('v2',['UPDATED'],false,{extra:Array.from({length:100},(_,i)=>({
+    id:'bulk-'+i,title:'Bulk fixture',paragraphs:Array(1250).fill('甲'.repeat(length)),
+  }))}));
+  const largest=expanded(15);
+  assert.ok(Buffer.byteLength(largest)<=MAX_CATALOG_INPUT_BYTES);
+  await fs.writeFile(after,largest);
+  const tooBig=run();
+  assert.equal(tooBig.status,1,tooBig.stderr);
+  assert.match(tooBig.stderr,/Reader.*8 MiB/);
+  await assert.rejects(fs.stat(out),{code:'ENOENT'});
+  assert.doesNotMatch(tooBig.stderr,/ORIGINAL|UPDATED/);
+
+  const compactable=expanded(14);
+  await fs.writeFile(after,compactable);
+  const compact=run();
+  assert.equal(compact.status,0,compact.stderr);
+  const written=await fs.readFile(out,'utf8'), delta=JSON.parse(written);
+  assert.ok(Buffer.byteLength(written)<=MAX_CATALOG_INPUT_BYTES);
+  assert.ok(Buffer.byteLength(JSON.stringify(delta,null,2)+'\n')>MAX_CATALOG_INPUT_BYTES);
+  assert.equal(delta.chapters.edits.length,101);
+  assert.doesNotMatch(written,/ORIGINAL/);
+ }finally{
+  const own=await fs.realpath(scratch);
+  if(path.dirname(own)!==root||!path.basename(own).startsWith('abf-web-delta-limit-'))throw Error('Unexpected scratch path');
+  await fs.rm(own,{recursive:true,force:true});
+ }
+});

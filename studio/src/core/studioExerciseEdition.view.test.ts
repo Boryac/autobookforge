@@ -33,6 +33,11 @@ it('requires the entire bounded source in exact order and refuses identical text
     expect(command.match(/--edition /g)).toHaveLength(1);
   }
   expect(buildExerciseEditionPowerShell('../workbook.txt', sha, 'student')).toBeNull();
+  expect(buildExerciseEditionPowerShell('book.txt', sha, 'teacher')).not.toContain('--teacher-style');
+  expect(buildExerciseEditionPowerShell('book.txt', sha, 'teacher', 'teacherfolio'))
+    .toContain("--edition teacher --teacher-style teacherfolio -o './abf-workbook-teacherfolio.epub'");
+  expect(buildExerciseEditionPowerShell('book.txt', sha, 'student', 'teacherfolio')).toBeNull();
+  expect(buildExerciseEditionPowerShell('book.txt', sha, 'answer', 'teacherfolio')).toBeNull();
 });
 it('shows only the chosen role and keeps private JSON separated and explicit', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -55,6 +60,7 @@ it('shows only the chosen role and keeps private JSON separated and explicit', a
     expect(get('exercise-edition')).toBeNull();
     await act(async () => button('确认题目和答案（两行）').click());
     await role('student');
+    expect(get('teacherfolio-style')).toBeNull();
     expect(host.textContent).toContain('Question one');
     expect(host.textContent).not.toContain('Answer alpha');
     expect(host.textContent).not.toContain('Private guidance');
@@ -65,6 +71,7 @@ it('shows only the chosen role and keeps private JSON separated and explicit', a
     await act(async () => button('显示或隐藏私有清单').click());
     expect(get<HTMLTextAreaElement>('exercise-private')?.value).toContain('Private guidance');
     await role('answer');
+    expect(get('teacherfolio-style')).toBeNull();
     expect(host.textContent).toContain('Answer alpha');
     expect(host.textContent).not.toContain('Question one');
     expect(host.textContent).not.toContain('Private guidance');
@@ -74,6 +81,16 @@ it('shows only the chosen role and keeps private JSON separated and explicit', a
     expect(host.textContent).toContain('Question one');
     expect(host.textContent).toContain('Answer alpha');
     expect(host.textContent).toContain('Private guidance');
+    expect(get<HTMLInputElement>('teacherfolio-style')?.checked).toBe(false);
+    await act(async () => get('exercise-consent')!.click());
+    expect(get<HTMLTextAreaElement>('exercise-command')?.value).not.toContain('--teacher-style');
+    await act(async () => get('teacherfolio-style')!.click());
+    expect(get('exercise-command')).toBeNull();
+    await act(async () => get('exercise-consent')!.click());
+    expect(get<HTMLTextAreaElement>('exercise-command')?.value).toContain('--teacher-style teacherfolio');
+    await role('student'); await role('teacher');
+    expect(get<HTMLInputElement>('teacherfolio-style')?.checked).toBe(false);
+    expect(get('exercise-command')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

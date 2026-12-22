@@ -4,7 +4,10 @@ import { expect, it, vi } from 'vitest';
 import html from '../../../web/index.html?raw';
 import script from '../../../web/app.js?raw';
 
-it('requires a fresh exact composition dry-run plus explicit approval and submits all named children', async () => {
+it.each([
+  {style:'literary',kinds:['epigraph','verse'],names:['quote.json','verse.json']},
+  {style:'transcriptfolio',kinds:['chat','sidenote'],names:['chat.json','note.json']},
+])('requires current exact $style composition and explicit approval before submitting both children', async ({style,kinds,names}) => {
   document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
   vi.useFakeTimers();
   const posted:FormData[]=[];
@@ -28,19 +31,26 @@ it('requires a fresh exact composition dry-run plus explicit approval and submit
     };
     const reply=(token:string)=>({ok:true,json:async()=>({ready:true,message:'选段匹配通过，未生成 EPUB。',
       composition_approval:token.repeat(64)})});
-    const plan=new File([JSON.stringify({schema:'autobookforge.authored-composition.v2',placements:[
-      {chapter_title:'第一章',kind:'epigraph',selection:'quote.json'},
-      {chapter_title:'第一章',kind:'verse',selection:'verse.json'}
-    ]})],'main.json');
+    const plan=new File([JSON.stringify({schema:'autobookforge.authored-composition.v2',placements:
+      kinds.map((kind,index)=>({chapter_title:'第一章',kind,selection:names[index]}))
+    })],'main.json');
     const child=(name:string,text:string)=>new File([text],name);
-    const children=[child('quote.json','{"selection":"A"}'),child('verse.json','{"selection":"B"}')];
-    const changed=[children[0],child('verse.json','{"selection":"Changed"}')];
+    const children=[child(names[0],'{"selection":"A"}'),child(names[1],'{"selection":"B"}')];
+    const changed=[children[0],child(names[1],'{"selection":"Changed"}')];
     const start=document.querySelector<HTMLButtonElement>('#btnStart')!;
     const check=document.querySelector<HTMLButtonElement>('#btnAuthoredPreflight')!;
     const label=document.querySelector<HTMLElement>('#compositionApprovalLabel')!;
     const confirm=document.querySelector<HTMLInputElement>('#compositionApprovalCheck')!;
     const flush=()=>vi.advanceTimersByTimeAsync(0);
     set('#fileInput',[new File(['sample'],'book.txt')]);
+    if(style==='transcriptfolio'){
+      document.querySelector<HTMLButtonElement>('#segStyle [data-value="transcriptfolio"]')!.click();
+      const choose=document.querySelector<HTMLButtonElement>('#layoutPickManifest')!;
+      expect(choose.getAttribute('aria-controls')).toBe('compositionUpload');
+      expect(document.querySelector('#layoutStructureHint')!.textContent).toContain('不会推断说话人');
+      choose.click();
+      expect(document.querySelector<HTMLDetailsElement>('#compositionUpload')!.open).toBe(true);
+    }
     set('#authoredCompositionFile',[plan]);
     set('#authoredCompositionChildren',children);
     start.click();
@@ -69,10 +79,11 @@ it('requires a fresh exact composition dry-run plus explicit approval and submit
     expect(posted).toHaveLength(4);
     const exported=posted[3];
     expect(exported.has('authored_preflight')).toBe(false);
+    expect(exported.get('style')).toBe(style);
     expect(exported.get('composition_approval')).toBe('c'.repeat(64));
     expect(exported.get('composition_confirmed')).toBe('true');
     expect((exported.get('authored_composition_file') as File).name).toBe('main.json');
-    expect(exported.getAll('authored_composition_children').map(item=>(item as File).name)).toEqual(['quote.json','verse.json']);
+    expect(exported.getAll('authored_composition_children').map(item=>(item as File).name)).toEqual(names);
   } finally {
     vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';
   }

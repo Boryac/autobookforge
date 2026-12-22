@@ -1,12 +1,14 @@
 from hashlib import sha256
 import json
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from editorial_proposal import main as approve_cli
-from propose_model_proofread_edits import SCHEMA, main as propose_cli, propose
+from propose_model_proofread_edits import SCHEMA, inspect_review, main as propose_cli, propose
 
 
 def encode(data):
@@ -64,3 +66,55 @@ class ModelProofreadHandoffTests(unittest.TestCase):
                     propose(raw, report, sha256(report).hexdigest(), selected)
         with self.assertRaises(ValueError):
             propose(SOURCE, review(), "0" * 64, [20])
+
+    def test_protected_source_rows_are_not_eligible_even_for_an_exactly_pinned_model_review(self):
+        for template, paragraph in (
+            ("第一章\n\n~~~txt\n代码中危笑。\n~~~\n", 3),
+            ("第一章\n\n引用：原句危笑。\n", 2),
+            ("第一章\n\n他说：那人危笑。\n", 2),
+            ("第一章\n\n项目主页：https://example.invalid/危笑\n", 2),
+            ("第一章 危笑\n\n安全正文。\n", 1),
+            ("# 安全标题\n\n> 字面引录危笑。\n", 2),
+        ):
+            with self.subTest(template=template):
+                source = template.encode()
+                candidate = review(source, [dict(ITEMS[0], paragraph=paragraph)])
+                with self.assertRaises(ValueError):
+                    propose(source, candidate, sha256(candidate).hexdigest(), [20])
+
+    def test_inspect_cli_exposes_only_exact_pinned_byte_spans_and_never_a_patch(self):
+        raw = "\ufeff标题\r\n\r\n𠮷看见危笑。\r\n".encode()
+        candidate = review(raw, [ITEMS[0]])
+        pin = sha256(candidate).hexdigest()
+        result = inspect_review(raw, candidate, pin)
+        where, = result["locations"]
+        expected = raw.index("危笑".encode())
+        self.assertEqual(where, {"id": 20, "physical_line": 3, "paragraph": 2,
+                                 "start_byte": expected, "end_byte": expected + len("危笑".encode())})
+        self.assertEqual(raw[where["start_byte"]:where["end_byte"]].decode(), "危笑")
+        self.assertEqual(result["source_sha256"], sha256(raw).hexdigest())
+        self.assertEqual(result["review_sha256"], pin)
+        self.assertEqual(result["state"], "review_only_no_edits")
+        for source, model_review, selected_pin in ((raw+b"\n", candidate, pin),
+                                                  (raw, candidate+b"\n", pin)):
+            with self.assertRaises(ValueError):
+                inspect_review(source, model_review, selected_pin)
+
+        with TemporaryDirectory() as temp:
+            p = Path(temp)
+            source, model_review, out = p/"source.txt", p/"model-review.json", p/"locators.json"
+            source.write_bytes(raw)
+            model_review.write_bytes(candidate)
+            cli = Path(__file__).with_name("propose_model_proofread_edits.py")
+            argv = [sys.executable, "-B", str(cli), str(source), str(model_review), str(out),
+                    "--review-sha256", pin, "--inspect"]
+            run = subprocess.run(argv, capture_output=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            written = out.read_bytes()
+            self.assertEqual(json.loads(written), result)
+            for token in ("危笑", "微笑", "𠮷看见", str(source), str(model_review)):
+                self.assertNotIn(token, written.decode())
+            self.assertEqual(subprocess.run(argv, capture_output=True, timeout=15).returncode, 1)
+            self.assertEqual(source.read_bytes(), raw)
+            self.assertEqual(model_review.read_bytes(), candidate)
+            self.assertEqual(out.read_bytes(), written)

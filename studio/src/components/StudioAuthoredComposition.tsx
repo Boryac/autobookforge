@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { StudioTranscriptCompositionPreview, isTranscriptPair } from './StudioTranscriptCompositionPreview';
 import { StudioPythonPreviewHandoff } from './StudioPythonPreviewHandoff';
 import { useStudio } from '../state/store';
 import type { BookAst } from '../types';
@@ -14,6 +15,14 @@ const labels: Record<CompositionKind, string> = {
   sidenote: '旁注', timeline: '时间线', verse: '诗节', procedure: '技术流程', 'reference-table': '双列参考表', 'system-panel': '系统面板',
 };
 
+const reviewJson = (manifest: NonNullable<ReturnType<typeof buildCompositionManifest>>) => JSON.stringify(manifest, null, 2) + '\n';
+async function byteDigest(bytes: ArrayBuffer) {
+  try {
+    const bytesHash = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(bytesHash, byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch { return ''; }
+}
+
 type Draft = { current: () => boolean; selections: StoredCompositionSelection[] };
 
 export function StudioAuthoredComposition({ source }: { source: BookAst }) {
@@ -21,6 +30,7 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [version, setVersion] = useState<CompositionVersion>('v1');
   const [sourceName, setSourceName] = useState('');
+  const [sourceSha, setSourceSha] = useState(''), [designSha, setDesignSha] = useState('');
   const [rawRows, setRawRows] = useState<string[] | null>(null);
   const [chapter, setChapter] = useState('');
   const [kind, setKind] = useState<CompositionKind | ''>('');
@@ -38,12 +48,12 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
   const systemNeedsOriginal = kind === 'system-panel' && !rawRows;
   const group = active?.selections.filter(row => row.index === Number(chapter)) ?? [];
 
-  function invalidateReview() { latestFile.current++; setReview(null); setMessage(''); }
+  function invalidateReview() { latestFile.current++; setReview(null); setDesignSha(''); setMessage(''); }
   async function readOriginal(file?: File) {
     if (!active?.current() || !rows || busy) return;
     const token = ++latestFile.current;
     const valid = () => token === latestFile.current && active.current();
-    setReview(null); setMessage(''); setChapter(''); setKind(''); setRawRows(null); setSourceName('');
+    setReview(null); setDesignSha(''); setMessage(''); setChapter(''); setKind(''); setRawRows(null); setSourceName(''); setSourceSha('');
     if (version === 'v2') setDraft({ ...active, selections: [] });
     if (!file) return;
     try {
@@ -52,7 +62,9 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
       if (!valid()) return;
       const original = verifyCompositionOriginal(source, rows, bytes);
       if (!original) throw new Error();
-      setRawRows(original); setSourceName(file.name);
+      const sha = version === 'v2' ? await byteDigest(bytes) : '';
+      if (!valid()) return;
+      setRawRows(original); setSourceName(file.name); setSourceSha(sha);
       setMessage('已核对原始 TXT 的所有非空行，可以选择无重叠的子清单。');
     } catch {
       if (valid()) setMessage('原始 TXT 须是 2 MiB 内的 UTF-8 文件，所有非空行必须与当前已导入书稿严格一致。');
@@ -61,7 +73,7 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
 
   async function upload(file?: File) {
     const token = ++latestFile.current;
-    setReview(null); setMessage('');
+    setReview(null); setDesignSha(''); setMessage('');
     if (!file || !kind || chapter === '' || !active?.current() || !rows || needsOriginal || systemNeedsOriginal || busy) return;
     const index = Number(chapter), selectedChapter = source.chapters[index];
     const valid = () => token === latestFile.current && active.current();
@@ -92,7 +104,9 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
         setMessage('同章组合不受支持，或者原始 TXT 中的选段不唯一、有重叠。未添加。');
         return;
       }
-      setDraft({ ...active, selections: [...active.selections, row] });
+      const sha256 = version === 'v2' && (row.kind === 'chat' || row.kind === 'sidenote') ? await byteDigest(bytes) : undefined;
+      if (!valid()) return;
+      setDraft({ ...active, selections: [...active.selections, { ...row, sha256 }] });
       setChapter(''); setKind('');
       setMessage('已核对并加入子清单，只记录其文件名。');
     } catch { if (valid()) setMessage('无法读入所选本地文件。'); }
@@ -102,7 +116,7 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
     if (!review || !active?.current() || busy || !rows) return;
     const manifest = buildCompositionManifest(source, rows, active.selections, version, rawRows);
     if (!manifest) return;
-    const json = JSON.stringify(manifest, null, 2) + '\n';
+    const json = reviewJson(manifest);
     if (new TextEncoder().encode(json).byteLength > 12 * 1024) return;
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const link = document.createElement('a');
@@ -114,14 +128,14 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
 
   return <section aria-label="组合版式父清单" style={{ overflowWrap: 'anywhere' }}>
     <button type="button" className="abf-btn tiny" aria-expanded={!!active} disabled={busy} onClick={() => {
-      invalidateReview(); setChapter(''); setKind(''); setRawRows(null); setSourceName(''); setVersion('v1');
+      invalidateReview(); setChapter(''); setKind(''); setRawRows(null); setSourceName(''); setSourceSha(''); setVersion('v1');
       setDraft(active ? null : { current: captureStudioBuild(), selections: [] });
     }}>组装组合版式清单</button>
     {active && <>
       <p>选择 2–12 份子清单，且至少两种版式。章号从 0 开始；子清单的章号与原文必须与当前未编辑的 TXT 匹配。Studio 不猜测 Python 分章。</p>
       <label>组合规则 <select value={version} disabled={busy} onChange={event => {
         if (!active.current()) return;
-        invalidateReview(); setChapter(''); setKind(''); setRawRows(null); setSourceName('');
+        invalidateReview(); setChapter(''); setKind(''); setRawRows(null); setSourceName(''); setSourceSha('');
         setDraft({ ...active, selections: [] });
         setVersion(event.currentTarget.value === 'v2' ? 'v2' : 'v1');
       }}>
@@ -168,9 +182,16 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
         </ul>}
         <button type="button" disabled={busy || needsOriginal || active.selections.length < 2} onClick={() => {
           if (!active.current()) return;
-          latestFile.current++;
+          const token = ++latestFile.current;
+          setDesignSha('');
           const preview = buildCompositionManifest(source, rows, active.selections, version, rawRows);
-          setReview(preview); setMessage(preview ? '' : '至少需要两种版式；章号、标题、文件名与原文也必须一一匹配。');
+          setReview(preview);
+          if (preview && version === 'v2' && isTranscriptPair(active.selections)) {
+            void byteDigest(new TextEncoder().encode(reviewJson(preview)).buffer).then(sha => {
+              if (token === latestFile.current && active.current()) setDesignSha(sha);
+            });
+          }
+          setMessage(preview ? '' : '至少需要两种版式；章号、标题、文件名与原文也必须一一匹配。');
         }}>预览组合父清单</button>
         {review && <section aria-label="组合父清单映射">
           {version === 'v2' && <p>v2 同章组合 · 下列行号按重新核对的 TXT 非空行计数。</p>}
@@ -185,6 +206,9 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
           <p>请把 design.json 和所有子清单放在同一目录，保持所示文件名。无法从 Studio 验证目录或 Python 最终分章；Python CLI 会重新读取并核对实际原稿。</p>
           <button type="button" disabled={busy} onClick={download}>下载组合父清单 design.json</button>
           {sourceName && <StudioPythonPreviewHandoff sourceName={sourceName} mode="composition" children={review.placements.map(row => row.selection)} />}
+          {sourceName && version === 'v2' && isTranscriptPair(active.selections) &&
+            <StudioTranscriptCompositionPreview key={designSha} sourceName={sourceName} sourceSha={sourceSha} designSha={designSha}
+              selections={active.selections} busy={busy} current={active.current} />}
         </section>}
       </>}
       {message && <p role="status">{message}</p>}

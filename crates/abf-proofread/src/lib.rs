@@ -14,6 +14,7 @@
 //!
 //! [`engine::ProofreadEngine`] 负责编排；[`review::ReviewConsole`] 提供 Git 风格审校台。
 
+pub mod chapter_review;
 pub mod cleaning;
 pub mod dictionary;
 pub mod engine;

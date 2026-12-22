@@ -4,6 +4,19 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { StudioAuthoredBibliography } from '../components/StudioAuthoredBibliography';
 import type { BookAst } from '../types';
+import { bibliographyCitation } from './authoredBibliographyManifest';
+import { buildBibliographyPowerShell } from './authoredPythonHandoff';
+// @ts-ignore Vitest supplies Node crypto; production uses Web Crypto.
+import { createHash } from 'node:crypto';
+
+it('refuses duplicated anchors and overlapping duplicate markers', () => {
+  expect(bibliographyCitation([['duplicate [A]', 'duplicate [A]']], '[A]', 0, 0)).toBeNull();
+  expect(bibliographyCitation([['aaa']], 'aa', 0, 0)).toBeNull();
+  expect(bibliographyCitation([['stable [A]'], ['stable [A]']], '[A]', 1, 0)).toEqual({ chapter_index: 1, paragraph: 'stable [A]' });
+  const pin = 'ab'.repeat(32);
+  expect(buildBibliographyPowerShell('../source.txt', pin, pin, 'referencefolio')).toBeNull();
+  expect(buildBibliographyPowerShell('source.txt', pin, 'invalid', 'citationcabinet')).toBeNull();
+});
 
 vi.mock('../state/store', () => ({ useStudio: () => ({ busy: false, dirty: false,
   importOrigin: 'desktop-local', captureStudioBuild: () => () => true }) }));
@@ -14,6 +27,8 @@ const ast: BookAst = { title: '试编', source_kind: 'txt', total_blocks: 4, wor
 };
 it('keeps the two author-selected chapter references and exports only the confirmed exact manifest', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('crypto', { subtle: { digest: async (_: string, bytes: ArrayBuffer | Uint8Array) =>
+    Uint8Array.from(createHash('sha256').update(ArrayBuffer.isView(bytes) ? bytes : new Uint8Array(bytes)).digest()).buffer } });
   const node = document.body.appendChild(document.createElement('div')), root = createRoot(node);
   const before = Object.getOwnPropertyDescriptor(URL, 'createObjectURL'), revoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
   let blob: Blob | undefined;
@@ -56,7 +71,25 @@ it('keeps the two author-selected chapter references and exports only the confir
         {chapter_index:0,paragraph:lines[0][1]},{chapter_index:1,paragraph:lines[1][1]},
       ]}],
     });
-    expect(node.querySelector('textarea')?.value).toContain("--authored-bibliography './bibliography.json'");
+    const command = () => node.querySelector<HTMLTextAreaElement>('[name=bibliography-command]');
+    const consent = () => node.querySelector<HTMLInputElement>('[name=bibliography-consent]')!;
+    const style = node.querySelector<HTMLSelectElement>('[name=bibliography-style]')!;
+    expect(style.value).toBe('literary');
+    expect(command()).toBeNull();
+    await act(async () => consent().click());
+    expect(command()!.value).toContain("--authored-bibliography './bibliography.json' --style literary");
+    expect(command()!.value).toContain(createHash('sha256').update(lines.flat().join('\n\n')).digest('hex'));
+    expect(command()!.value).toContain(createHash('sha256').update(text).digest('hex'));
+    for (const value of ['referencefolio', 'citationcabinet']) {
+      await act(() => { style.value = value; style.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(command()).toBeNull();
+      expect(consent().checked).toBe(false);
+      await act(async () => consent().click());
+      expect(command()!.value).toContain('--style ' + value);
+      expect(command()!.value).toContain('./abf-bibliography-' + value + '-preview');
+    }
+    await fill(0,'[Other]');
+    expect(command()).toBeNull();
     await verify('变动');
     expect(node.querySelector('[aria-label="参考文献清单预览"]')).toBeNull();
   } finally {

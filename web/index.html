@@ -50,6 +50,26 @@
         </div>
 
         <div class="hint-line" id="uploadHint">尚未选择文件</div>
+        <details id="cleanerPreview" class="layout-candidates">
+          <summary>正文清洗预览（不修改原稿）</summary>
+          <p>点击检查才将当前 TXT 交给本地工作台。仅 UTF-8（含可选 BOM），最多 512 KiB、2400 行。只显示指纹和变化行号，不回显正文，不调用模型或导出。</p>
+          <fieldset>
+            <legend>本次预览选项（不改变转书设置）</legend>
+            <label><input type="checkbox" name="remove_ads"> 清理明确广告和导航</label>
+            <label><input type="checkbox" name="normalize_spaces"> 收整多余空格</label>
+            <label><input type="checkbox" name="smart_linebreak"> 合并普通正文硬换行</label>
+            <label><input type="checkbox" name="paragraph_indent"> 添加段首缩进</label>
+          </fieldset>
+          <button type="button" class="chip" id="btnCleanerPreview" disabled>检查当前 TXT</button>
+          <p id="cleanerPreviewStatus" role="status"></p>
+          <div id="cleanerPreviewResult" hidden>
+            <p>原稿 SHA-256：<code id="cleanerPreviewSource" style="overflow-wrap:anywhere"></code></p>
+            <p>预览草稿 SHA-256：<code id="cleanerPreviewDraft" style="overflow-wrap:anywhere"></code></p>
+            <ol id="cleanerPreviewChanges"></ol>
+            <button type="button" class="chip" id="btnCleanerDraft" hidden disabled>下载未审批的 TXT 副本</button>
+            <p id="cleanerDraftStatus" role="status"></p>
+          </div>
+        </details>
       </div>
 
       <!-- 步骤视图：结果 -->
@@ -263,8 +283,14 @@
                 <button type="button" data-value="interlinearfolio" data-layout-candidate aria-pressed="false"><span>行译笺</span><small>分段呈现作者明确配对的原文和译文，不生成翻译。</small></button>
                 <button type="button" data-value="labworksheet" data-layout-candidate aria-pressed="false"><span>实验单</span><small>宽屏分区显示作者已写明的准备、步骤、核验与注意事项。</small></button>
                 <button type="button" data-value="citationcabinet" data-layout-candidate aria-pressed="false"><span>引证匣</span><small>用清晰的条目分组排版作者已提供的文献及原文返回链接。</small></button>
+                <button type="button" data-value="correspondencedocket" data-layout-candidate aria-pressed="false"><span>函展</span><small>长信宽屏将日期与称呼分列，正文双栏；阅读顺序与落款不变。</small></button>
+                <button type="button" data-value="transcriptfolio" data-layout-candidate aria-pressed="false"><span>对录</span><small>作者指定的同章对话共用消息栏，旁注保留源段双向链接。</small></button>
+                <button type="button" data-value="reviewworksheet" data-layout-candidate aria-pressed="false"><span>复习页</span><small>宽屏将四项及以上的自测选项排成双列，答案在列表后折叠，随 EPUB 提供。</small></button>
+                <button type="button" data-value="witnessfolio" data-layout-candidate aria-pressed="false"><span>异文校勘</span><small>宽屏并读两个作者指定的底本，可在其下保留作者的取舍与理由。需要异文清单。</small></button>
+                <button type="button" data-value="codefolio" data-layout-candidate aria-pressed="false"><span>代码例</span><small>宽屏并排代码与作者说明，保留缩进和空行。需要原稿中的代码围栏及代码例清单。</small></button>
               </div>
             </details>
+            <p id="teacherLayoutBoundary" class="layout-selection">「讲席」仅用于命令行教师用册，不参与普通 Web 转换；请用 <code>exercise-edition --edition teacher --teacher-style teacherfolio</code>。</p>
             <p id="layoutSelection" class="layout-selection" role="status">当前版式：文艺</p>
             <div id="layoutStructure" hidden>
               <p class="layout-selection" id="layoutStructureHint" role="status"></p>
@@ -345,6 +371,12 @@
           <label for="authoredTimelineFile">时间线清单（可选，不能与其他清单合用）</label>
           <input type="file" id="authoredTimelineFile" accept=".json,application/json" aria-describedby="authoredTimelineHint">
           <small id="authoredTimelineHint">UTF-8 JSON 不超过 16 KiB；声明同一章中的标题及 2–8 组原稿日期和事件，不推断日期或重排。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredCodeExampleFile">代码例清单（代码例版式必选）</label>
+          <input type="file" id="authoredCodeExampleFile" accept=".json,application/json" aria-describedby="authoredCodeExampleHint">
+          <small id="authoredCodeExampleHint">20 KiB 以内的本地 UTF-8 JSON，TXT 不超过 1 MiB；仅横排 EPUB，请关闭纠错与 LLM，不混用清单。不会运行代码。</small>
+          <label for="authoredWitnessFile">异文清单（异文校勘版式必选）</label>
+          <input type="file" id="authoredWitnessFile" accept=".json,application/json" aria-describedby="authoredWitnessHint">
+          <small id="authoredWitnessHint">12 KiB 以内的本地 UTF-8 JSON，TXT 不超过 1 MiB；仅横排 EPUB，请关闭纠错与 LLM，不混用清单。</small>
           <label for="authoredSelfCheckFile">自测清单（可选，不能与其他清单合用）</label>
           <input type="file" id="authoredSelfCheckFile" accept=".json,application/json" aria-describedby="authoredSelfCheckHint">
           <small id="authoredSelfCheckHint">UTF-8 JSON 不超过 16 KiB；声明一道题、2–6 个选项、答案及解析，并匹配原稿。答案随 EPUB 提供，不适用于保密考试。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>

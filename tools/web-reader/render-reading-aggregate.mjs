@@ -8,6 +8,8 @@ import { readLocal } from './public-inline-figure.mjs';
 const HELP='node tools/web-reader/render-reading-aggregate.mjs --catalog exact/catalog.json --aggregate bound-aggregate.json --out new-report.html';
 const METRICS=[['chapter_opens','打开章节'],['page_turns','翻页'],['authored_note_opens','展开作者注释']];
 const HEAD=['work_id','edition_id','chapter_id'];
+// An aggregate can cover the whole edition (up to 1,000 chapters), not just one input document.
+const MAX_AGGREGATE_BYTES=512*1024;
 const keys=['type','version','minimum_reports','per_report_count_cap','chapters','edition_catalog_sha256'];
 const has=(o,k)=>Object.hasOwn(o,k);
 const shape=(o,fields)=>o&&typeof o==='object'&&!Array.isArray(o)&&
@@ -32,9 +34,10 @@ function tableData(catalog,report,digest){
   if(!shape(report,keys)||report.type!=='abf-local-reading-aggregate'||report.version!==1||
      report.edition_catalog_sha256!==digest||!Number.isInteger(report.minimum_reports)||
      report.minimum_reports<5||report.minimum_reports>300||report.per_report_count_cap!==100||
-     !Array.isArray(report.chapters)||report.chapters.length>250||
+     !Array.isArray(report.chapters)||
      catalog.works.length!==1||catalog.works[0].editions.length!==1)throw invalid();
   const [work]=catalog.works,[edition]=work.editions;
+  if(report.chapters.length>edition.chapters.length)throw invalid();
   if(edition.chapters.some(ch=>ch.picture_pages.length||ch.annotations.length||ch.quizzes?.length||
       ch.inline_figure||ch.public_translation||ch.public_translations?.length))throw invalid();
   const chapters=new Set(edition.chapters.map(chapter=>chapter.id)), matched=new Map();
@@ -81,7 +84,7 @@ async function main(argv){
   try{
     const raw=await readLocal(selected.catalog,MAX_CATALOG_INPUT_BYTES);
     const catalog=validateCatalog(parseUniqueJson(decode(raw)));
-    const aggregate=parseUniqueJson(decode(await readLocal(selected.aggregate,256*1024)));
+    const aggregate=parseUniqueJson(decode(await readLocal(selected.aggregate,MAX_AGGREGATE_BYTES)));
     html=render(tableData(catalog,aggregate,sha(raw)));
   }catch{throw invalid();}
   try{await fs.writeFile(await localOutput(selected.out),html,{flag:'wx',encoding:'utf8'});}

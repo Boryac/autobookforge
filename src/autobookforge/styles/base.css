@@ -42,6 +42,15 @@ pre, code {
   font-size: 0.9em;
 }
 
+pre.abf-literal-code {
+  box-sizing: border-box;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+}
+pre.abf-literal-code > code { font-size: inherit; white-space: inherit; }
+
 /* ---- 封面页 ---- */
 .cover-page {
   margin: 0;

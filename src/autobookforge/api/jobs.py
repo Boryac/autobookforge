@@ -26,6 +26,8 @@ from ..core.authored_bibliography import AuthoredBibliography
 from ..core.authored_procedure import AuthoredProcedure
 from ..core.authored_sidenote import AuthoredSidenote
 from ..core.chapter_figure import InlineFigureSpec
+from ..core.authored_code_example import AuthoredCodeExample
+from ..core.authored_witness_comparison import AuthoredWitnessComparison
 from ..core.parallel_text import ParallelSelection
 from ..core.authored_composition import AuthoredComposition
 from ..core.authored_system_panel import AuthoredSystemPanel
@@ -112,6 +114,8 @@ class Job:
     _authored_procedure: AuthoredProcedure | None = field(default=None, repr=False)
     _authored_sidenote: AuthoredSidenote | None = field(default=None, repr=False)
     _inline_figure: InlineFigureSpec | None = field(default=None, repr=False)
+    _authored_code_example: AuthoredCodeExample | None = field(default=None, repr=False)
+    _authored_witness_comparison: AuthoredWitnessComparison | None = field(default=None, repr=False)
     _parallel_text: ParallelSelection | None = field(default=None, repr=False)
     _authored_verse: AuthoredVerse | None = field(default=None, repr=False)
     _dramatic_script: DramaticScript | None = field(default=None, repr=False)
@@ -167,6 +171,8 @@ class JobManager:
         authored_sidenote: AuthoredSidenote | None = None,
         inline_figure: InlineFigureSpec | None = None,
         parallel_text: ParallelSelection | None = None,
+        authored_witness_comparison: AuthoredWitnessComparison | None = None,
+        authored_code_example: AuthoredCodeExample | None = None,
     ) -> Job:
         job = Job(
             id=uuid.uuid4().hex[:12],
@@ -193,6 +199,8 @@ class JobManager:
             _authored_sidenote=authored_sidenote,
             _inline_figure=inline_figure,
             _parallel_text=parallel_text,
+            _authored_witness_comparison=authored_witness_comparison,
+            _authored_code_example=authored_code_example,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -263,8 +271,11 @@ class JobManager:
                         job._authored_bibliography = None
                         job._authored_procedure = None
                         job._authored_sidenote = None
+                        job._authored_composition = None
                         job._inline_figure = None
                         job._parallel_text = None
+                        job._authored_witness_comparison = None
+                        job._authored_code_example = None
                         job._authored_verse = None
                         job._scholarly_note = None
                         job.status = "error"
@@ -334,6 +345,8 @@ class JobManager:
                 authored_sidenote=job._authored_sidenote,
                 inline_figure=job._inline_figure,
                 parallel_text=job._parallel_text,
+                authored_witness_comparison=job._authored_witness_comparison,
+                authored_code_example=job._authored_code_example,
                 max_source_bytes=opts.get("max_source_bytes"),
             )
             result: PipelineResult = pipeline.run(job.input_path, options, self._update_progress(job))
@@ -357,8 +370,11 @@ class JobManager:
                 job._authored_bibliography = None
                 job._authored_procedure = None
                 job._authored_sidenote = None
+                job._authored_composition = None
                 job._inline_figure = None
                 job._parallel_text = None
+                job._authored_witness_comparison = None
+                job._authored_code_example = None
                 job._authored_verse = None
                 job._scholarly_note = None
                 job.finished_at = time.time()

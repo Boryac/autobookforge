@@ -11,6 +11,11 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+mod chapter_plan_review;
+mod chapter_source_review;
+mod verse_review;
+mod version_review;
+
 fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
@@ -73,6 +78,11 @@ fn dispatch(method: &str, params: Option<&Value>) -> Result<Value, RpcError> {
 
 fn tool_defs() -> Value {
     json!([
+        chapter_source_review::definition(),
+        chapter_plan_review::definition(),
+        version_review::definition(),
+        verse_review::definition(),
+        chapter_source_review::cleanup_definition(),
         {
             "name": "proofread",
             "description": "四层漏斗精校（默认 L1+L2），返回补丁、统计与统一 diff。",
@@ -159,6 +169,11 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
 
     let result = match name {
         "proofread" => tool_proofread(&args),
+        chapter_source_review::TOOL => chapter_source_review::call(&args),
+        chapter_plan_review::TOOL => chapter_plan_review::call(&args),
+        version_review::TOOL => version_review::call(&args),
+        verse_review::TOOL => verse_review::call(&args),
+        chapter_source_review::CLEANUP_TOOL => chapter_source_review::cleanup_call(&args),
         "preflight" => tool_preflight(&args),
         "run_skill" => tool_run_skill(&args),
         "list_skills" => tool_list_skills(),

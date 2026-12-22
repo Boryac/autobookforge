@@ -5,9 +5,33 @@ use abf_visual::{CoverPalette, Motif, Typography, VisualStyleSheet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ad_review::{self, AdReview, AdReviewSelection, AD_REVIEW_NAME, AD_REVIEW_SCHEMA};
+use crate::art_review::{
+    self, ArtReview, ArtReviewSelection, ArtReviewSource, CoverReviewDraft, ART_REVIEW_NAME,
+    ART_REVIEW_SCHEMA,
+};
 use crate::builtin::builtin_skills;
+use crate::chapter_plan::{
+    self, AuthoredChapterPlan, ChapterPlanReview, ChapterPlanSelection, CHAPTER_PLAN_NAME,
+    CHAPTER_PLAN_SCHEMA,
+};
+use crate::dialogue_review::{
+    self, AuthoredDialoguePlan, DialogueReview, DialogueSelection, DIALOGUE_REVIEW_NAME,
+    DIALOGUE_REVIEW_SCHEMA,
+};
+use crate::glossary_review::{
+    self, AuthoredGlossaryPlan, GlossaryReview, GlossarySelection, GLOSSARY_REVIEW_NAME,
+    GLOSSARY_REVIEW_SCHEMA,
+};
+use crate::restoration_review::{
+    self, RestorationAnchor, RestorationReview, RestorationSelection, RestorationSource,
+    RESTORATION_REVIEW_NAME, RESTORATION_REVIEW_SCHEMA,
+};
 use crate::schema::{firewall_check, schema_for};
 use crate::skill::{Skill, SkillError};
+use crate::verse_review::{
+    self, AuthoredVersePlan, VerseReview, VerseSelection, VERSE_REVIEW_NAME, VERSE_REVIEW_SCHEMA,
+};
 
 /// 技能执行结果：始终是**结构化指令**，绝不是原文或 HTML。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -50,6 +74,172 @@ impl SkillEngine {
         self.skills.iter().find(|s| s.manifest.name == name)
     }
 
+    fn require_source_review(&self, name: &str, schema: &str) -> Result<(), SkillError> {
+        let skill = self
+            .find(name)
+            .ok_or_else(|| SkillError::UnknownSkill(name.into()))?;
+        if skill.manifest.output_schema != schema {
+            return Err(SkillError::Schema(
+                "source-bound skill manifest schema differs".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Inspect exact source with the existing deterministic L1 review and no model calls.
+    pub fn inspect_ad_review<'a>(
+        &self,
+        source: &'a str,
+        protected: &abf_proofread::ProofreadConfig,
+    ) -> Result<AdReview<'a>, SkillError> {
+        self.require_source_review(AD_REVIEW_NAME, AD_REVIEW_SCHEMA)?;
+        ad_review::inspect(source, protected)
+    }
+
+    /// Match an explicit local choice to the exact current source. Never applies a patch.
+    pub fn choose_ad_review(
+        &self,
+        current_source: &str,
+        review: &AdReview<'_>,
+        choice_json: &str,
+    ) -> Result<AdReviewSelection, SkillError> {
+        self.require_source_review(AD_REVIEW_NAME, AD_REVIEW_SCHEMA)?;
+        ad_review::select(current_source, review, choice_json)
+    }
+
+    /// Verify exact author-provided source and reference anchors without editing either.
+    pub fn inspect_restoration<'a>(
+        &self,
+        source: RestorationSource<'a>,
+        reference: RestorationSource<'a>,
+        plan: &[RestorationAnchor<'_>],
+    ) -> Result<RestorationReview<'a>, SkillError> {
+        self.require_source_review(RESTORATION_REVIEW_NAME, RESTORATION_REVIEW_SCHEMA)?;
+        restoration_review::inspect(source, reference, plan)
+    }
+
+    /// Return a review-only location from a currently exact, author-bound pair.
+    pub fn choose_restoration(
+        &self,
+        current_source: &str,
+        current_reference: &str,
+        review: &RestorationReview<'_>,
+        choice_json: &str,
+    ) -> Result<RestorationSelection, SkillError> {
+        self.require_source_review(RESTORATION_REVIEW_NAME, RESTORATION_REVIEW_SCHEMA)?;
+        restoration_review::select(current_source, current_reference, review, choice_json)
+    }
+
+    /// Cross-check the complete author chapter plan against native ingest and original spans.
+    pub fn inspect_chapter_plan<'a>(
+        &self,
+        source: &'a str,
+        plan: &AuthoredChapterPlan<'_>,
+    ) -> Result<ChapterPlanReview<'a>, SkillError> {
+        self.require_source_review(CHAPTER_PLAN_NAME, CHAPTER_PLAN_SCHEMA)?;
+        chapter_plan::inspect(source, plan)
+    }
+
+    /// Return exact verified chapter ranges for editor review; never applies a plan.
+    pub fn choose_chapter_plan(
+        &self,
+        current_source: &str,
+        review: &ChapterPlanReview<'_>,
+        choice_json: &str,
+    ) -> Result<ChapterPlanSelection, SkillError> {
+        self.require_source_review(CHAPTER_PLAN_NAME, CHAPTER_PLAN_SCHEMA)?;
+        chapter_plan::select(current_source, review, choice_json)
+    }
+
+    /// Verify author-registered terms and exact references and inspect native L2 advice.
+    pub fn inspect_glossary<'a>(
+        &self,
+        source: &'a str,
+        plan: &AuthoredGlossaryPlan<'_>,
+        protected: &abf_proofread::ProofreadConfig,
+    ) -> Result<GlossaryReview<'a>, SkillError> {
+        self.require_source_review(GLOSSARY_REVIEW_NAME, GLOSSARY_REVIEW_SCHEMA)?;
+        glossary_review::inspect(source, plan, protected)
+    }
+
+    /// Return exact glossary/advice locations on the original source, never replacements.
+    pub fn choose_glossary(
+        &self,
+        current_source: &str,
+        review: &GlossaryReview<'_>,
+        choice_json: &str,
+    ) -> Result<GlossarySelection, SkillError> {
+        self.require_source_review(GLOSSARY_REVIEW_NAME, GLOSSARY_REVIEW_SCHEMA)?;
+        glossary_review::select(current_source, review, choice_json)
+    }
+
+    /// Check exact authored dialogue turns and measure proposed overlaps with/without protection.
+    pub fn inspect_dialogue<'a>(
+        &self,
+        source: &'a str,
+        plan: &AuthoredDialoguePlan<'_>,
+        protected: &abf_proofread::ProofreadConfig,
+    ) -> Result<DialogueReview<'a>, SkillError> {
+        self.require_source_review(DIALOGUE_REVIEW_NAME, DIALOGUE_REVIEW_SCHEMA)?;
+        dialogue_review::inspect(source, plan, protected)
+    }
+
+    /// Select exact dialogue metadata for editorial review, not formatting or patch application.
+    pub fn choose_dialogue(
+        &self,
+        current_source: &str,
+        review: &DialogueReview<'_>,
+        choice_json: &str,
+    ) -> Result<DialogueSelection, SkillError> {
+        self.require_source_review(DIALOGUE_REVIEW_NAME, DIALOGUE_REVIEW_SCHEMA)?;
+        dialogue_review::select(current_source, review, choice_json)
+    }
+
+    /// Audit the actual native hard-line/stanza treatment of a literal author plan.
+    pub fn inspect_verse<'a>(
+        &self,
+        source: &'a str,
+        plan: &AuthoredVersePlan<'_>,
+    ) -> Result<VerseReview<'a>, SkillError> {
+        self.require_source_review(VERSE_REVIEW_NAME, VERSE_REVIEW_SCHEMA)?;
+        verse_review::inspect(source, plan)
+    }
+
+    /// Return source-bound verse audit metadata without editing or rendering.
+    pub fn choose_verse(
+        &self,
+        current_source: &str,
+        review: &VerseReview<'_>,
+        choice_json: &str,
+    ) -> Result<VerseSelection, SkillError> {
+        self.require_source_review(VERSE_REVIEW_NAME, VERSE_REVIEW_SCHEMA)?;
+        verse_review::select(current_source, review, choice_json)
+    }
+
+    /// Validate exact author-supplied native SVGs for one manuscript and cover metadata.
+    pub fn inspect_art_review<'a>(
+        &self,
+        source: ArtReviewSource<'a>,
+        baseline: CoverReviewDraft<'a>,
+        candidate: CoverReviewDraft<'a>,
+    ) -> Result<ArtReview<'a>, SkillError> {
+        self.require_source_review(ART_REVIEW_NAME, ART_REVIEW_SCHEMA)?;
+        art_review::inspect(source, baseline, candidate)
+    }
+
+    /// Retain the baseline or record the exact alternative for human editorial review.
+    pub fn choose_art_review(
+        &self,
+        current: ArtReviewSource<'_>,
+        baseline_svg: &[u8],
+        candidate_svg: &[u8],
+        review: &ArtReview<'_>,
+        choice_json: &str,
+    ) -> Result<ArtReviewSelection, SkillError> {
+        self.require_source_review(ART_REVIEW_NAME, ART_REVIEW_SCHEMA)?;
+        art_review::select(current, baseline_svg, candidate_svg, review, choice_json)
+    }
+
     /// 执行一个技能：对 LLM 返回的 JSON 依次做幻觉防火墙 + Schema 校验。
     ///
     /// 只接受**结构化指令**；被拦截或不合规即失败，绝不透传。
@@ -57,6 +247,21 @@ impl SkillEngine {
         let skill = self
             .find(skill_name)
             .ok_or_else(|| SkillError::UnknownSkill(skill_name.to_string()))?;
+        if matches!(
+            skill_name,
+            AD_REVIEW_NAME
+                | RESTORATION_REVIEW_NAME
+                | CHAPTER_PLAN_NAME
+                | GLOSSARY_REVIEW_NAME
+                | DIALOGUE_REVIEW_NAME
+                | VERSE_REVIEW_NAME
+                | ART_REVIEW_NAME
+        ) || skill.manifest.output_schema == AD_REVIEW_SCHEMA
+        {
+            return Err(SkillError::Schema(
+                "this skill requires its dedicated source-bound native review API".into(),
+            ));
+        }
         let value: Value =
             serde_json::from_str(llm_json).map_err(|e| SkillError::Json(e.to_string()))?;
 

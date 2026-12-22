@@ -1,13 +1,17 @@
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from zipfile import ZipFile
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from PIL import Image
 
 from export_reviewed_cover import export, load_accepted_cover
+from autobookforge.api.artifact_spine import inspect_epub_spine
+from autobookforge.pipeline.orchestrator import build_epub
 from review_cover_candidates import review
 
 
@@ -53,6 +57,35 @@ class ReviewedCoverExportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_accepted_cover(brief,"decision.json","veto.json","Local EPUB proof")
             self.assertEqual((root/"receipt.json").read_bytes(),old)
+
+    def test_structurally_invalid_real_archive_with_exact_cover_is_not_delivered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, brief, _ = self.fixture(root)
+            out = root / "invalid.epub"
+
+            def pack_with_compressed_mimetype(*args, **kwargs):
+                staged = Path(build_epub(*args, **kwargs))
+                sink = BytesIO()
+                with ZipFile(staged) as correct, ZipFile(sink, "w") as altered:
+                    for entry in correct.infolist():
+                        compression = ZIP_DEFLATED if entry.filename == "mimetype" else entry.compress_type
+                        altered.writestr(entry.filename, correct.read(entry), compress_type=compression)
+                data = sink.getvalue()
+                # This is outside the EPUB container spec but fully readable to
+                # the earlier spine check and still has the exact reviewed cover.
+                self.assertTrue(inspect_epub_spine(data, sha256(data).hexdigest())["spine"])
+                with ZipFile(sink) as altered:
+                    self.assertEqual(altered.read("EPUB/cover.png"), (root / "ink.png").read_bytes())
+                staged.write_bytes(data)
+                return str(staged)
+
+            with patch("autobookforge.pipeline.orchestrator.build_epub", side_effect=pack_with_compressed_mimetype):
+                with self.assertRaisesRegex(ValueError, "structural export gate"):
+                    export(source, sha256(source.read_bytes()).hexdigest(), brief, "decision.json", "receipt.json",
+                           "Local EPUB proof", out, title="Paper", author="Author", language="zh-Hans")
+            self.assertFalse(out.exists())
+            self.assertFalse(list(root.glob(".abf-reviewed-cover-*")))
 
     def test_actual_epub_and_no_clobber(self):
         with tempfile.TemporaryDirectory() as folder:

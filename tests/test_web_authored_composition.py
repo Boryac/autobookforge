@@ -266,3 +266,75 @@ class WebCompositionTest(unittest.TestCase):
             self.assertEqual(lookup.findtext("{*}caption"),table["caption"])
             self.assertEqual([h.get("scope") for h in lookup.findall(".//{*}th")],["col","col","row","row"])
             self.assertEqual(src.read_bytes(),body)
+
+    def test_transcriptfolio_v2_retains_exact_chat_and_sidenote_after_explicit_approval(self):
+        title="Chapter 1 Archive"
+        chat={"chapter_index":0,"turns":[
+            {"speaker":"Archivist","message":"Read the old record.","side":"left"},
+            {"speaker":"Reader","message":"The margin has a mark.","side":"right"},
+        ]}
+        side={"chapter_index":0,"paragraph":"Note this source paragraph.","note":"A private editorial clause."}
+        rows=[field for turn in chat["turns"] for field in (turn["speaker"],turn["message"])]
+        source_text="\n\n".join((title,"A separate introduction.",*rows,side["paragraph"],side["note"],
+                                 "Chapter 2 Afterward","A separate ending.")).encode()
+        plan={"schema":"autobookforge.authored-composition.v2","placements":[
+            {"kind":"chat","chapter_title":title,"selection":"chat.json"},
+            {"kind":"sidenote","chapter_title":title,"selection":"note.json"},
+        ]}
+        children=[("chat.json",encoded(chat)),("note.json",encoded(side))]
+        opts={"formats":["epub"],"title":"Transcript proof","author":"Author","llm":False,
+              "correct_level":0,"style":"transcriptfolio","indent_mode":"space",
+              "page_ornament":"chapter","vertical":False}
+        with self.assertRaises(ValueError):
+            self.pick({**plan,"schema":"autobookforge.authored-composition.v1"},children)
+        with self.assertRaises(ValueError):
+            self.pick(plan,children[:1])
+        upload=self.pick(plan,children)
+        approved,pin=bind_composition_source(BytesIO(source_text),"archive.txt",upload,opts)
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            with patch("autobookforge.api.authored_preflight.TemporaryDirectory",
+                       side_effect=lambda **kw: TemporaryDirectory(dir=root,**kw)):
+                yes=preflight_authored_manuscript(BytesIO(approved),"archive.txt",opts,composition=upload.selection)
+                self.assertTrue(yes["ready"],yes)
+                self.assertNotIn(side["note"],json.dumps(yes))
+                for old in (rows[1], side["note"]):
+                    stale=approved.replace(old.encode(),b"Changed source field.")
+                    self.assertFalse(preflight_authored_manuscript(
+                        BytesIO(stale),"archive.txt",opts,composition=upload.selection)["ready"])
+                overlap=self.pick(plan,[children[0],("note.json",encoded({
+                    **side,"paragraph":rows[-1],"note":side["paragraph"]}))])
+                self.assertFalse(preflight_authored_manuscript(
+                    BytesIO(approved),"archive.txt",opts,composition=overlap.selection)["ready"])
+            self.assertEqual(list(root.iterdir()),[])
+            token=issue_composition_approval(pin)
+            self.assertFalse(matches_composition_approval(False,token,pin))
+            self.assertTrue(matches_composition_approval(True,token,pin))
+            updated=self.pick(plan,[children[0],("note.json",children[1][1]+b" ")])
+            _,new_pin=bind_composition_source(BytesIO(source_text),"archive.txt",updated,opts)
+            self.assertFalse(matches_composition_approval(True,token,new_pin))
+            source=root/"archive.txt"; source.write_bytes(approved)
+            manager=JobManager()
+            job=manager.create(source.name,str(source),{**opts,"output_dir":str(root/"out"),
+                "cover":False,"font_embed":"none"},authored_composition=upload.selection)
+            self.assertNotIn(side["note"],json.dumps(job.as_dict()))
+            manager._run(job)
+            self.assertEqual(job.status,"done",job.error)
+            self.assertIsNone(job._authored_composition)
+            with ZipFile(job.result["output_files"]["epub"]) as archive:
+                doc=ET.fromstring(archive.read("EPUB/chap_0000.xhtml"))
+                self.assertIn(b".abf-chat-message { grid-area: 1 / 2; }",archive.read("EPUB/style/main.css"))
+            body=doc.find(".//{*}div[@class='chapter-body']")
+            transcript=body.find("{*}ol[@class='abf-chat']")
+            sidenote=body.find("{*}div[@class='abf-sidenote']")
+            self.assertLess(list(body).index(transcript),list(body).index(sidenote))
+            for node, turn in zip(transcript,chat["turns"],strict=True):
+                self.assertEqual(node.get("class"),"abf-chat-"+turn["side"])
+                self.assertEqual(node.findtext(".//{*}strong"),turn["speaker"])
+                self.assertEqual(node.findtext(".//{*}p[@class='abf-chat-message']"),turn["message"])
+            cite=sidenote.find(".//{*}a[@id='abf-sidenote-ref']")
+            note=sidenote.find(".//{*}aside[@role='note']")
+            self.assertIn(side["note"],"".join(note.itertext()))
+            self.assertEqual(cite.get("href"),"#"+note.get("id"))
+            self.assertEqual(note.find(".//{*}a").get("href"),"#"+cite.get("id"))
+            self.assertEqual(source.read_bytes(),source_text)

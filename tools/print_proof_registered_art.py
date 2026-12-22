@@ -55,6 +55,24 @@ def image_rect(info, width, height, margin, bleed, caption_bottom, font_size):
     return (bleed+left,bleed+top,bleed+left+x*scale,bleed+top+y*scale)
 
 
+def centered_plate(info, width, height, margin, bleed, font_size, leading, ascender, descender, lines):
+    """Center a whole-image + below-image caption group inside the trim safe area."""
+    x, y = info["pixel_width"], info["pixel_height"]
+    ascent = font_size * max(1, ascender)
+    caption_height = ascent + (lines - 1) * leading + font_size * max(0, -descender)
+    gap = font_size * 1.6
+    fit_width = width - 2 * margin
+    fit_height = height - 2 * margin - caption_height - gap
+    scale = min(72 / _DPI, fit_width / x, fit_height / y)
+    if not 0 < scale:
+        raise ValueError("The full plate and caption cannot fit inside the safe margins.")
+    left = (width - x * scale) / 2
+    top = (height - y * scale - gap - caption_height) / 2
+    bottom = top + y * scale
+    bbox = (bleed + left, bleed + top, bleed + left + x * scale, bleed + bottom)
+    return bbox, bottom + gap + ascent
+
+
 def verify_image(pdf, doc, page, image, rect):
     images = page.get_images()
     entries = page.get_image_info(xrefs=True)

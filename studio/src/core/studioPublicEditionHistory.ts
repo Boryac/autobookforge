@@ -1,11 +1,21 @@
 export type PublicHistoryEntry = { version: string; date: string; changes: string[] };
-export const PUBLIC_HISTORY_CLI = [
-  "& {",
-  "  $abfOut = './abf-history-preview'",
-  "  if (Test-Path -LiteralPath $abfOut) { throw 'Output folder already exists. Choose a new folder name.' }",
-  "  autobookforge convert './book.txt' --format epub --no-vertical --public-edition-history './history.json' --correct-level 0 --no-llm --output $abfOut",
-  "}",
-].join('\n');
+export const PUBLIC_HISTORY_STYLES = ['literary', 'revisionledger'] as const;
+export type PublicHistoryStyle = typeof PUBLIC_HISTORY_STYLES[number];
+export const MAX_HISTORY_SOURCE_BYTES = 4 * 1024 * 1024;
+
+export async function publicHistoryDigest(input: BufferSource): Promise<string> {
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', input));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function verifyPublicHistorySource(file: File): Promise<{ name: string; sha: string } | null> {
+  try {
+    if (!/\.txt$/i.test(file.name) || file.size < 1 || file.size > MAX_HISTORY_SOURCE_BYTES) return null;
+    const bytes = await file.arrayBuffer();
+    if (bytes.byteLength !== file.size || !new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim()) return null;
+    return { name: file.name, sha: await publicHistoryDigest(bytes) };
+  } catch { return null; }
+}
 
 const encoder = new TextEncoder();
 function validText(text: string, maxBytes: number): boolean {

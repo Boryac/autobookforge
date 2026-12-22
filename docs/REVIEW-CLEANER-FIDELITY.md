@@ -31,3 +31,5 @@ or deletion boundary. Line alignment compares content without terminators; a
 separate newline summary records CRLF, lone CR and the final line-break condition.
 Limits: 512 KiB source, 2,400 physical lines per side, and the first 64 span groups
 with explicit truncation and full group/line counts.
+
+可选独立未批准草稿：先核对原稿 SHA-256，再用 --source-sha256 EXACT_SHA --draft-preview NEW.txt。报告和候选均必须为新文件，报告仍记录实际候选摘要；未批准、不会改原稿。若第二文件写入失败，已生成的报告仍仅是审阅材料，不能假定候选存在。批准流程仍须原始报告、确切候选和作者决定；不使用报告覆盖底稿。

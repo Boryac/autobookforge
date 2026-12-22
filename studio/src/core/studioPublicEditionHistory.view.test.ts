@@ -3,7 +3,18 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { StudioPublicEditionHistory } from '../components/StudioPublicEditionHistory';
-import { encodePublicEditionHistory } from './studioPublicEditionHistory';
+import { encodePublicEditionHistory, verifyPublicHistorySource } from './studioPublicEditionHistory';
+import { buildPublicHistoryPowerShell } from './authoredPythonHandoff';
+// @ts-ignore Vitest runs on Node; production uses Web Crypto.
+import { createHash } from 'node:crypto';
+
+it('holds malformed source bytes and unsafe handoff names', async () => {
+  const invalid = Uint8Array.of(0xff, 0x41).buffer;
+  expect(await verifyPublicHistorySource({ name: 'bad.txt', size: 2, arrayBuffer: async () => invalid } as File)).toBeNull();
+  const pin = 'ab'.repeat(32);
+  expect(buildPublicHistoryPowerShell('../book.txt', pin, pin, 'revisionledger')).toBeNull();
+  expect(buildPublicHistoryPowerShell('book.txt', pin, 'unpinned', 'revisionledger')).toBeNull();
+});
 
 const entries = [
   { version: '1.0', date: '2024-02-29', changes: ['初版。'] },
@@ -25,6 +36,8 @@ it('requires publication opt-in, exact chronological Gregorian dates, unique ver
 });
 it('previews author-entered public history, saves exact JSON only after opt-in, and hides old command on edit', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('crypto', { subtle: { digest: async (_: string, bytes: ArrayBuffer | Uint8Array) =>
+    Uint8Array.from(createHash('sha256').update(ArrayBuffer.isView(bytes) ? bytes : new Uint8Array(bytes)).digest()).buffer } });
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   const before = Object.getOwnPropertyDescriptor(URL, 'createObjectURL'), rev = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
   let blob: Blob | undefined;
@@ -57,7 +70,34 @@ it('previews author-entered public history, saves exact JSON only after opt-in, 
       const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsText(blob!);
     });
     expect(JSON.parse(text).entries).toEqual(entries);
-    expect(host.querySelector('textarea[readonly]')?.textContent).toContain('--public-edition-history');
+    const file = host.querySelector<HTMLInputElement>('[name=history-source]')!;
+    const command = () => host.querySelector<HTMLTextAreaElement>('[name=history-command]');
+    const consent = () => host.querySelector<HTMLInputElement>('[name=history-preview-consent]')!;
+    const style = host.querySelector<HTMLSelectElement>('[name=history-style]')!;
+    expect(command()).toBeNull();
+    const original = '第一章 渡口\r\n\r\n未公开书稿内容。';
+    async function selectSource(name: string, text: string) {
+      const raw = new TextEncoder().encode(text).buffer;
+      Object.defineProperty(file, 'files', { configurable: true, value: [{ name, size: raw.byteLength, arrayBuffer: async () => raw }] });
+      await act(async () => file.dispatchEvent(new Event('change', { bubbles: true })));
+    }
+    await selectSource('my book.txt', original);
+    expect(style.value).toBe('literary');
+    expect(command()).toBeNull();
+    await act(async () => consent().click());
+    expect(command()!.value).toContain("--public-edition-history './history.json' --style literary");
+    expect(command()!.value).toContain(createHash('sha256').update(original).digest('hex'));
+    expect(command()!.value).toContain(createHash('sha256').update(text).digest('hex'));
+    expect(command()!.value).not.toContain(original);
+    await act(() => { style.value = 'revisionledger'; style.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(command()).toBeNull();
+    expect(consent().checked).toBe(false);
+    await act(async () => consent().click());
+    expect(command()!.value).toContain('--style revisionledger');
+    await selectSource('other.txt', '另一份原文');
+    expect(command()).toBeNull();
+    await act(async () => consent().click());
+    expect(command()!.value).toContain("'./other.txt'");
     await write(host.querySelector('fieldset textarea')!, '更新公开文字。');
     expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
     expect(host.querySelector('textarea[readonly]')).toBeNull();

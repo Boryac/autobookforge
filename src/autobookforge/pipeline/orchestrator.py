@@ -22,6 +22,12 @@ from ..core.authored_chapter_scope import validate_explicit_chapter_numbering
 from ..core.authored_letter import AuthoredLetter, prepare_authored_letter, select_authored_letter
 from ..core.authored_external_link import AuthoredExternalLink, prepare_authored_external_link
 from ..core.authored_sidenote import AuthoredSidenote, prepare_authored_sidenote
+from ..core.authored_code_example import (
+    AuthoredCodeExample, locate_authored_code_example, locate_code_example_source,
+)
+from ..core.authored_witness_comparison import (
+    AuthoredWitnessComparison, locate_authored_witness_rows, prepare_authored_witness_comparison,
+)
 from ..core.authored_self_check import AuthoredSelfCheck, prepare_authored_self_check
 from ..core.magazine_feature import MagazineFeature, prepare_magazine_feature
 from ..core.authored_chat import AuthoredChat, prepare_authored_chat
@@ -37,6 +43,7 @@ from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note
 from ..core.authored_verse import AuthoredVerse, prepare_verse
 from ..core.annals import AnnalRecord, prepare_annal
 from ..core.boilerplate import AdConfig
+from ..core.figure_index import FigureIndexSelection, prepare_figure_index
 from ..core.chapter_figure import InlineFigureCollection, InlineFigureSpec, figures_are_openers, prepare_figures
 from ..core.cleaner import DEFAULT_AD_PATTERNS, clean_text, prepare
 from ..core.encoding import SourceAdmissionError, detect_and_convert
@@ -170,6 +177,7 @@ class PipelineOptions:
     page_ornament: str = "chapter"  # none / chapter / segment
     vertical: bool = False
     inline_figure: InlineFigureSpec | InlineFigureCollection | None = None
+    figure_index: FigureIndexSelection | None = None
     annal_record: AnnalRecord | None = None
     parallel_text: ParallelSelection | None = None
     dramatic_script: DramaticScript | None = None
@@ -186,6 +194,8 @@ class PipelineOptions:
     authored_timeline: AuthoredTimeline | None = None
     authored_chat: AuthoredChat | None = None
     magazine_feature: MagazineFeature | None = None
+    authored_witness_comparison: AuthoredWitnessComparison | None = None
+    authored_code_example: AuthoredCodeExample | None = None
     authored_self_check: AuthoredSelfCheck | None = None
     authored_sidenote: AuthoredSidenote | None = None
     authored_external_link: AuthoredExternalLink | None = None
@@ -542,8 +552,44 @@ class AutoBookPipeline:
             or opts.page_ornament == "segment"
         ):
             return PipelineResult(False, input_path, "", "", message="参考文献仅支持无其他章内结构声明的离线横排 EPUB。")
+        witness = opts.authored_witness_comparison
+        if normalize_style(opts.style) == "witnessfolio" and witness is None:
+            return PipelineResult(False, input_path, "", "", message="异文校勘版式需要作者异文清单。")
+        if witness is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or opts.correct_level != 0 or opts.page_ornament == "segment"
+            or any(layout is not None for layout in (
+                *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography,
+                opts.public_edition_history,
+            ))
+        ):
+            return PipelineResult(False, input_path, "", "", message="异文校勘仅支持独立横排 EPUB，请关闭纠错、LLM 和分节页饰。")
+        code_example = opts.authored_code_example
+        if normalize_style(opts.style) == "codefolio" and code_example is None:
+            return PipelineResult(False, input_path, "", "", message="代码例版式需要作者明确指定的代码清单。")
+        if code_example is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or opts.correct_level != 0 or opts.page_ornament.strip().lower() == "segment"
+            or any(layout is not None for layout in (
+                *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography,
+                opts.public_edition_history, witness,
+            ))
+        ):
+            return PipelineResult(False, input_path, "", "", message="代码例仅支持独立横排 EPUB，请关闭纠错、LLM 和分节页饰。")
+        index_selection = opts.figure_index
+        if index_selection is not None and (
+            not isinstance(opts.inline_figure, InlineFigureCollection)
+            or [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or opts.page_ornament.strip().lower() == "segment"
+            or any(layout is not None for layout in (
+                *(item for item in attached_with_composition if item is not opts.inline_figure),
+                opts.authored_system_panel, opts.authored_bibliography, opts.public_edition_history,
+                witness, code_example,
+            ))
+        ):
+            return PipelineResult(False, input_path, "", "", message="插图目录需要独立的插图集合及横排 EPUB，请关闭 LLM 和分节页饰。")
         explicit_layout = any(entry is not None for entry in (
-            *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography
+            *attached_with_composition, opts.authored_system_panel, opts.authored_bibliography, witness, code_example, index_selection
         ))
 
         # 1) 编码检测
@@ -587,10 +633,22 @@ class AutoBookPipeline:
         # 1.5) LLM 去广告兜底（规则前置：仅规则未判定的可疑行进入模型）
         offline = (opts.authored_external_link is not None or opts.authored_letter is not None
                    or chat_with_figures or opts.reviewed_cover is not None or opts.authored_composition is not None
-                   or opts.authored_system_panel is not None or opts.authored_bibliography is not None)
+                   or opts.authored_system_panel is not None or opts.authored_bibliography is not None or witness is not None
+                   or code_example is not None or index_selection is not None)
         runner = None if offline else self._setup_runner(opts)
         clean_opts = self._clean_options(opts.indent_mode)
         raw_text = decoded.text
+        if code_example is not None:
+            try:
+                span = locate_code_example_source(raw_text, code_example)
+                clean_opts["protected_literal_rows"] = frozenset(range(span.first, span.last + 1))
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"原稿代码例无法校验：{exc}")
+        if witness is not None:
+            try:
+                clean_opts["protected_literal_rows"] = frozenset(locate_authored_witness_rows(raw_text, witness))
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"原稿异文无法校验：{exc}")
         if opts.authored_letter is not None:
             try:
                 select_authored_letter(raw_text, opts.authored_letter)
@@ -626,7 +684,7 @@ class AutoBookPipeline:
         cb("cleaning", 0, 1, "清洗文本")
         t = time.perf_counter()
         src_name = os.path.basename(input_path)
-        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
+        if witness is not None or code_example is not None or any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
             clean_opts["smart_linebreak"] = False
         prepared = prepare(raw_text, filename=src_name, **clean_opts)
         cleaned = prepared.text
@@ -650,7 +708,7 @@ class AutoBookPipeline:
         author = opts.author or meta.author or extract_author(cleaned) or "佚名"
         if split_opts is None:
             split_opts = self._split_options()
-        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
+        if witness is not None or code_example is not None or any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
             split_opts["allow_scene_fallback"] = False
         book = split_chapters(cleaned, book_title=title, **split_opts)
         book.title = title
@@ -760,7 +818,8 @@ class AutoBookPipeline:
         figure_digests: dict[int, str] = {}
         if opts.inline_figure is not None:
             try:
-                prepared = prepare_figures(book, opts.inline_figure)
+                prepared = (prepare_figure_index(book, opts.inline_figure, index_selection).figures
+                            if index_selection is not None else prepare_figures(book, opts.inline_figure))
                 if opts.scholarly_note is not None and any(placement[0] is not None for _, _, _, placement in prepared):
                     return PipelineResult(False, input_path, title, author, message="章末注释只能与章首插图组合，不能与段后插图组合。")
                 figure_digests = {spec.chapter_index: spec.sha256 for spec, _, _, _ in prepared}
@@ -874,6 +933,18 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"自查题无法导出：{exc}")
 
+        if witness is not None:
+            try:
+                prepare_authored_witness_comparison(book, witness)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"章节异文无法校验：{exc}")
+
+        if code_example is not None:
+            try:
+                locate_authored_code_example(book, code_example)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"章节代码例无法校验：{exc}")
+
         if opts.authored_sidenote is not None:
             try:
                 prepare_authored_sidenote(book, opts.authored_sidenote)
@@ -976,6 +1047,7 @@ class AutoBookPipeline:
                 vertical=bool(opts.vertical),
                 subtitle=str(getattr(meta, "subtitle", "") or ""),
                 inline_figure=opts.inline_figure,
+                figure_index=index_selection,
                 annal_record=opts.annal_record,
                 parallel_text=opts.parallel_text,
                 dramatic_script=opts.dramatic_script,
@@ -993,6 +1065,8 @@ class AutoBookPipeline:
                 authored_chat=opts.authored_chat,
                 magazine_feature=opts.magazine_feature,
                 authored_self_check=opts.authored_self_check,
+                authored_witness_comparison=witness,
+                authored_code_example=code_example,
                 authored_sidenote=opts.authored_sidenote,
                 authored_external_link=opts.authored_external_link,
                 authored_letter=opts.authored_letter,

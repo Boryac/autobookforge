@@ -1,5 +1,6 @@
 ---
 name: skill-poetry-detector
+description: 核对作者指定原诗、诗节和原生摄取的硬换行，不推断或补写。
 domain: typesetting
 requires: []
 output_schema: author-structure-choice-v1
@@ -15,7 +16,7 @@ output_schema: author-structure-choice-v1
 缺少作者依据、审美改善不明确或选段含歧义：输出 {"candidate_id":"keep-baseline"}。
 
 # JSON 输出
-只允许一个 candidate_id 字段。具体可用值由作者策略动态限定。伴随 schema.json 只是形状要求，真正的候选白名单、原稿及文件摘要由 Python 的 tools/vet_author_structure_skill.py 核对。
+只允许一个 candidate_id 字段。具体可用值由作者策略动态限定。伴随 schema.json 只是形状要求。Python 的 tools/vet_author_structure_skill.py 仍核对本地策略；Rust 的 SkillEngine::inspect_verse 与 choose_verse 另外检查同一原稿唯一逐字命中的原诗，并要求声明诗节之间有实际空行、节内无空行。两条路线不互用候选。
 
 # 验收边界
-通过只表示原生确定性选段 dry-run 成功，未生成成品，未认证事实、审美或出版权限。这是有独立 Python 验证入口的本地技能示例，不表示已接入 Rust SkillEngine、外部模型或发布沙箱。
+通过只表示原生确定性选段 dry-run 成功，未生成成品，未认证事实、审美或出版权限。Rust 原生入口比较每个作者硬行与实际 Book IR 块，分别报告原样保留、被并入多行块或单行被归一化的原始字节范围。只返回审阅定位，不改诗、不添空行、不排版、不调用模型，不代表 EPUB 或纸书已复核。缺少绑定原稿时，通用 run-skill 或 apply 会拒绝本技能。

@@ -568,3 +568,9 @@ autobookforge convert 书.txt --font-body lxgw-wenkai --font-format ttf --vertic
 
 Web 界面在「快速设置」中提供同样的选项，处理完成后在元信息行展示实际生效的风格、缩进模式、
 纹样模式、内嵌字体与体积增量。接口 `GET /api/fonts` 返回字体清单。
+
+### 开发与验收
+
+- [开源优先与工程复用约定](docs/OPEN-SOURCE-FIRST.md)
+- [文本清洗与智能重排专项验收](docs/TEXT-CLEANING-P0-ACCEPTANCE.md)
+- [56 项 PRD 交付台账](docs/PRD-V2-STATUS-AUDIT.md)

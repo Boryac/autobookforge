@@ -1,8 +1,13 @@
+import { SELF_CHECK_STYLES, type SelfCheckStyle } from './authoredSelfCheckManifest';
+import { LETTER_STYLES, type LetterStyle } from './authoredLetterManifest';
 import { PROCEDURE_STYLES, type ProcedureStyle } from './authoredProcedureManifest';
 import { EXERCISE_EDITIONS, type ExerciseEdition } from './studioExerciseEdition';
 import { PARALLEL_STYLES, type ParallelStyle } from './studioParallelText';
 import { validCompositionChildName } from './authoredCompositionManifest';
 import { validLessonPngName } from './studioIllustratedLesson';
+import { PUBLIC_HISTORY_STYLES, type PublicHistoryStyle } from './studioPublicEditionHistory';
+import { CODE_EXAMPLE_STYLES, type CodeExampleStyle } from './authoredCodeExampleManifest';
+import { WITNESS_STYLES, type WitnessStyle } from './authoredWitnessManifest';
 
 export const PYTHON_PREVIEW_STYLES = ['literary', 'minimal', 'marginal', 'stepmanual', 'registryfolio', 'versefolio'] as const;
 export type PythonPreviewStyle = typeof PYTHON_PREVIEW_STYLES[number];
@@ -62,7 +67,7 @@ export function buildParallelTextPowerShell(sourceName: string, sourceSha: strin
 export function buildInlineFigurePowerShell(sourceName: string, sourceSha: string, pngName: string, pngSha: string): string | null {
   if (!validLessonPngName(pngName) || pngSha.length !== 64 || !/^[0-9a-f]+$/.test(pngSha)) return null;
   return buildPinnedPreview(sourceName, sourceSha, ['./inline-figure.json', './' + pngName], 'literary',
-    "--inline-figure './inline-figure.json'", { name: pngName, sha: pngSha });
+    "--inline-figure './inline-figure.json'", [{ name: pngName, sha: pngSha }], 'inline-figure');
 }
 
 export function buildProcedurePowerShell(sourceName: string, sourceSha: string, style: ProcedureStyle): string | null {
@@ -70,9 +75,52 @@ export function buildProcedurePowerShell(sourceName: string, sourceSha: string, 
     buildPinnedPreview(sourceName, sourceSha, ['./procedure.json'], style, "--authored-procedure './procedure.json'") : null;
 }
 
+export function buildLetterPowerShell(sourceName: string, sourceSha: string, style: LetterStyle): string | null {
+  return LETTER_STYLES.includes(style) ?
+    buildPinnedPreview(sourceName, sourceSha, ['./letter.json'], style, "--authored-letter './letter.json'") : null;
+}
+
+export const BIBLIOGRAPHY_STYLES = [...PYTHON_PREVIEW_STYLES, 'referencefolio', 'citationcabinet'] as const;
+export type BibliographyStyle = typeof BIBLIOGRAPHY_STYLES[number];
+export function buildBibliographyPowerShell(sourceName: string, sourceSha: string, manifestSha: string, style: BibliographyStyle): string | null {
+  return BIBLIOGRAPHY_STYLES.includes(style) ? buildPinnedPreview(sourceName, sourceSha, ['./bibliography.json'], style,
+    "--authored-bibliography './bibliography.json'", [{ name: 'bibliography.json', sha: manifestSha }], 'bibliography-' + style) : null;
+}
+
+export function buildPublicHistoryPowerShell(sourceName: string, sourceSha: string, manifestSha: string, style: PublicHistoryStyle): string | null {
+  return PUBLIC_HISTORY_STYLES.includes(style) ? buildPinnedPreview(sourceName, sourceSha, ['./history.json'], style,
+    "--public-edition-history './history.json'", [{ name: 'history.json', sha: manifestSha }], 'history-' + style) : null;
+}
+
+export function buildCodeExamplePowerShell(sourceName: string, sourceSha: string, manifestSha: string, style: CodeExampleStyle): string | null {
+  return CODE_EXAMPLE_STYLES.includes(style) ? buildPinnedPreview(sourceName, sourceSha, ['./code-example.json'], style,
+    "--authored-code-example './code-example.json'", [{ name: 'code-example.json', sha: manifestSha }], 'code-example-' + style) : null;
+}
+
+type FilePin = { name: string; sha: string };
+const exactSha = (value: string) => value.length === 64 && /^[0-9a-f]+$/.test(value);
+
+export function buildTranscriptCompositionPowerShell(sourceName: string, sourceSha: string, designSha: string,
+  children: readonly FilePin[]): string | null {
+  if (children.length !== 2 || new Set(children.map(file => file.name.toLowerCase())).size !== 2 ||
+      children.some(file => !validCompositionChildName(file.name))) return null;
+  return buildPinnedPreview(sourceName, sourceSha, ['./design.json', ...children.map(file => './' + file.name)], 'transcriptfolio',
+    "--authored-composition './design.json'", [{ name: 'design.json', sha: designSha }, ...children]);
+}
+
+export function buildSelfCheckPowerShell(sourceName: string, sourceSha: string, style: SelfCheckStyle): string | null {
+  return SELF_CHECK_STYLES.includes(style) ?
+    buildPinnedPreview(sourceName, sourceSha, ['./self-check.json'], style, "--authored-self-check './self-check.json'") : null;
+}
+
+export function buildWitnessPowerShell(sourceName: string, sourceSha: string, manifestSha: string, style: WitnessStyle): string | null {
+  return WITNESS_STYLES.includes(style) ? buildPinnedPreview(sourceName, sourceSha, ['./witness.json'], style,
+    "--authored-witness-comparison './witness.json'", [{ name: 'witness.json', sha: manifestSha }], 'witness-' + style) : null;
+}
+
 function buildPinnedPreview(sourceName: string, sourceSha: string, manifests: readonly string[], style: string, args: string,
-  image?: { name: string; sha: string }): string | null {
-  if (!validSourceName(sourceName) || sourceSha.length !== 64 || !/^[0-9a-f]+$/.test(sourceSha)) return null;
+  pins: readonly FilePin[] = [], outputStem = style): string | null {
+  if (!validSourceName(sourceName) || !exactSha(sourceSha) || pins.some(pin => !exactSha(pin.sha))) return null;
   return [
     '& {',
     '  $abfSource = ' + local(sourceName),
@@ -81,9 +129,9 @@ function buildPinnedPreview(sourceName: string, sourceSha: string, manifests: re
     '  }',
     "  if ((Get-FileHash -LiteralPath $abfSource -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -cne '" + sourceSha +
       "') { throw 'Source TXT does not match the reviewed bytes.' }",
-    ...(image ? ["  if ((Get-FileHash -LiteralPath " + local(image.name) + " -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -cne '" +
-      image.sha + "') { throw 'PNG does not match the reviewed bytes.' }"] : []),
-    "  $abfOut = './abf-" + (image ? 'inline-figure' : style) + "-preview'",
+    ...pins.map(pin => "  if ((Get-FileHash -LiteralPath " + local(pin.name) + " -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -cne '" +
+      pin.sha + "') { throw 'Input does not match the reviewed bytes.' }"),
+    "  $abfOut = './abf-" + outputStem + "-preview'",
     "  if (Test-Path -LiteralPath $abfOut) { throw 'Output folder already exists. Choose a new folder name.' }",
     '  $null = New-Item -ItemType Directory -Path $abfOut -ErrorAction Stop',
     '  autobookforge convert $abfSource ' + args + ' --style ' + style +
@@ -92,9 +140,10 @@ function buildPinnedPreview(sourceName: string, sourceSha: string, manifests: re
   ].join('\n');
 }
 
-export function buildExerciseEditionPowerShell(sourceName: string, sourceSha: string, edition: ExerciseEdition): string | null {
+export function buildExerciseEditionPowerShell(sourceName: string, sourceSha: string, edition: ExerciseEdition, teacherStyle?: "teacherfolio"): string | null {
   if (!validSourceName(sourceName) || sourceSha.length !== 64 || !/^[0-9a-f]+$/.test(sourceSha) ||
-      !EXERCISE_EDITIONS.includes(edition)) return null;
+      !EXERCISE_EDITIONS.includes(edition) ||
+      (teacherStyle !== undefined && (edition !== 'teacher' || teacherStyle !== 'teacherfolio'))) return null;
   return [
     '& {',
     '  $abfSource = ' + local(sourceName),
@@ -103,7 +152,8 @@ export function buildExerciseEditionPowerShell(sourceName: string, sourceSha: st
     '  }',
     "  if ((Get-FileHash -LiteralPath $abfSource -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() -cne '" + sourceSha +
       "') { throw 'Exercise TXT does not match the reviewed bytes.' }",
-    "  autobookforge exercise-edition $abfSource './workbook.json' --edition " + edition + " -o './abf-workbook-" + edition + ".epub'",
+    "  autobookforge exercise-edition $abfSource './workbook.json' --edition " + edition +
+      (teacherStyle ? " --teacher-style teacherfolio -o './abf-workbook-teacherfolio.epub'" : " -o './abf-workbook-" + edition + ".epub'"),
     '}',
   ].join('\n');
 }

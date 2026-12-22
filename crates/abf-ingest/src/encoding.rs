@@ -5,7 +5,7 @@ use encoding_rs::{BIG5, GB18030, UTF_16BE, UTF_16LE, UTF_8};
 /// 编码探测结果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct EncodingGuess {
-    /// encoding_rs 规范名（小写，如 "utf-8"、"gb18030"、"big5"、"utf-16le"）。
+    /// Detected or explicitly selected encoding label. Legacy Big5 uses "Big5".
     pub label: &'static str,
     /// 是否带 BOM。
     pub had_bom: bool,
@@ -100,7 +100,8 @@ fn encoding_for(label: &str) -> &'static encoding_rs::Encoding {
     match label {
         "utf-16le" => UTF_16LE,
         "utf-16be" => UTF_16BE,
-        "big5" => BIG5,
+        // encoding_rs detection returns "Big5"; strict explicit input uses "big5".
+        "Big5" | "big5" => BIG5,
         "gb18030" => GB18030,
         _ => UTF_8,
     }
@@ -111,9 +112,117 @@ pub fn decode(bytes: &[u8]) -> (String, EncodingGuess) {
     let guess = detect_encoding(bytes);
     let enc = encoding_for(guess.label);
     let (cow, _, _) = enc.decode(bytes);
-    // 去除可能残留的 BOM 字符。
-    let text = cow.trim_start_matches('\u{FEFF}').to_string();
-    (text, guess)
+    // encoding_rs consumes the signature once. Any later U+FEFF is source text.
+    (cow.into_owned(), guess)
+}
+
+/// Explicit input codecs available to the opt-in lossless text decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrictEncoding {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+    Utf32Le,
+    Utf32Be,
+    Gb18030,
+    Big5,
+}
+
+impl StrictEncoding {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf-8",
+            Self::Utf16Le => "utf-16le",
+            Self::Utf16Be => "utf-16be",
+            Self::Utf32Le => "utf-32le",
+            Self::Utf32Be => "utf-32be",
+            Self::Gb18030 => "gb18030",
+            Self::Big5 => "big5",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum StrictDecodeError {
+    #[error("No recognized BOM or valid UTF-8; select an explicit input encoding.")]
+    EncodingRequired,
+    #[error("The selected encoding conflicts with the file signature.")]
+    ConflictingBom,
+    #[error("Malformed byte sequence for the selected or signed input encoding.")]
+    InvalidSequence,
+    #[error("Decoded manuscript contains a NUL character.")]
+    NulInText,
+}
+
+/// Decode a Unicode BOM or unambiguous UTF-8, or use one explicitly selected codec.
+/// A recognized BOM is authoritative and consumed exactly once. Never inserts
+/// replacement characters, guesses a legacy encoding, or normalizes the text.
+/// This is opt-in; the historical [decode] compatibility route remains available.
+pub fn decode_strict(
+    bytes: &[u8],
+    selected: Option<StrictEncoding>,
+) -> Result<(String, EncodingGuess), StrictDecodeError> {
+    use StrictEncoding::*;
+    // Check longer signatures first; UTF-32 LE begins with the UTF-16 LE signature.
+    const SIGNATURES: &[(&[u8], StrictEncoding)] = &[
+        (&[0xFF, 0xFE, 0, 0], Utf32Le),
+        (&[0, 0, 0xFE, 0xFF], Utf32Be),
+        (&[0xEF, 0xBB, 0xBF], Utf8),
+        (&[0xFF, 0xFE], Utf16Le),
+        (&[0xFE, 0xFF], Utf16Be),
+    ];
+    let signature = SIGNATURES
+        .iter()
+        .find_map(|(prefix, encoding)| bytes.strip_prefix(*prefix).map(|body| (*encoding, body)));
+    let (encoding, body, had_bom) = match (signature, selected) {
+        (Some((signed, _)), Some(explicit)) if signed != explicit => {
+            return Err(StrictDecodeError::ConflictingBom);
+        }
+        (Some((signed, body)), _) => (signed, body, true),
+        (None, Some(explicit)) => (explicit, bytes, false),
+        (None, None) => (Utf8, bytes, false),
+    };
+
+    let text = if matches!(encoding, Utf32Le | Utf32Be) {
+        let words = body.chunks_exact(4);
+        if !words.remainder().is_empty() {
+            return Err(StrictDecodeError::InvalidSequence);
+        }
+        let mut text = String::with_capacity(body.len());
+        for word in words {
+            let bytes = [word[0], word[1], word[2], word[3]];
+            let scalar = if encoding == Utf32Le {
+                u32::from_le_bytes(bytes)
+            } else {
+                u32::from_be_bytes(bytes)
+            };
+            text.push(char::from_u32(scalar).ok_or(StrictDecodeError::InvalidSequence)?);
+        }
+        text
+    } else {
+        // The signature was handled above. Do not re-sniff or remove a second FEFF.
+        let failure = if !had_bom && selected.is_none() {
+            StrictDecodeError::EncodingRequired
+        } else {
+            StrictDecodeError::InvalidSequence
+        };
+        encoding_for(encoding.label())
+            .decode_without_bom_handling_and_without_replacement(body)
+            .ok_or(failure)?
+            .into_owned()
+    };
+
+    if text.contains('\0') {
+        return Err(StrictDecodeError::NulInText);
+    }
+    Ok((
+        text,
+        EncodingGuess {
+            label: encoding.label(),
+            had_bom,
+            confidence: 1.0,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -156,5 +265,160 @@ mod tests {
     #[test]
     fn empty_is_utf8() {
         assert_eq!(detect_encoding(&[]).label, "utf-8");
+    }
+
+    #[test]
+    fn legacy_decoder_removes_only_one_signature_and_preserves_leading_text() {
+        let authored = "\u{FEFF}\u{FEFF}第一章\r\n正文";
+        let signed = format!("\u{FEFF}{authored}");
+        let (utf8, guess) = decode(signed.as_bytes());
+        assert_eq!(guess.label, "utf-8");
+        assert!(guess.had_bom);
+        assert_eq!(utf8, authored);
+        for little_endian in [true, false] {
+            let encoded: Vec<_> = signed
+                .encode_utf16()
+                .flat_map(|word| {
+                    if little_endian {
+                        word.to_le_bytes()
+                    } else {
+                        word.to_be_bytes()
+                    }
+                })
+                .collect();
+            let (text, guess) = decode(&encoded);
+            assert!(guess.had_bom);
+            assert_eq!(
+                guess.label,
+                if little_endian {
+                    "utf-16le"
+                } else {
+                    "utf-16be"
+                }
+            );
+            assert_eq!(text, authored);
+        }
+    }
+
+    #[test]
+    fn strict_unicode_accepts_all_supported_boms_without_trimming_authored_text() {
+        let authored = "\u{FEFF}第一章\r\ne\u{0301}𠮷\u{FFFD}";
+        let signed = format!("\u{FEFF}{authored}");
+        for codec in [
+            StrictEncoding::Utf8,
+            StrictEncoding::Utf16Le,
+            StrictEncoding::Utf16Be,
+            StrictEncoding::Utf32Le,
+            StrictEncoding::Utf32Be,
+        ] {
+            let bytes: Vec<_> = match codec {
+                StrictEncoding::Utf8 => signed.as_bytes().to_vec(),
+                StrictEncoding::Utf16Le => {
+                    signed.encode_utf16().flat_map(u16::to_le_bytes).collect()
+                }
+                StrictEncoding::Utf16Be => {
+                    signed.encode_utf16().flat_map(u16::to_be_bytes).collect()
+                }
+                StrictEncoding::Utf32Le => signed
+                    .chars()
+                    .flat_map(|c| (c as u32).to_le_bytes())
+                    .collect(),
+                StrictEncoding::Utf32Be => signed
+                    .chars()
+                    .flat_map(|c| (c as u32).to_be_bytes())
+                    .collect(),
+                _ => unreachable!(),
+            };
+            for selection in [None, Some(codec)] {
+                let (text, guess) = decode_strict(&bytes, selection).unwrap();
+                assert_eq!(text, authored);
+                assert_eq!(guess.label, codec.label());
+                assert!(guess.had_bom);
+            }
+        }
+        let plain = "ASCII 和中文。\r\n";
+        assert_eq!(decode_strict(plain.as_bytes(), None).unwrap().0, plain);
+        assert!(!decode_strict(plain.as_bytes(), None).unwrap().1.had_bom);
+        assert_eq!(decode_strict(&[], None).unwrap().0, "");
+    }
+
+    #[test]
+    fn strict_keeps_bom_authoritative_and_refuses_malformed_or_binary_input() {
+        use StrictDecodeError::*;
+        use StrictEncoding::*;
+        assert_eq!(
+            decode_strict(&[0xEF, 0xBB, 0xBF, 0xFF], None),
+            Err(InvalidSequence)
+        );
+        assert_eq!(
+            decode_strict(&[0xFF, 0xFE, 0x41], None),
+            Err(InvalidSequence)
+        );
+        assert_eq!(
+            decode_strict(&[0xFE, 0xFF, 0xD8, 0x00], None),
+            Err(InvalidSequence)
+        );
+        assert_eq!(
+            decode_strict(&[0, 0, 0xFE, 0xFF, 0, 0, 0], None),
+            Err(InvalidSequence)
+        );
+        assert_eq!(
+            decode_strict(&[0xFF, 0xFE, 0, 0, 0, 0xD8, 0, 0], None),
+            Err(InvalidSequence)
+        );
+        assert_eq!(
+            decode_strict(&[0, 0, 0xFE, 0xFF, 0, 0x11, 0, 0], None),
+            Err(InvalidSequence)
+        );
+        assert_eq!(
+            decode_strict(&[0xFF, 0xFE, 0, 0], Some(Utf16Le)),
+            Err(ConflictingBom)
+        );
+        assert_eq!(
+            decode_strict(&[0xFE, 0xFF, 0, 0x41], Some(Utf8)),
+            Err(ConflictingBom)
+        );
+        assert_eq!(decode_strict(b"A\0B\0", None), Err(NulInText));
+        assert_eq!(decode_strict(&[0xFE, 0xFF, 0, 0], None), Err(NulInText));
+        assert_eq!(decode_strict(b"A\0B\0", Some(Utf16Le)).unwrap().0, "AB");
+    }
+
+    #[test]
+    fn strict_legacy_requires_explicit_selection_and_never_guesses_or_replaces() {
+        use StrictDecodeError::*;
+        for (codec, text, provider) in [
+            (StrictEncoding::Big5, "繁體正文", BIG5),
+            (StrictEncoding::Gb18030, "简体正文", GB18030),
+        ] {
+            let (bytes, _, errors) = provider.encode(text);
+            assert!(!errors);
+            assert_eq!(decode_strict(&bytes, None), Err(EncodingRequired));
+            let (decoded, guess) = decode_strict(&bytes, Some(codec)).unwrap();
+            assert_eq!(decoded, text);
+            assert_eq!(guess.label, codec.label());
+            assert!(!guess.had_bom);
+            assert_eq!(decode_strict(&[0x81], Some(codec)), Err(InvalidSequence));
+        }
+    }
+
+    #[test]
+    fn legacy_dispatches_the_detected_big5_label_to_big5() {
+        // These known Big5 code units are not UTF-8 and favor Big5 over GB18030.
+        let raw = b"\xA4\x40\xA4\xA4\xA4\x54\xA4\x57\xA4\x55";
+        let authored = "一中三上下";
+        assert_eq!(detect_encoding(raw).label, BIG5.name());
+        let (text, guess) = decode(raw);
+        assert_eq!(guess.label, BIG5.name());
+        assert_eq!(text, authored);
+
+        let mut malformed = raw.to_vec();
+        malformed.push(0xFF);
+        let (text, guess) = decode(&malformed);
+        assert_eq!(guess.label, BIG5.name());
+        assert_eq!(text, format!("{authored}\u{FFFD}"));
+        assert_eq!(
+            decode_strict(&malformed, Some(StrictEncoding::Big5)),
+            Err(StrictDecodeError::InvalidSequence)
+        );
     }
 }

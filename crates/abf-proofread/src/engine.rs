@@ -222,37 +222,39 @@ fn push_checked(
 pub fn detect_protect_regions(text: &str) -> Vec<Span> {
     let mut regions = Vec::new();
     let mut offset = 0usize;
-    let mut fence_open: Option<usize> = None;
+    let mut fence_open: Option<(usize, u8, usize)> = None;
     // ASCII 表：连续含 '|' 的行组成的块。
     let mut table_start: Option<usize> = None;
     let mut table_end = 0usize;
     let mut table_has_sep = false;
 
     for chunk in text.split_inclusive('\n') {
-        let line = chunk.trim_end_matches(['\n', '\r']).trim();
+        let raw_line = chunk.trim_end_matches(['\n', '\r']);
         let line_start = offset;
         let line_end = offset + chunk.len();
         offset = line_end;
 
-        // 代码围栏。
-        if line.starts_with("```") {
-            match fence_open {
-                None => fence_open = Some(line_start),
-                Some(start) => {
-                    regions.push(Span::new(start, line_end));
-                    fence_open = None;
-                }
+        if let Some((start, marker, width)) = fence_open {
+            if fence_delimiter(raw_line).is_some_and(|(closing_marker, closing_width, tail)| {
+                closing_marker == marker
+                    && closing_width >= width
+                    && tail.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+            }) {
+                regions.push(Span::new(start, line_end));
+                fence_open = None;
             }
-            // 围栏行本身不属于表格。
-            flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
-            table_has_sep = false;
             continue;
         }
-        if fence_open.is_some() {
-            continue;
+        if let Some((marker, width, tail)) = fence_delimiter(raw_line) {
+            if marker != b'`' || !tail.contains('`') {
+                fence_open = Some((line_start, marker, width));
+                flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
+                table_has_sep = false;
+                continue;
+            }
         }
 
-        // ASCII 表块判定。
+        let line = raw_line.trim();
         let has_pipe = line.contains('|');
         if has_pipe {
             if table_start.is_none() {
@@ -268,11 +270,26 @@ pub fn detect_protect_regions(text: &str) -> Vec<Span> {
         }
     }
     // 未闭合的围栏 / 表格也要保护到文末。
-    if let Some(start) = fence_open {
+    if let Some((start, _, _)) = fence_open {
         regions.push(Span::new(start, text.len()));
     }
     flush_table(&mut regions, &mut table_start, table_end, table_has_sep);
     regions
+}
+
+// Keep root-level fence protection aligned with the Markdown ingest route.
+// Preserve the original byte range; no Markdown rewriting is done here.
+fn fence_delimiter(line: &str) -> Option<(u8, usize, &str)> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let marker = *rest.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let width = rest.bytes().take_while(|&byte| byte == marker).count();
+    (width >= 3).then(|| (marker, width, &rest[width..]))
 }
 
 fn flush_table(regions: &mut Vec<Span>, start: &mut Option<usize>, end: usize, has_sep: bool) {
@@ -325,5 +342,92 @@ mod tests {
         let mut id = 0;
         let patches = cleaning::run(src.as_str(), &regions, &mut id);
         assert!(patches.is_empty(), "代码块内的零宽字符不应被处理");
+    }
+
+    #[test]
+    fn cleanup_review_keeps_literal_fences_and_only_applies_explicit_outside_edits() {
+        use crate::review::ReviewConsole;
+
+        let tilde = concat!(
+            "   ~~~~text\r\n",
+            "\r\n【广告】下载本站APP\r\n\r\n",
+            "~~~\r\n",
+            "\r\n上一章 | 目录 | 下一章\r\n\r\n",
+            "~~~~ text-is-not-a-closer\r\n",
+            "第三章：字面示例\r\n",
+            "~~~~~\t\r\n",
+        );
+        let backticks = concat!(
+            "unrecognised preceding prose\r\n",
+            "````text\r\n",
+            "```\r\n",
+            "\r\n【推广】关注本站公众号\r\n\r\n",
+            "````\r\n",
+        );
+        let controls = "上一页｜返回目录｜下一页";
+        let advert = "【推广】请关注本站公众号！";
+        let source = format!(
+            "第一章\r\n\r\n{tilde}\r\n{backticks}\r\n{controls}\r\n\r\n{advert}\r\n\r\n第二章\r\n正文。"
+        );
+        let protected = detect_protect_regions(&source);
+        let literal_backticks = &backticks["unrecognised preceding prose\r\n".len()..];
+        assert_eq!(protected.len(), 2);
+        assert_eq!(&source[protected[0].start..protected[0].end], tilde);
+        assert_eq!(
+            &source[protected[1].start..protected[1].end],
+            literal_backticks
+        );
+
+        let author = AuthorSource::new(source.clone());
+        let report = ProofreadEngine::run(&author, &ProofreadConfig::default(), None, None);
+        assert_eq!(report.stats.by_level[0], 2);
+        assert_eq!(
+            report.stats.protected_bytes,
+            tilde.len() + literal_backticks.len()
+        );
+        assert_eq!(report.to_overlay().apply(&author).unwrap(), source);
+        let navigation = report
+            .patches
+            .iter()
+            .find(|patch| patch.original == controls)
+            .unwrap()
+            .id;
+        let mut review = ReviewConsole::new(author, report.patches);
+        assert_eq!(review.proposed_count(), 2);
+        assert!(review.accept(navigation));
+        let effective = review.effective_text().unwrap();
+        assert_eq!(effective, source.replace(controls, ""));
+        assert!(effective.contains(advert));
+        assert!(effective.contains(tilde));
+        assert!(effective.contains(literal_backticks));
+        assert_eq!(review.source_text(), source);
+        assert!(review.revert(navigation));
+        assert_eq!(review.effective_text().unwrap(), source);
+    }
+
+    #[test]
+    fn unclosed_fence_is_protected_but_false_openers_leave_real_advisories_visible() {
+        let valid = "正文。\n\n~~~text\n\n【广告】下载本站APP\n\n";
+        let start = valid.find("~~~").unwrap();
+        assert_eq!(
+            detect_protect_regions(valid),
+            vec![Span::new(start, valid.len())]
+        );
+        let author = AuthorSource::new(valid);
+        assert!(
+            ProofreadEngine::run(&author, &ProofreadConfig::default(), None, None)
+                .patches
+                .is_empty()
+        );
+        for false_open in ["    ~~~text", "word ~~~ text", "   ```inline`"] {
+            let source = AuthorSource::new(format!("{false_open}\n\n【广告】下载本站APP\n\n"));
+            assert!(detect_protect_regions(source.as_str()).is_empty());
+            assert_eq!(
+                ProofreadEngine::run(&source, &ProofreadConfig::default(), None, None)
+                    .stats
+                    .by_level[0],
+                1
+            );
+        }
     }
 }

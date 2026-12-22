@@ -33,3 +33,5 @@
     python -B tools/prepare_epub_distribution_draft.py verify .\book.epub .\draft-fields.json .\draft.json --sha256 原来确认的EPUB摘要 --accept 原来确认的accept值
 
 命令重新验证 EPUB 当前快照与包内 ISBN，再核对草案的全部字段，包括发行渠道标签、币种与金额文本。忽略 JSON 空白与字段顺序，但不接受重复字段、额外字段或值变化。匹配时返回 verified_local_draft，且草案状态仍是 draft_not_submitted；不重写原文件、不提交发行、不鉴定 ISBN 的授予或权属。原先确认的值只是本地一致性依据，不是数字签名或平台审批。若主动更新了价格声明，请重新预览和确认，并另写一份草案。
+
+Web 工作台转出 EPUB 后，先核对当前文件指纹，再主动点「检查 EPUB 目录链接」。此操作使用与离线脚本相同的目录目标检查，服务器重新核对快照，不回显包内路径、目录文字或原稿。结果不验证真实阅读器，也不构成发布批准。

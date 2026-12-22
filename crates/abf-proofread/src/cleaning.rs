@@ -3,7 +3,7 @@
 //! 纯规则、可复现、零 AI。所有改动以 [`ProofPatch`] 形式给出，不直接写回原文。
 
 use abf_ir::Span;
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{is_nfc, UnicodeNormalization};
 
 use crate::patch::{ProofLevel, ProofPatch};
 use crate::util::{inside_any, overlaps_any};
@@ -14,12 +14,16 @@ use crate::util::{inside_any, overlaps_any};
 pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
     let mut patches = Vec::new();
     let mut offset = 0usize;
-    for chunk in text.split_inclusive('\n') {
+    let mut lines = text.split_inclusive('\n').peekable();
+    let mut preceding_blank = true;
+    while let Some(chunk) = lines.next() {
         // 分离行内容（去掉行尾换行符）。
         let content = chunk.trim_end_matches(['\n', '\r']);
         let content_start = offset;
         let content_end = content_start + content.len();
         offset += chunk.len();
+        let isolated = preceding_blank && lines.peek().map_or(true, |next| next.trim().is_empty());
+        preceding_blank = content.trim().is_empty();
 
         if content.is_empty() {
             continue;
@@ -29,61 +33,132 @@ pub fn run(text: &str, regions: &[Span], next_id: &mut u32) -> Vec<ProofPatch> {
             continue;
         }
 
-        // 1) Mojibake 整行反向修复（优先级最高：先还原再谈其它）。
-        if let Some(fixed) = repair_mojibake(content) {
-            if fixed != content {
+        // Whole-line proposals claim every byte they replace. Do not normalize
+        // substrings around protected spans; composition may cross their edges
+        // (Unicode UAX #15, section 1.4).
+        let line_span = Span::new(content_start, content_end);
+        if !overlaps_any(line_span, regions) {
+            // Isolated copied UI is a review proposal, never an automatic strip.
+            if isolated {
+                if let Some(reason) = copied_web_line(content) {
+                    patches.push(ProofPatch::review(
+                        *next_id,
+                        line_span,
+                        content,
+                        "",
+                        ProofLevel::L1,
+                        reason,
+                        0.9,
+                    ));
+                    *next_id += 1;
+                    continue;
+                }
+            }
+
+            if let Some(fixed) = repair_mojibake(content) {
+                if fixed != content {
+                    patches.push(ProofPatch::review(
+                        *next_id,
+                        line_span,
+                        content,
+                        fixed,
+                        ProofLevel::L1,
+                        "Mojibake 反向修复（UTF-8 误按 Latin-1/Windows-1252 解码）",
+                        0.95,
+                    ));
+                    *next_id += 1;
+                }
+                continue;
+            }
+
+            // Despite their name, some compatibility Han ideographs have
+            // canonical mappings. Preserve lines containing those authored glyphs.
+            if !is_nfc(content)
+                && !content.chars().any(|character| {
+                    matches!(character,
+                        '\u{F900}'..='\u{FAFF}' | '\u{2F800}'..='\u{2FA1F}'
+                    )
+                })
+            {
                 patches.push(ProofPatch::review(
                     *next_id,
-                    Span::new(content_start, content_end),
+                    line_span,
                     content,
-                    fixed,
+                    content.nfc().collect::<String>(),
                     ProofLevel::L1,
-                    "Mojibake 反向修复（UTF-8 误按 Latin-1/Windows-1252 解码）",
-                    0.95,
+                    "Unicode NFC 归一化",
+                    1.0,
                 ));
                 *next_id += 1;
+                continue;
             }
-            continue;
-        }
-
-        // 2) NFC 归一化（整行）：合并分解序列（如 e + U+0301 → é）。
-        //    仅当整行 NFC 结果与原文不同才产出整行替换补丁。
-        let nfc_line: String = content.nfc().collect();
-        if nfc_line != content {
-            patches.push(ProofPatch::review(
-                *next_id,
-                Span::new(content_start, content_end),
-                content,
-                nfc_line,
-                ProofLevel::L1,
-                "Unicode NFC 归一化",
-                1.0,
-            ));
-            *next_id += 1;
-            continue;
         }
 
         // 3) 逐字符：隐形 / 零宽 / 控制符剥离。
         for (rel, ch) in content.char_indices() {
+            // Ordinary prose cannot emit a Strip; avoid a protected-region
+            // scan for each non-candidate scalar.
+            if !is_invisible(ch) {
+                continue;
+            }
             let abs = content_start + rel;
-            let end = abs + ch.len_utf8();
-            let span = Span::new(abs, end);
+            let span = Span::new(abs, abs + ch.len_utf8());
             if overlaps_any(span, regions) {
                 continue;
             }
-            if is_invisible(ch) {
-                patches.push(ProofPatch::strip(
-                    *next_id,
-                    span,
-                    ch.to_string(),
-                    ProofLevel::L1,
-                    format!("剥离隐形/零宽控制字符 U+{:04X}", ch as u32),
-                ));
-                *next_id += 1;
-            }
+            patches.push(ProofPatch::strip(
+                *next_id,
+                span,
+                ch.to_string(),
+                ProofLevel::L1,
+                format!("剥离隐形/零宽控制字符 U+{:04X}", ch as u32),
+            ));
+            *next_id += 1;
         }
     }
     patches
+}
+
+fn copied_web_line(line: &str) -> Option<&'static str> {
+    // Avoid preformatted/code-indented lines and keep open-ended prose, HTML,
+    // citation material, and legitimate links outside the deliberate vocabulary.
+    if line.len() > 192 || line.starts_with('\t') || line.starts_with("    ") {
+        return None;
+    }
+    let line = line.trim();
+    let mut controls = line.split(['|', '｜']).map(str::trim);
+    if let (Some(previous), Some(index), Some(next), None) = (
+        controls.next(),
+        controls.next(),
+        controls.next(),
+        controls.next(),
+    ) {
+        if matches!(
+            (previous, next),
+            ("上一章", "下一章") | ("上一页", "下一页")
+        ) && matches!(index, "目录" | "返回目录" | "返回书目")
+        {
+            return Some("疑似导入网页的整行导航，建议人工核对后删除");
+        }
+    }
+    let promotion = ["【广告】", "[广告]", "【推广】", "[推广]"]
+        .into_iter()
+        .find_map(|label| line.strip_prefix(label))?
+        .trim();
+    let promotion = promotion.trim_end_matches(['。', '！', '!']).trim_end();
+    if [
+        "下载本站APP",
+        "请下载本站APP",
+        "关注本站公众号",
+        "请关注本站公众号",
+        "加入本站书友群",
+    ]
+    .into_iter()
+    .any(|command| command.eq_ignore_ascii_case(promotion))
+    {
+        return Some("疑似导入网页的独立推广行，建议人工核对后删除");
+    }
+    None
 }
 
 /// 隐形 / 零宽 / 控制字符判定。
@@ -105,24 +180,23 @@ pub(crate) fn is_invisible(ch: char) -> bool {
 /// 典型成因：UTF-8 字节流被误按 Windows-1252 / Latin-1 解码。逆向：把码位还原为字节，
 /// 再按 UTF-8 解码；只有当解码成功且结果含 CJK 时才算命中。
 pub(crate) fn repair_mojibake(line: &str) -> Option<String> {
-    if line.chars().count() < 2 {
+    // The detector requires every scalar to be suspicious. Reject normal
+    // CJK/ASCII lines before counting or reserving a whole-line byte buffer.
+    let mut chars = line.chars();
+    if !is_suspect_mojibake_char(chars.next()?) || chars.next().is_none() {
         return None;
     }
     let mut bytes = Vec::with_capacity(line.len());
     let mut has_high = false;
     for ch in line.chars() {
-        let b = char_to_cp1252_byte(ch)?;
-        if b >= 0x80 {
-            has_high = true;
+        if !is_suspect_mojibake_char(ch) {
+            return None;
         }
+        let b = char_to_cp1252_byte(ch)?;
+        has_high |= b >= 0x80;
         bytes.push(b);
     }
     if !has_high {
-        return None;
-    }
-    // 必须全部字符都落在“可疑区间”，否则可能误伤正常拉丁文。
-    let all_suspect = line.chars().all(is_suspect_mojibake_char);
-    if !all_suspect {
         return None;
     }
     let decoded = String::from_utf8(bytes).ok()?;
@@ -231,5 +305,183 @@ mod tests {
         let regions = [Span::new(0, text.len())];
         let patches = run(text, &regions, &mut id);
         assert!(patches.is_empty());
+    }
+
+    #[test]
+    fn copied_web_controls_require_review_and_preserve_heading_and_crlf_boundaries() {
+        let nav = "上一章 | 返回目录 | 下一章";
+        let promotion = "【广告】下载本站App！";
+        let source = format!(
+            "第一章\r\n\r\n{nav}\r\n\r\n正文。\r\n\r\n{promotion}\r\n\r\n第二章\r\n下一段。"
+        );
+        let mut id = ids();
+        let patches = run(&source, &[], &mut id);
+        assert_eq!(patches.len(), 2);
+        assert_eq!(patches[0].original, nav);
+        assert_eq!(patches[1].original, promotion);
+        let mut updated = source.clone();
+        for patch in patches.iter().rev() {
+            assert_eq!(patch.kind, crate::patch::PatchKind::Review);
+            assert_eq!(patch.status, crate::patch::PatchStatus::Proposed);
+            assert_eq!(patch.replacement.as_deref(), Some(""));
+            assert_eq!(&source[patch.span.start..patch.span.end], patch.original);
+            updated.replace_range(patch.span.start..patch.span.end, "");
+        }
+        assert_eq!(updated, source.replace(nav, "").replace(promotion, ""));
+        assert!(updated.starts_with("第一章\r\n"));
+        assert!(updated.ends_with("第二章\r\n下一段。"));
+    }
+
+    #[test]
+    fn preserves_quoted_and_contextual_controls_code_citations_and_links() {
+        let source = concat!(
+            "他说：\n上一章 | 目录 | 下一章\n那是书中的台词。\n\n",
+            "“上一页 | 返回目录 | 下一页”\n\n",
+            "> 【广告】下载本站APP\n\n",
+            "    【广告】下载本站APP\n\n",
+            "| 上一章 | 目录 | 下一章 |\n\n",
+            "上一章 | 目录 | 下一页\n\n",
+            "【广告】案例见[参考资料](https://example.invalid/reference)。\n\n",
+            "[上一章](previous.xhtml) | [返回目录](toc.xhtml) | [下一章](next.xhtml)\n\n",
+            "https://example.invalid/reference\n\n",
+            "点击这里查阅完整引文。\n\n",
+            "【广告】下载本站APP：https://example.invalid/reference\n\n",
+            "章末讨论：请关注本站公众号。"
+        );
+        assert!(run(source, &[], &mut ids()).is_empty());
+    }
+
+    #[test]
+    fn skip_any_partial_protection_and_match_explicit_page_controls_at_eof() {
+        let source = "上一页｜目录｜下一页";
+        let regions = [Span::new("上".len(), "上一".len())];
+        assert!(run(source, &regions, &mut ids()).is_empty());
+        let patches = run(source, &[], &mut ids());
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].span, Span::new(0, source.len()));
+    }
+
+    #[test]
+    fn partial_protection_blocks_whole_line_nfc_without_disabling_safe_edits() {
+        use crate::{ProofreadConfig, ProofreadEngine, ReviewConsole};
+        use abf_ir::AuthorSource;
+
+        let text = "前e\u{0301}后\u{200B}\r\n另一行e\u{0301}。\r\n";
+        let mark = "前e".len();
+        let region = Span::new(mark, mark + '\u{0301}'.len_utf8());
+        let cfg = ProofreadConfig {
+            levels: vec![ProofLevel::L1],
+            protect_regions: vec![region],
+            ..Default::default()
+        };
+        let source = AuthorSource::new(text);
+        let report = ProofreadEngine::run(&source, &cfg, None, None);
+        assert_eq!(report.patches.len(), 2);
+        assert!(report
+            .patches
+            .iter()
+            .all(|patch| !patch.span.overlaps(&region)));
+        let mut console = ReviewConsole::new(source, report.patches);
+        assert_eq!(console.effective_text().unwrap(), text);
+        console.accept_all();
+        assert_eq!(
+            console.effective_text().unwrap(),
+            "前e\u{0301}后\r\n另一行é。\r\n"
+        );
+        assert_eq!(console.source_text(), text);
+    }
+
+    #[test]
+    fn partial_protection_blocks_whole_line_mojibake_repair() {
+        let text = "\u{00E4}\u{00BD}\u{00A0}\u{00E5}\u{00A5}\u{00BD}";
+        assert_eq!(repair_mojibake(text).as_deref(), Some("你好"));
+        let protected = Span::new(0, '\u{00E4}'.len_utf8());
+        assert!(run(text, &[protected], &mut ids()).is_empty());
+        assert_eq!(run(text, &[], &mut ids()).len(), 1);
+    }
+
+    #[test]
+    fn nfc_does_not_unify_authored_compatibility_ideographs() {
+        for glyph in ['\u{F900}', '\u{2F800}'] {
+            let exact = format!("{glyph}e\u{0301}");
+            assert_ne!(exact.nfc().collect::<String>(), exact);
+            assert!(run(&exact, &[], &mut ids()).is_empty());
+        }
+        assert!(run("Ａﬁ", &[], &mut ids()).is_empty());
+    }
+
+    #[test]
+    fn large_l1_preserves_exact_findings_and_protections() {
+        use std::time::Instant;
+
+        use crate::{ProofreadConfig, ProofreadEngine};
+        use abf_ir::AuthorSource;
+
+        let mut text = String::new();
+        let mut protect_regions = Vec::new();
+        let line = "雨".repeat(10_000);
+        for index in 0..200 {
+            if index < 128 {
+                protect_regions.push(Span::new(text.len(), text.len() + '雨'.len_utf8()));
+            }
+            text.push_str(&line);
+            text.push('\n');
+        }
+
+        text.push('\n');
+        let navigation = "上一章 | 返回目录 | 下一章";
+        for index in 0..2_000 {
+            if index % 10 == 0 {
+                protect_regions.push(Span::new(text.len(), text.len() + '上'.len_utf8()));
+            }
+            text.push_str(navigation);
+            text.push_str("\n\n");
+        }
+        let zero = '\u{200B}';
+        let protected_start = text.len() + '甲'.len_utf8();
+        protect_regions.push(Span::new(
+            protected_start,
+            protected_start + zero.len_utf8(),
+        ));
+        text.push_str("甲\u{200B}乙\n丁\u{200B}戊\n");
+
+        let source = AuthorSource::new(text);
+        let cfg = ProofreadConfig {
+            levels: vec![ProofLevel::L1],
+            protect_regions,
+            ..Default::default()
+        };
+        let started = Instant::now();
+        let report = ProofreadEngine::run(&source, &cfg, None, None);
+        let elapsed = started.elapsed();
+        eprintln!(
+            "L1 debug native: {} UTF-8 bytes, {} protected ranges, {} proposals, {} ms",
+            source.len(),
+            cfg.protect_regions.len(),
+            report.stats.total,
+            elapsed.as_millis()
+        );
+
+        assert_eq!(report.stats.scanned_bytes, source.len());
+        assert_eq!(report.stats.by_level, [1_801, 0, 0, 0]);
+        assert_eq!(report.patches.len(), 1_801);
+        for patch in &report.patches[..1_800] {
+            assert_eq!(patch.kind, crate::patch::PatchKind::Review);
+            assert_eq!(patch.original, navigation);
+            assert_eq!(source.slice(patch.span), Some(navigation));
+        }
+        let strip = report.patches.last().unwrap();
+        assert_eq!(strip.kind, crate::patch::PatchKind::Strip);
+        assert_eq!(strip.original, zero.to_string());
+        let expected_strip = source.as_str().rfind(zero).unwrap();
+        assert_eq!(
+            strip.span,
+            Span::new(expected_strip, expected_strip + zero.len_utf8())
+        );
+        assert!(report.patches.iter().all(|patch| {
+            patch.status == crate::patch::PatchStatus::Proposed
+                && !overlaps_any(patch.span, &cfg.protect_regions)
+        }));
+        assert!(report.to_overlay().is_empty());
     }
 }

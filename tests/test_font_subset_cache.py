@@ -79,3 +79,21 @@ class FontSubsetCacheTests(unittest.TestCase):
         with mock.patch.object(fonts, "FONT_CACHE_MAX_ENTRY_BYTES", 1024):
             self.assertTrue(self.render().startswith(b"firstA"))
         self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_growing_committed_payload_is_a_miss_not_a_verified_prefix(self):
+        expected = self.render()
+        payload = next(self.cache.rglob("*.woff2"))
+        actual_open = Path.open
+
+        def append_after_descriptor_size(fd):
+            info = original_fstat(fd)
+            if info.st_size == len(expected):
+                with actual_open(payload, "ab") as changed:
+                    changed.write(b"!")
+            return info
+
+        original_fstat = fonts.os.fstat
+        with mock.patch.object(fonts.os, "fstat", side_effect=append_after_descriptor_size):
+            self.assertEqual(self.render(), expected)
+        self.assertEqual(self.calls, 2)
+        self.assertEqual(payload.read_bytes(), expected + b"!")

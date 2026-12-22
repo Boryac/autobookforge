@@ -68,7 +68,11 @@ def export(source, source_sha256, brief, decision, receipt, intended_use, destin
                             llm=False, font_embed="none", use_cache=False))
         if not result.success or set(result.output_files) != {"epub"}:
             raise ValueError("Reviewed-cover EPUB export did not complete.")
+        if result.epub_check.get("ok") is not True:
+            raise ValueError("Reviewed-cover EPUB did not pass the structural export gate.")
         artifact = Path(result.output_files["epub"])
+        if artifact.parent != root / "build" or artifact.suffix.lower() != ".epub":
+            raise ValueError("Reviewed-cover pipeline did not return a local staged EPUB.")
         body = read_regular(artifact, 32 * 1024 * 1024)
         digest = sha256(body).hexdigest()
         verified = verify_epub(artifact, digest)

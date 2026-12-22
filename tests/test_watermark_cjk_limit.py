@@ -4,22 +4,16 @@ from unittest.mock import patch
 from autobookforge.core import boilerplate as bp
 
 
-class WatermarkCjkLimitTest(unittest.TestCase):
-    def test_boundary_and_existing_short_line_override(self):
+class WatermarkContextLimitTest(unittest.TestCase):
+    def test_link_without_ad_context_is_preserved_regardless_of_length_or_script(self):
         cfg = bp.AdConfig()
-        host = " https://example.com"
-        self.assertTrue(bp.looks_like_watermark("\u5c71" * 10 + host, cfg))
-        self.assertFalse(bp.looks_like_watermark("\u5c71" * 11 + host, cfg))
-        self.assertTrue(bp.looks_like_watermark("\u5c71" * 11 + " http://x.a", cfg))
+        for prefix in ("", "山"*10 + " ", "山"*11 + " ", "Project: ", "电子邮箱：name@"):
+            for url in ("https://example.com", "http://x.a", "example.com"):
+                line = prefix + url
+                self.assertFalse(bp.looks_like_watermark(line,cfg))
+                self.assertEqual(bp.strip_inline_watermarks(line,cfg),line)
 
-    def test_halts_after_eleventh_counted_character(self):
-        class Limited:
-            def findall(self, value):
-                raise AssertionError("should not materialize all matches")
-
-            def finditer(self, value):
-                yield from range(11)
-                raise AssertionError("should not request a twelfth match")
-
-        with patch.object(bp, "_CJK_RE", Limited()):
-            self.assertFalse(bp.looks_like_watermark("\u5c71" * 80 + " https://example.com", bp.AdConfig()))
+    def test_skips_short_line_matcher_for_large_paragraphs(self):
+        line = "山"*10000 + " https://example.com"
+        with patch.object(bp,"_is_explicit_promotion",side_effect=AssertionError("oversized prose")):
+            self.assertFalse(bp.looks_like_watermark(line,bp.AdConfig()))

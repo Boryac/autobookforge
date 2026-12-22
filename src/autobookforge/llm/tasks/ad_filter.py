@@ -16,6 +16,7 @@ from typing import Optional
 
 from ...core.boilerplate import (
     AdConfig,
+    fenced_code_rows,
     find_site,
     is_protected_watermark_line,
     looks_like_watermark,
@@ -68,6 +69,21 @@ def _is_clearly_prose(s: str) -> bool:
     return cjk >= 24
 
 
+def _without_ad_lines(lines: list[str], dropped: set[int]) -> str:
+    """Leave a paragraph boundary where dropped lines separated retained prose."""
+    out: list[str] = []
+    gap = False
+    for index, line in enumerate(lines):
+        if index in dropped:
+            gap = True
+            continue
+        if gap and line.strip() and out and out[-1].strip():
+            out.append("")
+        out.append(line)
+        gap = False
+    return "\n".join(out)
+
+
 def filter_text(
     client: LLMClient,
     text: str,
@@ -94,7 +110,10 @@ def filter_text(
     # 第一级：规则层直接判定（不进模型）
     drop_by_rule: set[int] = set()
     candidates: list[int] = []
+    fenced = set(fenced_code_rows(raw_lines))
     for i, raw in enumerate(raw_lines):
+        if i in fenced:
+            continue
         s = raw.strip().strip("\u3000")
         if not s or is_protected_watermark_line(s, cfg):
             continue
@@ -110,7 +129,7 @@ def filter_text(
     if not candidates:
         res.ok = True
         res.notes.append("没有需要送检的可疑行")
-        out = "\n".join(l for i, l in enumerate(raw_lines) if i not in drop_by_rule)
+        out = _without_ad_lines(raw_lines, drop_by_rule)
         res.data["dropped"] = len(drop_by_rule)
         return res, out
 
@@ -120,7 +139,7 @@ def filter_text(
 
     # 第二级：语境判定
     def context(index: int) -> str:
-        if not 0 <= index < len(raw_lines):
+        if not 0 <= index < len(raw_lines) or index in fenced:
             return ""
         value = raw_lines[index].strip()
         return "" if is_protected_watermark_line(value, cfg) else value[:40]
@@ -164,7 +183,7 @@ def filter_text(
             if not _is_clearly_prose(raw_lines[rid].strip()):
                 review.add(rid)
 
-    out = "\n".join(line for i, line in enumerate(raw_lines) if i not in drop_by_rule)
+    out = _without_ad_lines(raw_lines, drop_by_rule)
     res.data["dropped"] = len(drop_by_rule)
     res.data["llm_review_line_numbers"] = [rid + 1 for rid in sorted(review)]
     res.ok = True
@@ -179,7 +198,11 @@ def suspicious_lines(text: str, cfg: Optional[AdConfig] = None) -> list[tuple[in
     """仅探测可疑行（供诊断与测试使用，不调用模型）。"""
     cfg = cfg or AdConfig()
     out: list[tuple[int, str]] = []
-    for i, raw in enumerate((text or "").split("\n")):
+    lines = (text or "").split("\n")
+    fenced = set(fenced_code_rows(lines))
+    for i, raw in enumerate(lines):
+        if i in fenced:
+            continue
         s = raw.strip().strip("\u3000")
         if s and not is_protected_watermark_line(s, cfg) and not looks_like_watermark(s, cfg) and is_suspicious(s, cfg):
             out.append((i, s))
@@ -192,7 +215,10 @@ def preview(text: str, cfg: Optional[AdConfig] = None) -> dict:
     lines = (text or "").split("\n")
     rule_drop = 0
     susp = 0
-    for raw in lines:
+    fenced = set(fenced_code_rows(lines))
+    for i, raw in enumerate(lines):
+        if i in fenced:
+            continue
         s = raw.strip().strip("\u3000")
         if not s or is_protected_watermark_line(s, cfg):
             continue

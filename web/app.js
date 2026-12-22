@@ -117,12 +117,165 @@ function getSettings() {
   };
 }
 
+const CLEANER_PREVIEW_FIELDS = Object.freeze([
+  'remove_ads','normalize_spaces','smart_linebreak','paragraph_indent',
+]);
+let cleanerPreviewRevision = 0;
+let cleanerDraftReceipt = null;
+
+function resetCleanerPreview() {
+  cleanerPreviewRevision++;
+  cleanerDraftReceipt = null;
+  $('#btnCleanerDraft').hidden = true;
+  $('#btnCleanerDraft').disabled = true;
+  $('#cleanerDraftStatus').textContent = '';
+  $('#btnCleanerPreview').disabled = !state.file;
+  $('#cleanerPreviewStatus').textContent = '';
+  $('#cleanerPreviewResult').hidden = true;
+  $('#cleanerPreviewSource').textContent = '';
+  $('#cleanerPreviewDraft').textContent = '';
+  $('#cleanerPreviewChanges').replaceChildren();
+}
+
+function bindCleanerPreview() {
+  const panel = $('#cleanerPreview');
+  const button = $('#btnCleanerPreview');
+  const status = $('#cleanerPreviewStatus');
+  const download = $('#btnCleanerDraft');
+  const draftStatus = $('#cleanerDraftStatus');
+  const checkboxes = CLEANER_PREVIEW_FIELDS.map(key => panel.querySelector('input[name="' + key + '"]'));
+  for (const checkbox of checkboxes) checkbox.addEventListener('change',resetCleanerPreview);
+  const valuesNow = () => checkboxes.map(checkbox => checkbox.checked);
+  const formFor = (file, values) => {
+    const form = new FormData();
+    form.append('file',file);
+    CLEANER_PREVIEW_FIELDS.forEach((key,i) => form.append(key,String(values[i])));
+    return form;
+  };
+  button.addEventListener('click',async () => {
+    const file = state.file;
+    resetCleanerPreview();
+    if (!file) return;
+    if (file.size < 1 || file.size > 512 * 1024) {
+      status.textContent = '请选择不超过 512 KiB 的非空 UTF-8 TXT。';
+      return;
+    }
+    const revision = cleanerPreviewRevision;
+    const values = valuesNow();
+    const current = () => revision === cleanerPreviewRevision && file === state.file
+      && values.every((value,i) => value === checkboxes[i].checked);
+    const form = formFor(file,values);
+    button.disabled = true;
+    status.textContent = '正在核对原稿和清洗预览…';
+    const unavailable = '未能核对清洗预览。请确认 UTF-8 编码与文件大小、行数限制。';
+    const within = (value,min,max) => Number.isSafeInteger(value) && value >= min && value <= max;
+    const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    const validRange = span => within(span?.first_line,1,2401)
+      && within(span.end_line_exclusive,span.first_line,2401);
+    const rangeLabel = ({first_line:first,end_line_exclusive:stop}) => stop === first ? '第 ' + first + ' 行前'
+      : stop === first+1 ? '第 ' + first + ' 行' : '第 ' + first + ' 至 ' + (stop-1) + ' 行';
+    const labels = {delete:'移除',insert:'新增',replace:'变化'};
+    try {
+      const response = await fetch('/api/cleaner-preview',{method:'POST',body:form});
+      const data = await response.json();
+      if (!current()) return;
+      const report = data?.report;
+      const count = report?.changed_span_count;
+      const groups = report?.changed_spans;
+      if (!response.ok || data?.schema !== 'autobookforge.web-cleaner-preview.v1' || data.source_bytes !== file.size
+          || !within(data.draft_bytes,0,528*1024) || data.export_created !== false || data.llm_used !== false
+          || report?.kind !== 'cleaner-fidelity-review-v1'
+          || report.disposition !== 'human_review_required_no_source_changes_or_approved_deletions'
+          || !digest(report.source_sha256) || !digest(report.draft_utf8_sha256)
+          || !CLEANER_PREVIEW_FIELDS.every((key,i) => report.options?.[key] === values[i])
+          || !within(count,0,4800) || report.truncated !== (count > 64)
+          || !Array.isArray(groups) || groups.length !== Math.min(count,64)
+          || !groups.every(row => Object.hasOwn(labels,row?.alignment)
+            && validRange(row.source) && validRange(row.draft)
+            && (row.source.end_line_exclusive === row.source.first_line) === (row.alignment === 'insert')
+            && (row.draft.end_line_exclusive === row.draft.first_line) === (row.alignment === 'delete'))) {
+        status.textContent = response.status === 429 ? '另一份预览正在核对，请稍后重试。' : unavailable;
+        return;
+      }
+      $('#cleanerPreviewSource').textContent = report.source_sha256;
+      $('#cleanerPreviewDraft').textContent = report.draft_utf8_sha256;
+      const rows = $('#cleanerPreviewChanges');
+      for (const group of groups) {
+        const item = document.createElement('li');
+        item.textContent = labels[group.alignment] + '：原稿' + rangeLabel(group.source)
+          + '；预览' + rangeLabel(group.draft);
+        rows.append(item);
+      }
+      $('#cleanerPreviewResult').hidden = false;
+      status.textContent = '列出 ' + count + ' 处行差异' + (report.truncated ? '（仅显示前 64 处；不供审批）' : '')
+        + '。未导出或修改原稿；变化位置仍需人工复核。';
+      if (data.draft_bytes > 0 && digest(data.draft_download_receipt)) {
+        cleanerDraftReceipt = {file,revision,values,sourceSha:report.source_sha256,
+          draftSha:report.draft_utf8_sha256,bytes:data.draft_bytes,tag:data.draft_download_receipt,
+          truncated:report.truncated};
+        download.hidden = false;
+        download.disabled = false;
+      }
+    } catch { if (current()) status.textContent = unavailable; }
+    finally { if (current()) button.disabled = false; }
+  });
+  download.addEventListener('click',async () => {
+    const selected = cleanerDraftReceipt;
+    const current = () => selected && selected === cleanerDraftReceipt
+      && selected.revision === cleanerPreviewRevision && selected.file === state.file
+      && selected.values.every((value,i) => value === checkboxes[i].checked);
+    if (!current()) return;
+    const form = formFor(selected.file,selected.values);
+    form.append('source_sha256',selected.sourceSha);
+    form.append('draft_utf8_sha256',selected.draftSha);
+    form.append('download_receipt',selected.tag);
+    download.disabled = true;
+    draftStatus.textContent = '正在重新核对原稿和未审批草稿指纹…';
+    const unavailable = '未能重新核对草稿，没有发起下载。';
+    try {
+      const response = await fetch('/api/cleaner-preview/draft',{method:'POST',body:form,cache:'no-store'});
+      if (!current()) return;
+      if (response.status === 409) {
+        resetCleanerPreview();
+        draftStatus.textContent = '预览已失效。请先重新检查，再下载草稿。';
+        return;
+      }
+      if (!response.ok || response.headers?.get('X-Cleaner-Draft-State') !== 'unapproved'
+          || response.headers.get('X-Source-SHA256') !== selected.sourceSha
+          || response.headers.get('X-Draft-SHA256') !== selected.draftSha
+          || !/^text\/plain(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
+        draftStatus.textContent = response.status === 429 ? '另一份预览正在核对，请稍后重试。' : unavailable;
+        return;
+      }
+      const draft = await response.blob();
+      if (!current()) return;
+      if (draft.size !== selected.bytes) {
+        draftStatus.textContent = unavailable;
+        return;
+      }
+      const href = URL.createObjectURL(draft);
+      const link = document.createElement('a');
+      link.href = href;
+      const name = 'cleaner-draft-unapproved-' + selected.draftSha.slice(0,12) + '.txt';
+      link.download = selected.file.name.toLowerCase() === name ? 'copy-' + name : name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href),1000);
+      draftStatus.textContent = '已发起未审批 TXT 副本下载；原稿未修改。'
+        + (selected.truncated ? ' 变化位置报告只显示前 64 处。' : '');
+    } catch { if (current()) draftStatus.textContent = unavailable; }
+    finally { if (current()) download.disabled = false; }
+  });
+}
+
 /* ---------------- 文件选择 ---------------- */
 function acceptFile(file) {
   if (!file) return;
   if (!/\.(txt|text)$/i.test(file.name)) { toast('仅支持 TXT 文件'); return; }
   invalidateAuthoredPreflight();
   state.file = file;
+  resetCleanerPreview();
   $('#uploadHint').textContent = `已选择：${file.name}　${(file.size / 1024).toFixed(1)} KB`;
   setSteps(0, -1);
   setStatus('文件已就绪', false);
@@ -142,6 +295,8 @@ const LAYOUT_STRUCTURES = Object.freeze({
   referencefolio: {input:'#authoredBibliographyFile', label:'参考文献', restriction:'只连接作者明确提供的文献和原稿标记，不推断出版信息；不与公开版本历史或其他清单混用。'},
   citationcabinet: {input:'#authoredBibliographyFile', label:'参考文献', restriction:'只连接作者明确提供的文献和原稿标记，不推断出版信息；不与公开版本历史或其他清单混用。'},
   gazetteer: {input:'#annalRecordFile', label:'纪事选段', restriction:'在原稿同一章直接选定连续且唯一的日期、正文与编者按。允许显式选择横排或竖排 EPUB，但不保证实际阅读器版式。'},
+  transcriptfolio: {composition:true,
+    hint:'「对录」使用整书 v2 主清单和两个作者子清单：同一章的 chat（对话）和 sidenote（旁注）必须准确匹配、互不重叠。先检查，再明确确认同一份原稿、清单和设置；不会推断说话人或续写回复。'},
   workbenchfolio: {composition:true,
     hint:'并排布局需要 v2 主清单在同一章分别指定互不重叠的 procedure（步骤）和 reference-table（参考表），原稿中参考表要紧跟步骤。先检查选段，再确认同一稿件、清单和设置；不会自动配表。只有参考表可用本页参考表清单，单独的步骤请用 CLI 的 --authored-procedure。'},
   thresholdfolio: {input:'#authoredEpigraphFile', alsoComposition:true, label:'章首题辞',
@@ -151,12 +306,18 @@ const LAYOUT_STRUCTURES = Object.freeze({
     hint:'访谈只通过组合清单导入：主清单引用 kind: interview 子清单与稿件章名。子清单需精确匹配 2–4 组原稿问答；同时提供主清单内的其他真实选段，例如另一章的书信。可在 Studio 整理访谈子清单。先检查，再确认同一稿件、清单和设置，不会自动把对话转成访谈。'},
   chronograph: {input:'#authoredTimelineFile', label:'时间线', restriction:'只使用作者声明且与原稿顺序一致的日期和事件，不推断日期或重排。'},
   practicefolio: {input:'#authoredSelfCheckFile', label:'自测', restriction:'只使用作者声明的题目、选项、答案和解析。答案随 EPUB 提供，不适用于保密考试。'},
+  codefolio: {input:'#authoredCodeExampleFile', label:'代码例', required:true,
+    restriction:'只使用原稿内的题签、完整围栏和作者说明。请关闭纠错；代码仅排版，不运行。'},
+  witnessfolio: {input:'#authoredWitnessFile', label:'异文', required:true,
+    restriction:'仅使用原稿中的两个底本及可选取舍理由；请关闭纠错，工具不选择底本或撰写裁决。'},
+  reviewworksheet: {input:'#authoredSelfCheckFile', label:'自测', restriction:'只使用作者声明的题目、选项、答案和解析。答案随 EPUB 提供，不适用于保密考试。'},
   lexiconfolio: {input:'#authoredGlossaryFile', label:'词汇表', restriction:'只为清单中明确选中的术语添加双向链接，不提取普通术语或生成释义。'},
   rehearsal: {input:'#dramaticScriptFile', label:'剧本'},
   lightserial: {input:'#systemPanelFile', label:'系统面板', restriction:'系统面板需横排且不能与其他清单合用；普通对白不会自动变成面板。'},
   criticalfolio: {input:'#scholarlyNoteFile', label:'章节尾注', restriction:'原文和尾注由作者明确写出，不自动补引文或来源。'},
   featuredesk: {label:'完整的特写标题、导语、署名、配图与图注', flow:'包含作者特写图文清单的 CLI 流程'},
   letterdesk: {input:'#authoredLetterFile', label:'书信', restriction:'只匹配原稿中连续且唯一的日期、称呼、正文及落款，不推断人物或日期。单独的时间线用时间线清单；如需多个作者结构，使用整书组合清单。'},
+  correspondencedocket: {input:'#authoredLetterFile', label:'书信', restriction:'只匹配原稿中连续且唯一的日期、称呼、正文及落款，不推断人物或日期。单独的时间线用时间线清单；如需多个作者结构，使用整书组合清单。'},
   versefolio: {input:'#authoredVerseFile', label:'诗行'},
   openfolio: {input:'#inlineFigureFile', asset:'#inlineFigurePng', label:'章内插图',
     restriction:'需要配套 PNG 与作者清单；按清单用确切章名定位章首，或按唯一原文段落定位，不检查版权。'},
@@ -210,7 +371,7 @@ function refreshLayoutStructure() {
   choose.setAttribute('aria-controls', input.id);
   check.disabled = !selected;
   hint.textContent = (selected ? '已选择' + setup.label + '清单，尚需核对原文。'
-    : (setup.asset ? (setup.missing || '请同时选择清单和对应图片。') : '没有' + setup.label + '清单也可转书，但不会生成对应结构。'))
+    : (setup.required ? '请先选择' + setup.label + '清单，没有清单不能生成此版式。' : setup.asset ? (setup.missing || '请同时选择清单和对应图片。') : '没有' + setup.label + '清单也可转书，但不会生成对应结构。'))
     + '选段检查不导出、不验证视觉效果；格式仅选 EPUB、关闭 LLM，TXT 不超过 1 MiB。'
     + (setup.restriction || '');
 }
@@ -258,9 +419,29 @@ async function startConvert(preflight = false) {
   const figure = $('#inlineFigureFile').files[0];
   const figurePng = $('#inlineFigurePng').files[0];
   const parallel = $('#parallelTextFile').files[0];
+  const witness = $('#authoredWitnessFile').files[0];
+  const codeExample = $('#authoredCodeExampleFile').files[0];
   const publicHistoryConfirmed = publicHistory && $('#publicHistoryConfirm').checked;
   const composition = $('#authoredCompositionFile').files[0];
   const children = [...$('#authoredCompositionChildren').files];
+  if (s.style === 'witnessfolio' && !witness) { toast('请先选择异文清单。'); return; }
+  if (s.style === 'codefolio' && !codeExample) { toast('请先选择代码例清单。'); return; }
+  if (witness && codeExample) { toast('异文与代码例清单不可合用。'); return; }
+  const standaloneLabel = witness ? '异文校勘' : '代码例';
+  if ((witness || codeExample) && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
+    || annal || letter || epigraph || bibliography || procedure || sidenote || figure || figurePng || parallel
+    || s.formats.length !== 1 || s.formats[0] !== 'epub' || s.vertical || s.llm || s.correct_level !== 0
+    || s.page_ornament === 'segment'
+  )) {
+    toast(standaloneLabel + '仅支持独立横排 EPUB，请关闭纠错、LLM 和分节页饰，不要混用清单。');
+    return;
+  }
+  if ((witness || codeExample) && (!state.file.size || state.file.size > 1024 * 1024)) {
+    toast(standaloneLabel + '仅支持非空且不超过 1 MiB 的 TXT。');
+    return;
+  }
   if (parallel && (
     dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
     || authoredSelfCheck || authoredTimeline || lesson || lessonPng || composition || children.length || publicHistory
@@ -443,9 +624,9 @@ async function startConvert(preflight = false) {
     return;
   }
   if (dramaticScript && (authoredVerse || scholarlyNote)) { toast('剧本清单不能与诗行或章末注释清单并用'); return; }
-  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, authoredTimeline, lesson, publicHistory, annal, letter, epigraph, bibliography, procedure, sidenote, figure, parallel, composition].filter(Boolean);
+  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, authoredTimeline, lesson, publicHistory, annal, letter, epigraph, bibliography, procedure, sidenote, figure, parallel, witness, codeExample, composition].filter(Boolean);
   if (manifests.length) {
-    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > (manifest === bibliography ? 48 : manifest === authoredGlossary ? 32 : manifest === epigraph ? 8 : 16) * 1024)) {
+    if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > (manifest === bibliography ? 48 : manifest === authoredGlossary ? 32 : manifest === epigraph ? 8 : manifest === witness ? 12 : manifest === codeExample ? 20 : 16) * 1024)) {
       toast('选段清单须为非空 .json 文件，且不超过各清单标注的限制');
       return;
     }
@@ -481,6 +662,8 @@ async function startConvert(preflight = false) {
   if (figure) fd.append('inline_figure_file',figure);
   if (figurePng) fd.append('inline_figure_png',figurePng);
   if (parallel) fd.append('parallel_text_file',parallel);
+  if (witness) fd.append('authored_witness_file', witness);
+  if (codeExample) fd.append('authored_code_example_file', codeExample);
   if (publicHistory) {
     fd.append('public_history_file',publicHistory);
     if (!preflight && publicHistoryConfirmed) fd.append('public_history_confirmed','true');
@@ -540,6 +723,8 @@ async function startConvert(preflight = false) {
       && $('#authoredSidenoteFile').files[0] === sidenote
       && $('#inlineFigureFile').files[0] === figure && $('#inlineFigurePng').files[0] === figurePng
       && $('#parallelTextFile').files[0] === parallel
+      && $('#authoredWitnessFile').files[0] === witness
+      && $('#authoredCodeExampleFile').files[0] === codeExample
       && $('#authoredCompositionFile').files[0] === composition && sameChildren();
     status.textContent = "正在检查选段…";
     fd.append("authored_preflight", "true");
@@ -557,6 +742,16 @@ async function startConvert(preflight = false) {
             && Number.isInteger(result.checked_public_history_entries)
             && result.checked_public_history_entries >= 2 && result.checked_public_history_entries <= 8) {
           status.textContent += ' 已检查 ' + result.checked_public_history_entries + ' 条公开版本。';
+        }
+        if (letter && response.ok && result.ready === true && Number.isInteger(result.checked_letter_body_paragraphs)
+            && result.checked_letter_body_paragraphs >= 1 && result.checked_letter_body_paragraphs <= 4) {
+          status.textContent += ' 已核对日期、称呼、落款及 ' + result.checked_letter_body_paragraphs + ' 段正文。';
+        }
+        if (codeExample && response.ok && result.ready === true && result.checked_code_example === true) {
+          status.textContent += ' 已核对题签、代码围栏和原稿说明；未运行代码。';
+        }
+        if (witness && response.ok && result.ready === true && result.checked_witnesses === 2) {
+          status.textContent += ' 已核对两个底本；未生成或补写取舍理由。';
         }
         if (parallel && response.ok && result.ready === true && Number.isInteger(result.checked_parallel_pairs)
             && result.checked_parallel_pairs >= 1 && result.checked_parallel_pairs <= 16) {
@@ -1239,6 +1434,56 @@ function normalizeEnteredIsbn(raw) {
       || Array.from(digits).reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10 !== 0) return null;
   return digits;
 }
+function tocPreflightControls(artifactJob,current,getReceipt) {
+  const node = document.createElement('section');
+  node.dataset.epubTocPreflight = '';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'chip';
+  button.textContent = '检查 EPUB 目录链接';
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  const reset = () => {button.disabled = false; status.textContent = '';};
+  node.append(button,status);
+  const labels = Object.freeze({
+    'unsupported-toc-target':'存在本检查不支持的目录目标',
+    'toc-target-not-in-xhtml-spine':'目录目标不在 XHTML 阅读顺序中',
+    'missing-or-ambiguous-toc-fragment':'目录锚点不存在或不唯一',
+    'package-outside-toc-probe-scope-or-unreadable':'导航文件无法读取或不在检查范围内',
+  });
+  button.addEventListener('click',async () => {
+    const receipt = getReceipt();
+    if (!current() || !receipt) return;
+    const fresh = () => current() && getReceipt() === receipt;
+    const unavailable = '无法核对当前 EPUB 的目录链接。请重新核对文件指纹。';
+    button.disabled = true;
+    status.textContent = '正在核对当前 EPUB 的本地目录链接。';
+    try {
+      const response = await fetch('/api/jobs/' + encodeURIComponent(artifactJob)
+        + '/artifact-toc-preflight?sha256=' + receipt.sha256,{cache:'no-store'});
+      const report = await response.json();
+      if (!fresh()) return;
+      const findings = report?.findings;
+      const checked = report?.checked;
+      if (!response.ok || report?.schema !== 'autobookforge.epub-local-toc-preflight.v1'
+          || report.job_id !== artifactJob || report.sha256 !== receipt.sha256 || report.bytes !== receipt.bytes
+          || report.publication_approved !== false || !Number.isInteger(checked) || checked < 0 || checked > 2048
+          || !Array.isArray(findings) || findings.length > Object.keys(labels).length
+          || !findings.every(code => typeof code === 'string' && Object.hasOwn(labels,code))
+          || new Set(findings).size !== findings.length || report.ok !== (findings.length === 0)
+          || (report.ok && checked === 0)) {
+        status.textContent = unavailable;
+        return;
+      }
+      status.textContent = (report.ok ? '本地目标均可解析（' + checked + ' 项）'
+        : '目录待核对：' + findings.map(code => labels[code]).join('；'))
+        + '。仅检查 EPUB 3 包内目录目标，不实测阅读器，不构成发布批准。';
+    } catch { if (fresh()) status.textContent = unavailable; }
+    finally { if (fresh()) button.disabled = false; }
+  });
+  return {node,reset};
+}
+
 function spineLanguageControls(artifactJob,current,getReceipt) {
   const node = document.createElement('section');
   node.dataset.spineLanguage = '';
@@ -1504,6 +1749,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       finally { if (fresh()) channelButton.disabled = false; }
     });
     const spineLanguage = spineLanguageControls(artifactJob,current,() => activeReceipt);
+    const tocPreflight = tocPreflightControls(artifactJob,current,() => activeReceipt);
     const accessibility = document.createElement('li');
     accessibility.dataset.epubReceipt = '';
     accessibility.hidden = true;
@@ -1523,7 +1769,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
     accessibilityExport.textContent = '下载静态建议 JSON';
     const accessibilityExportStatus = document.createElement('p');
     accessibilityExportStatus.setAttribute('role','status');
-    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings,accessibilityExport,accessibilityExportStatus,spineLanguage.node);
+    accessibility.append(accessibilityButton,accessibilityStatus,accessibilityFindings,accessibilityExport,accessibilityExportStatus,spineLanguage.node,tocPreflight.node);
     let currentAccessibilityExport = null;
     const resetAccessibilityExport = () => {
       currentAccessibilityExport = null;
@@ -2066,6 +2312,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       accessibilityFindings.replaceChildren();
       resetAccessibilityExport();
       spineLanguage.reset();
+      tocPreflight.reset();
       isbn.hidden = true;
       isbn.style.display = 'none';
       isbnInput.value = '';
@@ -2409,7 +2656,7 @@ function bind() {
     startConvert(true);
     if ($('#authoredPreflightStatus').textContent) $('#authoredPreflightStatus').focus();
   });
-  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile', '#authoredTimelineFile', '#illustratedLessonFile', '#illustratedLessonPng', '#annalRecordFile', '#authoredLetterFile', '#authoredEpigraphFile', '#authoredBibliographyFile', '#authoredProcedureFile', '#authoredSidenoteFile', '#inlineFigureFile', '#inlineFigurePng', '#parallelTextFile']) {
+  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile', '#authoredTimelineFile', '#illustratedLessonFile', '#illustratedLessonPng', '#annalRecordFile', '#authoredLetterFile', '#authoredEpigraphFile', '#authoredBibliographyFile', '#authoredProcedureFile', '#authoredSidenoteFile', '#inlineFigureFile', '#inlineFigurePng', '#parallelTextFile', '#authoredWitnessFile', '#authoredCodeExampleFile']) {
     $(id).addEventListener('change', refreshLayoutStructure);
   }
   refreshLayoutStructure();
@@ -2429,7 +2676,9 @@ function bind() {
     invalidateAuthoredPreflight();
     ++previewOperation;
     invalidateJob();
-    state.file = null; state.result = null;
+    state.file = null;
+    state.result = null;
+    resetCleanerPreview();
     $('#uploadHint').textContent = '尚未选择文件';
     $('#viewUpload').classList.remove('hidden');
     $('#viewResult').classList.add('hidden');
@@ -2442,6 +2691,8 @@ function bind() {
     $('#authoredChatFile').value = '';
     $('#authoredGlossaryFile').value = '';
     $('#authoredSelfCheckFile').value = '';
+    $('#authoredWitnessFile').value = '';
+    $('#authoredCodeExampleFile').value = '';
     $('#authoredTimelineFile').value = '';
     $('#illustratedLessonFile').value = '';
     $('#illustratedLessonPng').value = '';
@@ -2494,6 +2745,7 @@ function bind() {
     }
   }));
 
+  bindCleanerPreview();
   bindTypography();
   bindFixedLayoutCheck();
   bindGoldReviewPacket();
