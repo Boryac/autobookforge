@@ -1,4 +1,4 @@
-import type { ChapterDto } from '../types';
+import type { BlockDto, ChapterDto } from '../types';
 
 interface NoteReference {
   blockIndex: number;
@@ -85,4 +85,28 @@ export function chapterNotes(chapter: ChapterDto, exportPrefix = false): Notes {
   }
   rows.sort((a, b) => a.blockIndex - b.blockIndex);
   return { status: 'ready', refs, definitionNumbers, definitions: rows, unreferenced: definitionNumbers.filter(number => !considered.has(number)).length };
+}
+
+export const NOTE_BODY_MAX = 2048;
+
+export function validNoteBody(text: string): boolean {
+  return Boolean(text.trim()) && text.length <= NOTE_BODY_MAX
+    && !/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\p{Cs}]/u.test(text);
+}
+
+/** Replace only the body of an existing exact, unique explicit note definition. */
+export function editNoteBody(chapter: ChapterDto, index: number, expected: BlockDto, body: string): ChapterDto | null {
+  if (chapter.blocks[index] !== expected || !validNoteBody(body)) return null;
+  const notes = chapterNotes(chapter);
+  if (notes.status !== 'ready') return null;
+  const definition = notes.definitions.find(row => row.blockIndex === index);
+  if (!definition || !['linked', 'orphan'].includes(definition.state) || !validNoteBody(definition.text)
+    || body.trim() === definition.text) return null;
+  const match = /^(\[\^\d{1,10}\][ \t]*[:：]\s*)([\s\S]*?)(\s*)$/u.exec(expected.text);
+  if (!match || match[2] !== definition.text) return null;
+  const next = { ...expected, text: match[1] + body.trim() + match[3] };
+  const blocks = chapter.blocks.slice();
+  blocks[index] = next;
+  const revised = { ...chapter, blocks };
+  return chapterNotes(revised).status === 'ready' ? revised : null;
 }

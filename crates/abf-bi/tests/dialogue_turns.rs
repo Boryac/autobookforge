@@ -83,3 +83,48 @@ fn anchors_are_bounded_and_speaker_cap_does_not_report_false_partial_totals() {
     assert_eq!(r.coverage, DialogueCoverage::LimitExceeded);
     assert!(r.speakers.is_empty() && r.chapters.is_empty());
 }
+
+#[test]
+fn authored_ideographic_space_uses_the_same_literal_speaker_as_colon() {
+    let mut book = Book::new(BookMeta::default());
+    let mut first = Chapter::new("a", "一");
+    first.push(Block::paragraph("书童　这不是舞台对白。"));
+    first.push(
+        Block::dialogue("书童　核对：不要将这句正文写进轮次摘要。").with_span(Span::new(10, 77)),
+    );
+    first.push(Block::dialogue("书童　　"));
+    let mut second = Chapter::new("b", "二");
+    second.push(Block::dialogue("书童：好。"));
+    second.push(Block::dialogue("123　无角色名。"));
+    book.push(first);
+    book.push(second);
+    let original = book.clone();
+
+    let report = analyze(&book);
+    let dialogue = &report.editorial.dialogue_turns;
+    assert_eq!(dialogue.coverage, DialogueCoverage::SomeAttributed);
+    assert_eq!((dialogue.dialogue_blocks, dialogue.attributed), (4, 2));
+    assert_eq!(dialogue.speakers.len(), 1);
+    let speaker = &dialogue.speakers[0];
+    assert_eq!(speaker.label, "书童");
+    assert_eq!((speaker.turns, speaker.chapter_count), (2, 2));
+    assert_eq!(speaker.first_anchors[0].block_index, Some(1));
+    assert_eq!(
+        speaker.first_anchors[0].source_span,
+        Some(Span::new(10, 77))
+    );
+    assert_eq!(speaker.last_anchor.chapter_id, "b");
+    assert_eq!(
+        dialogue.chapters[0]
+            .first_unattributed
+            .as_ref()
+            .unwrap()
+            .block_index,
+        Some(2)
+    );
+    let md = render_markdown(&report);
+    let (_, summary) = md.split_once("## 原文标明的对白轮次").unwrap();
+    assert!(summary.contains("书童：2 轮，2 章"));
+    assert!(!summary.contains("不要将这句正文写进轮次摘要"));
+    assert_eq!(book, original);
+}

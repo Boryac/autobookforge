@@ -92,7 +92,8 @@ pub fn analyze_dialogue_turns(book: &Book) -> DialogueTurnReport {
                 continue;
             }
             total += 1;
-            let label = b.text.split_once(['：', ':']).and_then(|(prefix, rest)| {
+            // The typed Dialogue IR also permits an ideographic-space delimiter.
+            let label = b.text.split_once(['：', ':', '　']).and_then(|(prefix, rest)| {
                 // Existing lexical label restrictions plus an actual, nonempty turn.
                 let name = crate::editorial::speaker(b)?;
                 (name == prefix.trim() && !rest.trim().is_empty()).then_some(name)

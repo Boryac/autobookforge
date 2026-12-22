@@ -72,3 +72,54 @@ it('holds rather than displaying partial links when the chapter exceeds the boun
   const result = chapterNotes(chapter('limits', '[^1] '.repeat(101), '[^1]: Note'));
   expect(result).toEqual({ status: 'limit' });
 });
+
+
+it('updates only an exact explicit note body and allows one undo without touching references or the original', async () => {
+  const scope = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  scope.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalBook = { ...book, chapters: [{ ...one, blocks: [one.blocks[0],
+    { ...one.blocks[1], text: '[^01]  ：  Exact first chapter note\r\n' }, ...one.blocks.slice(2)] }, two] };
+  function Harness() {
+    const { ast, original, loadAst, setLang, setLayout } = useStudio();
+    useEffect(() => { loadAst(originalBook); setLang('en'); setLayout({ device: 'kindle' }); }, [loadAst, setLang, setLayout]);
+    return <><LayoutCanvas /><button onClick={() => setLayout({ chapterIdx: 1 })}>Go to second chapter</button>
+      <output data-note-draft>{JSON.stringify(ast?.chapters)}</output>
+      <output data-note-source>{JSON.stringify(original?.chapters)}</output></>;
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label);
+  const click = (label: string) => act(async () => { expect(button(label)).toBeDefined(); button(label)!.click(); });
+  const draft = (): BookAst['chapters'] => JSON.parse(host.querySelector('[data-note-draft]')!.textContent!);
+  const input = (value: string) => act(() => {
+    const node = host.querySelector<HTMLTextAreaElement>('[aria-label="Edit selected note"] textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(node, value);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(<StudioProvider><Harness /></StudioProvider>));
+    await click('Chapter annotation preview');
+    expect(button('Edit note 3')).toBeUndefined();
+    expect(button('Edit note 6')).toBeUndefined();
+    await click('Edit note 1');
+    await input('Revised note');
+    expect(draft()).toEqual(originalBook.chapters);
+    await click('Apply note body to draft');
+    expect(draft()[0].blocks[1].text).toBe('[^01]  ：  Revised note\r\n');
+    expect(draft()[0].blocks[0]).toEqual(originalBook.chapters[0].blocks[0]);
+    expect(draft()[1]).toEqual(two);
+    expect(JSON.parse(host.querySelector('[data-note-source]')!.textContent!)).toEqual(originalBook.chapters);
+    await click('Undo note edit');
+    expect(draft()).toEqual(originalBook.chapters);
+    expect(button('Undo note edit')).toBeUndefined();
+    await click('Edit note 1');
+    await input('Would-be stale note');
+    await click('Go to second chapter');
+    expect(button('Apply note body to draft')).toBeUndefined();
+    expect(draft()).toEqual(originalBook.chapters);
+  } finally {
+    await act(async () => root.unmount());
+    scope.IS_REACT_ACT_ENVIRONMENT = false;
+    host.remove();
+  }
+});

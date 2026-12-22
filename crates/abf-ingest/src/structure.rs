@@ -802,7 +802,11 @@ mod tests {
         for retained in ["“第３話：你只是把它当作谜面。”", "第３话：候船", "【第三話】源码示例"] {
             assert!(blocks.iter().any(|block| block.text.contains(retained)));
         }
-        assert!(blocks.iter().any(|block| block.text == "```txt\n\n【第三話】源码示例\n\n```"));
+        let opening = "```txt";
+        let start = source.find(opening).unwrap();
+        let following = start + opening.len();
+        let end = following + source[following..].find("```").unwrap() + 3;
+        assert!(blocks.iter().any(|block| block.text == source[start..end]));
         assert_eq!(heading_of("第２话：纸桥"), None); // No context in this single-line API.
         let markdown = format!("# 主章\n\n{source}");
         let (explicit, _) = reconstruct_inner(&markdown, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy);

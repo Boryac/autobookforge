@@ -1137,27 +1137,44 @@ function chapterSectionNavigation(chapter,text,pager){
   const entries=readerChapterHeadings(chapter);
   if(!entries.length)return null;
   const panel=node('details',null,{class:'contents reader-chapter-sections','data-reader-chapter-sections':''});
+  let lastJump=null;
+  function clearJump(){
+    lastJump?.back.remove();
+    lastJump=null;
+  }
+  function returnToIndex(jump){
+    if(lastJump!==jump||!panel.open||!jump.link.isConnected||
+       !text.contains(jump.target)||!text.contains(jump.back))return false;
+    clearJump();
+    jump.link.focus({preventScroll:true});
+    jump.link.scrollIntoView({block:'nearest'});
+    return true;
+  }
   const makeButton=entry=>{
     const link=node('button',entry.label,{type:'button',class:'button',
       'data-section-paragraph':String(entry.paragraph),'data-section-level':String(entry.level),
       'aria-label':'第 '+entry.paragraph+' 段 · '+entry.level+' 级标题 · '+entry.label});
     link.addEventListener('click',()=>{
+      if(!link.isConnected||!panel.open)return;
+      clearJump();
       const target=pager.locateParagraph(entry.paragraph);
-      lastJump=target?{target,link}:null;
+      if(!target)return;
+      const back=node('button','返回本章小标题',{type:'button',class:'button','data-reader-return-chapter-section':''});
+      const jump={target,link,back};
+      lastJump=jump;
+      back.addEventListener('click',()=>returnToIndex(jump));
+      target.after(back);
     });
     return link;
   };
-  let lastJump=null;
   panel.append(node('summary','本章小标题'),
-    node('p','打开小标题会跳到本章准确段落。焦点停在标题时，按 Esc 可返回此列表。'),
+    node('p','打开小标题会跳到准确段落。使用标题旁的按钮返回，或在标题上按 Esc。'),
     ...catalogDirectory('小标题导航',entries,makeButton));
+  panel.addEventListener('toggle',()=>{if(!panel.open)clearJump();});
   text.addEventListener('keydown',event=>{
-    if(event.key!=='Escape'||!lastJump||event.target!==lastJump.target||document.activeElement!==lastJump.target||
-       !lastJump.link.isConnected||!panel.open)return;
-    event.preventDefault();
-    lastJump.link.focus();
-    lastJump.link.scrollIntoView({block:'nearest'});
-    lastJump=null;
+    if(event.key!=='Escape'||!lastJump||event.target!==document.activeElement||
+       (event.target!==lastJump.target&&event.target!==lastJump.back))return;
+    if(returnToIndex(lastJump))event.preventDefault();
   });
   return panel;
 }
@@ -1740,11 +1757,28 @@ function editionSearchPanel(view,openResult,resetReturn) {
     filter.append(pictures,' \u53ea\u67e5\u627e\u672c\u7248\u7ed8\u672c\u6587\u5b57');
     form.append(filter);
   }
+  function conditions(){
+    const picturesOnly=pictures.checked,translationsOnly=!picturesOnly&&translations.checked;
+    return {query:input.value,picturesOnly,translationsOnly,
+      headingsOnly:!picturesOnly&&!translationsOnly&&headings.checked,
+      translationLanguage:translationsOnly?(language?.value??''):''};
+  }
+  function invalidateResults(){
+    if(!resultStatus.textContent&&!results.childElementCount)return;
+    const focusedResult=results.contains(document.activeElement);
+    resetReturn();
+    results.replaceChildren();
+    resultStatus.textContent='查找条件已更改，请重新查找。';
+    if(focusedResult)input.focus({preventScroll:true});
+  }
   const scopes=[headings,translations,pictures];
   for(const scope of scopes)scope.addEventListener('change',()=>{
     if(scope.checked)for(const other of scopes)if(other!==scope)other.checked=false;
     if(language)language.disabled=!translations.checked;
+    invalidateResults();
   });
+  input.addEventListener('input',invalidateResults);
+  language?.addEventListener('change',invalidateResults);
   form.append(button);
   panel.append(node('p',view.edition.sample?'\u53ea\u67e5\u627e\u5df2\u8f7d\u5165\u7684\u8bd5\u8bfb\u6b63\u6587\u3002':'\u53ea\u67e5\u627e\u6b64\u7248\u672c\u7684\u6b63\u6587\u3002'));
   if(hasTranslations)panel.append(node('p','\u4f7f\u7528\u8bd1\u6587\u7b5b\u9009\u5668\u65f6\uff0c\u53ea\u68c0\u7d22\u672c\u7248\u5df2\u7ecf\u5305\u542b\u7684\u516c\u5f00\u8bd1\u6587\u3002'));
@@ -1753,9 +1787,8 @@ function editionSearchPanel(view,openResult,resetReturn) {
     resetReturn();
     results.replaceChildren();
     try{
-      const picturesOnly=pictures.checked,translationsOnly=!picturesOnly&&translations.checked,
-        headingsOnly=!picturesOnly&&!translationsOnly&&headings.checked,query=input.value;
-      const translationLanguage=translationsOnly?(language?.value??''):'';
+      const submitted=conditions();
+      const {picturesOnly,translationsOnly,headingsOnly,query,translationLanguage}=submitted;
       const {matches,truncated}=picturesOnly?findEditionPictureText(view.edition,query)
         :findEditionText(view.edition,query,{headingsOnly,translationsOnly,translationLanguage});
       resultStatus.textContent=matches.length?
@@ -1770,7 +1803,10 @@ function editionSearchPanel(view,openResult,resetReturn) {
         const label=headingsOnly?base:base+(translationsOnly?'\u8bd1\u6587\uff08'+match.language+'\uff09':'')+' \u00b7 \u7b2c '+match.occurrence+' \u5904\u5339\u914d';
         const title=node('button',label,{type:'button',class:'button','aria-describedby':snippetId});
         title.addEventListener('click',()=>{
-          if(title.isConnected)openResult(match,{query,headingsOnly,translationsOnly,translationLanguage,picturesOnly,index},title);
+          if(!title.isConnected||!panel.open)return;
+          const current=conditions();
+          if(Object.keys(submitted).some(key=>submitted[key]!==current[key])){invalidateResults();return;}
+          openResult(match,{...submitted,index},title);
         });
         const snippet=node('p',null,{id:snippetId,...((translationsOnly||picturesOnly)?{lang:match.language,dir:match.direction}:{})});
         snippet.append(match.before,node('mark',match.match),match.after);

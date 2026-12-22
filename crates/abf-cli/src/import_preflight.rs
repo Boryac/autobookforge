@@ -36,12 +36,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
     let bytes = io::bounded(&source, MAX_SOURCE)?;
     let fingerprint = abf_ir::content_fingerprint(&bytes);
     let length = bytes.len();
+    // The source digest and every normalized row describe this one bounded capture.
+    let imported = abf_ingest::ingest_captured_bytes(&source, &bytes)?;
     drop(bytes);
-    let imported = abf_ingest::ingest(&source)?;
-    let check = io::bounded(&source, MAX_SOURCE)?;
-    if abf_ir::content_fingerprint(&check) != fingerprint {
-        return Err("source changed during preflight; retry without editing it".into());
-    }
     let kind = match imported.source {
         SourceKind::Epub => "epub",
         SourceKind::Markdown => "markdown",

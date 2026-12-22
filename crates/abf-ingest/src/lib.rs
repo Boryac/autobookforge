@@ -72,7 +72,14 @@ pub fn ingest_with_heading_policy(
     path: impl AsRef<Path>,
     policy: HeadingPolicy,
 ) -> Result<IngestedBook, IngestError> {
-    ingest_with_decoding(path.as_ref(), policy, TextDecoding::Legacy)
+    ingest_with_decoding(path.as_ref(), policy, TextDecoding::Legacy, None)
+}
+
+/// Normalize caller-owned captured bytes using the same legacy rules as [`ingest`].
+/// The original name only supplies format and title; it is never opened.
+/// Any limit on captured input bytes is the caller's responsibility.
+pub fn ingest_captured_bytes(original_name: &Path, bytes: &[u8]) -> Result<IngestedBook, IngestError> {
+    ingest_with_decoding(original_name, HeadingPolicy::Legacy, TextDecoding::Legacy, Some(bytes))
 }
 
 /// Import a TXT/Markdown file without guessing a legacy codec or replacing bad bytes.
@@ -84,7 +91,7 @@ pub fn ingest_with_strict_encoding(
     policy: HeadingPolicy,
     selected: Option<StrictEncoding>,
 ) -> Result<IngestedBook, IngestError> {
-    ingest_with_decoding(path.as_ref(), policy, TextDecoding::Strict(selected))
+    ingest_with_decoding(path.as_ref(), policy, TextDecoding::Strict(selected), None)
 }
 
 enum TextDecoding {
@@ -96,6 +103,7 @@ fn ingest_with_decoding(
     p: &Path,
     policy: HeadingPolicy,
     decoding: TextDecoding,
+    captured: Option<&[u8]>,
 ) -> Result<IngestedBook, IngestError> {
     let ext = p
         .extension()
@@ -113,10 +121,16 @@ fn ingest_with_decoding(
     }
     match ext.as_str() {
         "txt" | "text" | "md" | "markdown" => {
-            let bytes = std::fs::read(p)?;
+            let owned;
+            let bytes = if let Some(bytes) = captured {
+                bytes
+            } else {
+                owned = std::fs::read(p)?;
+                &owned
+            };
             let (text, guess) = match decoding {
-                TextDecoding::Legacy => encoding::decode(&bytes),
-                TextDecoding::Strict(selected) => encoding::decode_strict(&bytes, selected)
+                TextDecoding::Legacy => encoding::decode(bytes),
+                TextDecoding::Strict(selected) => encoding::decode_strict(bytes, selected)
                     .map_err(|error| IngestError::Decode(error.to_string()))?,
             };
             let (book, stats) = structure::reconstruct_with_heading_policy(
@@ -142,7 +156,10 @@ fn ingest_with_decoding(
             "Strict text encoding is only available for TXT and Markdown.".to_string(),
         )),
         "epub" => {
-            let book = epub::normalize_epub(p)?;
+            let book = match captured {
+                Some(bytes) => epub::normalize_epub_bytes(bytes, p)?,
+                None => epub::normalize_epub(p)?,
+            };
             Ok(IngestedBook {
                 book,
                 encoding: None,
@@ -208,6 +225,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn captured_input_normalizes_bound_bytes_without_reopening_name() {
+        let original = b"\xEF\xBB\xBF# Exact chapter\n\nCaptured paragraph.\n";
+        let input = ScratchInput::new("capture.MD", original);
+        let expected = ingest(&input.0).unwrap();
+        let captured = std::fs::read(&input.0).unwrap();
+        std::fs::write(&input.0, b"# Different chapter\n\nReplacement.\n").unwrap();
+        let actual = ingest_captured_bytes(&input.0, &captured).unwrap();
+        assert_eq!(actual.source, SourceKind::Markdown);
+        assert_eq!(actual.book, expected.book);
+        assert_eq!(actual.encoding.unwrap().label, expected.encoding.unwrap().label);
+        assert_ne!(actual.book, ingest(&input.0).unwrap().book);
+        assert!(matches!(
+            ingest_captured_bytes(Path::new("not-a-file.epub"), &captured),
+            Err(IngestError::Epub(_))
+        ));
     }
 
     #[test]

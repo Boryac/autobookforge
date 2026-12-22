@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>封面宣发样图 · AutoBookForge</title>
+<style>
+body{margin:0;background:#f7f7f4;color:#242620;font:16px/1.55 system-ui,sans-serif}
+main{max-width:42rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+section{margin:2rem 0;padding-top:1rem;border-top:1px solid #ccc}
+a{color:#31412b} label{display:block;margin:.65rem 0}
+input:not([type=checkbox]){display:block;width:100%;max-width:30rem;box-sizing:border-box}
+button{padding:.4rem .8rem} textarea{display:block;width:100%;box-sizing:border-box}
+:focus-visible{outline:3px solid #466138;outline-offset:3px}
+small{display:block}
+</style>
+<script defer src="cover-promo.js"></script>
+</head>
+<body>
+<main id="coverPromo">
+<a href="/">返回转换工作台</a>
+<h1>封面宣发样图</h1>
+<p>从已选封面制作完整保留原画的方形、竖形样图，按需加横幅和竖屏。页面只核对本地文件和准备命令，不上传或发布。</p>
+<section aria-labelledby="prepareTitle">
+<h2 id="prepareTitle">1. 选择来源和本次用途</h2>
+<label>原封面 PNG 或 JPEG<input id="promoSource" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg"></label>
+<label>本次用途<input id="promoUse" type="text" maxlength="512"></label>
+<label>封面旁的全新目录名<input id="promoDirectory" type="text" value="promos" maxlength="64"></label>
+<label><input id="promoHero" type="checkbox">加 1600 × 900 横版</label>
+<label><input id="promoStory" type="checkbox">加 1080 × 1920 竖屏</label>
+<label><input id="promoConsent" type="checkbox">我已确认这张封面可用于所填的本次用途。</label>
+<button id="promoPrepare" type="button">准备离线制作命令</button>
+<p id="promoPrepareStatus" role="status"></p>
+<label for="promoCommand">在项目目录运行的 PowerShell 命令</label>
+<textarea id="promoCommand" rows="3" readonly hidden></textarea>
+</section>
+<section aria-labelledby="verifyTitle">
+<h2 id="verifyTitle">2. 核对实际产物</h2>
+<p>运行后，保留第一步的原封面和选项。选择输出的 receipt.json 和全部宣发 PNG，只核对摘要、尺寸与回执几何，不代表实际视觉或发布验收。</p>
+<label>生成目录里的回执<input id="promoReceipt" type="file" accept=".json,application/json"></label>
+<label>该次实际生成的全部 PNG<input id="promoOutputs" type="file" accept=".png,image/png" multiple></label>
+<button id="promoVerify" type="button">核对实际文件</button>
+<p id="promoVerifyStatus" role="status"></p>
+<ul id="promoChecks"></ul>
+</section>
+</main>
+</body>
+</html>

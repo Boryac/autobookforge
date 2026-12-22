@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReaderCompare } from '../components/views/ReaderCompare';
-import { StudioProvider } from '../state/store';
+import { StudioProvider, useStudio } from '../state/store';
+import { readerPreviewWindow, READER_PREVIEW_ROWS, READER_PREVIEW_START, READER_PREVIEW_UNITS } from './readerPreviewWindow';
 import type { BlockDto } from '../types';
 
 it('maps the same paragraph fraction, preserves identical blocks, and rejects queued work after a same-chapter edit', async () => {
@@ -66,4 +67,70 @@ it('maps the same paragraph fraction, preserves identical blocks, and rejects qu
     host.remove();
     env.IS_REACT_ACT_ENVIRONMENT = previousAct;
   }
+});
+
+
+it('shares bounded reader windows, preserving Unicode, translation order and exact continuation', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prior = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const prefix = 'x'.repeat(READER_PREVIEW_UNITS - 1);
+  const tail = '😀 original end';
+  const source: BlockDto[] = [
+    { kind: 'heading', level: 2, text: prefix + tail, translation: 'Arabic translation' },
+    ...Array.from({ length: READER_PREVIEW_ROWS + 2 }, (_, index) =>
+      ({ kind: 'paragraph' as const, text: `Original row ${index + 1}` })),
+  ];
+  function Harness({ rows }: { rows: BlockDto[] }) {
+    const { setLang, setOptions } = useStudio();
+    useEffect(() => { setLang('en'); setOptions({ enable_bilingual: true }); }, [setLang, setOptions]);
+    return <ReaderCompare blocks={rows} />;
+  }
+  const render = (rows: BlockDto[]) => act(async () => root.render(<StudioProvider><Harness rows={rows} /></StudioProvider>));
+  const panes = () => [...host.querySelectorAll<HTMLDivElement>('[role="region"]')];
+  const blocks = (pane: HTMLDivElement) => [...pane.querySelectorAll('[data-reader-block]')];
+  const control = (label: string) => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === label)!;
+  try {
+    await render(source);
+    expect(panes().map(pane => blocks(pane).length)).toEqual([1, 1, 1]);
+    expect(panes().map(pane => blocks(pane)[0].querySelector('h3')?.textContent)).toEqual([prefix, prefix, prefix]);
+    expect(host.textContent).not.toContain('original end');
+    panes().forEach(pane => { pane.scrollTop = 42; });
+    await act(async () => control('Next section').click());
+    expect(panes().map(pane => pane.scrollTop)).toEqual([0, 0, 0]);
+    expect(host.textContent).toContain('source block 1 (continued)');
+    for (const pane of panes()) {
+      const rows = blocks(pane);
+      expect(rows).toHaveLength(READER_PREVIEW_ROWS);
+      expect(rows[0].textContent).toBe(tail);
+      expect(rows[0].querySelector('h3')).toBeNull();
+      expect(rows[1].querySelector('[aria-label="Translation"][dir="auto"]')?.textContent).toBe('Arabic translation');
+      expect(rows[2].textContent).toBe('Original row 1');
+    }
+    await act(async () => control('Previous section').click());
+    expect(host.textContent).not.toContain('original end');
+    await act(async () => control('Next section').click());
+    await render([{ kind: 'paragraph', text: 'Replacement chapter' }]);
+    expect(panes().map(pane => pane.textContent)).toEqual(Array(3).fill('Replacement chapter'));
+    expect(control('Previous section')).toBeUndefined();
+    expect(source[0].text).toBe(prefix + tail);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = prior;
+  }
+});
+
+it('never divides CRLF at the page edge or drops source text', () => {
+  const before = 'z'.repeat(READER_PREVIEW_UNITS - 1);
+  const text = before + '\r\nend';
+  const source: BlockDto[] = [{ kind: 'paragraph', text }];
+  const first = readerPreviewWindow(source, READER_PREVIEW_START, false);
+  expect(first.rows[0].text).toBe(before);
+  expect(first.next).toEqual({ index: 0, offset: before.length, translation: false });
+  const last = readerPreviewWindow(source, first.next!, false);
+  expect(last.rows[0].text).toBe('\r\nend');
+  expect(last.next).toBeUndefined();
 });

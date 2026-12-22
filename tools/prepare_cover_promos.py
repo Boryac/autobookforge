@@ -1,5 +1,7 @@
 """Render bounded artwork-only promo PNGs from an explicitly selected local cover."""
 import argparse
+import base64
+import binascii
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -131,12 +133,25 @@ def main():
     parser.add_argument("source")
     parser.add_argument("output", help="new directory name beside the local cover")
     parser.add_argument("--sha256", required=True, dest="expected_sha256")
-    parser.add_argument("--use", required=True, dest="scope")
+    intended_use = parser.add_mutually_exclusive_group(required=True)
+    intended_use.add_argument("--use", dest="scope")
+    intended_use.add_argument("--use-utf8-base64", help="exact authored use from a local Web handoff")
     parser.add_argument("--hero", action="store_true", help="also render a 1600x900 landscape hero")
     parser.add_argument("--story", action="store_true", help="also render a 1080x1920 portrait with checked center crops")
     args = parser.parse_args()
+    options = vars(args)
+    encoded = options.pop("use_utf8_base64")
     try:
-        print(json.dumps(prepare(**vars(args)), ensure_ascii=False))
+        if encoded is not None:
+            if not 0 < len(encoded) <= 2732:
+                raise ValueError("invalid intended-use encoding")
+            decoded = base64.b64decode(encoded, validate=True)
+            if base64.b64encode(decoded).decode("ascii") != encoded:
+                raise ValueError("invalid intended-use encoding")
+            options["scope"] = decoded.decode("utf-8")
+        print(json.dumps(prepare(**options), ensure_ascii=False))
+    except (binascii.Error, UnicodeError):
+        parser.error("invalid intended-use encoding")
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     return 0
