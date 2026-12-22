@@ -65,3 +65,7 @@ A chapter may also contain one consecutive, literal block of author-written rows
 - optional one `注意：内容` row
 
 Keep each row adjacent and nonempty. The markers and their entire contents remain visible in the EPUB; the engine produces a semantic procedure with preparation and ordered steps. Missing, repeated, interrupted, or competing marked blocks hold the entire chapter rather than guess. The proposal still requires at least two distinct structure types, performs only a deterministic dry-run, and never publishes or rewrites the manuscript.
+
+### 明确作者标记的系统面板
+
+当一章作者写有单独的 `【系统】标题`，并紧接 1–8 行非空 `状态：`、`记录：`、`提示：`、`任务：`、`进度：` 或 `奖励：` 原文时，可以候选化为系统面板。原文标题、字段及内容全部原样保留，绝不生成数值、状态、动画，也不把引号里的普通对白改为面板。重复标题、断开的字段、空字段、与其他同章结构竞争等保持待审。仍要求整书至少两种不同明确结构，实际生产 dry-run 后由作者选择再导出。

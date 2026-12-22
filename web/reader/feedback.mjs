@@ -100,11 +100,15 @@ function boundTarget(catalog,binding,route,paragraph,issue){
 
 export const MAX_READER_COMMENT_LENGTH=1000;
 
-export function makeReaderComment(catalog,binding,route,paragraph,comment){
-  const scope=boundParagraph(catalog,binding,route,paragraph);
+function validateCommentText(comment){
   if(typeof comment!=='string'||comment.length>MAX_READER_COMMENT_LENGTH||!comment.trim()||
      /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(comment))
     throw Error('\u8bf7\u8f93\u5165\u6709\u6548\u7559\u8a00\uff0c\u4e0d\u8981\u6dfb\u52a0\u63a7\u5236\u5b57\u7b26\u3002');
+}
+
+export function makeReaderComment(catalog,binding,route,paragraph,comment){
+  const scope=boundParagraph(catalog,binding,route,paragraph);
+  validateCommentText(comment);
   return JSON.stringify({type:'abf-reader-paragraph-comment',version:1,scope,work_id:route.workId,
     edition_id:route.editionId,chapter_id:route.chapterId,paragraph,catalog_sha256:binding.sha256,comment})+'\n';
 }
@@ -128,6 +132,48 @@ export function verifyReaderComment(raw,catalog,binding,route){
   const verified=JSON.parse(makeReaderComment(catalog,binding,target,comment.paragraph,comment.comment));
   if(verified.scope!==comment.scope)throw mismatch();
   return {chapterId:comment.chapter_id,paragraph:comment.paragraph,text:comment.comment};
+}
+
+export const MAX_READER_COMMENT_CHECKLIST_BYTES=80*1024;
+
+export function verifyReaderCommentChecklist(raw,catalog,binding,route){
+  if(typeof raw!=='string'||raw.length>MAX_READER_COMMENT_CHECKLIST_BYTES||
+    encoder.encode(raw).length>MAX_READER_COMMENT_CHECKLIST_BYTES)throw invalid();
+  let report;
+  try{report=JSON.parse(raw);}catch{throw invalid();}
+  const keys=(value,allowed)=>value&&typeof value==='object'&&!Array.isArray(value)&&
+    Object.keys(value).length===allowed.length&&allowed.every(key=>Object.hasOwn(value,key));
+  if(!keys(report,['type','version','work_id','edition_id','scope','catalog_sha256','includes_comment_text','groups'])||
+    report.type!=='abf-reader-comment-checklist'||report.version!==1||typeof report.includes_comment_text!=='boolean'||
+    !Array.isArray(report.groups)||!report.groups.length||report.groups.length>12)throw invalid();
+  if(!isIssueCatalogBinding(binding,catalog)||!route||report.catalog_sha256!==binding.sha256||
+    report.work_id!==route.workId||report.edition_id!==route.editionId)throw mismatch();
+  const included=report.includes_comment_text,groups=[],seen=new Set();
+  let assignments=8,total=0;
+  for(const group of report.groups){
+    if(!keys(group,['chapter_id','paragraph','items'])||!Array.isArray(group.items)||!group.items.length||
+      (total+=group.items.length)>12)throw invalid();
+    if(boundParagraph(catalog,binding,{...route,chapterId:group.chapter_id},group.paragraph)!==report.scope)throw mismatch();
+    const key=group.chapter_id+'/'+group.paragraph;
+    if(seen.has(key))throw invalid();
+    seen.add(key);
+    assignments+=3;
+    const comments=new Set(),items=[];
+    for(const [index,item] of group.items.entries()){
+      if(!keys(item,included?['ordinal','comment']:['ordinal'])||item.ordinal!==index+1)throw invalid();
+      assignments+=included?2:1;
+      if(included){
+        validateCommentText(item.comment);
+        if(comments.has(item.comment))throw invalid();
+        comments.add(item.comment);
+      }
+      items.push(included?{ordinal:item.ordinal,comment:item.comment}:{ordinal:item.ordinal});
+    }
+    groups.push({chapterId:group.chapter_id,paragraph:group.paragraph,items});
+  }
+  const tokens=/"(?:[^"\\]|\\[\s\S])*"(\s*:)?/g;
+  if(Array.from(raw.matchAll(tokens)).filter(match=>match[1]).length!==assignments)throw invalid();
+  return {included,groups};
 }
 
 export function makeReaderIssueCardV2(catalog,binding,route,paragraph,issue){

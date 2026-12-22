@@ -40,9 +40,12 @@ from .textutil import cn_to_arabic
 
 CN = "0-9〇零一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟"
 CN_CLS = f"[{CN}]"
+_EXPLICIT_CN_CLS = f"[０-９{CN}]"
+_FULLWIDTH_EN_CHAPTER = re.compile(r"^chapter\s*[0-9]*[０-９]", re.IGNORECASE)
 
 SENTENCE_END = set("。！？…!?；;")
 PROSE_TAIL = set("，、：,:")
+SCENE_PROSE_PREFIXES = "。，、：；！？…（）()［］【】〔〕“”\"'《》〈〉「」『』‘’«»‹›"
 LEAD_JUNK = set("　 \t:：、.．-—～~·|｜")
 
 MAX_LINE_LEN = 64
@@ -54,6 +57,15 @@ CHAPTER = "chapter"
 SECTION = "section"
 VOLUME = "volume"
 SCENE = "scene"
+
+
+# Only standalone labels or an explicit colon-introduced subtitle qualify.
+_MATTER_PATTERN = r"^(?:前言|序言|序章|序|楔子|引子|尾声|终章|后记|後記|跋|致谢|致謝)(?:\s*[:：]\s*.{1,34})?$"
+_EXPLICIT_MATTER = re.compile(_MATTER_PATTERN)
+
+
+def is_explicit_matter_heading(text: str) -> bool:
+    return bool(_EXPLICIT_MATTER.fullmatch(text.strip()))
 
 
 @dataclass
@@ -121,20 +133,20 @@ def default_families() -> list[MarkerFamily]:
     fams = [
         # ---- 卷 ----
         MarkerFamily("vol_di", VOLUME, 100,
-                     re.compile(rf"^第\s*({CN_CLS}{{1,8}})\s*[卷部篇]\s*(?:[　\s:：、.．\-—]*(.{{0,40}}))?$"),
+                     re.compile(rf"^第\s*({_EXPLICIT_CN_CLS}{{1,8}})\s*[卷部篇]\s*(?:[　\s:：、.．\-—]*(.{{0,40}}))?$"),
                      label="第{}卷"),
         MarkerFamily("vol_scope", VOLUME, 96,
                      re.compile(r"^([上中下])\s*[篇部卷]\s*(.{0,36})$"),
                      number_group=0, title_group=0, label="{}篇"),
         # ---- 章 ----
         MarkerFamily("chap_special", CHAPTER, 94,
-                     re.compile(r"^(序章|序言|序|楔子|引子|尾声|终章|后记|後記|番外|完本感言|作者的话|作者的話|完结感言)\s*[:：、.．]?\s*(.{0,34})$"),
+                     re.compile(_MATTER_PATTERN + r"|^(序章|序言|序|楔子|引子|尾声|终章|后记|後記|番外|完本感言|作者的话|作者的話|完结感言)\s*[:：、.．]?\s*(.{0,34})$"),
                      number_group=0, title_group=0, label="{}"),
         MarkerFamily("chap_di", CHAPTER, 92,
-                     re.compile(rf"^第\s*({CN_CLS}{{1,8}})\s*[章回]\s*(?:[　\s:：、.．\-—]*(.{{0,40}}))?$"),
+                     re.compile(rf"^第\s*({_EXPLICIT_CN_CLS}{{1,8}})\s*[章回]\s*(?:[　\s:：、.．\-—]*(.{{0,40}}))?$"),
                      label="第{}章"),
         MarkerFamily("chap_zhang_en", CHAPTER, 88,
-                     re.compile(r"^(?:Chapter|CHAPTER|chapter)\s*([0-9]{1,4})\s*[.、:：\-]?\s*(.{0,56})$"),
+                     re.compile(r"^(?:Chapter|CHAPTER|chapter)\s*([0-9０-９]{1,4})(?![0-9０-９])\s*[.．、:：\-]?\s*(.{0,56})$"),
                      label="Chapter {}"),
         MarkerFamily("chap_site_prefix", CHAPTER, 86,
                      re.compile(r"^(?:[【\[][^】\]]{0,12}[】\]]|[^\s]{1,12}(?:小说|書屋|书屋|书院|書院|书盟|文学|文学网)"
@@ -294,7 +306,8 @@ def render_title(m: Marker) -> str:
       * 原文已含标题文字（第X章 / 卷 / 场景题） -> 原样保留
       * 原文只是序号或异形包裹（裸数字 / 1、 / 《一》 / 站点前缀） -> 归一化为规范标题
     """
-    if m.family.name in PRESERVE_FAMILIES:
+    if (m.family.name in PRESERVE_FAMILIES
+            or (m.family.name == "chap_zhang_en" and _FULLWIDTH_EN_CHAPTER.match(m.raw))):
         return m.raw.strip()
     fam = m.family
     if m.number is None:
@@ -363,7 +376,7 @@ def discover_scene_titles(lines: Sequence[str], *, min_count: int = 5) -> list[M
             continue
         if re.search(r"[。！？…；]", s):
             continue
-        if s[0] in "。，、：；！？…（）()［］【】〔〕“”\"'《》〈〉":
+        if s[0] in SCENE_PROSE_PREFIXES:
             continue
         if not re.search(r"[\u4e00-\u9fff]", s):
             continue
@@ -434,6 +447,13 @@ def _merge_close(marks: Sequence[Marker], *, gap: int = MERGE_GAP_SAME) -> list[
         if out:
             p = out[-1]
             d = m.line - p.line
+            # Nearby ordinary and explicit front/back headings are distinct
+            # authored structure, not alternative renderings of one marker.
+            if (d <= 3 and p.raw != m.raw and
+                    ((p.kind == CHAPTER and is_explicit_matter_heading(p.raw)) or
+                     (m.kind == CHAPTER and is_explicit_matter_heading(m.raw)))):
+                out.append(m)
+                continue
             if d <= 3 and p.number is None and m.number is None:
                 if _title_richness(m) > _title_richness(p):
                     out[-1] = m

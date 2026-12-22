@@ -34,6 +34,11 @@ const technicalFixture: BookAst = { ...fixture, chapters: [
   sourceChapter('two', '第二章 访谈', [procedure.title, ...procedure.preparation, ...procedure.steps,
     procedure.verification, procedure.caution, '随后结束。']),
 ] };
+const panel = { chapter_index: 1, chapter_title: '第二章 访谈', title: '【系统】观察记录', rows: ['状态：照明已恢复。', '信标：东门 & 北窗。'] };
+const systemFixture: BookAst = { ...fixture, chapters: [fixture.chapters[0], sourceChapter(
+  'two', '第二章 访谈', ['此前是普通对话。', panel.title, ...panel.rows, '他们合上记录册。'],
+)] };
+const systemOriginal = systemFixture.chapters.flatMap(chapter => chapter.blocks.map(block => block.text)).join('\r\n\r\n');
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).buffer;
 const parse = (kind: CompositionKind, value: unknown, filename = 'local.json') => parseCompositionChild(kind, filename, encode(value));
 
@@ -47,7 +52,7 @@ it('accepts only exact supported child schemas, filename bounds and duplicate-ke
     ['sidenote', note],
     ['timeline', { chapter_index: 2, title: 'T', events: [{ date_label: 'X', event: 'P' }, { date_label: 'Y', event: 'Q' }] }],
     ['verse', { chapter_index: 2, stanzas: [['A'], ['B']] }],
-    ['reference-table', table], ['procedure', procedure],
+    ['reference-table', table], ['procedure', procedure], ['system-panel', panel],
   ];
   for (const [kind, value] of examples) expect(parse(kind, value)).not.toBeNull();
   for (const name of ['../note.json', 'folder/note.json', 'CON.json', 'Lpt2.json', 'Design.json', 'note.JSON', 'note.json\n'])
@@ -109,14 +114,40 @@ it('preserves long reference cells and exact technical source rows; rejects inva
   expect(parseCompositionChild('procedure', 'manual.json', duplicate)).toBeNull();
 });
 
+it('requires the system-panel chapter title, original full-text evidence, and a different chapter for all other placements', () => {
+  const rows = compositionDraftRows(systemFixture)!;
+  const original = verifyCompositionOriginal(systemFixture, rows, new TextEncoder().encode(systemOriginal).buffer)!;
+  const system = parse('system-panel', panel, 'system-panel.json')!;
+  const chapter = systemFixture.chapters[1];
+  const selected = { ...system, chapter };
+  const other = { ...parse('sidenote', note, 'note.json')!, chapter: systemFixture.chapters[0] };
+  expect(childMatchesChapter(rows, system, 1, chapter)).toBe(true);
+  expect(childMatchesChapter(rows, { ...system, chapterTitle: '其他章' }, 1, chapter)).toBe(false);
+  expect(parse('system-panel', { ...panel, chapter_title: 'x'.repeat(91) })).toBeNull();
+  expect(parse('system-panel', { ...panel, rows: [] })).toBeNull();
+  expect(parse('system-panel', { ...panel, rows: ['x'.repeat(321)] })).toBeNull();
+  expect(buildCompositionManifest(systemFixture, rows, [other, selected])).toBeNull();
+  expect(buildCompositionManifest(systemFixture, rows, [other, selected], 'v1', [...original, panel.title, ...panel.rows])).toBeNull();
+  expect(buildCompositionManifest(systemFixture, rows, [other, selected], 'v1', original)?.placements[1]).toEqual({
+    kind: 'system-panel', chapter_title: panel.chapter_title, selection: 'system-panel.json',
+  });
+  const sameChapter = { ...parse('sidenote', { chapter_index: 1, paragraph: '此前是普通对话。', note: panel.title }, 'same.json')!, chapter };
+  expect(compositionPairAllowed('system-panel', 'sidenote')).toBe(false);
+  expect(buildCompositionManifest(systemFixture, rows, [selected, sameChapter], 'v2', original)).toBeNull();
+  const dupBody = [...rows[1], panel.title, ...panel.rows];
+  expect(childMatchesChapter([rows[0], dupBody], selected, 1, chapter)).toBe(false);
+});
+
 const compositionCases = [
   { input: fixture, firstKind: 'sidenote', firstName: 'note.json', firstLabel: '旁注', firstFile: note,
-    secondKind: 'interview', secondName: 'interview.json', secondLabel: '访谈', secondFile: interview },
+    secondKind: 'interview', secondName: 'interview.json', secondLabel: '访谈', secondFile: interview, originalTxt: undefined },
   { input: technicalFixture, firstKind: 'reference-table', firstName: 'table.json', firstLabel: '双列参考表', firstFile: table,
-    secondKind: 'procedure', secondName: 'procedure.json', secondLabel: '技术流程', secondFile: procedure },
+    secondKind: 'procedure', secondName: 'procedure.json', secondLabel: '技术流程', secondFile: procedure, originalTxt: undefined },
+  { input: systemFixture, firstKind: 'sidenote', firstName: 'note.json', firstLabel: '旁注', firstFile: note,
+    secondKind: 'system-panel', secondName: 'system-panel.json', secondLabel: '系统面板', secondFile: panel, originalTxt: systemOriginal },
 ];
 
-it.each(compositionCases)('downloads verified $firstKind and $secondKind parent in chapter order', async ({ input, firstKind, firstName, firstLabel, firstFile, secondKind, secondName, secondLabel, secondFile }) => {
+it.each(compositionCases)('downloads verified $firstKind and $secondKind parent in chapter order', async ({ input, firstKind, firstName, firstLabel, firstFile, secondKind, secondName, secondLabel, secondFile, originalTxt }) => {
   const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const previous = env.IS_REACT_ACT_ENVIRONMENT; env.IS_REACT_ACT_ENVIRONMENT = true;
   let captured: Blob | undefined;
@@ -144,7 +175,7 @@ it.each(compositionCases)('downloads verified $firstKind and $secondKind parent 
     const kind = panel()!.querySelector<HTMLSelectElement>('[aria-label="组合子清单种类"]')!;
     await act(() => { chapter.value = index; chapter.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(() => { kind.value = type; kind.dispatchEvent(new Event('change', { bubbles: true })); });
-    const file = panel()!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = panel()!.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!;
     const bytes = encode(payload);
     Object.defineProperty(file, 'files', { configurable: true, value: [{ name: filename, size: bytes.byteLength, arrayBuffer: async () => bytes }] });
     await act(async () => { file.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -154,6 +185,18 @@ it.each(compositionCases)('downloads verified $firstKind and $secondKind parent 
     await act(() => host.querySelector<HTMLButtonElement>('#seed')!.click());
     const original = host.querySelector('#current')!.textContent;
     await act(() => button('组装组合版式清单')!.click());
+    if (originalTxt) {
+      const chapterPick = panel()!.querySelector<HTMLSelectElement>('[aria-label="组合目标章节"]')!;
+      const kindPick = panel()!.querySelector<HTMLSelectElement>('[aria-label="组合子清单种类"]')!;
+      await act(() => { chapterPick.value = '1'; chapterPick.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(() => { kindPick.value = 'system-panel'; kindPick.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(panel()!.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')?.disabled).toBe(true);
+      const originalPicker = panel()!.querySelector<HTMLInputElement>('input[accept=".txt,text/plain"]')!;
+      const bytes = new TextEncoder().encode(originalTxt).buffer;
+      Object.defineProperty(originalPicker, 'files', { configurable: true,
+        value: [{ name: 'complete.txt', size: bytes.byteLength, arrayBuffer: async () => bytes }] });
+      await act(async () => { originalPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
     await choose('1', secondKind, secondName, { ...secondFile, chapter_index: 0 });
     expect(panel()?.textContent).toContain('未添加');
     await choose('1', secondKind, secondName, secondFile);
@@ -168,6 +211,7 @@ it.each(compositionCases)('downloads verified $firstKind and $secondKind parent 
       '0 · 第一章 山路 · ' + firstLabel + ' · ' + firstName, '1 · 第二章 访谈 · ' + secondLabel + ' · ' + secondName,
     ]);
     expect(anchor).not.toHaveBeenCalled();
+    expect(!!preview.querySelector('textarea')).toBe(!!originalTxt);
     await act(() => button('下载组合父清单 design.json')!.click());
     const json = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader(); reader.onload = () => resolve(String(reader.result));
@@ -296,6 +340,10 @@ it('requires opt-in and the full raw TXT before downloading an approved nonoverl
       '0 · 第一章 山路 · 章前引语 · epigraph.json · 原稿第 2–3 个非空行',
       '0 · 第一章 山路 · 诗节 · verse.json · 原稿第 4–5 个非空行',
     ]);
+    const handoff = review.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(handoff.value).toContain("'./draft.txt', './design.json', './epigraph.json', './verse.json'");
+    expect(handoff.value).toContain('--authored-composition');
+    expect(handoff.value).not.toContain(v2Body[0]);
     await act(() => button('下载组合父清单 design.json')!.click());
     const json = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader(); reader.onload = () => resolve(String(reader.result));

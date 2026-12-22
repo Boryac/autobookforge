@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid5
+from unicodedata import category
 
 from ebooklib import epub
 from PIL import Image
@@ -36,9 +37,14 @@ html, body { margin: 0; padding: 0; }
 _ZONE_CSS = """
 .abf-fixed-reading-zone { position: absolute; box-sizing: border-box; padding: 8px;
   font-size: 16px; line-height: 24px; overflow-wrap: anywhere; }
-.abf-fixed-reading-zone h2 { font-size: 16px; margin: 0; line-height: 24px; }
+.abf-fixed-reading-zone h2 { font-size: 14px; font-weight: 600; color: #365849;
+  margin: 0 0 4px; line-height: 20px; }
 .abf-fixed-reading-zone p { margin: 0; }
-.abf-fixed-zone-parent { border-inline-start: 1px solid currentColor; }
+.abf-fixed-zone-child { font-size: 20px; }
+.abf-fixed-zone-parent { border-inline-start: 1px solid #647b6b; background: #f2f4ef; }
+.abf-fixed-with-ruby p { line-height: 32px; }
+.abf-fixed-with-ruby ruby { ruby-position: over; ruby-align: center; padding-inline: 1px; }
+.abf-fixed-with-ruby rt { font-size: .55em; line-height: 1.2; letter-spacing: .02em; }
 """
 
 
@@ -51,9 +57,17 @@ class Box:
 
 
 @dataclass(frozen=True)
+class RubySpan:
+    start: int
+    base: str
+    reading: str
+
+
+@dataclass(frozen=True)
 class ReadingZone:
     box: Box
     text: str
+    ruby: tuple[RubySpan,...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,23 +102,59 @@ def _box(data: dict, width: int, height: int) -> Box:
     return box
 
 
+def _ruby_spans(text, raw):
+    if not isinstance(raw,list) or not 1<=len(raw)<=8:
+        raise ValueError("Child ruby requires 1–8 explicit authored spans.")
+    spans=[]
+    prior=0
+    for row in raw:
+        if (not isinstance(row,dict) or row.keys()!={"start","base","reading"}
+                or type(row["start"]) is not int or row["start"]<prior
+                or not isinstance(row["base"],str) or not 1<=len(row["base"])<=12
+                or not isinstance(row["reading"],str) or not 1<=len(row["reading"])<=40
+                or row["base"].strip()!=row["base"] or row["reading"].strip()!=row["reading"]
+                or any(category(c) in {"Cc","Cf","Cs","Zl","Zp"} or c in "<>"
+                       for c in row["base"]+row["reading"])
+                or text[row["start"]:row["start"]+len(row["base"])]!=row["base"]):
+            raise ValueError("Ruby requires ordered nonoverlapping exact base spans and authored short reading.")
+        spans.append(RubySpan(**row))
+        prior=row["start"]+len(row["base"])
+    return tuple(spans)
+
+
+def _reading_markup(zone):
+    if not zone.ruby:
+        return escape(zone.text)
+    parts=[]
+    last=0
+    for span in zone.ruby:
+        parts.append(escape(zone.text[last:span.start]))
+        parts.append(f'<ruby>{escape(span.base)}<rp>(</rp><rt>{escape(span.reading)}</rt><rp>)</rp></ruby>')
+        last=span.start+len(span.base)
+    parts.append(escape(zone.text[last:]))
+    return "".join(parts)
+
+
 def _reading_zones(data: dict, width: int, height: int, caption: Box) -> tuple[ReadingZone, ReadingZone]:
     if not isinstance(data,dict) or data.keys()!={"child","parent"}:
         raise ValueError("Reading zones need both child and parent entries.")
     zones=[]
     for role in ("child","parent"):
         entry=data[role]
-        if not isinstance(entry,dict) or entry.keys()!={"box","text"}:
+        required={"box","text"}
+        if not isinstance(entry,dict) or entry.keys() not in ((required,required|{"ruby"}) if role=="child" else (required,)):
             raise ValueError("Each reading zone needs a box and live text.")
         box=_box(entry["box"],width,height)
         if box.y<caption.y+caption.height or box.width<120 or box.height<72:
             raise ValueError("Reading zones must be below the caption with room for a heading and text.")
         text=entry["text"]
         _text(text,f"{role} reading zone")
-        text_capacity=min(300,((box.width-18)//24)*((box.height-40)//24))
-        if len(text.splitlines())!=1 or len(text)>text_capacity:
+        ruby=_ruby_spans(text,entry["ruby"]) if "ruby" in entry else ()
+        measure=len(text)+sum(max(0,(len(span.reading)+1)//2-len(span.base)) for span in ruby)
+        text_capacity=min(300,((box.width-18)//24)*((box.height-40)//(32 if ruby else 24)))
+        if len(text.splitlines())!=1 or measure>text_capacity:
             raise ValueError("Reading zone text exceeds the conservative box capacity.")
-        zones.append(ReadingZone(box,text))
+        zones.append(ReadingZone(box,text,ruby))
     child,parent=zones
     a,b=child.box,parent.box
     if (a.y,a.x)>=(b.y,b.x):
@@ -221,8 +271,9 @@ def build_fixed_layout_edition(manifest: str | Path, output: str | Path) -> Path
             for role,label,zone in zip(("child","parent"),("一起读","给家长"),p.zones,strict=True):
                 zone_class=f"abf-fixed-zone-{role}"
                 zone_id=f"abf-fxl-{key}-{role}"
-                zones_markup+=(f'<section class="abf-fixed-reading-zone {zone_class}" aria-labelledby="{zone_id}">'
-                               f'<h2 id="{zone_id}">{label}</h2><p>{escape(zone.text)}</p></section>')
+                ruby_class=" abf-fixed-with-ruby" if zone.ruby else ""
+                zones_markup+=(f'<section class="abf-fixed-reading-zone {zone_class}{ruby_class}" aria-labelledby="{zone_id}">'
+                               f'<h2 id="{zone_id}">{label}</h2><p>{_reading_markup(zone)}</p></section>')
                 css.append(f".{selector} .{zone_class} {{{_css_box(zone.box)}}}")
         item.content=(f'<main class="abf-fixed-page {selector}" aria-label="{escape(p.label,quote=True)}"><figure>'
                       f'<img src="{image_path}" width="{min(216,p.intrinsic_width,p.picture.width)}" alt="{escape(p.alt,quote=True)}" />'

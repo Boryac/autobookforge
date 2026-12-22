@@ -1,0 +1,95 @@
+/* Lexicon Folio / 词目. Two distinct reading surfaces: manuscript leaves
+ * and the authored rear dictionary. Every dt/dd and backlink stays native.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.78;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body {
+  box-sizing: border-box;
+  max-width: 35em;
+  min-width: 0;
+  margin-inline: auto;
+  padding-inline: .75em;
+}
+h1.chapter-title {
+  max-width: 28em;
+  margin: 1.45em auto 1.04em;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.55em;
+  line-height: 1.4;
+  font-weight: 610;
+  text-align: center;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body .abf-glossary-ref, .abf-glossary a {
+  color: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.chapter-body .abf-glossary-ref:focus, .abf-glossary a:focus {
+  outline: thin solid currentColor;
+  outline-offset: .18em;
+}
+.abf-glossary {
+  box-sizing: border-box;
+  max-width: 51rem;
+  min-width: 0;
+  padding-inline: .8rem;
+  padding-inline: clamp(.8rem, 2.8vw, 1.5rem);
+  margin-inline: auto;
+  text-align: left;
+  text-align: start;
+}
+.abf-glossary > h1 {
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.72em;
+  line-height: 1.44;
+  margin: 1.4em 0 1em;
+  padding-block-end: .53em;
+  border-block-end: double currentColor;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+}
+.abf-glossary > h1::before, .abf-glossary > h1::after { content: none; }
+.abf-glossary > dl { margin: 0 0 1.1em; }
+.abf-glossary > dl > dt {
+  min-width: 0;
+  margin: .9em 0 0;
+  padding-block-start: .36em;
+  border-block-start: thin solid currentColor;
+  font-size: 1.07em;
+  font-weight: 660;
+}
+.abf-glossary > dl > dd {
+  min-width: 0;
+  margin: .25em 0 .9em;
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+}
+.abf-glossary > dl > dd > p { margin: 0 0 .42em; text-indent: 0; }
+.abf-glossary > dl > dd > ul { margin: .35em 0 0; padding-inline-start: 1.35em; }
+.abf-glossary > dl > dt:target,
+.abf-glossary > dl > dt:target + dd { outline: thin solid currentColor; outline-offset: .14em; }
+@media screen and (min-width: 50em) {
+  @supports (display: grid) {
+    .abf-glossary > dl {
+      display: grid;
+      grid-template-columns: minmax(7em, 1fr) minmax(0, 3fr);
+      column-gap: 1.4em;
+      row-gap: .75em;
+      align-items: start;
+    }
+    .abf-glossary > dl > dt { grid-column: 1; margin: 0; }
+    .abf-glossary > dl > dd {
+      grid-column: 2;
+      margin: 0;
+      padding-block-start: .36em;
+      border-block-start: thin solid currentColor;
+      border-block-start-color: color-mix(in srgb, currentColor 40%, transparent);
+    }
+  }
+}

@@ -16,6 +16,7 @@ from check_editorial_watermarks import (
     reviewed_watermarks, strip_canonical_watermark, watermark_headers, watermark_members,
 )
 from check_epub_delivery import assess
+from check_editorial_concealment import new_text_concealment
 from check_epub_font_inventory import inventory_bytes
 from check_epub_asset_inventory import _scan
 from autobookforge.core.reviewed_cover import ReviewedCover
@@ -330,6 +331,8 @@ def evaluate(baseline, candidate, dossier_raw, load, load_cover=None):
                 out["watermark_evidence"] = watermark_facts
         except (OSError, ValueError, BadZipFile, RuntimeError, ET.ParseError, RecursionError):
             return hold("exact font, generated watermark or local CSS resource safety did not verify")
+        if new_text_concealment(baseline, candidate):
+            return hold("candidate introduces literal CSS concealment of authored spine text")
         baseline_meta = checked_metadata(baseline, verdict["baseline_sha256"])
         current_meta = checked_metadata(candidate, verdict["candidate_sha256"])
         if baseline_meta != current_meta:

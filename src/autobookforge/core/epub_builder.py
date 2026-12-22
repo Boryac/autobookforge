@@ -23,6 +23,7 @@ from typing import Optional
 from ebooklib import epub
 
 from . import ornaments as orn
+from .authored_system_panel import AuthoredSystemPanel, SYSTEM_PANEL_CSS, prepare_authored_system_panel
 from .authored_composition import AuthoredComposition, prepare_authored_composition
 from .reviewed_cover import ReviewedCover
 from .authored_letter import AuthoredLetter, LETTER_CSS, prepare_authored_letter
@@ -64,6 +65,15 @@ STYLE_ALIASES = {
     "registryfolio": "registryfolio.css",
     "largeprint": "largeprint.css",
     "parallelfolio": "parallelfolio.css",
+    "rehearsal": "rehearsal.css",
+    "lightserial": "lightserial.css",
+    "criticalfolio": "criticalfolio.css",
+    "featuredesk": "featuredesk.css",
+    "letterdesk": "letterdesk.css",
+    "anthology": "anthology.css",
+    "columnleaf": "columnleaf.css",
+    "lexiconfolio": "lexiconfolio.css",
+    "practicefolio": "practicefolio.css",
     "简约": "minimal.css",
     "文艺": "literary.css",
     "商务": "business.css",
@@ -79,6 +89,15 @@ STYLE_ALIASES = {
     "表册": "registryfolio.css",
     "大字": "largeprint.css",
     "译读": "parallelfolio.css",
+    "排演": "rehearsal.css",
+    "轻文": "lightserial.css",
+    "笺注": "criticalfolio.css",
+    "特写": "featuredesk.css",
+    "书札": "letterdesk.css",
+    "选集": "anthology.css",
+    "竖笺": "columnleaf.css",
+    "词目": "lexiconfolio.css",
+    "习读": "practicefolio.css",
 }
 
 STYLE_LABELS = {
@@ -97,6 +116,15 @@ STYLE_LABELS = {
     "registryfolio": "表册（候选）",
     "largeprint": "大字（候选）",
     "parallelfolio": "译读（候选）",
+    "rehearsal": "排演（候选）",
+    "lightserial": "轻文（候选）",
+    "criticalfolio": "笺注（候选）",
+    "featuredesk": "特写（候选）",
+    "letterdesk": "书札（候选）",
+    "anthology": "选集（候选）",
+    "columnleaf": "竖笺（候选）",
+    "lexiconfolio": "词目（候选）",
+    "practicefolio": "习读（候选）",
 }
 
 DEFAULT_STYLE = "literary"
@@ -249,12 +277,13 @@ def chapter_to_xhtml(ch: Chapter, *, ornament: str = "chapter", indent_mode: str
                      _sidenote: dict[int, str] | None = None,
                      _letter: dict[int, str] | None = None,
                      _composition: dict[int, str] | None = None,
+                     _system_panel: dict[int, str] | None = None,
                      _external_link: dict[int, str] | None = None,
                      _watermark_credit: str = "",
                      _watermark_class: str = "",
                      _epigraph: dict[int, str] | None = None) -> str:
     """把章节文本转为 XHTML 片段（保留旧签名，内部走 ornaments）。"""
-    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition
+    blocks = _parallel or _script or _verse or _epigraph or _glossary or _lesson or _table or _procedure or _timeline or _chat or _magazine or _self_check or _sidenote or _external_link or _letter or _composition or _system_panel
     if _annal is not None:
         indices, markup = _annal
         blocks = dict.fromkeys(indices, "")
@@ -347,6 +376,7 @@ def build_epub(
     authored_external_link: AuthoredExternalLink | None = None,
     authored_letter: AuthoredLetter | None = None,
     authored_composition: AuthoredComposition | None = None,
+    authored_system_panel: AuthoredSystemPanel | None = None,
 ) -> str:
     """把 BookSplit 写为 EPUB 文件，返回输出路径。"""
     if reviewed_cover is not None:
@@ -356,6 +386,17 @@ def build_epub(
             raise ValueError("A reviewed cover cannot be combined with cover_path.")
     if stack_chapter_art and (authored_composition is None or inline_figure is None or chapter_watermark is None):
         raise ValueError("Stacking requires authored composition, a chapter opener, and a heading background.")
+    if authored_system_panel is not None and (
+        vertical or page_ornament == "segment" or any(layout is not None for layout in (
+            annal_record, inline_figure, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
+            authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check,
+            authored_sidenote, authored_external_link, authored_letter, authored_composition,
+        ))
+    ):
+        raise ValueError("System panel requires standalone horizontal EPUB without extra structures or segment ornaments.")
+    system_panel_blocks = (prepare_authored_system_panel(book, authored_system_panel)
+                           if authored_system_panel is not None else None)
     composition_blocks, composition_css = {}, ""
     if authored_composition is not None:
         if vertical or page_ornament == "segment" or any(layout is not None for layout in (
@@ -575,7 +616,8 @@ def build_epub(
                     + (SIDENOTE_CSS if sidenote_blocks is not None else "")
                     + (EXTERNAL_LINK_CSS if external_link_blocks is not None else "")
                     + (LETTER_CSS if letter_blocks is not None else "")
-                    + composition_css,
+                    + composition_css
+                    + (SYSTEM_PANEL_CSS if system_panel_blocks is not None else ""),
         )
     )
 
@@ -681,6 +723,8 @@ def build_epub(
             _self_check=self_check_blocks if authored_self_check is not None and ch.index == authored_self_check.chapter_index else None,
             _sidenote=sidenote_blocks if authored_sidenote is not None and ch.index == authored_sidenote.chapter_index else None,
             _composition=composition_blocks.get(ch.index),
+            _system_panel=(system_panel_blocks
+                if authored_system_panel is not None and ch.index == authored_system_panel.chapter_index else None),
             _letter=letter_blocks if authored_letter is not None and ch.index == authored_letter.chapter_index else None,
             _external_link=external_link_blocks if authored_external_link is not None and ch.index == authored_external_link.chapter_index else None,
             _watermark_credit=watermark_credit,
@@ -703,7 +747,13 @@ def build_epub(
     eb.add_item(epub.EpubNcx())
     eb.add_item(epub.EpubNav())
 
-    epub.write_epub(output_path, eb, {"raise_exceptions": True} if reviewed_cover is not None else {})
+    write_options = {"raise_exceptions": True} if reviewed_cover is not None else {}
+    if vertical:
+        # Match the native right-to-left column traversal without rewriting
+        # the language or bidi direction of any XHTML text node.
+        eb.set_direction("rtl")
+        write_options.update(spine_direction=True, package_direction=False)
+    epub.write_epub(output_path, eb, write_options)
     return output_path
 
 

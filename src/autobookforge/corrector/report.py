@@ -42,6 +42,28 @@ def build_segments(original: str, corrections: Sequence[Correction]) -> list[dic
     return segments
 
 
+def _diff_complete(original: str, corrected: str, rows: Sequence[Correction]) -> bool:
+    """Check reported edits cover the corrected text without making a second full copy."""
+    if not rows:
+        return original == corrected
+    source_pos = final_pos = 0
+    for row in sorted(rows, key=lambda c: c.start):
+        if not source_pos <= row.start <= row.end <= len(original):
+            return False
+        if original[row.start:row.end] != row.original:
+            return False
+        unchanged = original[source_pos:row.start]
+        if not corrected.startswith(unchanged, final_pos):
+            return False
+        final_pos += len(unchanged)
+        if not corrected.startswith(row.replacement, final_pos):
+            return False
+        final_pos += len(row.replacement)
+        source_pos = row.end
+    return (len(corrected) - final_pos == len(original) - source_pos
+            and corrected.startswith(original[source_pos:], final_pos))
+
+
 def build_report(
     original: str,
     corrected: str,
@@ -62,6 +84,7 @@ def build_report(
         "title": title,
         "summary": {
             "total_corrections": len(corrections),
+            "diff_complete": _diff_complete(original, corrected, corrections),
             "by_source": by_source,
             "by_category": by_category,
             "original_chars": len(original),
@@ -92,16 +115,22 @@ def to_markdown(report: dict) -> str:
         "",
         "## 统计",
         "",
-        f"- 修正总数：{s.get('total_corrections', 0)} 处",
+        f"- 已列修正：{s.get('total_corrections', 0)} 处",
         f"- 规则层（rule）：{src.get('rule', 0)} 处",
         f"- 统计层（ngram）：{src.get('ngram', 0)} 处",
         f"- 原文字数：{s.get('original_chars', 0)}",
+    ]
+    if s.get("diff_complete") is False:
+        count = s.get("withheld_corrections")
+        detail = f"（未列出 {count} 条）" if type(count) is int and count > 0 else ""
+        lines.append(f"- 明细不完整{detail}：部分修正无法可靠标回原文，请以实际修订稿为准。")
+    lines.extend([
         "",
         "## 逐条明细",
         "",
         "| 序号 | 位置 | 原文 | 修正 | 来源 | 类型 | 置信度 | 说明 |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
+    ])
     for idx, c in enumerate(report.get("corrections", []), 1):
         lines.append(
             "| {i} | {p} | {o} | {r} | {s} | {t} | {c} | {n} |".format(

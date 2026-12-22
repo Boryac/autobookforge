@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -20,9 +21,13 @@ class ParallelFolioLayoutTest(unittest.TestCase):
         with TemporaryDirectory() as temp:
             d=Path(temp)
             source=d/'study.txt'
-            source.write_text(sample('text'),encoding='utf-8')
+            payload=json.loads(sample('json'))
+            original=payload['pairs'][0]['translation']
+            long_translation=original+' '+('ناقشنا ترتيب الصفحات في المكتبة القريبة من مكان القراءة. '*20).strip()
+            payload['pairs'][0]['translation']=long_translation
+            source.write_text(sample('text').replace(original,long_translation),encoding='utf-8')
             manifest=d/'pairs.json'
-            manifest.write_text(sample('json'),encoding='utf-8')
+            manifest.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
             pairs=load_parallel_text(manifest)
             pipe=AutoBookPipeline(cache_dir=str(d/'cache'))
             def run(style):
@@ -39,6 +44,10 @@ class ParallelFolioLayoutTest(unittest.TestCase):
                     member=f'EPUB/chap_{i:04d}.xhtml'
                     self.assertEqual(styled.read(member),baseline.read(member))
                     doc=ET.fromstring(styled.read(member))
+                    head=doc.find('{*}head')
+                    for link in head.findall("{*}link[@rel='stylesheet']"):
+                        head.remove(link)
+                    self.assertFalse(head.findall("{*}link[@rel='stylesheet']"))
                     article=doc.find(".//*[@class='abf-parallel']")
                     self.assertIsNotNone(article.find('{*}h1'))
                     body=article.find(".//*[@class='chapter-body']")
@@ -57,5 +66,8 @@ class ParallelFolioLayoutTest(unittest.TestCase):
                                b'min-width: 48em',b'grid-template-columns: minmax(0, 3fr) minmax(0, 2fr)',
                                b'overflow-wrap: anywhere'):
                     self.assertIn(marker,css)
+                self.assertTrue(b'text-align: left;\n  text-align: start;' in css,'physical LTR fallback missing')
+                self.assertTrue(b'.parallel-text > p[dir="rtl"] {\n  text-align: right;\n  text-align: start;' in css,
+                                "physical RTL fallback missing")
                 self.assertNotIn(b'grid-template-columns: minmax(0, 3fr) minmax(0, 2fr)',
                                  baseline.read('EPUB/style/main.css'))

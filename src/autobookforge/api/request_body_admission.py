@@ -7,6 +7,7 @@ from .artifact_receipt import EPUB_RECEIPT_LIMIT
 from .artifact_review import REVIEW_CARD_LIMIT
 
 _UPLOAD_BYTES = 32 * 1024 * 1024 + 256 * 1024
+_FIXED_PREFLIGHT_BYTES = 12 * 1024 * 1024 + 256 * 1024
 _COMPARE_BYTES = EPUB_RECEIPT_LIMIT + 64 * 1024
 _REVIEW_BYTES = 2 * REVIEW_CARD_LIMIT + 16 * 1024
 _JOB_ROUTE = re.compile(r"/api/jobs/[^/]+/(artifact-compare|artifact-compare-spines|artifact-compare-chapters|artifact-review-response)\Z")
@@ -18,6 +19,8 @@ def _path_limit(path):
     path = path.rstrip("/")
     if path == "/api/upload":
         return _UPLOAD_BYTES
+    if path == "/api/fixed-layout-preflight":
+        return _FIXED_PREFLIGHT_BYTES
     match = _JOB_ROUTE.fullmatch(path)
     if match:
         return _REVIEW_BYTES if match[1] == "artifact-review-response" else _COMPARE_BYTES

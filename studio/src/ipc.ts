@@ -1,5 +1,5 @@
 // IPC 桥接：Tauri 运行时走 @tauri-apps/api invoke，否则回退 mock.ts，保证浏览器可跑。
-import { BUILTIN_SAMPLE } from './samples';
+import { readBuiltinSample } from './samples';
 import type {
   AssetsReportDto,
   BlockDto,
@@ -27,9 +27,7 @@ async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise
 async function ingestBook(source: string | { sampleId: string }): Promise<BookAst> {
   if (typeof source === 'string') return call<BookAst>('ingest_book', { path: source });
   if (isTauri()) return call<BookAst>('ingest_builtin_sample', { sampleId: source.sampleId });
-  if (source.sampleId !== BUILTIN_SAMPLE.source.sampleId) throw new Error('未知的内置示例稿件');
-  const { default: sample } = await import('../src-tauri/samples/river-notebook.json');
-  return structuredClone(sample as BookAst);
+  return readBuiltinSample(source);
 }
 
 export const api = {

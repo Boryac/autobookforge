@@ -68,7 +68,11 @@ it('downloads only exact verified the original opening quote and attribution aft
     const previewJson = JSON.parse(preview.querySelector('pre')!.textContent!);
     expect(anchor).not.toHaveBeenCalled();
     const download = button('下载章前引语清单 JSON')!;
+    expect(panel().querySelector('textarea')).toBeNull();
     await act(() => download.click());
+    const command = panel().querySelector<HTMLTextAreaElement>('textarea')!.value;
+    expect(command).toContain("--authored-epigraph './epigraph.json'");
+    expect(command).not.toContain(rows[0]);
     const json = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader(); reader.onload = () => resolve(String(reader.result));
       reader.onerror = reject; reader.readAsText(captured!);

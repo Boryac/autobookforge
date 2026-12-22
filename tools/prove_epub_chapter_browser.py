@@ -25,7 +25,7 @@ from validation_storage_budget import admit_proof
 CHROME = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 ALLOWED = set(("body article aside nav main section header footer address div p blockquote span b strong i em u "
                "small s cite q abbr sup sub mark pre code h1 h2 h3 h4 h5 h6 br wbr hr img figure figcaption "
-               "ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th ruby rt rp a").split())
+               "ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th ruby rt rp a details summary").split())
 VOID = {"br", "wbr", "hr", "img", "col"}
 ATTRIBUTES = {"id", "class", "lang", "dir", "role", "alt", "width", "height", "colspan", "rowspan", "hidden", "aria-hidden"}
 MEASURE = """
@@ -158,6 +158,8 @@ def frame_source(artifact: bytes, ordinal: int, with_css: bool, background_image
             kind = node.tag.removeprefix(HTML)
             require(kind in ALLOWED and depth < 64, "element outside static proof scope")
             attrs = {name: val for name, val in node.attrib.items() if name in ATTRIBUTES}
+            if kind == "details" and "open" in node.attrib:
+                attrs["open"] = "open"
             if kind == "th" and node.get("scope") in {"row", "col", "rowgroup", "colgroup"}:
                 attrs["scope"] = node.get("scope")
             if with_css and node.get("style"):

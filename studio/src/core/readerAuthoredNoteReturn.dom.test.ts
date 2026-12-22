@@ -28,6 +28,26 @@ it('opens only the selected public note via its exact final fragment and returns
     const notes=()=>prose().querySelectorAll<HTMLDetailsElement>('.authored-note');
     expect(notes()).toHaveLength(0);
     const buttons=document.querySelectorAll<HTMLButtonElement>('.pager button');
+    const reference=()=>prose().querySelector<HTMLButtonElement>('[data-reader-authored-note-reference="2"]')!;
+    const earlier=prose().querySelector<HTMLElement>('[data-paragraph="2"]')!;
+    const earlierText=earlier.textContent;
+    const position=()=>document.querySelector<HTMLOutputElement>('.pager output')?.value;
+    const earlierPage=position();
+    expect(reference()?.textContent).toContain('2');
+    expect(earlierText).not.toContain('EXACT SOURCE END');
+    const link=reference();
+    link.click();
+    expect(position()).not.toBe(earlierPage);
+    expect(document.activeElement).toBe(notes()[0].querySelector('summary'));
+    expect(notes()[0].open).toBe(true);
+    expect(notes()[1].open).toBe(false);
+    const jump=notes()[0].querySelector<HTMLButtonElement>('[data-authored-note-return]')!;
+    jump.click();
+    expect(position()).toBe(earlierPage);
+    expect(document.activeElement).toBe(prose().querySelector('[data-paragraph="2"]'));
+    expect(document.activeElement?.textContent).toBe(earlierText);
+    link.click();jump.click();
+    expect(position()).toBe(earlierPage);
     const directory=document.querySelector<HTMLDetailsElement>('[data-reader-authored-note-directory]')!;
     const selected=directory.querySelector<HTMLButtonElement>('[data-reader-authored-note-jump="two-note"]')!;
     expect([...directory.querySelectorAll('ol button')].map(item=>item.textContent)).toEqual([
@@ -44,7 +64,7 @@ it('opens only the selected public note via its exact final fragment and returns
     const [first,second]=notes();
     expect(first.previousElementSibling?.className).toBe('reader-public-translation');
     expect(second.previousElementSibling).toBe(first);
-    expect(first.open).toBe(false);
+    expect(first.open).toBe(true); // The earlier-fragment visit opened it explicitly.
     expect(second.open).toBe(true);
     expect(document.activeElement).toBe(second.querySelector('summary'));
     first.open=true;

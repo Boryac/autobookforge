@@ -5,8 +5,8 @@ import readerHtml from '../../../web/reader/index.html?raw';
 
 it('steps only to the exact adjacent authored page without loading or playing it, and focuses its heading',async()=>{
   const picture=(page:number)=>({
-    width_px:600,height_px:400,title:'Plate '+page,language:'en',
-    illustration:{rect:{x:0,y:0,width:600,height:225},asset_path:'art/plate-'+page+'.png',alt:'Exact alt '+page},
+    width_px:600,height_px:400,title:page===2?'\u0644\u0648\u062d\u0629 2':'Plate '+page,language:page===2?'ar':'en',
+    illustration:{rect:{x:0,y:0,width:600,height:225},asset_path:'art/plate-'+page+'.png',alt:page===3?'':'Exact alt '+page,decorative:page===3},
     child:{rect:{x:0,y:225,width:600,height:70},text:'Authored child '+page,font_px:24},
     parent:{rect:{x:0,y:295,width:600,height:105},text:'Authored parent '+page,font_px:20},
     cues:{child_ms:500,parent_ms:1800},
@@ -29,7 +29,14 @@ it('steps only to the exact adjacent authored page without loading or playing it
     const step=(n:number,direction:number)=>preview(n).querySelector<HTMLButtonElement>('[data-picture-page-step="'+direction+'"]');
     await vi.waitFor(()=>expect(heading(3)).toBeTruthy());
     expect(step(1,-1)).toBeNull();expect(step(3,1)).toBeNull();
-    expect(step(1,1)?.textContent).toContain('2 \u00b7 Plate 2');
+    expect(step(1,1)?.textContent).toContain('2 \u00b7 \u0644\u0648\u062d\u0629 2');
+    const indexTitle=document.querySelectorAll<HTMLElement>('.picture-index button span')[1];
+    for(const title of [indexTitle,heading(2).querySelector('span'),step(1,1)?.querySelector('span'),
+      timeline(2).querySelector('summary span'),preview(2).querySelector('.picture-transcript summary span')]){
+      expect(title?.textContent).toBe('\u0644\u0648\u062d\u0629 2');
+      expect(title?.getAttribute('lang')).toBe('ar');
+      expect(title?.getAttribute('dir')).toBe('auto');
+    }
     timeline(1).open=true;
     await vi.waitFor(()=>expect(timeline(1).querySelector('img')?.alt).toBe('Exact alt 1'));
     timeline(1).querySelector<HTMLButtonElement>('.picture-play')!.click();
@@ -43,6 +50,19 @@ it('steps only to the exact adjacent authored page without loading or playing it
     transcript.open=true;
     expect(transcript.textContent).toContain('Authored child 2');
     expect(transcript.textContent).toContain('Authored parent 2');
+    const staticPrint=preview(2).querySelector('.picture-print-transcript')!;
+    for(const scope of [transcript,staticPrint]){
+      const paragraphs=[...scope.querySelectorAll('p')];
+      expect(paragraphs).toHaveLength(3);
+      const description=paragraphs[0].querySelector('span')!;
+      expect(description.textContent).toBe('Exact alt 2');
+      expect(description.lang).toBe('ar');
+      expect(description.dir).toBe('auto');
+      expect(paragraphs.slice(1).map(p=>p.textContent)).toEqual(['Authored child 2','Authored parent 2']);
+      expect(scope.querySelector('img')).toBeNull();
+    }
+    expect(preview(3).querySelector('[data-picture-transcript-illustration]')).toBeNull();
+    expect(timeline(2).querySelector('img')).toBeNull();
     step(2,1)!.click();expect(document.activeElement).toBe(heading(3));
     step(3,-1)!.click();expect(document.activeElement).toBe(heading(2));
     expect(transcript.open).toBe(true);

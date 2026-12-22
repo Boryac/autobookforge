@@ -328,8 +328,14 @@ export function printableChapter({work,edition,chapter}, {paper}={}){
     const image=figure?'<figure><img src="'+inlineFigureSource(figure)+'" alt="'+esc(figure.alt).replace(/"/g,'&quot;')+'">'+
       '<figcaption>'+esc(figure.caption)+' <small>'+esc(figure.credit)+'</small></figcaption></figure>':'';
     const translation=publicTranslationAt(chapter,i+1);
-    const translated=translation?'<aside aria-label="公开译文"><strong>译文</strong><p lang="'+translation.language+'" dir="'+translation.direction+'">'+esc(translation.text)+'</p></aside>':'';
+    const translated=translation?'<aside lang="zh-CN" aria-label="公开译文"><strong>译文</strong><p lang="'+translation.language+'" dir="'+translation.direction+'">'+esc(translation.text)+'</p></aside>':'';
     return '<'+tag+'>'+esc(p)+'</'+tag+'>'+translated+image+(annotations.get(i+1)??[]).join('');
+  }).join('\n');
+  const pictureText=(chapter.picture_pages??[]).map(page=>{
+    const label=page.illustration.alt?'<p><strong lang="zh-CN">\u63d2\u56fe\u8bf4\u660e\uff1a</strong><span dir="auto">'+
+      esc(page.illustration.alt)+'</span></p>':'';
+    return '<section lang="'+page.language+'"><h2 dir="auto">'+esc(page.title)+'</h2>'+label+
+      page.panels.map(panel=>'<p dir="auto">'+esc(panel.text)+'</p>').join('')+'</section>';
   }).join('\n');
   const sample=edition.sample?'<p class="sample" lang="zh-CN">\u8bd5\u8bfb\u00b7\u5f53\u524d\u7ae0\u8282</p>':'';
   return '<!doctype html>\n<html lang="und"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
@@ -340,7 +346,7 @@ export function printableChapter({work,edition,chapter}, {paper}={}){
     'figure{margin:1em 0;break-inside:avoid}figure img{max-width:100%;height:auto}aside{border-inline-start:2px solid;padding-inline-start:.8em}aside h2{font-size:1em}' +
     '@media print{body{max-width:none;margin:0;padding:0}}'+pageStyle+'</style>' +
     '<main'+locale+'><header'+headerLocale+'><h1>'+esc(chapter.title)+'</h1><p>'+esc(work.title)+' \u00b7 '+esc(edition.label)+'</p>'+sample+'</header>' +
-    body+'</main></html>';
+    body+pictureText+'</main></html>';
 }
 
 
@@ -358,6 +364,62 @@ export function readerChapterHeadings(chapter){
     }
     return [{paragraph,level,label}];
   }).sort((a,b)=>a.paragraph-b.paragraph);
+}
+
+/** Explicit authored content languages; companion translations do not label source text. */
+export function sourceLanguagesInChapter(chapter){
+  const declared=new Set();
+  const add=language=>{
+    if(typeof language!=='string')return;
+    const tag=language.toLowerCase();
+    if(tag!=='und'&&tag!=='zxx')declared.add(tag);
+  };
+  if(chapter.paragraphs.length)add(chapter.language);
+  for(const page of chapter.picture_pages)add(page.language);
+  return declared;
+}
+
+export const MAX_READER_BIBLIOGRAPHY_BYTES=512*1024;
+
+/** Select explicit public bibliographic fields from one already validated local edition. */
+export function readerEditionBibliography(catalog,workId,editionId,binding=null){
+  const work=catalog.works.find(item=>item.id===workId);
+  const edition=work?.editions.find(item=>item.id===editionId);
+  const author=work&&catalog.authors.find(item=>item.id===work.author);
+  if(!edition||!author)return null;
+  const tags=new Set();
+  for(const chapter of edition.chapters){
+    for(const tag of sourceLanguagesInChapter(chapter))tags.add(tag);
+  }
+  const record={type:'abf-reader-edition-bibliography',version:1,
+    work_id:work.id,title:work.title,author_id:author.id,author:author.name,
+    edition_id:edition.id,edition_label:edition.label,format:edition.format,scope:edition.sample?'trial':'full',
+    declared_source_languages:[...tags].sort(),
+  };
+  if(isIssueCatalogBinding(binding,catalog)&&binding.edition===edition){
+    const bound={...record,catalog_sha256:binding.sha256};
+    if(new TextEncoder().encode(JSON.stringify(bound,null,2)+'\n').length<=MAX_READER_BIBLIOGRAPHY_BYTES)return bound;
+  }
+  return record;
+}
+
+/** Verify exact metadata correspondence to the already verified local package; not publisher identity. */
+export function verifyReaderEditionBibliography(raw,catalog,binding,workId){
+  const invalid=()=>Error('\u4e66\u76ee\u65e0\u6548\uff0c\u6216\u4e0e\u5df2\u6838\u5bf9\u7684\u672c\u5730 Reader \u7248\u672c\u4e0d\u5339\u914d\u3002');
+  if(typeof raw!=='string'||raw.length>MAX_READER_BIBLIOGRAPHY_BYTES||
+    new TextEncoder().encode(raw).length>MAX_READER_BIBLIOGRAPHY_BYTES||!isIssueCatalogBinding(binding,catalog))throw invalid();
+  let input;
+  try{input=JSON.parse(raw);}catch{throw invalid();}
+  if(!input||typeof input!=='object'||Array.isArray(input))throw invalid();
+  const expected=readerEditionBibliography(catalog,workId,binding.edition.id,binding);
+  const keys=expected&&Object.keys(expected);
+  const tokens=/"(?:[^"\\]|\\[\s\S])*"(\s*:)?/g;
+  if(!expected?.catalog_sha256||Object.keys(input).length!==keys.length||
+    Array.from(raw.matchAll(tokens)).filter(match=>match[1]).length!==keys.length||
+    keys.some(key=>!Object.hasOwn(input,key)||(key==='declared_source_languages'
+      ? !Array.isArray(input[key])||input[key].length!==expected[key].length||input[key].some((tag,index)=>tag!==expected[key][index])
+      : input[key]!==expected[key])))throw invalid();
+  return expected;
 }
 
 /** Filter only displayed bibliographic identity, never manuscript or personal text. */

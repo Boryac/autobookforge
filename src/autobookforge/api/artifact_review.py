@@ -47,11 +47,24 @@ def _parse(raw: bytes, schema: str, keys: frozenset) -> dict:
     return data
 
 
-def make_review_request(payload: bytes, expected_sha256: str) -> dict:
+def make_review_requests(payload: bytes, expected_sha256: str, count: int) -> list[dict]:
+    if type(count) is not int or not 1 <= count <= 5:
+        raise ReviewCardError("Too many review requests.")
     inspect_epub_spine(payload, expected_sha256)
-    return {"schema": REQUEST_SCHEMA, "request_id": token_hex(16), "epub_sha256": expected_sha256,
-            "epub_bytes": len(payload), "scope": "whole_epub"}
+    seen = set()
+    requests = []
+    for _ in range(count):
+        request_id = token_hex(16)
+        if request_id in seen:
+            raise ReviewCardError("Distinct review request IDs required.")
+        seen.add(request_id)
+        requests.append({"schema": REQUEST_SCHEMA, "request_id": request_id, "epub_sha256": expected_sha256,
+                         "epub_bytes": len(payload), "scope": "whole_epub"})
+    return requests
 
+
+def make_review_request(payload: bytes, expected_sha256: str) -> dict:
+    return make_review_requests(payload, expected_sha256, 1)[0]
 
 def parse_review_request(raw: bytes) -> dict:
     return _parse(raw, REQUEST_SCHEMA, _COMMON)

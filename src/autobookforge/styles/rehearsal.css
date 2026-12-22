@@ -1,0 +1,99 @@
+/* Rehearsal / 排演: a complete script measure and a separate prose measure.
+ * Stage directions align with spoken text without getting a generated speaker.
+ * The DOM and small-screen reading flow remain cue, speech, then directions.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.7;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) > .abf-script {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 53rem;
+  margin-inline: auto;
+  padding-inline: .8rem;
+  padding-inline: clamp(.8rem, 2.8vw, 1.4rem);
+}
+.abf-script > h1.chapter-title,
+.abf-script > h1.volume-title,
+.abf-script > h2.section-title {
+  margin: 1.4em 0 .85em;
+  padding-block-end: .48em;
+  border-block-end: thin solid currentColor;
+  font-family: var(--abf-font-title, "Noto Sans CJK SC", sans-serif);
+  font-size: 1.62em;
+  font-weight: 620;
+  letter-spacing: .03em;
+  line-height: 1.38;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+.abf-script > h1.volume-title { font-size: 1.85em; }
+.abf-script > h2.section-title { font-size: 1.27em; }
+.abf-script > h1[class]::before,
+.abf-script > h1[class]::after,
+.abf-script > h2[class]::before,
+.abf-script > h2[class]::after { content: none; }
+.abf-script > .chapter-body { min-width: 0; }
+.abf-script > .chapter-body > p {
+  max-width: 34em;
+  margin: .6em auto;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+.abf-script > .chapter-body > .dramatic-script {
+  --rehearsal-cue-width: clamp(7rem, 21%, 11rem);
+  --rehearsal-gutter: 1.3rem;
+  padding-block: .45em;
+  border-block: thin solid currentColor;
+  margin-block: 1.2em;
+}
+.abf-script .dramatic-script > .script-turn {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding-block: .44em .69em;
+}
+.abf-script .dramatic-script .script-turn > p {
+  margin: 0;
+  min-width: 0;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+.abf-script .dramatic-script .script-turn > .script-cue {
+  margin-block-end: .24em;
+  font-family: var(--abf-font-title, "Noto Sans CJK SC", sans-serif);
+  line-height: 1.42;
+  break-after: avoid;
+}
+.abf-script .dramatic-script > .script-stage {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: .45em 0 .67em;
+  padding: .3em .65em;
+  border-inline-start: thin solid currentColor;
+  font-size: .96em;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-script .dramatic-script > .script-turn {
+      display: grid;
+      grid-template-columns: minmax(0, var(--rehearsal-cue-width)) minmax(0, 1fr);
+      column-gap: var(--rehearsal-gutter);
+      align-items: start;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-script .dramatic-script > .script-stage {
+      margin-inline-start: calc(var(--rehearsal-cue-width) + var(--rehearsal-gutter));
+    }
+  }
+}

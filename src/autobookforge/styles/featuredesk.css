@@ -1,0 +1,109 @@
+/* Feature Desk / 特写: headline band, photo lane, and single story lane.
+ * Keep the native header → figure/caption → copy sequence. No crop, no
+ * generated copy, and no article fragmentation into multiple text columns.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.76;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 58rem;
+  margin-inline: auto;
+  padding-inline: .85rem;
+  padding-inline: clamp(.85rem, 2.8vw, 1.55rem);
+}
+h1.chapter-title {
+  max-width: 30em;
+  margin: 1.5em auto 1.05em;
+  font-size: 1.5em;
+  line-height: 1.43;
+  font-weight: 600;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { min-width: 0; }
+.chapter-body > p {
+  max-width: 34em;
+  margin: .58em auto;
+  text-align: left;
+  text-align: start;
+}
+.chapter-body > .abf-magazine-feature { min-width: 0; margin-block: 1.45em 1.7em; }
+.chapter-body > .abf-magazine-feature > header {
+  margin: 0 0 .9em;
+  padding: .62em 0 .72em;
+  border-block-start: thin solid currentColor;
+  border-block-end: thin solid currentColor;
+}
+.chapter-body .abf-magazine-feature .abf-feature-kicker {
+  font-size: .91em;
+  font-weight: 600;
+  letter-spacing: .045em;
+}
+.chapter-body .abf-magazine-feature .abf-feature-headline {
+  margin-block: .2em .24em;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.42em;
+  font-size: clamp(1.42em, 1.1em + 1vw, 2em);
+  line-height: 1.35;
+  font-weight: 650;
+  text-wrap: balance;
+  text-align: left;
+  text-align: start;
+}
+.chapter-body .abf-magazine-feature .abf-feature-deck {
+  max-width: 35em;
+  font-size: 1.04em;
+  font-weight: 500;
+  line-height: 1.57;
+}
+.chapter-body .abf-magazine-feature .abf-feature-byline { font-size: .9em; }
+.chapter-body > .abf-magazine-feature > .abf-chapter-figure {
+  min-width: 0;
+  margin: 0 0 .95em;
+}
+.chapter-body > .abf-magazine-feature > .abf-chapter-figure > img {
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+.chapter-body .abf-magazine-feature figcaption {
+  margin-block: .48em 0;
+  font-size: .91em;
+  line-height: 1.58;
+  text-align: left;
+  text-align: start;
+}
+.chapter-body > .abf-magazine-feature > .abf-feature-copy {
+  min-width: 0;
+  max-width: 35em;
+  margin-inline: auto;
+  column-count: 1;
+  column-width: auto;
+  column-rule: none;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-magazine-feature > .abf-feature-copy > p {
+  margin-block: 0 .62em;
+  text-indent: 0;
+  text-align: left;
+  text-align: start;
+  break-inside: auto;
+}
+@media screen and (min-width: 50em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body > .abf-magazine-feature {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+      column-gap: 1.75em;
+      align-items: start;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body > .abf-magazine-feature > header {
+      grid-column: 1 / -1;
+    }
+  }
+}

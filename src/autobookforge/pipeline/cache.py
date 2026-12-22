@@ -14,7 +14,7 @@ from zlib import crc32
 
 from ..corrector.rule_engine import Correction, CorrectionResult
 
-CACHE_VERSION = "v1"
+CACHE_VERSION = "v2"
 MAX_DISK_ENTRY_BYTES = 8 * 1024 * 1024
 # Existing root-level JSON stays readable and is not retired. New writes add
 # at most 256 MiB of payload across these slots; occupied slots never turn over.
@@ -37,7 +37,8 @@ class CorrectionCache:
     @staticmethod
     def make_key(text: str, level: int) -> str:
         h = hashlib.sha256()
-        h.update(f"{CACHE_VERSION}|{level}|".encode("utf-8"))
+        version = CACHE_VERSION if level >= 2 else "v1"
+        h.update(f"{version}|{level}|".encode("utf-8"))
         h.update(text.encode("utf-8"))
         return h.hexdigest()
 
@@ -62,7 +63,9 @@ class CorrectionCache:
             if len(raw) <= limit:
                 data = json.loads(raw.decode("utf-8"))
                 if isinstance(data["text"], str) and isinstance(data["corrections"], list):
-                    return CorrectionResult(data["text"], [Correction(**c) for c in data["corrections"]])
+                    withheld = data.get("withheld_corrections", 0)
+                    if type(withheld) is int and withheld >= 0:
+                        return CorrectionResult(data["text"], [Correction(**c) for c in data["corrections"]], withheld)
         except Exception:
             pass
         return None
@@ -108,7 +111,11 @@ class CorrectionCache:
                 if index:
                     yield ", "
                 yield from encoder.iterencode(correction.as_dict())
-            yield "]}"
+            yield "]"
+            if result.withheld_corrections:
+                yield ', "withheld_corrections": '
+                yield from encoder.iterencode(result.withheld_corrections)
+            yield "}"
 
         try:
             encoded = bytearray()

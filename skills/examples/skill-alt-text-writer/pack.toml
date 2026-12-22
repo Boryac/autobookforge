@@ -1,0 +1,9 @@
+name = "skill-alt-text-writer"
+version = "1.0.0"
+domain = "editorial"
+output_schema = "author-structure-choice-v1"
+author = "AutoBookForge Community"
+license = "MIT"
+description = "仅从作者备选图像替代文本中选编号。"
+tags = ["author-review", "accessibility", "local-preflight"]
+min_engine = "0.1.0"

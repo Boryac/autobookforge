@@ -1,0 +1,95 @@
+/* Practice Folio / 习读. Keep the native authored question, ordered options
+ * and details answer in that order, with two reading zones only on wide
+ * horizontal screens. The stylesheet never decides or conceals an answer.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.78;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 53rem;
+  margin-inline: auto;
+  padding-inline: .82rem;
+  padding-inline: clamp(.82rem, 2.7vw, 1.45rem);
+}
+h1.chapter-title {
+  max-width: 28em;
+  margin: 1.45em auto 1.05em;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.56em;
+  font-weight: 620;
+  line-height: 1.4;
+  text-indent: 0;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { min-width: 0; }
+.chapter-body > p {
+  max-width: 34em;
+  margin-block: .52em .68em;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-self-check {
+  box-sizing: border-box;
+  max-width: 46rem;
+  min-width: 0;
+  margin: 1.35em auto 1.55em;
+  padding: .7em .18em;
+  border-block: thin solid currentColor;
+}
+.chapter-body > .abf-self-check > h2 {
+  margin: 0 0 .75em;
+  padding-block-end: .48em;
+  border-block-end: thin solid currentColor;
+  border-block-end-color: color-mix(in srgb, currentColor 48%, transparent);
+  font-family: var(--abf-font-title, "Noto Sans CJK SC", sans-serif);
+  font-size: 1.24em;
+  line-height: 1.47;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-self-check > ol {
+  min-width: 0;
+  margin-block: 0 .82em;
+  padding-inline-start: 1.45em;
+  list-style-type: decimal;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-self-check > ol > li {
+  margin: 0;
+  padding-block: .28em .42em;
+  padding-inline-start: .22em;
+  border-block-end: thin solid currentColor;
+  border-block-end-color: color-mix(in srgb, currentColor 28%, transparent);
+}
+.chapter-body > .abf-self-check > details {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: .55em .7em .65em;
+  border: thin solid currentColor;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-self-check > details > summary:focus {
+  outline: thin solid currentColor;
+  outline-offset: .18em;
+}
+.chapter-body > .abf-self-check > details[open] > summary { margin-block-end: .52em; }
+.chapter-body > .abf-self-check > details > p { margin-block: .43em 0; text-indent: 0; }
+@media screen and (min-width: 48em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body > .abf-self-check {
+      display: grid;
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      column-gap: 1.45em;
+      align-items: start;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-self-check > h2 { grid-column: 1 / -1; }
+  }
+}

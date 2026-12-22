@@ -125,3 +125,47 @@ class FixedLayoutEditionTest(unittest.TestCase):
                     build_fixed_layout_edition(save(bad),target)
                 self.assertFalse(target.exists())
             self.assertEqual(result.read_bytes(),frozen)
+
+    def test_exact_authored_child_ruby_preserves_native_order_and_bounds(self):
+        guide=Path("docs/FIXED-LAYOUT-EDITION.md").read_text(encoding="utf8")
+        fence=chr(96)*3
+        first,second=guide.split(fence+"json\n")[1:3]
+        data=json.loads(first.split("\n"+fence,1)[0])
+        data["pages"][0].update(json.loads(second.split("\n"+fence,1)[0]))
+        child=data["pages"][0]["reading_zones"]["child"]
+        child["text"]="潮水到来，石阶露出。"
+        child["ruby"]=[{"start":0,"base":"潮","reading":"cháo"},{"start":1,"base":"水","reading":"shuǐ"}]
+        with TemporaryDirectory() as scratch:
+            d=Path(scratch)
+            for page,blob in zip(data["pages"],[png((900,420)),png((600,600))],strict=True):
+                (d/page["png"]).write_bytes(blob)
+                page["sha256"]=sha256(blob).hexdigest()
+            manifest=d/"pages.json"
+            def save(payload):
+                manifest.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf8")
+                return manifest
+            artifact=build_fixed_layout_edition(save(data),d/"ruby.epub")
+            self.assertTrue(check_epub_structure(str(artifact))["ok"])
+            with ZipFile(artifact) as z:
+                page=ET.fromstring(z.read("EPUB/chap_0000.xhtml"))
+                paragraph=page.find(".//{*}section[@class='abf-fixed-reading-zone abf-fixed-zone-child abf-fixed-with-ruby']/{*}p")
+                rubies=paragraph.findall("{*}ruby")
+                self.assertEqual([r.text for r in rubies],["潮","水"])
+                self.assertEqual([r.findtext("{*}rt") for r in rubies],["cháo","shuǐ"])
+                self.assertEqual(rubies[1].tail,"到来，石阶露出。")
+                self.assertIsNone(page.find(".//{*}section[@class='abf-fixed-reading-zone abf-fixed-zone-parent']/{*}p/{*}ruby"))
+                styles=z.read("EPUB/fixed-layout.css")
+                self.assertIn(b".abf-fixed-with-ruby",styles)
+                self.assertIn(b".abf-fixed-zone-child { font-size: 20px;",styles)
+                self.assertIn(b"ruby-align: center",styles)
+                self.assertIn(b"background: #f2f4ef",styles)
+            for case in ("wrong-base","overlap","small-box","parent","long-reading"):
+                invalid=deepcopy(data);zones=invalid["pages"][0]["reading_zones"]
+                if case=="wrong-base": zones["child"]["ruby"][0]["base"]="风"
+                elif case=="overlap": zones["child"]["ruby"].append({"start":0,"base":"潮水","reading":"cháo shuǐ"})
+                elif case=="small-box": zones["child"]["box"]["height"]=72
+                elif case=="parent": zones["parent"]["ruby"]=[{"start":0,"base":"先","reading":"xiān"}]
+                else: zones["child"]["ruby"][0]["reading"]="a"*41
+                with self.assertRaises(ValueError):
+                    build_fixed_layout_edition(save(invalid),d/(case+".epub"))
+                self.assertFalse((d/(case+".epub")).exists())

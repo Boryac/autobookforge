@@ -24,7 +24,7 @@ families:
   - name: vol_di
     kind: volume
     priority: 100
-    pattern: '^第\s*([0-9〇零一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]{1,8})\s*[卷部篇]\s*(?:[　\s:：、.．\-—]*(.{0,40}))?$'
+    pattern: '^第\s*([0-9０-９〇零一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]{1,8})\s*[卷部篇]\s*(?:[　\s:：、.．\-—]*(.{0,40}))?$'
     number_group: 1
     title_group: 2
     label: '第{}卷'
@@ -41,7 +41,7 @@ families:
   - name: chap_special
     kind: chapter
     priority: 94
-    pattern: '^(序章|序言|序|楔子|引子|尾声|终章|后记|後記|番外|完本感言|作者的话|作者的話|完结感言)\s*[:：、.．]?\s*(.{0,34})$'
+    pattern: '^(?:前言|序言|序章|序|楔子|引子|尾声|终章|后记|後記|跋|致谢|致謝)(?:\s*[:：]\s*.{1,34})?$|^(序章|序言|序|楔子|引子|尾声|终章|后记|後記|番外|完本感言|作者的话|作者的話|完结感言)\s*[:：、.．]?\s*(.{0,34})$'
     number_group: 0
     title_group: 0
     label: '{}'
@@ -49,7 +49,7 @@ families:
   - name: chap_di
     kind: chapter
     priority: 92
-    pattern: '^第\s*([0-9〇零一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]{1,8})\s*[章回]\s*(?:[　\s:：、.．\-—]*(.{0,40}))?$'
+    pattern: '^第\s*([0-9０-９〇零一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]{1,8})\s*[章回]\s*(?:[　\s:：、.．\-—]*(.{0,40}))?$'
     number_group: 1
     title_group: 2
     label: '第{}章'
@@ -57,7 +57,7 @@ families:
   - name: chap_zhang_en
     kind: chapter
     priority: 88
-    pattern: '^(?:Chapter|CHAPTER|chapter)\s*([0-9]{1,4})\s*[.、:：\-]?\s*(.{0,56})$'
+    pattern: '^(?:Chapter|CHAPTER|chapter)\s*([0-9０-９]{1,4})(?![0-9０-９])\s*[.．、:：\-]?\s*(.{0,56})$'
     number_group: 1
     title_group: 2
     label: 'Chapter {}'

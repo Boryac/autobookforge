@@ -20,6 +20,7 @@ div[class^="abf-indent-"]:not(.abf-vertical) > .abf-parallel {
   font-size: 1.58em;
   font-weight: 620;
   line-height: 1.38;
+  text-align: left;
   text-align: start;
   text-indent: 0;
   overflow-wrap: anywhere;
@@ -31,6 +32,7 @@ div[class^="abf-indent-"]:not(.abf-vertical) > .abf-parallel {
   max-width: 36em;
   margin-block: .65em;
   margin-inline: auto;
+  text-align: left;
   text-align: start;
   text-indent: 0;
   overflow-wrap: anywhere;
@@ -47,9 +49,15 @@ div[class^="abf-indent-"]:not(.abf-vertical) > .abf-parallel {
 .abf-parallel .chapter-body > .parallel-text > p {
   margin: 0;
   min-width: 0;
+  text-align: left;
   text-align: start;
   text-indent: 0;
   overflow-wrap: anywhere;
+}
+/* Keep the native RTL paragraph right-aligned if logical start is unsupported. */
+.abf-parallel .chapter-body > .parallel-text > p[dir="rtl"] {
+  text-align: right;
+  text-align: start;
 }
 .abf-parallel .chapter-body > .parallel-text > .parallel-source {
   font-size: 1.05em;

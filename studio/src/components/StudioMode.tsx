@@ -3,8 +3,18 @@ import { api, isTauri } from '../ipc';
 import { preflightBlockMessage, studioEpubOptions } from '../core/preflight';
 import { uniqueChapterIndex, useStudio, type DraftImportOrigin } from '../state/store';
 import { BUILTIN_SAMPLE } from '../samples';
+import { StudioSamplePracticeDownload } from './StudioSamplePracticeDownload';
 import { StudioChapterBatchMove } from './StudioChapterBatchMove';
+import { StudioFixedLayoutPlan } from './StudioFixedLayoutPlan';
+import { StudioLocalEpubSeries } from './StudioLocalEpubSeries';
+import { StudioEditorialDesignGate } from './StudioEditorialDesignGate';
+import { StudioAuthorStructureSkills } from './StudioAuthorStructureSkills';
+import { StudioCorrectionEvidence } from './StudioCorrectionEvidence';
+import { StudioGoldReviewPacket } from './StudioGoldReviewPacket';
+import { StudioOfflineRuleReview } from './StudioOfflineRuleReview';
+import { StudioChapterWatermarks } from './StudioChapterWatermarks';
 import { StudioAuthoredComposition } from './StudioAuthoredComposition';
+import { StudioAuthoredGlossary } from './StudioAuthoredGlossary';
 import { StudioAuthoredSidenote } from './StudioAuthoredSidenote';
 import { OutlineTree } from './OutlineTree';
 import { PreviewPane } from './PreviewPane';
@@ -359,6 +369,7 @@ export function StudioMode() {
             onClick={() => finishMarkdownImport(staged, true)}>应用已预览书稿</button>
         </section>}
         <p className="abf-hint">桌面版可读取本地 TXT、Markdown 或 EPUB 路径；网页演示不会读取本地文件。</p>
+        <StudioSamplePracticeDownload />
     </>;
   }
 
@@ -369,6 +380,13 @@ export function StudioMode() {
         <p className="abf-hint">先导入一份稿件，查看 AST 大纲、校对 Diff，并运行出版前体检。</p>
         {renderImportForm()}
         <StudioDraftStarter apply={book => acceptImportedBook(book, 'authored')} />
+        <StudioOfflineRuleReview />
+        <StudioCorrectionEvidence />
+        <StudioGoldReviewPacket />
+        <StudioAuthorStructureSkills />
+        <StudioEditorialDesignGate />
+        <StudioLocalEpubSeries />
+        <StudioFixedLayoutPlan />
         <PortableStudioDraft apply={book => acceptImportedBook(book, 'portable')} />
       </div>
     );
@@ -472,6 +490,13 @@ export function StudioMode() {
       <StudioCommandPalette commands={commands} />
       <StudioImportProvenance />
       <BookMetadataEditor source={ast} />
+      <StudioOfflineRuleReview />
+      <StudioCorrectionEvidence />
+      <StudioGoldReviewPacket />
+      <StudioAuthorStructureSkills />
+      <StudioEditorialDesignGate />
+      <StudioLocalEpubSeries />
+      <StudioFixedLayoutPlan />
       <StudioDraftStarter apply={book => acceptImportedBook(book, 'authored')} />
       <PortableStudioDraft apply={book => acceptImportedBook(book, 'portable')} />
 
@@ -495,7 +520,9 @@ export function StudioMode() {
             undoChapterStructure={undoChapterStructure} onSelectChapter={id => { setDraftTarget(null); setSelectedChapter(id); }} />
           <StudioParagraphAppender source={ast} chapter={chapter} />
           <StudioAuthoredSidenote source={ast} chapter={chapter} />
+          <StudioAuthoredGlossary ast={ast} />
           <StudioAuthoredComposition source={ast} />
+          <StudioChapterWatermarks source={ast} />
           <StudioChapterBatchMove source={ast} />
           <OutlineTree selectedId={chapter?.id ?? null} onSelect={id => {
             setDraftTarget(null);

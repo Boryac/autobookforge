@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { StudioPythonPreviewHandoff } from './StudioPythonPreviewHandoff';
 import { useStudio } from '../state/store';
 import type { BookAst } from '../types';
 import {
@@ -10,7 +11,7 @@ import {
 
 const labels: Record<CompositionKind, string> = {
   chat: '对话气泡', epigraph: '章前引语', interview: '访谈', letter: '书信', 'self-check': '自查题',
-  sidenote: '旁注', timeline: '时间线', verse: '诗节', procedure: '技术流程', 'reference-table': '双列参考表',
+  sidenote: '旁注', timeline: '时间线', verse: '诗节', procedure: '技术流程', 'reference-table': '双列参考表', 'system-panel': '系统面板',
 };
 
 type Draft = { current: () => boolean; selections: StoredCompositionSelection[] };
@@ -19,6 +20,7 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
   const { dirty, importOrigin, busy, captureStudioBuild } = useStudio();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [version, setVersion] = useState<CompositionVersion>('v1');
+  const [sourceName, setSourceName] = useState('');
   const [rawRows, setRawRows] = useState<string[] | null>(null);
   const [chapter, setChapter] = useState('');
   const [kind, setKind] = useState<CompositionKind | ''>('');
@@ -33,15 +35,16 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
   if (!eligible) return null;
 
   const needsOriginal = version === 'v2' && !rawRows;
+  const systemNeedsOriginal = kind === 'system-panel' && !rawRows;
   const group = active?.selections.filter(row => row.index === Number(chapter)) ?? [];
 
   function invalidateReview() { latestFile.current++; setReview(null); setMessage(''); }
   async function readOriginal(file?: File) {
-    if (!active?.current() || !rows || version !== 'v2' || busy) return;
+    if (!active?.current() || !rows || busy) return;
     const token = ++latestFile.current;
     const valid = () => token === latestFile.current && active.current();
-    setReview(null); setMessage(''); setChapter(''); setKind(''); setRawRows(null);
-    setDraft({ ...active, selections: [] });
+    setReview(null); setMessage(''); setChapter(''); setKind(''); setRawRows(null); setSourceName('');
+    if (version === 'v2') setDraft({ ...active, selections: [] });
     if (!file) return;
     try {
       if (!file.name.toLowerCase().endsWith('.txt') || file.size > MAX_COMPOSITION_TXT_BYTES) throw new Error();
@@ -49,7 +52,7 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
       if (!valid()) return;
       const original = verifyCompositionOriginal(source, rows, bytes);
       if (!original) throw new Error();
-      setRawRows(original);
+      setRawRows(original); setSourceName(file.name);
       setMessage('已核对原始 TXT 的所有非空行，可以选择无重叠的子清单。');
     } catch {
       if (valid()) setMessage('原始 TXT 须是 2 MiB 内的 UTF-8 文件，所有非空行必须与当前已导入书稿严格一致。');
@@ -59,7 +62,7 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
   async function upload(file?: File) {
     const token = ++latestFile.current;
     setReview(null); setMessage('');
-    if (!file || !kind || chapter === '' || !active?.current() || !rows || needsOriginal || busy) return;
+    if (!file || !kind || chapter === '' || !active?.current() || !rows || needsOriginal || systemNeedsOriginal || busy) return;
     const index = Number(chapter), selectedChapter = source.chapters[index];
     const valid = () => token === latestFile.current && active.current();
     if (active.selections.length >= MAX_COMPOSITION_PLACEMENTS ||
@@ -76,8 +79,8 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
       if (!valid()) return;
       const selection = parseCompositionChild(kind, file.name, bytes);
       if (!selection) { setMessage('子清单格式、字段或字节数与所选版式不匹配。'); return; }
-      if (!selectedChapter || !childMatchesChapter(rows, selection, index)) {
-        setMessage('子清单章号不符，或所选原文不在该章唯一匹配。未添加。');
+      if (!selectedChapter || !childMatchesChapter(rows, selection, index, selectedChapter)) {
+        setMessage('子清单章号或章题不符，或所选原文不在该章唯一匹配。未添加。');
         return;
       }
       if (active.selections.reduce((size, prior) => size + prior.bytes, selection.bytes) > 192 * 1024) {
@@ -111,14 +114,14 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
 
   return <section aria-label="组合版式父清单" style={{ overflowWrap: 'anywhere' }}>
     <button type="button" className="abf-btn tiny" aria-expanded={!!active} disabled={busy} onClick={() => {
-      invalidateReview(); setChapter(''); setKind(''); setRawRows(null); setVersion('v1');
+      invalidateReview(); setChapter(''); setKind(''); setRawRows(null); setSourceName(''); setVersion('v1');
       setDraft(active ? null : { current: captureStudioBuild(), selections: [] });
     }}>组装组合版式清单</button>
     {active && <>
       <p>选择 2–12 份子清单，且至少两种版式。章号从 0 开始；子清单的章号与原文必须与当前未编辑的 TXT 匹配。Studio 不猜测 Python 分章。</p>
       <label>组合规则 <select value={version} disabled={busy} onChange={event => {
         if (!active.current()) return;
-        invalidateReview(); setChapter(''); setKind(''); setRawRows(null);
+        invalidateReview(); setChapter(''); setKind(''); setRawRows(null); setSourceName('');
         setDraft({ ...active, selections: [] });
         setVersion(event.currentTarget.value === 'v2' ? 'v2' : 'v1');
       }}>
@@ -126,8 +129,9 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
         <option value="v2">v2 · 允许指定的同章组合</option>
       </select></label>
       <p className="abf-hint">切换组合规则将清除当前选择。{version === 'v1' && source.chapters.length === 1 ? '单章需要显式选择 v2 才能组合。' : ''}</p>
-      {version === 'v2' && rows && <>
-        <p>只允许以下同章组合，各子清单不得使用同一行：{COMPOSITION_V2_PAIRS.map(([a, b]) => labels[a] + '＋' + labels[b]).join('、')}。</p>
+      {rows && <>
+        {version === 'v2' && <p>只允许以下同章组合，各子清单不得使用同一行：{COMPOSITION_V2_PAIRS.map(([a, b]) => labels[a] + '＋' + labels[b]).join('、')}。</p>}
+        {version === 'v1' && <p>系统面板必须核对完整原始 TXT。其他 v1 版式可选做此核对，以生成本地命令。</p>}
         <label>核对完整原始 TXT <input type="file" accept=".txt,text/plain" disabled={busy}
           onChange={event => { void readOriginal(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} /></label>
       </>}
@@ -149,8 +153,9 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
           {(Object.keys(labels) as CompositionKind[]).map(value => <option value={value} key={value} disabled={version === 'v2' && group.length > 0 &&
             (group.length !== 1 || !compositionPairAllowed(group[0].kind, value))}>{labels[value]}</option>)}
         </select></label>
+        {systemNeedsOriginal && <p role="status">系统面板需先核对完整原始 TXT，之后再选择章号和子清单。</p>}
         <label>选择并核对子清单 <input type="file" accept=".json,application/json"
-          disabled={busy || needsOriginal || chapter === '' || kind === '' || active.selections.length >= MAX_COMPOSITION_PLACEMENTS}
+          disabled={busy || needsOriginal || systemNeedsOriginal || chapter === '' || kind === '' || active.selections.length >= MAX_COMPOSITION_PLACEMENTS}
           onChange={event => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} /></label>
         {active.selections.length > 0 && <ul aria-label="已核对的子清单">
           {active.selections.map(row => <li key={row.name}>
@@ -179,6 +184,7 @@ export function StudioAuthoredComposition({ source }: { source: BookAst }) {
           })}</ol>
           <p>请把 design.json 和所有子清单放在同一目录，保持所示文件名。无法从 Studio 验证目录或 Python 最终分章；Python CLI 会重新读取并核对实际原稿。</p>
           <button type="button" disabled={busy} onClick={download}>下载组合父清单 design.json</button>
+          {sourceName && <StudioPythonPreviewHandoff sourceName={sourceName} mode="composition" children={review.placements.map(row => row.selection)} />}
         </section>}
       </>}
       {message && <p role="status">{message}</p>}

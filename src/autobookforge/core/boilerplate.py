@@ -56,6 +56,50 @@ _SEP_LINE_RE = re.compile(r"^[\s\-=*_~·—─━#=]{4,}$")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
+_NOTICE_RE = re.compile(
+    r"^(?:©|ISBN(?:-1[03])?(?:\b|[：:])|CC(?:0| (?:BY[\w-]*|0))\b|"
+    r"(?:copyright|all rights reserved|creative commons|legal notice|disclaimer|attribution)\b|"
+    r"(?:【|\[)?(?:版权(?:说明|声明|信息)?|著作权(?:声明)?|免责声明|授权协议|许可协议|"
+    r"来源|出处|插图来源|图片来源|转载自|署名)(?:】|\]|[：:]|\s|$)|版权归|版权所有)",
+    re.IGNORECASE,
+)
+_SPOKEN_URL_RE = re.compile(
+    r'^(?:他说|她说|我说|他说道|她说道|我说道|'
+    r'(?:he|she|i|they)\s+(?:said|wrote|asked))\s*[:：,，]',
+    re.IGNORECASE,
+)
+_QUOTED_OR_LINK_RE = re.compile(r'“[^“”]*”|「[^「」]*」|『[^『』]*』|"[^"]*"|\[[^\[\]]+\]\([^()]*\)')
+_DIRECT_AD_INTROS = (
+    "更多精彩", "全文免费阅读", "请收藏本站", "记住本站", "本站网址",
+    "电子书下载", "全集下载", "加入书友交流群", "欢迎加入书友交流群", "广告：", "广告:",
+)
+
+
+_VERBATIM_CITATION_RE = re.compile(r"^(?:引文|原文|原文引录|逐字引文)\s*[：:]")
+
+
+def is_verbatim_editorial_line(s: str) -> bool:
+    """Recognize authored notice/citation markers, not ordinary dialogue or inferred quotes."""
+    s = s.lstrip()
+    return bool(_NOTICE_RE.match(s) or _VERBATIM_CITATION_RE.match(s))
+
+
+def is_protected_watermark_line(s: str, cfg: AdConfig) -> bool:
+    """Keep explicit rights/credits and clearly authored link contexts out of ad processing."""
+    if is_verbatim_editorial_line(s) or any(word and word in s for word in cfg.protect_words):
+        return True
+    if _SPOKEN_URL_RE.match(s):
+        return bool(URL_RE.search(s) or _BARE_HOST_RE.search(s))
+    if s.lstrip(" 　【[（(").startswith(_DIRECT_AD_INTROS):
+        return False
+    for quote in _QUOTED_OR_LINK_RE.finditer(s):
+        part = quote.group()
+        if URL_RE.search(part) or _BARE_HOST_RE.search(part):
+            if sum(1 for fragment in cfg.promo_fragments if fragment and fragment in s) < 2:
+                return True
+    return False
+
+
 def _has_at_most_ten_cjk(s: str) -> bool:
     for count, _ in enumerate(_CJK_RE.finditer(s), 1):
         if count > 10:
@@ -117,7 +161,7 @@ def looks_like_watermark(s: str, cfg: AdConfig) -> bool:
     n = len(s)
     if _SEP_LINE_RE.match(s):
         return True
-    if any(w and w in s for w in cfg.protect_words):
+    if is_protected_watermark_line(s, cfg):
         return False
 
     if URL_RE.search(s) or _BARE_HOST_RE.search(s):
@@ -159,7 +203,7 @@ def looks_like_watermark(s: str, cfg: AdConfig) -> bool:
 
 def strip_inline_watermarks(s: str, cfg: AdConfig) -> str:
     """剥离段落内部的 URL 与句尾站点名，保留正文。"""
-    if not s:
+    if not s or is_protected_watermark_line(s, cfg):
         return s
     out = URL_RE.sub("", s)
     out = _BARE_HOST_RE.sub("", out)
@@ -197,11 +241,14 @@ _TITLE_AUTHOR_RE = re.compile(
 )
 _BRACKET_TITLE_RE = re.compile(r"^[《〈]\s*(?P<title>[^》〉]{1,48})\s*[》〉]\s*(?P<rest>.*)$")
 _ANGLE_TITLE_RE = re.compile(r"^[<＜]\s*(?P<title>[^>＞]{1,48})\s*[>＞]\s*(?P<rest>.*)$")
-_AUTHOR_ONLY_RE = re.compile(r"^(?:作者|著者|原\s*著|BY|by|By|作\s*者)\s*[:：]?\s*(?P<author>.{1,36})$")
+# English BY must be a complete label, not part of Hobby, Byron, etc.
+_BY_LABEL = r"(?<![^\W_])(?i:by)(?:\s*[:：]\s*|\s+)"
+_AUTHOR_LABEL = rf"(?:(?:作者|著者|原\s*著|作\s*者)\s*[:：]?\s*|{_BY_LABEL})"
+_AUTHOR_ONLY_RE = re.compile(rf"^{_AUTHOR_LABEL}(?P<author>.{{1,36}})$")
 _TAG_LINE_RE = re.compile(r"^(?:属性分类|标签|题材|类型|分类|关键词|内容标签|风格)\s*[:：]\s*(?P<tags>.{1,90})$")
 _PAREN_TAG_RE = re.compile(r"^[（(]\s*(?P<tags>[^)）]{1,80})\s*[)）]\s*$")
 _SUMMARY_RE = re.compile(r"^(?:简介|内容简介|作品简介|文案|摘要|题记)\s*[:：]?\s*(?P<text>.{0,300})$")
-_BY_TAIL_RE = re.compile(r"\s*(?:BY|by|By)\s*[:：]?\s*(?P<author>[^（(\[【]{1,30}).*$")
+_BY_TAIL_RE = re.compile(rf"\s*{_BY_LABEL}(?P<author>[^（(\[【]{{1,30}}).*$")
 _JUNK_BRACKET_RE = re.compile(r"\[[^\]]{0,20}\]|【[^】]{0,20}】|（[^）]{0,20}）|\([^)]{0,20}\)")
 
 
@@ -235,7 +282,7 @@ def split_tags(text: str) -> list[str]:
         p = p.strip("　 ·、.．-—()（）【】[]")
         if not p:
             continue
-        p = re.sub(r"^(?:BY|by|By)\s*", "", p)
+        p = re.sub(rf"^{_BY_LABEL}", "", p)
         if len(p) > 8:
             m = _TAG_ALLOW.search(p)
             if m:
@@ -269,7 +316,6 @@ def _clean_author(raw: str) -> str:
     a = re.split(r"[/／|｜,，、;；]", a)[0]
     a = re.sub(r"[\s\-_·]+$", "", a)
     a = a.strip("　 :：")
-    a = re.sub(r"^(?:BY|by|By)\s*", "", a)
     for _ in range(3):
         stripped = re.sub(
             r"(科幻|言情|都市|玄幻|武侠|历史|悬疑|灵异|同人|完结|番外|上部|中部|下部|全集|全本|"
@@ -301,7 +347,7 @@ def _filename_meta(filename: str) -> tuple[str, str, list[str]]:
         title = _clean_title(mta.group("title"))
 
     # 2) 作者：作者：xxx / BY xxx
-    am = re.search(r"(?:作者|著者|原著|作\s*者|BY|by|By)\s*[:：]?\s*(?P<a>[^（(\[【,，。;；]{1,30})", body or stem)
+    am = re.search(rf"{_AUTHOR_LABEL}(?P<a>[^（(\[【,，。;；]{{1,30}})", body or stem)
     if am:
         author = _clean_author(am.group("a"))
     elif mta:
@@ -314,7 +360,7 @@ def _filename_meta(filename: str) -> tuple[str, str, list[str]]:
 
     # 4) 书名兜底
     if not title:
-        head = re.split(r"(?:作者|著者|原著|BY|by)\s*[:：]?", stem)[0]
+        head = re.split(_AUTHOR_LABEL, stem, maxsplit=1)[0]
         head = re.sub(r"[（(][^)）]{0,90}[)）]", "", head)
         title = _clean_title(head)
 
@@ -349,11 +395,14 @@ def parse_meta(
         if scanned > 30:
             break
 
+        if is_verbatim_editorial_line(s):
+            continue
         consumed_here = False
 
         m = _TITLE_AUTHOR_RE.match(s)
         if m:
-            t = _clean_title(m.group("title"))
+            marked_title = _BRACKET_TITLE_RE.match(s) or _ANGLE_TITLE_RE.match(s)
+            t = marked_title.group("title").strip() if marked_title else _clean_title(m.group("title"))
             a = _clean_author(m.group("author"))
             if t and 1 <= len(t) <= 48:
                 meta.title = t
@@ -368,13 +417,13 @@ def parse_meta(
                 break
             mb = _BRACKET_TITLE_RE.match(s) or _ANGLE_TITLE_RE.match(s)
             if mb and len(s) <= 60:
-                t = _clean_title(mb.group("title"))
+                t = mb.group("title").strip()
                 # 仅在尚无更可信标题时采用，避免正文里的《...》覆盖真实书名
                 if t and 1 <= len(t) <= 48 and not meta.title:
                     meta.title = t
                     meta.source = "content"
                 rest = mb.group("rest") or ""
-                am = re.search(r"(?:作者|著者|BY|by|By)\s*[:：]?\s*(?P<a>[^（(\[【]{1,30})", rest)
+                am = re.search(rf"{_AUTHOR_LABEL}(?P<a>[^（(\[【]{{1,30}})", rest)
                 if am:
                     meta.author = _clean_author(am.group("a")) or meta.author
                 tags = split_tags(rest)

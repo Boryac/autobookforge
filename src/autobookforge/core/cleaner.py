@@ -3,7 +3,7 @@
 处理顺序（严格）：
 
   1. 统一换行符          ``\\r\\n`` / ``\\r`` -> ``\\n``
-  2. 去噪              去除零宽字符、行内多余空白与行尾空白
+  2. 去噪              移除 BOM 残留、行内多余空白与行尾空白
   3. 元信息摘除        《书名》作者：xxx / 属性分类：xxx 等解析为元数据后移除
   4. 水印清除          站点行、URL 行、推广导流语整行删除；段内 URL / 句尾站点名就地剥离
   5. 标题保护          章节标记行与场景短标题行不参与断行合并、不加缩进
@@ -25,13 +25,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
-from .boilerplate import AdConfig, BookMeta, looks_like_watermark, parse_meta, strip_inline_watermarks
-from .markers import default_families
+from .boilerplate import (
+    AdConfig, BookMeta, is_verbatim_editorial_line, looks_like_watermark, parse_meta, strip_inline_watermarks,
+)
+from .markers import SCENE_PROSE_PREFIXES, default_families
 from .textutil import (
     DEFAULT_CHAPTER_PATTERNS,
     DEFAULT_VOLUME_PATTERNS,
     SENTENCE_END_CHARS,
-    ZERO_WIDTH_CHARS,
     compile_patterns,
     matches_any,
 )
@@ -108,7 +109,7 @@ def _looks_like_scene_title(s: str, prev_blank: bool, next_blank: bool) -> bool:
         return False
     if _SCENE_BAD_TAIL.search(s) or _SCENE_BAD_ANY.search(s):
         return False
-    if s[0] in "。，、：；！？…（）()［］【】〔〕“”\"'《》〈〉":
+    if s[0] in SCENE_PROSE_PREFIXES:
         return False
     if not re.search(r"[\u4e00-\u9fff]", s):
         return False
@@ -164,8 +165,9 @@ def prepare(
     cfg = ad_config or AdConfig()
 
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    for ch in ZERO_WIDTH_CHARS:
-        text = text.replace(ch, "")
+    # U+200C/U+200D carry script/glyph semantics; U+200B/U+2060/U+00AD
+    # are explicit break hints. Remove only the legacy BOM artifact.
+    text = text.replace("\ufeff", "")
 
     raw_lines = text.split("\n")
     stats.lines_in = len(raw_lines)
@@ -176,6 +178,7 @@ def prepare(
 
     # ---- 逐行筛选 ------------------------------------------------------- #
     kept: list[str] = []
+    verbatim: set[int] = set()
     for i, raw in enumerate(raw_lines):
         if i in consumed:
             stats.meta_removed += 1
@@ -185,6 +188,8 @@ def prepare(
         if not s:
             kept.append("")
             continue
+        if smart_linebreak and is_verbatim_editorial_line(s):
+            verbatim.add(len(kept))
         if i in preserve_exact_rows:
             kept.append(s)
             continue
@@ -234,8 +239,9 @@ def prepare(
                 prev_blank = True
             i += 1
             continue
-        if not is_head and smart_linebreak:
-            while not _ends_sentence(s) and i + 1 < n and kept[i + 1] and not flags[i + 1]:
+        if not is_head and smart_linebreak and i not in verbatim:
+            while (not _ends_sentence(s) and i + 1 < n and kept[i + 1]
+                   and not flags[i + 1] and i + 1 not in verbatim):
                 i += 1
                 s += kept[i]
                 stats.lines_merged += 1

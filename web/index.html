@@ -53,9 +53,40 @@
       </div>
 
       <!-- 步骤视图：结果 -->
+      <details id="fixedLayoutCheck" class="layout-candidates">
+        <summary>固定版式绘本：检查清单（不导出）</summary>
+        <p id="fixedLayoutHint">独立于 TXT 转书。选择固定页 JSON 和其引用的静态 PNG，服务器只检查声明的页框、图注、亲子阅读区及儿童注音，不生成 EPUB 或画面。清单 ≤24 KiB，1–4 张 PNG，每张 ≤4 MiB、合计 ≤12 MiB；Web 像素上限 800 万。</p>
+        <label class="field" for="fixedLayoutManifest">固定页 JSON 清单</label>
+        <input type="file" id="fixedLayoutManifest" accept=".json,application/json" aria-describedby="fixedLayoutHint">
+        <label class="field" for="fixedLayoutPngs">清单所列 PNG（可多选）</label>
+        <input type="file" id="fixedLayoutPngs" accept=".png,image/png" multiple aria-describedby="fixedLayoutHint">
+        <button type="button" class="chip" id="btnFixedLayoutCheck">检查固定版式输入</button>
+        <p id="fixedLayoutStatus" role="status" style="overflow-wrap:anywhere"></p>
+        <p id="fixedLayoutCli" hidden>如要另行导出，请在这些文件所在的本地目录手动运行： <code></code></p>
+      </details>
+
+      <details class="layout-candidates" id="goldReviewPacket">
+        <summary>查看本地金牌精校报告 JSON</summary>
+        <p id="goldReviewPacketHint">选择最多 2 MiB 的现有报告，只在此浏览器中读取，不上传文件、不重新检查原稿。</p>
+        <label class="field" for="goldReviewPacketFile">精校报告文件</label>
+        <input type="file" id="goldReviewPacketFile" accept=".json,application/json" aria-describedby="goldReviewPacketHint">
+        <p id="goldReviewPacketStatus" role="status"></p>
+        <div id="goldReviewPacketResult" hidden>
+          <p>报告声明的原稿指纹（未经核验）：<code id="goldReviewSourceSha" style="overflow-wrap:anywhere"></code></p>
+          <p>报告声明的原稿大小：<span id="goldReviewSourceBytes"></span> 字节</p>
+          <table>
+            <caption>报告中的检查状态与覆盖范围</caption>
+            <thead><tr><th scope="col">检查</th><th scope="col">状态</th><th scope="col">覆盖</th></tr></thead>
+            <tbody id="goldReviewPacketChecks"></tbody>
+          </table>
+          <p>已收集不表示没有问题。此处只显示报告摘要，不显示原稿、引用片段或详细建议；仍须人工审阅。</p>
+        </div>
+      </details>
+
       <div class="stage-view hidden" id="viewResult">
         <p id="epubCheckNotice" role="status" style="overflow-wrap:anywhere" hidden></p>
         <p id="outputFormatsNotice" role="status" hidden></p>
+        <p id="correctionEvidenceNotice" role="status" hidden></p>
         <section id="punctuationAdvice" aria-labelledby="punctuationAdviceTitle" hidden>
           <h3 id="punctuationAdviceTitle">成对标点建议（不自动修改）</h3>
           <p id="punctuationAdviceBasis"></p>
@@ -188,12 +219,45 @@
 
         <div class="field">
           <span>排版风格</span>
-          <div class="seg seg-wrap" id="segStyle">
-            <button data-value="minimal">简约</button>
-            <button data-value="literary" class="on">文艺</button>
-            <button data-value="business">商务</button>
-            <button data-value="classic">古籍</button>
-            <button data-value="guoxue">国学</button>
+          <div id="segStyle" class="layout-picker">
+            <div class="seg seg-wrap" role="group" aria-label="常用排版">
+              <button type="button" data-value="minimal" aria-pressed="false">简约</button>
+              <button type="button" data-value="literary" class="on" aria-pressed="true">文艺</button>
+              <button type="button" data-value="business" aria-pressed="false">商务</button>
+              <button type="button" data-value="classic" aria-pressed="false">古籍</button>
+              <button type="button" data-value="guoxue" aria-pressed="false">国学</button>
+            </div>
+            <details class="layout-candidates">
+              <summary>候选版式（可选）</summary>
+              <p>按书稿结构选择。候选不代表已通过出版、印刷或阅读器验收；选择版式不会自动添加图表、对白标记或译文。</p>
+              <div class="seg seg-wrap layout-candidate-grid" role="group" aria-label="候选排版">
+                <button type="button" data-value="marginal" data-layout-candidate aria-pressed="false"><span>旁题</span><small>宽屏章题入侧栏，正文独立成列。</small></button>
+                <button type="button" data-value="openfolio" data-layout-candidate aria-pressed="false"><span>开页</span><small>已指定的章首图与章题同区，正文另起阅读区。</small></button>
+                <button type="button" data-value="doublecolumn" data-layout-candidate aria-pressed="false"><span>双栏</span><small>宽屏正文双栏，窄屏保持单栏顺序。</small></button>
+                <button type="button" data-value="versefolio" data-layout-candidate aria-pressed="false"><span>诗笺</span><small>已标注诗行与诗节有独立的窄幅阅读区。</small></button>
+                <button type="button" data-value="stepmanual" data-layout-candidate aria-pressed="false"><span>工序</span><small>宽屏把既有步骤标题与说明分区。</small></button>
+                <button type="button" data-value="atlasfolio" data-layout-candidate aria-pressed="false"><span>图录</span><small>宽屏让选定插图与原图注并排。</small></button>
+                <button type="button" data-value="taleschat" data-layout-candidate aria-pressed="false"><span>话语</span><small>明确标注的对白呈气泡，保留发言顺序。</small></button>
+                <button type="button" data-value="registryfolio" data-layout-candidate aria-pressed="false"><span>展册</span><small>正文和原生参考表使用不同栏宽。</small></button>
+                <button type="button" data-value="largeprint" data-layout-candidate aria-pressed="false"><span>大字</span><small>相对字号放大的单栏，不锁定阅读器缩放。</small></button>
+                <button type="button" data-value="parallelfolio" data-layout-candidate aria-pressed="false"><span>译读</span><small>已配对的原文与译文，宽屏并排、窄屏依序阅读。</small></button>
+                <button type="button" data-value="rehearsal" data-layout-candidate aria-pressed="false"><span>排演</span><small>已标注剧本在宽屏分角色提示栏，窄屏按原顺序阅读。</small></button>
+                <button type="button" data-value="lightserial" data-layout-candidate aria-pressed="false"><span>轻文</span><small>正文居中；明确选定的系统面板宽屏加宽，窄屏按原序排列。</small></button>
+                <button type="button" data-value="criticalfolio" data-layout-candidate aria-pressed="false"><span>笺注</span><small>已选章节尾注宽屏分栏，窄屏接在正文后，保留往返链接。</small></button>
+                <button type="button" data-value="featuredesk" data-layout-candidate aria-pressed="false"><span>特写</span><small>已选图文用全幅标题区与独立图注；宽屏图文并排，窄屏顺排。</small></button>
+                <button type="button" data-value="letterdesk" data-layout-candidate aria-pressed="false"><span>书札</span><small>已选书信宽屏分日期侧栏与正文；已选时间线按日期呈现。</small></button>
+                <button type="button" data-value="anthology" data-layout-candidate aria-pressed="false"><span>选集</span><small>已识别的卷首、篇目和下级标题使用各自的阅读栏宽与留白。</small></button>
+                <button type="button" data-value="columnleaf" data-layout-candidate aria-pressed="false"><span>竖笺</span><small>需开启竖排；短篇和诗歌使用较窄的纵向阅读栏，版式仅在 EPUB 中核验。</small></button>
+                <button type="button" data-value="lexiconfolio" data-layout-candidate aria-pressed="false"><span>词目</span><small>明确选中的词条链接至书末；宽屏词目与释义并排，窄屏顺序堆叠。</small></button>
+                <button type="button" data-value="practicefolio" data-layout-candidate aria-pressed="false"><span>习读</span><small>明确指定的自测题横跨阅读栏；宽屏并排选项与答案解析。答案随 EPUB 提供。</small></button>
+              </div>
+            </details>
+            <p id="layoutSelection" class="layout-selection" role="status">当前版式：文艺</p>
+            <div id="layoutStructure" hidden>
+              <p class="layout-selection" id="layoutStructureHint" role="status"></p>
+              <button type="button" class="chip" id="layoutPickManifest" hidden>选择对应清单</button>
+              <button type="button" class="chip" id="layoutCheckManifest" aria-controls="authoredPreflightStatus" hidden>检查选段（不导出）</button>
+            </div>
           </div>
         </div>
 
@@ -222,6 +286,30 @@
           <input type="file" id="authoredVerseFile" accept=".json,application/json" aria-describedby="dramaticScriptHint">
           <label for="scholarlyNoteFile">章末注释清单（可选，可与诗行并用）</label>
           <input type="file" id="scholarlyNoteFile" accept=".json,application/json" aria-describedby="dramaticScriptHint">
+          <label for="referenceTableFile">参考表清单（可选，不能与其他清单合用）</label>
+          <input type="file" id="referenceTableFile" accept=".json,application/json" aria-describedby="referenceTableHint">
+          <small id="referenceTableHint">选择本地 UTF-8 JSON，最多 16 KiB；仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="systemPanelFile">系统面板清单（可选，不能与其他清单合用）</label>
+          <input type="file" id="systemPanelFile" accept=".json,application/json" aria-describedby="systemPanelHint">
+          <small id="systemPanelHint">UTF-8 JSON 不超过 12 KiB，核对原稿中的准确章名、面板标题和 1–8 行，不自动识别或生成。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredSelfCheckFile">自测清单（可选，不能与其他清单合用）</label>
+          <input type="file" id="authoredSelfCheckFile" accept=".json,application/json" aria-describedby="authoredSelfCheckHint">
+          <small id="authoredSelfCheckHint">UTF-8 JSON 不超过 16 KiB；声明一道题、2–6 个选项、答案及解析，并匹配原稿。答案随 EPUB 提供，不适用于保密考试。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredGlossaryFile">词汇表清单（可选，不能与其他清单合用）</label>
+          <input type="file" id="authoredGlossaryFile" accept=".json,application/json" aria-describedby="authoredGlossaryHint">
+          <small id="authoredGlossaryHint">UTF-8 JSON 不超过 32 KiB；1–6 个术语，每项需填写定义及 1–3 处原稿中可唯一定位的章节和完整段落。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <label for="authoredChatFile">对白清单（可选，不能与其他清单合用）</label>
+          <input type="file" id="authoredChatFile" accept=".json,application/json" aria-describedby="authoredChatHint">
+          <small id="authoredChatHint">UTF-8 JSON 不超过 16 KiB；2–8 轮，发言人和正文必须与原稿匹配，左右由作者声明。仅单独横排 EPUB，关闭 LLM 和分节页饰。</small>
+          <details class="layout-candidates" id="compositionUpload">
+            <summary>上传整书结构清单（可选）</summary>
+            <p id="compositionUploadHint">选择原生 v1 或 v2 主清单，以及其中列出的 2–12 份子清单。文件名须完全一致；不允许多选其他文件。主清单 ≤12 KiB，子清单合计 ≤192 KiB。只支持单独横排 EPUB，关闭 LLM 和分节页饰。先运行下方的选段检查（不会导出），再确认同一稿件、清单和设置。</p>
+            <label for="authoredCompositionFile">整书主清单 JSON</label>
+            <input type="file" id="authoredCompositionFile" accept=".json,application/json" aria-describedby="compositionUploadHint">
+            <label for="authoredCompositionChildren">主清单引用的全部子清单 JSON</label>
+            <input type="file" id="authoredCompositionChildren" accept=".json,application/json" multiple aria-describedby="compositionUploadHint">
+            <label id="compositionApprovalLabel" hidden><input type="checkbox" id="compositionApprovalCheck"> 我确认用这次检查通过的稿件、清单和设置导出 EPUB。</label>
+          </details>
           <small id="dramaticScriptHint">仅支持单独导出 EPUB，不可使用逻辑页纹样；上传不超过 16 KiB 的 UTF-8 JSON。</small>
           <p class="hint">UTF-8 JSON，不超过 16 KiB；仅支持 EPUB，不与分段纹样并用。选段须在处理后的章节中唯一、连续出现。</p>
         </div>
@@ -297,7 +385,7 @@
 
         <div class="action-bar">
           <button type="button" class="chip chip-block" id="btnAuthoredPreflight">检查选段（不导出）</button>
-          <p id="authoredPreflightStatus" role="status"></p>
+          <p id="authoredPreflightStatus" role="status" tabindex="-1"></p>
           <button class="btn-primary" id="btnStart">开始处理</button>
           <button class="chip chip-block" id="btnReset">重新选择文件</button>
         </div>

@@ -354,6 +354,46 @@ class EditorialDesignGateTests(unittest.TestCase):
                 self.assertFalse(failed["publication_approved"])
 
 
+    def test_rejects_new_css_hiding_on_actual_spine_prose_but_not_decorative_or_unmatched_rules(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "proof.epub"
+            build_epub(BookSplit("Visibility proof", [Chapter(0, "Real title", "An authored paragraph.\nA second authored paragraph.")]),
+                       str(path), title_page=False, page_ornament="none")
+            original = path.read_bytes()
+
+        def check(candidate, baseline=original):
+            dossier = {"baseline_sha256": digest(baseline), "candidate_sha256": digest(candidate),
+                       "visual_verdict": "operator_reviewed_no_veto", "inline_assets": []}
+            return evaluate(baseline, candidate, encoded(dossier), lambda *_: self.fail("No asset evidence"))
+
+        def css(added, raw=original):
+            return mutate(raw, "main.css", lambda data: data + b"\n" + added)
+
+        for label, candidate in (
+            ("linked native prose", css(b".chapter-body > p{display:none!important}")),
+            ("document ancestor", css(b"html{visibility:hidden}")),
+            ("media condition", css(b"@media(max-width:480px){.chapter-body p{opacity:0%}}")),
+            ("inline source", mutate(original, "chap_0000.xhtml", lambda data: data.replace(
+                b"<p>An authored", b'<p style="opacity:0">An authored', 1))),
+        ):
+            self.assertNotEqual(candidate, original)
+            result = check(candidate)
+            self.assertEqual(result["state"], "hold", result)
+            self.assertIn("literal CSS concealment", result["reasons"][0], label)
+            self.assertFalse(result["publication_approved"])
+
+        ordinary = css(b'p{color:teal;opacity:.8} p::before{display:none} '
+                       b'.absent{display:none} br{display:none} /* p{display:none} */')
+        self.assertEqual(check(ordinary)["state"], "eligible_for_editor_review")
+        restored = css(b"p{display:none;display:block} h1{opacity:0;opacity:1} .chapter-body {visibility:hidden;visibility:visible}")
+        self.assertEqual(check(restored)["state"], "eligible_for_editor_review")
+        important = css(b"p{display:none!important;display:block}")
+        self.assertEqual(check(important)["state"], "hold")
+        previously_hidden = css(b".chapter-body > p{display:none}")
+        same_text_and_old_choice = css(b"h1 { letter-spacing:.02em }", previously_hidden)
+        self.assertEqual(check(same_text_and_old_choice, previously_hidden)["state"], "eligible_for_editor_review")
+
+
     def test_cli_returns_non_publishable_evidence_and_no_updates(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

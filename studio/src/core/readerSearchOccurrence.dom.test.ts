@@ -7,7 +7,10 @@ it('labels repeated matches distinctly, associates individual excerpts, and focu
   document.body.innerHTML=new DOMParser().parseFromString(readerHtml,'text/html').body.innerHTML;
   const repeated='EARLY needle FIRST CONTEXT '+ 'filler '.repeat(122)+'LATER needle SECOND CONTEXT';
   const raw={version:1,authors:[{id:'author',name:'Fixture'}],works:[{id:'book',title:'Book',author:'author',editions:[
-    {id:'sample',label:'Trial',format:'web',sample:true,chapters:[{id:'one',title:'Chapter',paragraphs:[repeated]}]},
+    {id:'sample',label:'Trial',format:'web',sample:true,chapters:[
+      {id:'one',title:'Chapter',paragraphs:[repeated]},
+      {id:'two',title:'Next chapter',paragraphs:['CROSS needle THIRD CONTEXT']},
+    ]},
     {id:'full',label:'Full',format:'web',sample:false,chapters:[{id:'other',title:'Private chapter',paragraphs:['HIDDEN needle']}]},
   ]}]};
   history.replaceState(null,'','#read/book/sample/one');
@@ -27,7 +30,7 @@ it('labels repeated matches distinctly, associates individual excerpts, and focu
     panel.open=true;query().value='needle';
     query().form!.dispatchEvent(new SubmitEvent('submit',{cancelable:true}));
     const results=[...panel.querySelectorAll<HTMLButtonElement>('ol button')];
-    expect(results).toHaveLength(2);
+    expect(results).toHaveLength(3);
     expect(results[0].textContent).toMatch(/\u7b2c 1 \u5904\u5339\u914d$/);
     expect(results[1].textContent).toMatch(/\u7b2c 2 \u5904\u5339\u914d$/);
     const snippets=results.map(button=>document.getElementById(button.getAttribute('aria-describedby')!)!);
@@ -42,7 +45,7 @@ it('labels repeated matches distinctly, associates individual excerpts, and focu
     expect(mark().parentElement?.textContent).toContain('SECOND CONTEXT');
     expect(mark().parentElement?.textContent).not.toContain('FIRST CONTEXT');
     expect(document.activeElement).toBe(mark().parentElement);
-    expect(scroll.mock.contexts.at(-1)).toBe(document.activeElement);
+    expect(scroll.mock.contexts[scroll.mock.contexts.length - 1]).toBe(document.activeElement);
     const position=()=>document.querySelector<HTMLOutputElement>('.pager output')!.value;
     const secondPage=position();
     results[0].focus();results[0].click();
@@ -50,6 +53,31 @@ it('labels repeated matches distinctly, associates individual excerpts, and focu
     expect(mark().parentElement?.textContent).not.toContain('SECOND CONTEXT');
     expect(position()).not.toBe(secondPage);
     expect(document.activeElement).toBe(mark().parentElement);
+    const back=()=>document.querySelector<HTMLButtonElement>('[data-reader-return-search-result]')!;
+    expect(back().hidden).toBe(false);
+    back().click();
+    expect(document.activeElement).toBe(results[0]);
+    expect(back().hidden).toBe(true);
+    results[2].focus();results[2].click();
+    await vi.waitFor(()=>expect(location.hash).toBe('#read/book/sample/two'));
+    await vi.waitFor(()=>expect(document.activeElement?.textContent).toContain('THIRD CONTEXT'));
+    expect(back().hidden).toBe(false);
+    expect(location.href).not.toContain('needle');
+    back().click();
+    await vi.waitFor(()=>expect(location.hash).toBe('#read/book/sample/one'));
+    await vi.waitFor(()=>expect(query().closest('details')?.open).toBe(true));
+    const restored=query().closest('details')!;
+    const reopened=[...restored.querySelectorAll<HTMLButtonElement>('ol button')];
+    expect(restored.open).toBe(true);
+    expect(query().value).toBe('needle');
+    expect(reopened).toHaveLength(3);
+    expect(document.activeElement).toBe(reopened[2]);
+    expect(back().hidden).toBe(true);
+    reopened[0].click();
+    expect(back().hidden).toBe(false);
+    query().value='FIRST CONTEXT';
+    query().form!.dispatchEvent(new SubmitEvent('submit',{cancelable:true}));
+    expect(back().hidden).toBe(true);
     expect(fetcher).toHaveBeenCalledTimes(1);
   }finally{
     if(descriptor)Object.defineProperty(HTMLElement.prototype,'scrollIntoView',descriptor);

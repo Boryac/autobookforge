@@ -123,7 +123,7 @@ class AdmissionTest(unittest.IsolatedAsyncioTestCase):
                     path="/api"+node.args[0].value.replace("{job_id}","test-id")
                     found.append(path)
                     self.assertIsNotNone(gate.request_body_limit(scope(path)))
-        self.assertEqual(len(found),5)
+        self.assertEqual(len(found),6)
         self.assertLess(gate.request_body_limit(scope("/api/jobs/id/artifact-review-response")),
                         gate.request_body_limit(scope("/api/jobs/id/artifact-compare")))
         main=ast.parse((root/"main.py").read_text(encoding="utf-8"))

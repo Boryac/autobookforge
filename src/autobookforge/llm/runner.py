@@ -42,6 +42,7 @@ class LLMRunReport:
     usage: dict = field(default_factory=dict)
     cost: dict = field(default_factory=dict)
     design: dict = field(default_factory=dict)
+    design_proposal: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -57,6 +58,7 @@ class LLMRunReport:
             "usage": self.usage,
             "cost": self.cost,
             "design": self.design,
+            "design_proposal": self.design_proposal,
             "notes": self.notes,
         }
 
@@ -80,7 +82,6 @@ class LLMRunner:
         self.tier: BudgetTier = get_tier(self.settings.budget)
         self.results: dict[str, TaskResult] = {}
         self.notes: list[str] = []
-        self.design: dict = {}
 
     # -- 状态 --
     @property
@@ -195,10 +196,9 @@ class LLMRunner:
             res = TaskResult(task="cover_params", ok=False, notes=[f"封面设计参数生成失败（已回退内置封面）：{exc}"])
         res.data.setdefault("baseline_chars", sum(len(getattr(c, "content", "") or "") for c in chapters))
         self.results["cover_params"] = res
-        design = res.data.get("design") or {}
-        if design:
-            self.design = design
-        return design, res
+        # The first tuple member historically instructs the exporter to
+        # render a cover. No model response has that authority.
+        return {}, res
 
     # -- 汇总 --
     def _task_dicts(self) -> dict:
@@ -307,6 +307,7 @@ class LLMRunner:
         }
 
     def report(self) -> LLMRunReport:
+        cover_result = self.results.get("cover_params")
         rep = LLMRunReport(
             enabled=bool(self.settings.enabled),
             configured=bool(self.settings.configured),
@@ -318,7 +319,7 @@ class LLMRunner:
             tasks=self._task_dicts(),
             usage=self.usage.as_dict(),
             cost=self.cost_report() if self.settings.active else {},
-            design=self.design,
+            design_proposal=cover_result.data.get("design_proposal", {}) if cover_result else {},
             notes=list(self.notes),
         )
         for t in self.results.values():

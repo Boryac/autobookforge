@@ -33,6 +33,10 @@ from .authored_sidenote import (
     AuthoredSidenote, SIDENOTE_CSS, SIDENOTE_MANIFEST_BYTES, authored_sidenote_rows,
     parse_authored_sidenote, prepare_authored_sidenote,
 )
+from .authored_system_panel import (
+    AuthoredSystemPanel, SYSTEM_PANEL_CSS, SYSTEM_PANEL_MANIFEST_BYTES, expected_system_panel_rows,
+    parse_authored_system_panel, prepare_authored_system_panel,
+)
 from .authored_timeline import (
     AuthoredTimeline, TIMELINE_CSS, TIMELINE_MANIFEST_BYTES, authored_timeline_rows,
     parse_authored_timeline, prepare_authored_timeline,
@@ -66,6 +70,7 @@ _CHILD_PARSERS = {
     "reference-table": (parse_reference_table, REFERENCE_TABLE_MANIFEST_BYTES),
     "self-check": (parse_authored_self_check, SELF_CHECK_MANIFEST_BYTES),
     "sidenote": (parse_authored_sidenote, SIDENOTE_MANIFEST_BYTES),
+    "system-panel": (parse_authored_system_panel, SYSTEM_PANEL_MANIFEST_BYTES),
     "timeline": (parse_authored_timeline, TIMELINE_MANIFEST_BYTES),
     "verse": (parse_authored_verse, AUTHORED_VERSE_MAX_BYTES),
 }
@@ -78,6 +83,7 @@ _PREPARERS = {
     ReferenceTable: (prepare_reference_table, expected_reference_table_rows, TABLE_CSS),
     AuthoredSelfCheck: (prepare_authored_self_check, authored_self_check_rows, SELF_CHECK_CSS),
     AuthoredSidenote: (prepare_authored_sidenote, authored_sidenote_rows, SIDENOTE_CSS),
+    AuthoredSystemPanel: (prepare_authored_system_panel, expected_system_panel_rows, SYSTEM_PANEL_CSS),
     AuthoredTimeline: (prepare_authored_timeline, authored_timeline_rows, TIMELINE_CSS),
     AuthoredVerse: (prepare_verse, expected_verse_rows, VERSE_CSS),
 }
@@ -89,8 +95,8 @@ _DEVICES = {"con", "prn", "aux", "nul", *(f"{prefix}{i}" for prefix in ("com", "
 class CompositionPlacement:
     chapter_title: str
     selection: (AuthoredChat | AuthoredEpigraph | AuthoredInterview | AuthoredLetter
-                | AuthoredProcedure | AuthoredSelfCheck | AuthoredSidenote | AuthoredTimeline
-                | AuthoredVerse | ReferenceTable)
+                | AuthoredProcedure | AuthoredSelfCheck | AuthoredSidenote | AuthoredSystemPanel
+                | AuthoredTimeline | AuthoredVerse | ReferenceTable)
 
 
 @dataclass(frozen=True)

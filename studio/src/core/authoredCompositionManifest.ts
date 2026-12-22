@@ -1,13 +1,14 @@
 import type { BookAst, ChapterDto } from '../types';
+import { MAX_SYSTEM_PANEL_BYTES } from './authoredSystemPanelManifest';
 import { validAuthoredManifestLine as line } from './authoredSidenoteManifest';
 
 export const COMPOSITION_CHILD_LIMITS = {
   chat: 16, epigraph: 8, interview: 24, letter: 24, 'self-check': 16,
-  sidenote: 16, timeline: 16, verse: 16, procedure: 16, 'reference-table': 16,
+  sidenote: 16, timeline: 16, verse: 16, procedure: 16, 'reference-table': 16, 'system-panel': MAX_SYSTEM_PANEL_BYTES / 1024,
 } as const;
 export type CompositionKind = keyof typeof COMPOSITION_CHILD_LIMITS;
 export type StudioCompositionSelection = {
-  kind: CompositionKind; name: string; index: number; bytes: number; rows: string[];
+  kind: CompositionKind; name: string; index: number; bytes: number; rows: string[]; chapterTitle?: string;
 };
 export type StoredCompositionSelection = StudioCompositionSelection & { chapter: ChapterDto };
 
@@ -137,6 +138,9 @@ function extractRows(kind: CompositionKind, data: unknown): string[] | null {
           !data.rows.every(row => cells(row, 160))) return null;
       return [data.caption, data.header.join(' | '), ...data.rows.map(row => row.join(' | '))];
     }
+    case 'system-panel':
+      return exactRecord(data, ['chapter_index', 'chapter_title', 'title', 'rows']) && boundedLine(data.chapter_title, 90) &&
+        boundedLine(data.title, 100) && boundedRows(data.rows, 1, 8, 320) ? [data.title, ...data.rows] : null;
     case 'interview': {
       if (!exactRecord(data, ['chapter_index', 'exchanges']) || !Array.isArray(data.exchanges) ||
           data.exchanges.length < 2 || data.exchanges.length > 4) return null;
@@ -158,7 +162,9 @@ export function parseCompositionChild(kind: CompositionKind, name: string, bytes
     const rows = extractRows(kind, data);
     if (!rows || typeof data !== 'object' || data === null || !('chapter_index' in data) ||
         typeof data.chapter_index !== 'number' || !Number.isSafeInteger(data.chapter_index) || data.chapter_index < 0) return null;
-    return { kind, name, index: data.chapter_index, bytes: bytes.byteLength, rows };
+    const chapterTitle = kind === 'system-panel' && 'chapter_title' in data && typeof data.chapter_title === 'string' ?
+      data.chapter_title : undefined;
+    return { kind, name, index: data.chapter_index, bytes: bytes.byteLength, rows, ...(chapterTitle ? { chapterTitle } : {}) };
   } catch {
     return null;
   }
@@ -188,8 +194,10 @@ export function compositionDraftRows(source: BookAst): string[][] | null {
   return all;
 }
 
-export function childMatchesChapter(chapters: readonly string[][], selection: StudioCompositionSelection, index: number): boolean {
+export function childMatchesChapter(chapters: readonly string[][], selection: StudioCompositionSelection, index: number, selectedChapter?: ChapterDto): boolean {
   if (selection.index !== index || index < 0 || index >= chapters.length) return false;
+  if (selection.kind === 'system-panel' && (!selectedChapter || selectedChapter.title !== selection.chapterTitle ||
+      selectedChapter.blocks[0]?.kind !== 'heading' || selectedChapter.blocks[0].text !== selection.chapterTitle)) return false;
   let found = false;
   const expected = selection.rows;
   for (const [chapterIndex, rows] of chapters.entries()) {
@@ -239,7 +247,8 @@ export function verifyCompositionOriginal(source: BookAst, chapters: readonly st
 export function compositionAdditionFits(version: CompositionVersion, rawRows: readonly string[] | null,
   previous: readonly StoredCompositionSelection[], row: StoredCompositionSelection): boolean {
   const group = previous.filter(old => old.index === row.index);
-  if (version === 'v1') return !group.length;
+  if (version === 'v1') return !group.length &&
+    (row.kind !== 'system-panel' || !!(rawRows && locateCompositionRawSpan(rawRows, row)));
   if (!rawRows || group.length > 1 ||
       (group.length === 1 && (group[0].chapter !== row.chapter || !compositionPairAllowed(group[0].kind, row.kind)))) return false;
   const span = locateCompositionRawSpan(rawRows, row);
@@ -256,9 +265,10 @@ export function buildCompositionManifest(source: BookAst, chapters: readonly str
       new Set(selections.map(row => row.kind)).size < 2 ||
       new Set(selections.map(row => row.name.toLowerCase())).size !== selections.length ||
       selections.reduce((sum, row) => sum + row.bytes, 0) > MAX_CHILD_TOTAL ||
-      (version === 'v2' && (!rawRows || !exactCompositionRawRows(source, chapters, rawRows))) ||
+      ((version === 'v2' || selections.some(row => row.kind === 'system-panel')) &&
+        (!rawRows || !exactCompositionRawRows(source, chapters, rawRows))) ||
       selections.some((row, index) => !validCompositionChildName(row.name) || source.chapters[row.index] !== row.chapter ||
-        !childMatchesChapter(chapters, row, row.index) || !compositionAdditionFits(version, rawRows, selections.slice(0, index), row))) return null;
+        !childMatchesChapter(chapters, row, row.index, row.chapter) || !compositionAdditionFits(version, rawRows, selections.slice(0, index), row))) return null;
   const sorted = [...selections].sort((a, b) => {
     const chapter = a.index - b.index;
     if (chapter || version !== 'v2' || !rawRows) return chapter;

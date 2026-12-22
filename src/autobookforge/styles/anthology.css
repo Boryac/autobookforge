@@ -1,0 +1,86 @@
+/* Anthology / 选集. Native volume leaves, story entries and subsections
+ * keep their existing chapter order and heading levels. The volume
+ * introduction reads in a separate, narrower measure below its band.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.83;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 54rem;
+  margin-inline: auto;
+  padding-inline: .8rem;
+  padding-inline: clamp(.8rem, 2.7vw, 1.5rem);
+}
+.chapter-body {
+  min-width: 0;
+  max-width: 36em;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.chapter-body > p { margin-block: .4em .62em; }
+h1.chapter-title,
+h1.volume-title,
+h2.section-title {
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  line-height: 1.37;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+h1.chapter-title::before, h1.chapter-title::after,
+h1.volume-title::before, h1.volume-title::after,
+h2.section-title::before, h2.section-title::after { content: none; }
+h1.chapter-title {
+  max-width: 27em;
+  margin: 1.72em auto 1.22em;
+  font-size: 1.6em;
+  font-weight: 600;
+  text-align: center;
+}
+h1.volume-title {
+  max-width: 100%;
+  margin: 1.55em 0 .83em;
+  padding: .54em 0 .65em;
+  border-block-start: double currentColor;
+  border-block-end: thin solid currentColor;
+  font-size: 1.9em;
+  font-weight: 610;
+  letter-spacing: .055em;
+  text-align: left;
+  text-align: start;
+}
+h1.volume-title ~ .chapter-body {
+  max-width: 24em;
+  font-size: 1.055em;
+  line-height: 1.89;
+}
+h1.volume-title ~ .chapter-body > p { text-indent: 0; }
+h2.section-title {
+  max-width: 30em;
+  margin: 1.35em auto .65em;
+  padding-inline-start: .6em;
+  border-inline-start: thin solid currentColor;
+  font-size: 1.25em;
+  font-weight: 600;
+  text-align: left;
+  text-align: start;
+}
+h2.section-title ~ .chapter-body { max-width: 30em; }
+@media screen and (min-width: 46em) {
+  div[class^="abf-indent-"]:not(.abf-vertical) > h1.volume-title {
+    margin-block: 1.75em 1.1em;
+  }
+  div[class^="abf-indent-"]:not(.abf-vertical) > h1.volume-title ~ .chapter-body {
+    margin-inline-start: auto;
+    margin-inline-end: 1.2em;
+    padding-block: .35em .6em;
+  }
+  div[class^="abf-indent-"]:not(.abf-vertical) > h2.section-title,
+  div[class^="abf-indent-"]:not(.abf-vertical) > h2.section-title ~ .chapter-body {
+    margin-inline-start: clamp(1em, 5vw, 3.2em);
+    margin-inline-end: auto;
+  }
+}

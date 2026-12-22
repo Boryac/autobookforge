@@ -7,6 +7,7 @@ from pathlib import Path
 from .chapter_figure import _read_local_file
 from .splitter import BookSplit
 
+GLOSSARY_MANIFEST_BYTES = 32 * 1024
 GLOSSARY_PATH = "abf-glossary.xhtml"
 GLOSSARY_TITLE = "术语表"
 GLOSSARY_CSS = """
@@ -39,6 +40,13 @@ def load_authored_glossary(path: str | Path) -> AuthoredGlossary:
     if path.suffix.lower() != ".json" or path.as_posix().startswith("//"):
         raise ValueError("Glossary requires a local JSON file.")
 
+    return parse_authored_glossary(_read_local_file(path, GLOSSARY_MANIFEST_BYTES))
+
+
+def parse_authored_glossary(raw: bytes) -> AuthoredGlossary:
+    if not raw or len(raw) > GLOSSARY_MANIFEST_BYTES:
+        raise ValueError("Glossary manifest outside byte limit.")
+
     def unique(pairs):
         fields = {}
         for key, value in pairs:
@@ -48,7 +56,7 @@ def load_authored_glossary(path: str | Path) -> AuthoredGlossary:
         return fields
 
     try:
-        data = json.loads(_read_local_file(path, 32 * 1024).decode("utf-8"), object_pairs_hook=unique)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid UTF-8 glossary manifest.") from exc
     if (not isinstance(data, dict) or data.keys() != {"entries"} or not isinstance(data["entries"], list)

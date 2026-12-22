@@ -500,10 +500,13 @@ def test_generate_titles_batches_once(mock_llm):
     chapters = [_Ch(i, f"第{i + 1}章", "正文内容。" * 80) for i in range(4)]
     client = LLMClient(_settings(mock_llm), cache=ResultCache(None))
     res = chapter_titles.generate_titles(client, chapters, book_title="测试书", author="作者")
-    assert res.ok and res.applied == 4
+    assert res.ok and res.applied == 0
+    assert len(res.data["title_suggestions"]) == 4
     assert res.calls == 1, "候选章节应合并为一次请求（批量合并）"
-    assert all("风雪夜归人" in c.title for c in chapters)
-    assert all(c.title.startswith("第") for c in chapters), "序号外壳应保留"
+    assert [c.title for c in chapters] == [f"第{i + 1}章" for i in range(4)]
+    assert [row["proposed_title"] for row in res.data["title_suggestions"]] == [
+        f"第{i + 1}章 风雪夜归人" for i in range(4)
+    ]
     assert res.data["baseline_chars"] > 0
 
 
@@ -511,7 +514,8 @@ def test_generate_titles_splits_when_exceeding_batch(mock_llm):
     chapters = [_Ch(i, f"第{i + 1}章", "正文内容。" * 80) for i in range(7)]
     client = LLMClient(_settings(mock_llm), cache=ResultCache(None))
     res = chapter_titles.generate_titles(client, chapters, book_title="测试书")
-    assert res.applied == 7
+    assert res.applied == 0
+    assert len(res.data["title_suggestions"]) == 7
     assert res.calls == 2, "标准档每批 5 章，7 章应为 2 次请求"
     assert res.items_sent == 7
 
@@ -623,11 +627,10 @@ def test_proofread_smoke(mock_llm):
     _STATE["mode"] = "ok"
     res, outcome = proofread.proofread_chapters(client, chapters, mode="proofread")
     assert res.calls >= 1
-    assert res.applied >= 1, "模型返回的修改点应落库"
-    assert "危笑" not in chapters[0].content, "同一修改点在块内应全部落地"
-    assert chapters[0].content.count("微笑") == 6
-    llm_corr = outcome.corrections_by_chapter.get(0) or []
-    assert llm_corr and llm_corr[0].source == "llm"
+    assert res.applied == 0 and outcome.corrections_by_chapter == {}
+    assert chapters[0].content.count("危笑") == 6
+    suggestions = res.data["proofread_suggestions_by_chapter"][0]
+    assert len(suggestions) == 6 and all(c["replacement"] == "微笑" for c in suggestions)
 
 
 def test_toc_default_off():
@@ -662,9 +665,10 @@ def test_runner_handles_book_and_reports_cost(mock_llm):
     book = _Book(chapters)
 
     tr = runner.generate_titles(book, author="作者")
-    assert tr.applied == 3
+    assert tr.applied == 0 and len(tr.data["title_suggestions"]) == 3
     design, cpr = runner.cover_design(title="测试书", author="作者", chapters=chapters)
-    assert design.get("style") and cpr.ok
+    assert design == {} and cpr.ok
+    assert cpr.data["design_proposal"]["approved"] is False
 
     rep = runner.report().as_dict()
     assert rep["active"] is True

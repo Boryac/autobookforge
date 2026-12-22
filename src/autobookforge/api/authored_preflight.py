@@ -14,8 +14,8 @@ class AuthoredPreflightInputError(ValueError):
     pass
 
 
-def preflight_authored_manuscript(stream, filename, options, *, script=None, verse=None, note=None):
-    if options.get("llm") or not any(x is not None for x in (script, verse, note)):
+def preflight_authored_manuscript(stream, filename, options, *, script=None, verse=None, note=None, table=None, panel=None, composition=None, chat=None, glossary=None, self_check=None):
+    if options.get("llm") or not any(x is not None for x in (script, verse, note, table, panel, composition, chat, glossary, self_check)):
         raise AuthoredPreflightInputError("请选择选段清单，并关闭 LLM 后再检查。")
     if (not filename.lower().endswith((".txt", ".text")) or len(filename) > 160 or re.search(r'[<>:"/\\|?*\x00-\x1f]', filename)
         or filename.split(".", 1)[0].rstrip(" ").upper() in {
@@ -25,12 +25,12 @@ def preflight_authored_manuscript(stream, filename, options, *, script=None, ver
     if not _CHECK_SLOT.acquire(blocking=False):
         raise AuthoredPreflightInputError("另一份稿件正在检查，请稍后再试。")
     try:
-        return _run_check(stream, filename, options, script, verse, note)
+        return _run_check(stream, filename, options, script, verse, note, table, panel, composition, chat, glossary, self_check)
     finally:
         _CHECK_SLOT.release()
 
 
-def _run_check(stream, filename, options, script, verse, note):
+def _run_check(stream, filename, options, script, verse, note, table, panel, composition, chat, glossary, self_check):
     data = stream.read(MANUSCRIPT_MAX_BYTES + 1)
     if not data or len(data) > MANUSCRIPT_MAX_BYTES:
         raise AuthoredPreflightInputError("选段检查要求非空 TXT，且不超过 1 MiB。")
@@ -40,10 +40,13 @@ def _run_check(stream, filename, options, script, verse, note):
         src.write_bytes(data)
         result = AutoBookPipeline(cache_dir=str(root / "cache")).run(str(src), PipelineOptions(
             output_dir=str(root / "output"), formats=options["formats"], title=options["title"],
+            style=options.get("style", "literary"),
             author=options["author"], correct_level=options["correct_level"], indent_mode=options["indent_mode"],
             page_ornament=options["page_ornament"], vertical=options["vertical"],
             dry_run=True, use_cache=False, cover=False, llm=False,
-            dramatic_script=script, authored_verse=verse, scholarly_note=note,
+            dramatic_script=script, authored_verse=verse, scholarly_note=note, reference_table=table,
+            authored_system_panel=panel, authored_composition=composition, authored_chat=chat, authored_glossary=glossary,
+            authored_self_check=self_check,
         ))
     return {"ready": result.success, "message": (
         "选段匹配通过；本次未导出 EPUB。" if result.success

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from io import BytesIO
 from threading import BoundedSemaphore
 from pathlib import Path
 from typing import Optional
@@ -55,8 +56,18 @@ from .artifact_isbn import isbn13, review_epub_isbn
 from .artifact_review import REVIEW_CARD_LIMIT, ReviewCardError, make_review_request, validate_review_response
 from .artifact_text_preview import epub_text_preview
 from .artifact_review_excerpt import make_epub_review_excerpt
+from .artifact_role_review import make_role_round_bundle, role_check
 from .authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
+from .authored_chat_upload import read_uploaded_authored_chat
+from .authored_glossary_upload import read_uploaded_authored_glossary
+from .authored_self_check_upload import read_uploaded_authored_self_check
+from .composition_upload import (
+    bind_composition_source, issue_composition_approval, matches_composition_approval, read_uploaded_composition,
+)
+from .fixed_layout_preflight import FixedLayoutPreflightBusy, preflight_uploaded_fixed_layout
 from .jobs import ConversionBusyError, OPTIONAL_STAGES, STAGE_ORDER, manager
+from .reference_table_upload import read_uploaded_reference_table
+from .system_panel_upload import read_uploaded_system_panel
 from .upload_storage import UploadCapacityError, stage_uploaded_manuscript
 
 router = APIRouter(prefix="/api")
@@ -172,6 +183,18 @@ def get_fonts() -> dict:
     return list_font_options()
 
 
+@router.post("/fixed-layout-preflight")
+def fixed_layout_preflight(manifest: UploadFile = File(...), images: list[UploadFile] = File(...)):
+    try:
+        return preflight_uploaded_fixed_layout(
+            (manifest.filename, manifest.file), [(image.filename, image.file) for image in images],
+        )
+    except FixedLayoutPreflightBusy as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/upload")
 def upload(
     file: UploadFile = File(...),
@@ -195,6 +218,15 @@ def upload(
     dramatic_script_file: Optional[UploadFile] = File(None),
     authored_verse_file: Optional[UploadFile] = File(None),
     scholarly_note_file: Optional[UploadFile] = File(None),
+    reference_table_file: Optional[UploadFile] = File(None),
+    authored_system_panel_file: Optional[UploadFile] = File(None),
+    authored_chat_file: Optional[UploadFile] = File(None),
+    authored_glossary_file: Optional[UploadFile] = File(None),
+    authored_self_check_file: Optional[UploadFile] = File(None),
+    authored_composition_file: Optional[UploadFile] = File(None),
+    authored_composition_children: Optional[list[UploadFile]] = File(None),
+    composition_approval: str = Form(""),
+    composition_confirmed: bool = Form(False),
     authored_preflight: bool = Form(False),
 ) -> dict:
     if not file.filename:
@@ -203,7 +235,65 @@ def upload(
         raise HTTPException(status_code=400, detail="仅支持 TXT 文件")
 
     requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
-    script = verse = note = None
+    script = verse = note = table = panel = chat = glossary = self_check = None
+    if authored_self_check_file is not None:
+        try:
+            self_check = read_uploaded_authored_self_check(
+                authored_self_check_file.file, authored_self_check_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file, authored_glossary_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_glossary_file is not None:
+        try:
+            glossary = read_uploaded_authored_glossary(
+                authored_glossary_file.file, authored_glossary_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file, authored_chat_file,
+                )) or bool(authored_composition_children),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_chat_file is not None:
+        try:
+            chat = read_uploaded_authored_chat(
+                authored_chat_file.file, authored_chat_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                    authored_system_panel_file, authored_composition_file,
+                )),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if authored_system_panel_file is not None:
+        try:
+            panel = read_uploaded_system_panel(
+                authored_system_panel_file.file, authored_system_panel_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file, reference_table_file,
+                )),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if reference_table_file is not None:
+        try:
+            table = read_uploaded_reference_table(
+                reference_table_file.file, reference_table_file.filename,
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file,
+                )),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     if dramatic_script_file is not None and (authored_verse_file is not None or scholarly_note_file is not None):
         raise HTTPException(status_code=400, detail="剧本清单不能与诗行或章末注释清单并用。")
     if scholarly_note_file is not None:
@@ -228,19 +318,6 @@ def upload(
         except (OSError, ValueError):
             raise HTTPException(status_code=400, detail="剧本选段清单无效，请检查 UTF-8 JSON 和 16 KiB 上限。") from None
 
-    if authored_preflight:
-        try:
-            return preflight_authored_manuscript(file.file, file.filename, {
-                "formats": requested_formats, "title": title, "author": author, "llm": bool(llm),
-                "correct_level": int(correct_level), "indent_mode": indent_mode,
-                "page_ornament": page_ornament, "vertical": bool(vertical),
-            }, script=script, verse=verse, note=note)
-        except AuthoredPreflightInputError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        except (OSError, ValueError):
-            raise HTTPException(status_code=400, detail="无法读取稿件或检查所选段落。") from None
-
-    safe_name = os.path.basename(file.filename)
     opts = {
         "style": style,
         "correct_level": int(correct_level),
@@ -260,15 +337,59 @@ def upload(
         "title_page": bool(title_page),
         "vertical": bool(vertical),
     }
+    composition = None
+    composition_input_digest = None
+    source_stream = file.file
+    if authored_composition_file is None:
+        if authored_composition_children or composition_approval or composition_confirmed:
+            raise HTTPException(status_code=400, detail="请同时选择整书主清单和对应的子清单。")
+    else:
+        try:
+            uploaded = read_uploaded_composition(
+                (authored_composition_file.filename, authored_composition_file.file),
+                [(child.filename, child.file) for child in (authored_composition_children or [])],
+                formats=requested_formats, vertical=vertical, llm=llm, page_ornament=page_ornament,
+                other_manifest=any(item is not None for item in (
+                    dramatic_script_file, authored_verse_file, scholarly_note_file,
+                    reference_table_file, authored_system_panel_file, authored_chat_file,
+                )),
+            )
+            manuscript, composition_input_digest = bind_composition_source(file.file, file.filename, uploaded, opts)
+            composition = uploaded.selection
+            source_stream = BytesIO(manuscript)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        if not authored_preflight and not matches_composition_approval(
+            composition_confirmed, composition_approval, composition_input_digest,
+        ):
+            raise HTTPException(status_code=409, detail="整书选段需先通过检查，并确认同一稿件、清单与设置后再转换。")
+
+    if authored_preflight:
+        try:
+            result = preflight_authored_manuscript(
+                source_stream, file.filename, opts, script=script, verse=verse, note=note, table=table,
+                panel=panel, composition=composition, chat=chat, glossary=glossary, self_check=self_check,
+            )
+            if composition_input_digest is not None and result["ready"]:
+                result["composition_approval"] = issue_composition_approval(composition_input_digest)
+            return result
+        except AuthoredPreflightInputError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        except (OSError, ValueError):
+            raise HTTPException(status_code=400, detail="无法读取当前稿件或选段。") from None
+
+    safe_name = os.path.basename(file.filename)
     def prepare():
         _ensure_runtime_dirs()
         try:
-            saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, file.file)
+            saved, output_dir, size = stage_uploaded_manuscript(UPLOAD_DIR, OUTPUT_DIR, safe_name, source_stream)
         except UploadCapacityError:
             raise HTTPException(status_code=507, detail="本机磁盘空间不足，无法接收新文件。") from None
         prepared_opts = {**opts, "output_dir": str(output_dir)}
         job = manager.create(safe_name, str(saved), prepared_opts, dramatic_script=script,
-                             authored_verse=verse, scholarly_note=note)
+                             authored_verse=verse, scholarly_note=note, reference_table=table,
+                             authored_system_panel=panel, authored_composition=composition, authored_chat=chat,
+                             authored_glossary=glossary, authored_self_check=self_check)
         return job, size
 
     try:
@@ -452,6 +573,16 @@ def get_epub_isbn_review(job_id: str, sha256: str = Form(...), expected_isbn13: 
 @router.post("/jobs/{job_id}/artifact-review-request")
 def create_epub_review_request(job_id: str, sha256: str = Form(...)):
     return _read_current_epub_view(job_id, sha256, make_review_request)
+
+
+@router.post("/jobs/{job_id}/artifact-role-review-round")
+def create_epub_role_review_round(job_id: str, sha256: str, roles: str):
+    selected = roles.split(",") if len(roles) <= 80 else []
+    try:
+        role_check(selected)
+    except ReviewCardError:
+        raise HTTPException(status_code=400, detail="请选齐三个必需审阅角色，可添加无障碍与交付。") from None
+    return _read_current_epub_view(job_id, sha256, lambda data, digest: make_role_round_bundle(data, digest, selected))
 
 
 @router.post("/jobs/{job_id}/artifact-review-response")

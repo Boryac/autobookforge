@@ -11,7 +11,7 @@ it('hides only exact companion translations without changing the source fragment
   const original='a'.repeat(410)+'[EXACT OFFSET]'+ 'z'.repeat(700);
   const raw={version:1,authors:[{id:'author',name:'Fixture'}],works:[{id:'work',title:'Fixture',author:'author',editions:[
     {id:'full',label:'Full',format:'web',sample:false,chapters:[
-      {id:'one',title:'Paired',paragraphs:[original,'Unpaired source'],heading_levels:{1:2},
+      {id:'one',title:'Paired',language:'he',direction:'rtl',paragraphs:[original,'Unpaired source'],heading_levels:{1:2},
        public_translation:{paragraph:1,language:'ar',direction:'rtl',text:'Approved translation'}},
       {id:'two',title:'Unpaired',paragraphs:['Other chapter']},
     ]},
@@ -30,6 +30,9 @@ it('hides only exact companion translations without changing the source fragment
     const source=()=>document.querySelector('.prose [data-paragraph="1"]')!;
     await vi.waitFor(()=>expect(toggle()).toBeTruthy());
     const settings=localStorage.getItem(preferences);
+    expect(document.querySelector('.prose')?.getAttribute('lang')).toBe('he');
+    expect(document.querySelector('.prose')?.getAttribute('dir')).toBe('rtl');
+    expect(translation().getAttribute('lang')).toBe('zh-CN');
     expect(translation().querySelector('p')?.getAttribute('lang')).toBe('ar');
     expect(translation().querySelector('p')?.getAttribute('dir')).toBe('rtl');
     expect(toggle().getAttribute('aria-pressed')).toBe('true');
@@ -72,6 +75,18 @@ it('hides only exact companion translations without changing the source fragment
     expect(translation().hidden).toBe(false);
     expect(document.activeElement).toBe(translation());
     expect(intoView.mock.contexts[intoView.mock.contexts.length - 1]).toBe(translation());
+    const back=translation().querySelector<HTMLButtonElement>('[data-reader-translation-return="1"]')!;
+    const finalFragment=source();
+    const pagedPosition=document.querySelector<HTMLOutputElement>('.pager output')?.value;
+    back.focus();back.click();
+    expect(document.activeElement).toBe(finalFragment);
+    expect(intoView.mock.contexts[intoView.mock.contexts.length - 1]).toBe(finalFragment);
+    expect(source()).toBe(finalFragment);
+    expect(document.querySelector<HTMLOutputElement>('.pager output')?.value).toBe(pagedPosition);
+    expect(translation().hidden).toBe(false);
+    toggle().focus();toggle().click();
+    back.click();expect(document.activeElement).toBe(toggle());
+    toggle().click();
     expect(toggle().getAttribute('aria-pressed')).toBe('true');
     expect(location.hash).toBe('#read/work/full/one');
     expect(localStorage.getItem(preferences)).toBe(settings);
@@ -80,6 +95,7 @@ it('hides only exact companion translations without changing the source fragment
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     await vi.waitFor(()=>expect(document.querySelector('.prose')?.textContent).toContain('Other chapter'));
     stale.click();
+    back.click();expect(document.activeElement).not.toBe(finalFragment);
     expect(toggle()).toBeNull();
     expect(translation()).toBeNull();
   }finally{

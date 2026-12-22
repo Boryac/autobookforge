@@ -1,13 +1,13 @@
 """任务二：个性化封面（程序化生成参数）。
 
-模型只输出**设计参数**，由本地渲染器画图，全程零图片 API 调用。
+模型只输出待人工复核的设计参数，不用于自动渲染或替换封面。
 
 降本要点：
 
 * **摘要输入**：只送书名、作者、约 100 字简介、5 个核心关键词与可选风格提示；
   关键词由规则层从章节标题做 n-gram 词频统计得出，不发送正文。
 * **结构化输出**：字段与取值集合在 prompt 中固定，配合字段校验把重试率压到极低。
-* **本地渲染**：参数落到 :mod:`autobookforge.cover.generator` 的程序化渲染器，
+* **离线预览**：另行通过审批流程后可使用 :mod:`autobookforge.cover.generator` 的程序化渲染器，
   支持渐变 / 纯色 / 图案背景与几何 / 波浪 / 粒子 / 线条 / 网格装饰。
 """
 
@@ -18,7 +18,7 @@ from typing import Optional, Sequence
 
 from ..client import LLMClient, LLMError
 from ..prompts import user_cover_params
-from ..schema import SCHEMA_COVER, SCHEMA_HINTS
+from ..schema import SCHEMA_COVER, SCHEMA_HINTS, validate
 from ..summarize import book_intro, keywords_from_chapters
 from .base import TaskResult
 
@@ -156,7 +156,7 @@ def generate_design(
     tags: Sequence[str] = (),
     style_hint: str = "",
 ) -> TaskResult:
-    """生成封面设计参数。返回 ``data['design']``（已规范化）。"""
+    """生成待复核的结构化封面建议；不得用于自动导出。"""
     res = TaskResult(task="cover_params", items_total=1)
     if not client.available:
         res.skipped = "LLM 未配置"
@@ -187,15 +187,19 @@ def generate_design(
         )
     except LLMError as exc:
         res.notes.append(f"封面参数生成失败，回退内置风格：{exc}")
-        res.data["design"] = dict(DEFAULT_DESIGN)
         return res
 
     res.calls = 1
     res.items_sent = 1
-    design = normalize_design(obj or {})
-    design["keywords"] = keywords
-    design["style_hint"] = hint
-    res.data["design"] = design
-    res.applied = 1
+    if validate(obj, SCHEMA_COVER):
+        res.notes.append("封面建议不符合参数格式；保留内置封面")
+        return res
+    style = obj["style"]
+    if not (1 <= len(style) <= 48 and any(c.isalnum() for c in style)
+            and all(c.isalnum() or c in " _-" for c in style)):
+        res.notes.append("封面建议的风格标签无效；保留内置封面")
+        return res
+    res.data["design_proposal"] = {"parameters": normalize_design(obj), "approved": False}
+    res.notes.append("封面参数建议待人工复核；导出仍使用内置封面")
     res.ok = True
     return res

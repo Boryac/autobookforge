@@ -11,6 +11,11 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from _botanical_engraving import ENGRAVING_SIZE, render_engraving
 from _dusk_accent import DUSK_CREDIT, render_dusk
+from _lamplit_alley import ALLEY_CREDIT, ALLEY_SIZE, render_alley
+from _arch_alley import ARCH_CREDIT, render_arch_alley
+from _violet_bloom import BLOOM_CREDIT, BLOOM_SIZE, render_bloom
+from _engraved_cloud import render_cloud
+from _deco_fan import render_deco
 from _river_landscape import LANDSCAPE_SIZE, render_landscape
 from _signal_geometry import SIGNAL_CREDIT, SIGNAL_SIZE, render_signal_geometry
 from _stone_arch_engraving import STONE_ARCH_CREDIT, STONE_ARCH_SIZE, render_stone_arch
@@ -19,12 +24,14 @@ SIZE = (900, 420)
 PRESET_SIZES = {"tidal-contour": SIZE, "ledger-weave": SIZE,
                 "moon-gate": (900, 360), "field-specimen": (900, 480),
                 "botanical-engraving": ENGRAVING_SIZE, "river-mist-landscape": LANDSCAPE_SIZE,
-                "signal-geometry": SIGNAL_SIZE, "stone-arch-engraving": STONE_ARCH_SIZE}
+                "signal-geometry": SIGNAL_SIZE, "stone-arch-engraving": STONE_ARCH_SIZE,
+                "lamplit-alley": ALLEY_SIZE, "alley-through-arch": ALLEY_SIZE,
+                "violet-bloom-study": BLOOM_SIZE}
 PRESETS = tuple(PRESET_SIZES)
 
 
 BACKGROUND_SIZE = (720, 360)
-BACKGROUND_PRESETS = ("linen-swatch", "ink-edge", "dusk-flight")
+BACKGROUND_PRESETS = ("linen-swatch", "ink-edge", "dusk-flight", "engraved-cloud", "deco-fan")
 BACKGROUND_CREDIT = "AutoBookForge 程序纹样"
 
 
@@ -32,6 +39,10 @@ def _background_texture(preset):
     """Original transparent monochrome strokes, confined to an inset right-hand swatch."""
     if preset == "dusk-flight":
         return render_dusk(BACKGROUND_SIZE)
+    if preset == "engraved-cloud":
+        return render_cloud(BACKGROUND_SIZE)
+    if preset == "deco-fan":
+        return render_deco(BACKGROUND_SIZE)
     mask = Image.new("L", BACKGROUND_SIZE)
     draw = ImageDraw.Draw(mask)
     if preset == "linen-swatch":
@@ -76,6 +87,12 @@ def render_texture(preset: str) -> bytes:
         image = render_landscape()
     elif preset == "signal-geometry":
         image = render_signal_geometry()
+    elif preset == "violet-bloom-study":
+        image = render_bloom()
+    elif preset == "alley-through-arch":
+        image = render_arch_alley()
+    elif preset == "lamplit-alley":
+        image = render_alley()
     elif preset == "stone-arch-engraving":
         image = render_stone_arch()
     elif preset == "tidal-contour":
@@ -204,6 +221,12 @@ def main():
         report.update(source="local-procedural-original", credit="AutoBookForge 程序山水")
     if args.preset == "signal-geometry":
         report.update(source="local-procedural-original", credit=SIGNAL_CREDIT)
+    if args.preset == "violet-bloom-study":
+        report.update(source="local-procedural-original", credit=BLOOM_CREDIT)
+    if args.preset == "alley-through-arch":
+        report.update(source="local-procedural-original", credit=ARCH_CREDIT)
+    if args.preset == "lamplit-alley":
+        report.update(source="local-procedural-original", credit=ALLEY_CREDIT)
     if args.preset == "stone-arch-engraving":
         report.update(source="local-procedural-original", credit=STONE_ARCH_CREDIT)
     print(json.dumps(report))

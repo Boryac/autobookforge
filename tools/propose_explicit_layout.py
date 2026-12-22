@@ -11,6 +11,7 @@ from autobookforge.core.authored_chat import AuthoredChat, ChatTurn, prepare_aut
 from autobookforge.core.authored_composition import load_authored_composition, MAX_AUTHORED_PLACEMENTS
 from autobookforge.core.authored_interview import AuthoredInterview, InterviewExchange, prepare_authored_interview
 from autobookforge.core.authored_procedure import AuthoredProcedure, prepare_authored_procedure
+from autobookforge.core.authored_system_panel import AuthoredSystemPanel, locate_system_panel, prepare_authored_system_panel
 from autobookforge.core.authored_timeline import AuthoredTimeline, TimelineEvent, prepare_authored_timeline
 from autobookforge.core.cleaner import HeadingJudge
 from autobookforge.core.epub_builder import STYLE_LABELS
@@ -40,7 +41,7 @@ _RESERVED_PREFIXES = tuple(head + sep for head in ("问", "答", "时间线", "�
 
 def _chat_literal(value, maximum, judge):
     return (line(value, maximum) and len(value.splitlines()) == 1
-            and not value.startswith(_RESERVED_PREFIXES) and not judge.is_heading(value, False, False))
+            and not value.startswith(_RESERVED_PREFIXES + ('【系统】',)) and not judge.is_heading(value, False, False))
 
 
 def _chosen_speakers(left, right, judge):
@@ -139,6 +140,37 @@ def _procedure_offer(book, chapter, raw_source):
     return [("procedure", data)], False
 
 
+_SYSTEM_TITLE = "【系统】"
+_SYSTEM_ROWS = ("状态：", "记录：", "提示：", "任务：", "进度：", "奖励：")
+
+
+def _system_offer(book, chapter, raw_source):
+    rows=chapter.content.split("\n")
+    title_indices=[i for i,row in enumerate(rows) if row.strip().startswith(_SYSTEM_TITLE)]
+    if not title_indices:
+        return [],False
+    if len(title_indices)!=1 or raw_source is None:
+        return [],True
+    start=title_indices[0]
+    title=rows[start]
+    if title.strip()!=title or title==_SYSTEM_TITLE:
+        return [],True
+    marked=[(i,row) for i,row in enumerate(rows) if row.strip().startswith(_SYSTEM_ROWS)]
+    values=[row for _,row in marked]
+    if (not 1<=len(values)<=8 or [i for i,_ in marked]!=list(range(start+1,start+1+len(marked)))
+            or any(row.strip()!=row or row in _SYSTEM_ROWS for row in values)
+            or not _once("\n"+raw_source+"\n",[title,*values])):
+        return [],True
+    spec=AuthoredSystemPanel(chapter.index,chapter.title,title,tuple(values))
+    try:
+        locate_system_panel(raw_source,spec)
+        prepare_authored_system_panel(book,spec)
+    except ValueError:
+        return [],True
+    return [("system-panel",{"chapter_index":chapter.index,"chapter_title":chapter.title,
+                             "title":title,"rows":values})],False
+
+
 def detect(book, *, speakers=None, raw_source=None):
     """Return strict candidate data and bounded ambiguity flags, not a quality judgment."""
     output, withheld = [], []
@@ -184,6 +216,9 @@ def detect(book, *, speakers=None, raw_source=None):
                 i=max(i+1,end)
             else:
                 i+=1
+        panels, panel_ambiguity = _system_offer(book,chapter,raw_source)
+        offers.extend(panels)
+        ambiguous |= panel_ambiguity
         procedures, procedure_ambiguity = _procedure_offer(book, chapter, raw_source)
         offers.extend(procedures)
         ambiguous |= procedure_ambiguity

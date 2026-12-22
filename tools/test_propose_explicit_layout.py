@@ -72,6 +72,40 @@ class ExplicitLayoutProposalTest(unittest.TestCase):
                     self.assertIn(row, chapter)
             self.assertEqual(source.read_bytes(), raw)
 
+    def test_explicit_system_panel_and_ordinary_lookalike(self):
+        body="【系统】纸册记录\n状态：已经核对。\n记录：页序由作者提供。\n提示：不要自动补写。"
+        ordinary="她说：“【系统】只是小说中的普通对话。”"
+        book=BookSplit("稿",[Chapter(0,"第一章 夜谈",ordinary+"\n"+body)])
+        offers,holds=detect(book,raw_source=ordinary+"\n"+body)
+        self.assertEqual(holds,[])
+        self.assertEqual(offers[0][2],"system-panel")
+        self.assertEqual(offers[0][3]["rows"],body.splitlines()[1:])
+        for bad in (body.replace("记录：页序由作者提供。","普通文字。"), body+"\n【系统】另一个",
+                    body.replace("状态：已经核对。","状态："),body+"\n"+body,
+                    body.replace("状态：已经核对。","状态：已经核对。\n\n")):
+            self.assertEqual(detect(BookSplit("稿",[Chapter(0,"第一章 夜谈",bad)]),raw_source=bad),([],[0]))
+        self.assertEqual(detect(BookSplit("稿",[Chapter(0,"第一章 夜谈",ordinary)]),raw_source=ordinary),([],[]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); source=root/"book.txt"
+            raw=(self.sample+"\n第三章 夜间记录\n\n"+ordinary+"\n"+body+"\n"
+                 "这里保留一段普通作者叙述，夜幕下的记录只供合成测试。").encode()
+            source.write_bytes(raw)
+            report=propose(source,sha256(raw).hexdigest(),"lightserial","candidate")
+            self.assertTrue(report["dry_run_verified"])
+            manifest=root/"candidate"/"design.json"
+            plan=load_authored_composition(manifest)
+            result=AutoBookPipeline(cache_dir=str(root/"cache")).run(str(source),PipelineOptions(
+                output_dir=str(root/"out"),style="lightserial",cover=False,llm=False,correct_level=0,
+                font_embed="none",use_cache=False,authored_composition=plan))
+            self.assertTrue(result.success,result.message)
+            with ZipFile(result.output_files["epub"]) as z:
+                page=z.read("EPUB/chap_0002.xhtml").decode()
+                self.assertEqual(page.count('class="abf-system-panel"'),1)
+                self.assertIn(ordinary,page)
+                for row in body.splitlines():
+                    self.assertIn(row,page)
+            self.assertEqual(source.read_bytes(),raw)
+
     def test_actual_dry_run_then_explicit_export(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

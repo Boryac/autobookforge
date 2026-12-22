@@ -9,11 +9,12 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from tempfile import TemporaryDirectory
 from typing import Callable, Optional, Sequence
 
 from ..core.reviewed_cover import ReviewedCover
+from ..core.authored_system_panel import AuthoredSystemPanel, locate_system_panel, prepare_authored_system_panel
 from ..core.authored_composition import AuthoredComposition, prepare_authored_composition, validate_composition_source
 from ..core.authored_chapter_scope import validate_explicit_chapter_numbering
 from ..core.authored_letter import AuthoredLetter, prepare_authored_letter, select_authored_letter
@@ -168,6 +169,7 @@ class PipelineOptions:
     authored_letter: AuthoredLetter | None = None
     reviewed_cover: ReviewedCover | None = None
     authored_composition: AuthoredComposition | None = None
+    authored_system_panel: AuthoredSystemPanel | None = None
 
 
 @dataclass
@@ -235,14 +237,15 @@ class AutoBookPipeline:
     # -- LLM 增强层装配 --
     def _setup_runner(self, opts: "PipelineOptions") -> Optional["LLMRunner"]:
         """按运行参数装配 LLM 运行器；未启用或未配置时返回 None。"""
-        if self.runner is not None:
-            return self.runner
+        # A pipeline may be reused for different jobs. Never carry authority,
+        # task switches, endpoint or accumulated usage into a later invocation.
+        self.runner = None
         if not opts.llm:
             return None
-        settings = opts.llm_settings or load_llm_settings()
-        if not settings.configured:
+        source_settings = opts.llm_settings or load_llm_settings()
+        if not source_settings.configured:
             return None
-        settings.enabled = True
+        settings = replace(source_settings, enabled=True, tasks=dict(source_settings.tasks))
         if opts.llm_budget:
             settings.budget = opts.llm_budget
         if opts.llm_tasks:
@@ -485,7 +488,13 @@ class AutoBookPipeline:
                     raise ValueError("组合排版只能添加章首插图，不能添加段后插图。")
             except ValueError as exc:
                 return PipelineResult(False, input_path, "", "", message=f"插图清单不适用于组合排版：{exc}")
-        explicit_layout = any(entry is not None for entry in (*attached_with_letter, opts.authored_composition))
+        attached_with_composition = (*attached_with_letter, opts.authored_composition)
+        if opts.authored_system_panel is not None and (
+            [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
+            or any(layout is not None for layout in attached_with_composition) or opts.page_ornament == "segment"
+        ):
+            return PipelineResult(False, input_path, "", "", message="系统面板仅支持离线单独导出横排 EPUB。")
+        explicit_layout = any(entry is not None for entry in (*attached_with_composition, opts.authored_system_panel))
 
         # 1) 编码检测
         cb("encoding", 0, 1, "检测文件编码")
@@ -507,9 +516,16 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, "", "", message=f"组合排版无法导出：{exc}")
 
+        if opts.authored_system_panel is not None:
+            try:
+                locate_system_panel(decoded.text, opts.authored_system_panel)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, "", "", message=f"系统面板无法导出：{exc}")
+
         # 1.5) LLM 去广告兜底（规则前置：仅规则未判定的可疑行进入模型）
         offline = (opts.authored_external_link is not None or opts.authored_letter is not None
-                   or chat_with_figures or opts.reviewed_cover is not None or opts.authored_composition is not None)
+                   or chat_with_figures or opts.reviewed_cover is not None or opts.authored_composition is not None
+                   or opts.authored_system_panel is not None)
         runner = None if offline else self._setup_runner(opts)
         clean_opts = self._clean_options(opts.indent_mode)
         raw_text = decoded.text
@@ -548,7 +564,7 @@ class AutoBookPipeline:
         cb("cleaning", 0, 1, "清洗文本")
         t = time.perf_counter()
         src_name = os.path.basename(input_path)
-        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition)):
+        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
             clean_opts["smart_linebreak"] = False
         prepared = prepare(raw_text, filename=src_name, **clean_opts)
         cleaned = prepared.text
@@ -572,7 +588,7 @@ class AutoBookPipeline:
         author = opts.author or meta.author or extract_author(cleaned) or "佚名"
         if split_opts is None:
             split_opts = self._split_options()
-        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition)):
+        if any(layout is not None for layout in (opts.authored_verse, opts.authored_epigraph, opts.reference_table, opts.authored_procedure, opts.authored_timeline, opts.authored_chat, opts.magazine_feature, opts.authored_self_check, opts.authored_sidenote, opts.authored_external_link, opts.authored_letter, opts.authored_composition, opts.authored_system_panel)):
             split_opts["allow_scene_fallback"] = False
         book = split_chapters(cleaned, book_title=title, **split_opts)
         book.title = title
@@ -593,6 +609,7 @@ class AutoBookPipeline:
         correction_dicts: list[dict] = []
         chapter_reports: list[dict] = []
         correct_stats: dict = {}
+        withheld_corrections = 0
         base_texts: dict = {}          # 规则纠错前的章节原文快照
         base_corrections: dict = {}    # 规则层的修正（用于 LLM 修改点坐标回映射）
         t = time.perf_counter()
@@ -611,6 +628,7 @@ class AutoBookPipeline:
                 base_texts[i] = original
                 res = engine.correct(original)
                 base_corrections[i] = list(res.corrections)
+                withheld_corrections += res.withheld_corrections
                 ch.content = res.text
                 t_res = engine.correct(ch.title)
                 ch.title = t_res.text
@@ -619,13 +637,15 @@ class AutoBookPipeline:
                     d["chapter"] = i
                     d["chapter_title"] = ch.title
                     correction_dicts.append(d)
-                if res.corrections:
+                if res.corrections or res.withheld_corrections:
                     chapter_reports.append(
                         {
                             "chapter": i,
                             "title": ch.title,
                             "segments": build_segments(original, res.corrections),
                             "count": len(res.corrections),
+                            "withheld_corrections": res.withheld_corrections,
+                            "diff_complete": res.withheld_corrections == 0,
                         }
                     )
             cb("correcting", n, n, "纠错完成")
@@ -671,7 +691,8 @@ class AutoBookPipeline:
         for d in correction_dicts:
             by_source[d["source"]] = by_source.get(d["source"], 0) + 1
             by_category[d["category"]] = by_category.get(d["category"], 0) + 1
-        correct_stats = {"total": len(correction_dicts), "by_source": by_source, "by_category": by_category}
+        coverage = {"withheld_corrections": withheld_corrections, "diff_complete": withheld_corrections == 0}
+        correct_stats = {"total": len(correction_dicts), "by_source": by_source, "by_category": by_category, **coverage}
         timings["correcting"] = time.perf_counter() - t
 
         figure_digests: dict[int, str] = {}
@@ -810,6 +831,12 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"组合排版无法导出：{exc}")
 
+        if opts.authored_system_panel is not None:
+            try:
+                prepare_authored_system_panel(book, opts.authored_system_panel)
+            except ValueError as exc:
+                return PipelineResult(False, input_path, title, author, message=f"系统面板无法导出：{exc}")
+
         # 输出目录
         out_dir = opts.output_dir or os.path.join(os.getcwd(), "output")
         if not explicit_layout or not opts.dry_run:
@@ -896,6 +923,7 @@ class AutoBookPipeline:
                 authored_external_link=opts.authored_external_link,
                 authored_letter=opts.authored_letter,
                 authored_composition=opts.authored_composition,
+                authored_system_panel=opts.authored_system_panel,
             )
             output_files["epub"] = epub_path
             epub_check = check_epub_structure(epub_path)
@@ -936,6 +964,7 @@ class AutoBookPipeline:
             "meta": meta.as_dict(),
             "summary": {
                 "total_corrections": len(correction_dicts),
+                **coverage,
                 "by_source": by_source,
                 "by_category": by_category,
                 "original_chars": len(cleaned),

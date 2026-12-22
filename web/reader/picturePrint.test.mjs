@@ -16,15 +16,18 @@ test('picture print transcript is independent of the disclosure and shares its a
   const start = app.indexOf('function picturePreview(');
   const render = runInNewContext('(' + app.slice(start, app.indexOf('function picturePages(', start)).trim() + ')', { node });
   const panels = [{text:'Child <look>'}, {text:'Parent & observe'}];
-  for (const entry of [null, {headingId:'page-1', label:'1. Location', button:{}}]) {
-    const view = render({title:'Location', language:'en-GB', panels}, entry);
+  for (const entry of [null, {headingId:'page-1', ordinal:1, button:{}}]) {
+    const view = render({title:'Location', language:'en-GB', illustration:{alt:'Exact alt'}, panels}, entry);
     const disclosure = view.children.find(n => n.attrs?.class === 'picture-transcript');
     const print = view.children.find(n => n.attrs?.class === 'picture-print-transcript');
     assert.equal(disclosure.tag, 'details');
     assert.ok(!Object.hasOwn(disclosure.attrs, 'open'));
     assert.ok(print, 'print must have a transcript outside the closed details');
     for (const transcript of [disclosure, print]) {
-      assert.deepEqual(transcript.children.filter(n => n.tag === 'p' && n.attrs?.lang === 'en-GB').map(n => n.text), panels.map(p => p.text));
+      const authored=transcript.children.filter(n => n.tag === 'p' && n.attrs?.lang === 'en-GB');
+      assert.deepEqual(authored.map(n => n.text), panels.map(p => p.text));
+      assert.ok(authored.every(n=>n.attrs.dir==='auto'));
+      assert.ok(transcript.children.some(n=>n.attrs?.['data-picture-transcript-illustration']===''));
     }
   }
   assert.match(css, /\.picture-print-transcript\s*\{\s*display\s*:\s*none/);

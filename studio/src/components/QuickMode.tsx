@@ -3,6 +3,7 @@ import { api, isTauri } from '../ipc';
 import { preflightBlockMessage } from '../core/preflight';
 import { useStudio, type DraftImportOrigin } from '../state/store';
 import { BUILTIN_SAMPLE } from '../samples';
+import { StudioSamplePracticeDownload } from './StudioSamplePracticeDownload';
 import { EpubImportDetails } from './EpubImportDetails';
 import type { AssetsReportDto, BookAst, BuildReportDto } from '../types';
 
@@ -209,6 +210,7 @@ export function QuickMode() {
               <span className="fi-label">{BUILTIN_SAMPLE.label}</span>
             </label>
           </div>
+        <StudioSamplePracticeDownload />
           <input
             className="abf-input"
             value={path ?? ''}

@@ -46,6 +46,18 @@ class BrowserChapterProofTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             frame_source(raw, 99, False)
 
+    def test_native_details_preserves_author_disclosure_state_without_active_scripts(self):
+        with TemporaryDirectory() as folder:
+            epub=Path(folder)/"source.epub"
+            self.specimen(epub)
+            raw=self.rewrite(epub.read_bytes(),"chap_0000.xhtml",
+                lambda data:data.replace(b"</body>",b'<details><summary>Check</summary><p>Authored answer</p></details><details open="open"><summary>Open</summary><p>Visible</p></details></body>'))
+            for css in (True,False):
+                safe=frame_source(raw,2,css)
+                self.assertIn("<details><summary>Check</summary><p>Authored answer</p></details>",safe)
+                self.assertIn('<details open="open"><summary>Open</summary>',safe)
+                self.assertNotIn("<script",safe)
+
     @unittest.skipUnless(CHROME.is_file(), "installed Windows Chromium unavailable")
     def test_actual_browser_css_only_overflow_and_screenshots(self):
         with TemporaryDirectory() as folder:

@@ -1,0 +1,9 @@
+name = "skill-dialogue-classifier"
+version = "1.0.0"
+domain = "structure"
+output_schema = "author-structure-choice-v1"
+author = "AutoBookForge Community"
+license = "MIT"
+description = "作者限定的原文结构候选，只提议，不执行。"
+tags = ["author-review", "native-preflight"]
+min_engine = "0.1.0"

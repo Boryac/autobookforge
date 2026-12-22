@@ -24,6 +24,7 @@ from .pipeline.config import default_config_path, load_config
 from .pipeline.orchestrator import AutoBookPipeline, PipelineOptions
 from .core.annals_manifest import load_annal_record
 from .core.chapter_figure import load_inline_figure
+from .core.authored_system_panel import load_authored_system_panel
 from .core.authored_composition import load_authored_composition
 from .core.authored_letter import load_authored_letter
 from .core.authored_external_link import load_authored_external_link
@@ -51,7 +52,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选)"
+_STYLE_CHOICES = "minimal(简约) / literary(文艺) / business(商务) / classic(古籍) / guoxue(国学) / marginal(侧题候选) / openfolio(开卷候选) / doublecolumn(双栏候选) / versefolio(诗笺候选) / stepmanual(工序候选) / atlasfolio(图鉴候选) / taleschat(叙语候选) / registryfolio(表册候选) / largeprint(大字候选) / parallelfolio(译读候选) / rehearsal(排演候选) / lightserial(轻文候选) / criticalfolio(笺注候选) / featuredesk(特写候选) / letterdesk(书札候选) / anthology(选集候选) / columnleaf(竖笺候选) / lexiconfolio(词目候选) / practicefolio(习读候选)"
 
 
 def _parse_llm_tasks(spec: Optional[str]) -> Optional[dict]:
@@ -150,6 +151,9 @@ def convert(
     ornament: str = typer.Option("chapter", "--ornament", help="纹样: none / chapter 章首 / segment 逻辑页"),
     title_page: bool = typer.Option(True, "--title-page/--no-title-page", help="是否生成扉页"),
     vertical: bool = typer.Option(False, "--vertical/--no-vertical", help="竖排（仅 Apple Books 等少数阅读器支持良好）"),
+    authored_system_panel: Optional[Path] = typer.Option(
+        None, "--authored-system-panel", metavar="MANIFEST", help="系统面板：明确指定原稿标题和内容行，不推断普通对话",
+    ),
     authored_composition: Optional[Path] = typer.Option(
         None, "--authored-composition", metavar="MANIFEST", help="组合排版：逐章选定原稿中的书信、对话或时间线",
     ),
@@ -216,6 +220,13 @@ def convert(
 ) -> None:
     """将 TXT 文件转换为精排电子书。"""
     formats = [f.strip().lower() for f in format.split(",") if f.strip()]
+    system_panel = None
+    if authored_system_panel is not None:
+        try:
+            system_panel = load_authored_system_panel(authored_system_panel)
+        except (OSError, ValueError):
+            typer.secho("系统面板清单无效；请检查原稿和清单。", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1)
     composition = None
     if authored_composition is not None:
         try:
@@ -420,6 +431,7 @@ def convert(
         authored_external_link=external_link,
         authored_letter=letter,
         authored_composition=composition,
+        authored_system_panel=system_panel,
     )
     result = pipeline.run(str(input_file), opts, progress=None if quiet else _progress_printer)
 
@@ -697,7 +709,7 @@ def fonts(
         )
     typer.echo("")
     typer.echo("风格默认角色字体：")
-    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio"):
+    for sid in ("minimal", "literary", "business", "classic", "guoxue", "marginal", "openfolio", "doublecolumn", "versefolio", "stepmanual", "atlasfolio", "taleschat", "registryfolio", "largeprint", "parallelfolio", "rehearsal", "lightserial", "criticalfolio", "featuredesk", "letterdesk", "anthology", "columnleaf", "lexiconfolio", "practicefolio"):
         mark = " <=" if style and style == sid else ""
         typer.echo("  %-9s %s%s" % (sid, reg.roles_for_style(sid), mark))
     typer.echo("")

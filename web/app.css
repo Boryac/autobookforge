@@ -535,6 +535,14 @@ body{
 /* ===== 精排设置（字体 / 缩进 / 纹样 / 版面）===== */
 .seg-wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
 .seg-wrap button{min-width:0}
+.layout-picker{display:grid;gap:7px}
+.layout-candidates summary{cursor:pointer;font-size:12px}
+.layout-candidates p,.layout-selection{margin:5px 0 0;font-size:11px;line-height:1.45;color:#5d625a}
+.layout-candidate-grid{margin-top:7px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.layout-candidate-grid button{text-align:left;padding:7px 8px}
+.layout-candidate-grid button small{display:block;font-size:11px;font-weight:400;line-height:1.4;color:#5d625a}
+.layout-picker :focus-visible{outline:2px solid #586d52;outline-offset:2px}
+
 
 .field select{
   width:100%;

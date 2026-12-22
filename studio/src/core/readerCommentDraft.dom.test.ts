@@ -67,10 +67,11 @@ it('keeps a new exact local comment in preview until a separate current confirma
     prepare();
     save.click();
     expect(downloads).toEqual(['abf-reader-comment.json']);
-    const json=await new Promise<string>((resolve,reject)=>{
+    const readBlob=(blob:Blob)=>new Promise<string>((resolve,reject)=>{
       const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));
-      reader.onerror=reject;reader.readAsText(blobs[0]);
+      reader.onerror=reject;reader.readAsText(blob);
     });
+    const json=await readBlob(blobs[0]);
     expect(JSON.parse(json)).toEqual({type:'abf-reader-paragraph-comment',version:1,scope:'trial',work_id:'book',
       edition_id:'sample',chapter_id:'one',paragraph:2,catalog_sha256:marker.content,comment:exact});
     expect(json).not.toMatch(/PUBLIC SOURCE|EXISTING AUTHORED NOTE|reader_id|history/);
@@ -121,21 +122,101 @@ it('keeps a new exact local comment in preview until a separate current confirma
     expect(review.querySelectorAll('[data-reader-comment-review-group]')).toHaveLength(2);
     expect(targets()).toHaveLength(3);
     expect([...review.querySelectorAll('pre')].map(node=>node.textContent)).toEqual([exact,'Another distinct comment',exact]);
+    const include=review.querySelector<HTMLInputElement>('#reader-comment-checklist-include-text')!;
+    const checklist=review.querySelector<HTMLButtonElement>('[data-reader-comment-checklist-save]')!;
+    expect(include.checked).toBe(false);
+    expect(blobs).toHaveLength(1);
+    checklist.click();
+    const redacted=await readBlob(blobs[1]);
+    const coordinates={type:'abf-reader-comment-checklist',version:1,work_id:'book',edition_id:'sample',scope:'trial',
+      catalog_sha256:marker.content,includes_comment_text:false,groups:[
+        {chapter_id:'one',paragraph:2,items:[{ordinal:1},{ordinal:2}]},
+        {chapter_id:'two',paragraph:1,items:[{ordinal:1}]},
+      ]};
+    expect(JSON.parse(redacted)).toEqual(coordinates);
+    expect(redacted).not.toMatch(/Please check|Another distinct|PUBLIC SOURCE|PRIVATE|reader_id/);
+    include.click();
+    expect(blobs).toHaveLength(2);
+    checklist.click();
+    const included=await readBlob(blobs[2]);
+    expect(JSON.parse(included)).toEqual({...coordinates,includes_comment_text:true,groups:[
+      {chapter_id:'one',paragraph:2,items:[{ordinal:1,comment:exact},{ordinal:2,comment:'Another distinct comment'}]},
+      {chapter_id:'two',paragraph:1,items:[{ordinal:1,comment:exact}]},
+    ]});
+    expect(downloads.slice(1)).toEqual(['abf-reader-comment-checklist.json','abf-reader-comment-checklist.json']);
+    expect(included).not.toMatch(/PUBLIC SOURCE|PRIVATE|reader_id/);
+    const imported=document.querySelector<HTMLDetailsElement>('[data-reader-comment-checklist]')!;
+    imported.open=true;
+    const checklistFile=imported.querySelector<HTMLInputElement>('input')!;
+    const checklistGroups=()=>[...imported.querySelectorAll('[data-reader-comment-checklist-group]')];
+    async function openChecklist(value:string){
+      const bytes=new TextEncoder().encode(value);
+      Object.defineProperty(checklistFile,'files',{configurable:true,value:[{
+        size:bytes.length,arrayBuffer:async()=>bytes.buffer,
+      }]});
+      checklistFile.dispatchEvent(new Event('change'));
+      await vi.waitFor(()=>expect(imported.querySelector('[role=status]')?.textContent).not.toBe(''));
+    }
+    const badChecklists=[
+      {...coordinates,catalog_sha256:'0'.repeat(64)},{...coordinates,scope:'full'},
+      {...coordinates,groups:[coordinates.groups[0],coordinates.groups[0]]},
+      {...coordinates,groups:[{...coordinates.groups[0],paragraph:99}]},
+      {...coordinates,groups:[{...coordinates.groups[0],items:[{ordinal:2}]}]},
+      {...coordinates,groups:[{...coordinates.groups[0],items:[{ordinal:1,comment:'unauthorized text'}]}]},
+    ].map(value=>JSON.stringify(value));
+    badChecklists.push('{"version":1,'+redacted.slice(1));
+    for(const invalid of badChecklists){
+      await openChecklist(invalid);
+      expect(checklistGroups()).toHaveLength(0);
+    }
+    await openChecklist(redacted);
+    expect(checklistGroups()).toHaveLength(2);
+    expect(imported.querySelector('[data-reader-comment-checklist-disclosure]')).toBeNull();
+    expect(imported.textContent).not.toContain('Please check');
+    expect(location.hash).toBe(route);
+    await openChecklist(included);
+    expect(checklistGroups()).toHaveLength(2);
+    expect(imported.textContent).not.toContain('Please check');
+    const disclosure=imported.querySelector<HTMLDetailsElement>('[data-reader-comment-checklist-disclosure]')!;
+    disclosure.open=true;disclosure.dispatchEvent(new Event('toggle'));
+    expect(disclosure.querySelector('pre')?.textContent).toBe(exact);
+    expect(disclosure.querySelector('literal')).toBeNull();
+    disclosure.open=false;disclosure.dispatchEvent(new Event('toggle'));
+    expect(imported.textContent).not.toContain('Please check');
     expect(body()).toBe(exact);
     expect(review.querySelector('pre literal')).toBeNull();
     expect(location.hash).toBe(route);
     const scroll=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'scrollIntoView');
     Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:vi.fn()});
     try{
-      targets()[1].click();
+      imported.querySelector<HTMLButtonElement>('[data-reader-comment-checklist-locate]')!.click();
       expect(document.activeElement?.textContent).toBe('OTHER PUBLIC SOURCE');
       expect(location.hash).toBe(route);
+      const invoking=targets()[1];
+      invoking.click();
+      expect(document.activeElement?.textContent).toBe('OTHER PUBLIC SOURCE');
+      expect(location.hash).toBe(route);
+      const back=document.querySelector<HTMLButtonElement>('[data-reader-return-comment-review]')!;
+      expect(back.hidden).toBe(false);
+      back.click();
+      expect(document.activeElement).toBe(invoking);
+      expect(back.hidden).toBe(true);
+      invoking.click();
+      expect(back.hidden).toBe(false);
+      importText([cross,json,companion]);
+      expect(back.hidden).toBe(true);
+      back.click();
+      expect(document.activeElement).not.toBe(invoking);
+      await vi.waitFor(()=>expect(targets()).toHaveLength(3));
+      checklist.click();
+      expect(blobs).toHaveLength(3);
+      expect(review.querySelector<HTMLInputElement>('#reader-comment-checklist-include-text')?.checked).toBe(false);
       targets()[2].click();
       await vi.waitFor(()=>expect(document.activeElement?.textContent).toBe('SECOND CHAPTER BODY'));
       expect(location.hash).toBe('#read/book/sample/two');
       expect(document.querySelector<HTMLElement>('[data-reader-comment-review-preview]')?.hidden).toBe(true);
       expect(document.body.textContent).not.toContain('Please check');
-      expect(blobs).toHaveLength(1);
+      expect(blobs).toHaveLength(3);
       expect(fetcher).toHaveBeenCalledTimes(1);
     }finally{
       if(scroll)Object.defineProperty(HTMLElement.prototype,'scrollIntoView',scroll);

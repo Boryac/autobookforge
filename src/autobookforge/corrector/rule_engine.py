@@ -50,6 +50,7 @@ class CorrectionResult:
 
     text: str
     corrections: list[Correction] = field(default_factory=list)
+    withheld_corrections: int = 0
 
     @property
     def count(self) -> int:
@@ -61,7 +62,8 @@ class CorrectionResult:
         for c in self.corrections:
             by_source[c.source] = by_source.get(c.source, 0) + 1
             by_category[c.category] = by_category.get(c.category, 0) + 1
-        return {"total": self.count, "by_source": by_source, "by_category": by_category}
+        return {"total": self.count, "by_source": by_source, "by_category": by_category,
+                "withheld_corrections": self.withheld_corrections}
 
     def as_dict(self) -> dict:
         return {"stats": self.stats(), "corrections": [c.as_dict() for c in self.corrections]}

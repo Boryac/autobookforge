@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Optional, Sequence
 
 from ..budget import BudgetTier, get_tier, iter_batches
@@ -36,7 +37,6 @@ _WEAK_TITLE_RE = re.compile(
 _MEANINGFUL_SHORT = {"序", "序章", "序言", "前言", "楔子", "引子", "尾声", "后记", "番外", "终章", "尾声"}
 
 SHORT_CHAPTER_CHARS = 200  # 少于该字数时使用兜底标题
-_TITLE_TAIL_PUNCT = re.compile(r"[。，、；：！？…\-\s]+$")
 _TITLE_MAX = 34
 
 
@@ -78,13 +78,45 @@ def _num_prefix(title: str, index: int) -> str:
     return f"第{index + 1}章 "
 
 
-def _normalize_title(raw: str) -> str:
-    t = (raw or "").strip().strip("\u3000")
-    t = t.strip("\"'“”‘’《》〈〉【】[]")
-    t = _TITLE_TAIL_PUNCT.sub("", t)
-    if len(t) > _TITLE_MAX:
-        t = t[:_TITLE_MAX]
-    return t
+def _single_line(text: str) -> bool:
+    return not any(unicodedata.category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for char in text)
+
+
+def _batch_suggestions(chapters: Sequence, group: list[dict], obj: object) -> list[dict]:
+    allowed = {item["index"] for item in group}
+    rows = obj.get("titles") if isinstance(obj, dict) else None
+    if not isinstance(rows, list) or len(rows) > 4 * len(allowed):
+        return []
+    seen: set[int] = set()
+    proposals: dict[int, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        pos = row.get("index")
+        if type(pos) is not int or pos not in allowed:
+            continue
+        if pos in seen:
+            proposals.pop(pos, None)
+            continue
+        seen.add(pos)
+        raw = row.get("title")
+        if not isinstance(raw, str) or not 1 <= len(raw) <= _TITLE_MAX or not _single_line(raw):
+            continue
+        title = raw.strip()
+        if not title or not any(char.isalnum() for char in title) or is_weak_title(title):
+            continue
+        original = getattr(chapters[pos], "title", "") or ""
+        if not (is_blank_title(original) or is_weak_title(original)):
+            continue
+        prefix = _num_prefix(original, pos)
+        if not _single_line(prefix):
+            continue
+        proposals[pos] = {
+            "chapter_position": pos + 1,
+            "original_title": original,
+            "proposed_title": prefix + title,
+        }
+    return [proposals[pos] for pos in sorted(proposals)]
 
 
 def _target_items(chapters: Sequence, indexes: Sequence[int]) -> list[dict]:
@@ -94,7 +126,7 @@ def _target_items(chapters: Sequence, indexes: Sequence[int]) -> list[dict]:
         body = getattr(ch, "content", "") or ""
         items.append(
             {
-                "index": int(getattr(ch, "index", i)),
+                "index": i,
                 "digest": chapter_digest(body, max_chars=50),
                 "chars": len(body),
             }
@@ -122,7 +154,7 @@ def generate_titles(
     tier: Optional[BudgetTier] = None,
     limit: int = 400,
 ) -> TaskResult:
-    """为缺名 / 仅有序号的章节批量生成标题，就地写回 ``ch.title``。"""
+    """为缺名 / 仅有序号的章节生成待复核建议；仅短章的空白标题使用确定性兜底写回 ``ch.title``。"""
     res = TaskResult(task="chapter_titles", items_total=len(chapters))
     if not chapters:
         res.skipped = "无章节"
@@ -153,6 +185,7 @@ def generate_titles(
     ref = _style_reference(chapters)
     note = style_note(ref or [getattr(c, "title", "") for c in chapters])
     applied = 0
+    suggestions: list[dict] = []
 
     # -- 空白章节：过短的直接兜底，不调用模型 --
     short_blank: list[int] = []
@@ -194,20 +227,7 @@ def generate_titles(
                 res.notes.append(f"章节名生成失败（已跳过该批）：{exc}")
                 continue
             res.calls += 1
-            for row in (obj or {}).get("titles", []) or []:
-                try:
-                    idx = int(row.get("index"))
-                except (TypeError, ValueError):
-                    continue
-                title = _normalize_title(row.get("title", ""))
-                if not title:
-                    continue
-                pos = _index_to_pos(chapters, idx)
-                if pos is None:
-                    continue
-                ch = chapters[pos]
-                ch.title = _num_prefix(ch.title, pos) + title
-                applied += 1
+            suggestions.extend(_batch_suggestions(chapters, group, obj))
     elif weak_idx:
         res.notes.append("章节名生成任务已关闭，跳过 %d 个仅有序号的章节" % len(weak_idx))
 
@@ -216,8 +236,8 @@ def generate_titles(
         items = _target_items(chapters, real_blank)
         batches = list(iter_batches(items, tier.batch_size))
         res.items_sent += len(items)
-        for bi, group in enumerate(batches):
-            first_pos = real_blank[0]
+        for group in batches:
+            first_pos = group[0]["index"]
             prev_title = ""
             next_title = ""
             if first_pos > 0:
@@ -244,44 +264,20 @@ def generate_titles(
                 res.notes.append(f"空白章节补全失败（已跳过该批）：{exc}")
                 continue
             res.calls += 1
-            for row in (obj or {}).get("titles", []) or []:
-                try:
-                    idx = int(row.get("index"))
-                except (TypeError, ValueError):
-                    continue
-                pos = _index_to_pos(chapters, idx)
-                if pos is None:
-                    continue
-                title = _normalize_title(row.get("title", ""))
-                if not title:
-                    continue
-                ch = chapters[pos]
-                ch.title = _num_prefix(ch.title or f"第{pos + 1}章", pos) + title
-                applied += 1
+            suggestions.extend(_batch_suggestions(chapters, group, obj))
     elif real_blank:
         res.notes.append("空白章节补全任务已关闭，跳过 %d 个空白章节" % len(real_blank))
 
-    # 仍未拿到标题的空白章节兜底
-    for i in blank_idx:
-        if is_blank_title(getattr(chapters[i], "title", "")):
-            chapters[i].title = f"第{i + 1}章"
-
+    suggestions.sort(key=lambda row: row["chapter_position"])
     res.applied = applied
-    res.ok = applied > 0
+    res.ok = bool(applied or suggestions)
     res.data["generated"] = applied
+    res.data["title_suggestions"] = suggestions
+    if suggestions:
+        res.notes.append(f"{len(suggestions)} 项章节名建议待人工复核；未改写原有标题")
     res.data["candidates"] = len(weak_idx) + len(blank_idx)
     # 若改送候选章节全文的估算字数（用于摘要输入的降本核算）
     res.data["baseline_chars"] = sum(
         len(getattr(chapters[i], "content", "") or "") for i in (weak_idx + blank_idx)
     )
     return res
-
-
-def _index_to_pos(chapters: Sequence, index: int) -> Optional[int]:
-    """按 ``Chapter.index`` 反查列表下标；越界时按位置回退。"""
-    for i, ch in enumerate(chapters):
-        if int(getattr(ch, "index", -1)) == index:
-            return i
-    if 0 <= index < len(chapters):
-        return index
-    return None

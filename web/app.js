@@ -17,6 +17,7 @@ function invalidateJob() {
   submittedJob = null;
   renderEpubCheckNotice(null);
   renderPunctuationAdvice(null);
+  renderCorrectionEvidenceNotice(null);
   renderOutputFormatsNotice();
   $('#reportActions').hidden = true;
   $('#fileList')?.querySelectorAll('[data-epub-receipt]').forEach(node => node.remove());
@@ -94,13 +95,14 @@ function segValue(sel) {
 function getSettings() {
   const formats = $$('#chkFormats input:checked').map(i => i.value);
   const coverOn = segValue('#segCover') !== 'off';
+  const layout = $('#segStyle button.on');
   return {
     title: $('#inpTitle').value.trim(),
     author: $('#inpAuthor').value.trim(),
-    style: segValue('#segStyle') || 'literary',
+    style: layout?.dataset.value || 'literary',
     correct_level: parseInt(segValue('#segCorrect') || '2', 10),
     cover: coverOn,
-    cover_style: segValue('#segStyle') || 'auto',
+    cover_style: layout?.hasAttribute('data-layout-candidate') ? 'auto' : (layout?.dataset.value || 'auto'),
     formats: formats.length ? formats : ['epub'],
     llm: !!state.llmEnabled && !!(state.llm && state.llm.configured),
     llm_budget: segValue('#segBudget') || (state.llm && state.llm.budget) || 'standard',
@@ -128,20 +130,163 @@ function acceptFile(file) {
 }
 
 /* ---------------- 开始处理 ---------------- */
+const LAYOUT_STRUCTURES = Object.freeze({
+  practicefolio: {input:'#authoredSelfCheckFile', label:'自测', restriction:'只使用作者声明的题目、选项、答案和解析。答案随 EPUB 提供，不适用于保密考试。'},
+  lexiconfolio: {input:'#authoredGlossaryFile', label:'词汇表', restriction:'只为清单中明确选中的术语添加双向链接，不提取普通术语或生成释义。'},
+  rehearsal: {input:'#dramaticScriptFile', label:'剧本'},
+  lightserial: {input:'#systemPanelFile', label:'系统面板', restriction:'系统面板需横排且不能与其他清单合用；普通对白不会自动变成面板。'},
+  criticalfolio: {input:'#scholarlyNoteFile', label:'章节尾注', restriction:'原文和尾注由作者明确写出，不自动补引文或来源。'},
+  featuredesk: {label:'完整的特写标题、导语、署名、配图与图注', flow:'包含作者特写图文清单的 CLI 流程'},
+  letterdesk: {composition:true,
+    hint:'作者书信或时间线可作为整书结构的子清单进入 Web；遵守主清单的章节和搭配规则。若只处理一份书信或时间线清单，请使用 CLI。'},
+  versefolio: {input:'#authoredVerseFile', label:'诗行'},
+  openfolio: {label:'章首图与章题组合', flow:'带章首图清单的 CLI 流程'},
+  atlasfolio: {label:'插图与原图注', flow:'带作者插图清单的 CLI 流程'},
+  stepmanual: {label:'原生工序条目', flow:'Studio 或 CLI 的工序清单流程'},
+  registryfolio: {input:'#referenceTableFile', label:'参考表', restriction:'参考表需横排，且不能与其他清单合用。'},
+  taleschat: {input:'#authoredChatFile', label:'对白', restriction:'发言人、正文和左右位置由作者声明；仅可单独横排。'},
+  parallelfolio: {label:'明确配对的原文和译文', flow:'CLI 的双语对照清单流程'},
+});
+
+function refreshLayoutStructure() {
+  const setup = LAYOUT_STRUCTURES[segValue('#segStyle')];
+  const panel = $('#layoutStructure');
+  const hint = $('#layoutStructureHint');
+  const choose = $('#layoutPickManifest');
+  const check = $('#layoutCheckManifest');
+  panel.hidden = !setup;
+  check.hidden = !setup?.input;
+  choose.hidden = !setup?.input && !setup?.composition;
+  if (!setup) {
+    hint.textContent = '';
+    choose.removeAttribute('aria-controls');
+    return;
+  }
+  if (setup.composition) {
+    choose.textContent = '打开整书结构清单';
+    choose.setAttribute('aria-controls','compositionUpload');
+    hint.textContent = setup.hint;
+    return;
+  }
+  if (!setup.input) {
+    choose.removeAttribute('aria-controls');
+    hint.textContent = '此版式的“' + setup.label + '”需要' + setup.flow
+      + '。当前 Web 不接收该类清单；这里只选择版式，不会生成缺失结构。';
+    return;
+  }
+  const input = $(setup.input);
+  const selected = !!input.files[0];
+  choose.textContent = '选择' + setup.label + ' JSON';
+  choose.setAttribute('aria-controls', input.id);
+  check.disabled = !selected;
+  hint.textContent = (selected ? '已选择' + setup.label + '清单，尚需核对原文。'
+    : '没有' + setup.label + '清单也可转书，但不会生成对应结构。')
+    + '选段检查只核对原文，不导出、不验证视觉效果；格式仅选 EPUB、关闭 LLM，TXT 不超过 1 MiB。'
+    + (setup.restriction || '');
+}
+
 let authoredPreflightRevision = 0;
+let approvedComposition = null;
+function resetCompositionApproval() {
+  approvedComposition = null;
+  $('#compositionApprovalCheck').checked = false;
+  $('#compositionApprovalLabel').hidden = true;
+}
 function invalidateAuthoredPreflight() {
   authoredPreflightRevision++;
+  resetCompositionApproval();
   $('#authoredPreflightStatus').textContent = "";
 }
 
 async function startConvert(preflight = false) {
   if (!state.file) { toast('请先选择 TXT 文件'); return; }
   const s = getSettings();
+  if (s.style === 'columnleaf' && !s.vertical) {
+    toast('竖笺需要开启竖排；若要横排，请改选其他版式。');
+    $('#chkVertical').focus();
+    return;
+  }
   const dramaticScript = $('#dramaticScriptFile').files[0];
   const authoredVerse = $('#authoredVerseFile').files[0];
   const scholarlyNote = $('#scholarlyNoteFile').files[0];
+  const referenceTable = $('#referenceTableFile').files[0];
+  const systemPanel = $('#systemPanelFile').files[0];
+  const authoredChat = $('#authoredChatFile').files[0];
+  const authoredGlossary = $('#authoredGlossaryFile').files[0];
+  const authoredSelfCheck = $('#authoredSelfCheckFile').files[0];
+  const composition = $('#authoredCompositionFile').files[0];
+  const children = [...$('#authoredCompositionChildren').files];
+  if (authoredSelfCheck && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || authoredGlossary
+    || composition || children.length || s.formats.length !== 1 || s.formats[0] !== 'epub'
+    || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('自测仅支持单独横排 EPUB。请关闭 LLM 和分节页饰，且不要与其他清单合用。');
+    return;
+  }
+  if (authoredSelfCheck && (!authoredSelfCheck.size || authoredSelfCheck.size > 16 * 1024)) {
+    toast('请选择 16 KiB 以内的非空自测 JSON。');
+    return;
+  }
+  if (authoredGlossary && (
+    dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat
+    || composition || children.length || s.formats.length !== 1 || s.formats[0] !== 'epub'
+    || s.vertical || s.llm || s.page_ornament === 'segment'
+  )) {
+    toast('词汇表仅支持单独横排 EPUB。请关闭 LLM 和分节页饰，且不要与其他清单合用。');
+    return;
+  }
+  if (authoredGlossary && (!authoredGlossary.size || authoredGlossary.size > 32 * 1024)) {
+    toast('请选择 32 KiB 以内的非空词汇表 JSON。');
+    return;
+  }
+  const sameChildren = () => {
+    const selected = $('#authoredCompositionChildren').files;
+    return selected.length === children.length && children.every((child,index) => selected[index] === child);
+  };
+  const compositionOptions = composition ? JSON.stringify(s) : null;
+  let compositionApproval = null;
+  if (composition || children.length) {
+    if (!composition || children.length < 2 || children.length > 12 ||
+        [composition,...children].some(input => !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.json$/.test(input.name) || !input.size)
+        || new Set([composition,...children].map(input=>input.name.toLowerCase())).size !== children.length + 1
+        || composition.size > 12 * 1024 || children.reduce((total, child) => total + child.size,0) > 192 * 1024) {
+      toast('请选择 12 KiB 内的整书主清单和 2–12 份文件名各异的子清单（合计最多 192 KiB）。');
+      return;
+    }
+    if (dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || authoredChat || s.vertical || s.llm) {
+      toast('整书结构清单只支持单独横排 EPUB；关闭 LLM，不与其他清单合用。');
+      return;
+    }
+    if (!preflight) {
+      const selected = approvedComposition;
+      if (!selected || !$('#compositionApprovalCheck').checked || selected.file !== state.file
+          || selected.plan !== composition || selected.settings !== compositionOptions
+          || selected.children.length !== children.length || !children.every((child,i)=>selected.children[i] === child)) {
+        toast('请先检查这组整书选段，再勾选确认后转书。');
+        return;
+      }
+      compositionApproval = selected.approval;
+    }
+  }
+  if (authoredChat && (dramaticScript || authoredVerse || scholarlyNote || referenceTable || systemPanel || s.vertical || s.llm)) {
+    toast('对白只支持单独的横排 EPUB；请关闭 LLM，不与其他清单合用。');
+    return;
+  }
+  if (systemPanel && (dramaticScript || authoredVerse || scholarlyNote || referenceTable || s.vertical || s.llm)) {
+    toast('系统面板只支持单独的横排 EPUB；请关闭 LLM，不与其他清单合用。');
+    return;
+  }
+  if (systemPanel && (!systemPanel.size || systemPanel.size > 12 * 1024)) {
+    toast('系统面板清单必须是非空的 UTF-8 JSON，且不超过 12 KiB。');
+    return;
+  }
+  if (referenceTable && (dramaticScript || authoredVerse || scholarlyNote || s.vertical || s.llm)) {
+    toast('参考表只支持单独的横排 EPUB；请关闭 LLM，不与其他清单合用。');
+    return;
+  }
   if (dramaticScript && (authoredVerse || scholarlyNote)) { toast('剧本清单不能与诗行或章末注释清单并用'); return; }
-  const manifests = [dramaticScript, authoredVerse, scholarlyNote].filter(Boolean);
+  const manifests = [dramaticScript, authoredVerse, scholarlyNote, referenceTable, systemPanel, authoredChat, authoredGlossary, authoredSelfCheck, composition].filter(Boolean);
   if (manifests.length) {
     if (manifests.some(manifest => !/\.json$/i.test(manifest.name) || !manifest.size || manifest.size > 16 * 1024)) {
       toast('选段清单须为非空 .json 文件，且不超过 16 KiB');
@@ -164,6 +309,19 @@ async function startConvert(preflight = false) {
   if (dramaticScript) fd.append('dramatic_script_file', dramaticScript);
   if (authoredVerse) fd.append('authored_verse_file', authoredVerse);
   if (scholarlyNote) fd.append('scholarly_note_file', scholarlyNote);
+  if (referenceTable) fd.append('reference_table_file', referenceTable);
+  if (systemPanel) fd.append('authored_system_panel_file', systemPanel);
+  if (authoredChat) fd.append('authored_chat_file', authoredChat);
+  if (authoredGlossary) fd.append('authored_glossary_file', authoredGlossary);
+  if (authoredSelfCheck) fd.append('authored_self_check_file', authoredSelfCheck);
+  if (composition) {
+    fd.append('authored_composition_file', composition);
+    for (const child of children) fd.append('authored_composition_children', child);
+    if (compositionApproval) {
+      fd.append('composition_approval', compositionApproval);
+      fd.append('composition_confirmed', 'true');
+    }
+  }
   fd.append('style', s.style);
   fd.append('correct_level', String(s.correct_level));
   fd.append('cover', String(s.cover));
@@ -183,20 +341,33 @@ async function startConvert(preflight = false) {
   fd.append('vertical', String(s.vertical));
 
   if (preflight) {
+    resetCompositionApproval();
     const revision = ++authoredPreflightRevision;
     const status = $('#authoredPreflightStatus');
     const current = () => revision === authoredPreflightRevision && state.file === file
       && JSON.stringify(getSettings()) === JSON.stringify(s)
       && $('#dramaticScriptFile').files[0] === dramaticScript
       && $('#authoredVerseFile').files[0] === authoredVerse
-      && $('#scholarlyNoteFile').files[0] === scholarlyNote;
+      && $('#scholarlyNoteFile').files[0] === scholarlyNote
+      && $('#referenceTableFile').files[0] === referenceTable
+      && $('#systemPanelFile').files[0] === systemPanel
+      && $('#authoredChatFile').files[0] === authoredChat
+      && $('#authoredGlossaryFile').files[0] === authoredGlossary
+      && $('#authoredSelfCheckFile').files[0] === authoredSelfCheck
+      && $('#authoredCompositionFile').files[0] === composition && sameChildren();
     status.textContent = "正在检查选段…";
     fd.append("authored_preflight", "true");
     try {
       const response = await fetch("/api/upload", {method: "POST", body: fd});
       const result = await response.json();
-      if (current()) status.textContent = response.ok && typeof result.message === "string"
-        ? result.message : (typeof result.detail === "string" ? result.detail : "选段检查失败。");
+      if (current()) {
+        status.textContent = response.ok && typeof result.message === "string"
+          ? result.message : (typeof result.detail === "string" ? result.detail : "选段检查失败。");
+        if (composition && response.ok && result.ready === true && typeof result.composition_approval === 'string' && /^[a-f0-9]{64}$/.test(result.composition_approval)) {
+          approvedComposition = {file,plan:composition,children,settings:compositionOptions,approval:result.composition_approval};
+          $('#compositionApprovalLabel').hidden = false;
+        }
+      }
     } catch { if (current()) status.textContent = "选段检查失败。"; }
     finally { if (revision === authoredPreflightRevision && !current()) invalidateAuthoredPreflight(); }
     return;
@@ -300,7 +471,7 @@ function renderResult(result, requestedFormats) {
   renderMeta(rep.meta || {}, rep.split_quality || {}, rep.clean_stats || {});
   renderTypo(rep.typography || {});
   renderChapters(rep.chapter_index || []);
-  renderDiff(rep.chapters || []);
+  renderDiff(rep.chapters || [], rep.summary);
   renderCover(result);
   renderFiles(result);
   const llmRep = rep.llm || {};
@@ -453,29 +624,82 @@ function segsToCorrected(segs) {
     : escapeHtml(s.text)).join('');
 }
 
-function renderDiff(chapterReports) {
-  const withFix = chapterReports.filter(c => c.segments && c.segments.length);
+function knownWithheld(summary) {
+  const count = summary?.withheld_corrections;
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
+function correctionEvidenceIncomplete(summary) {
+  return summary?.diff_complete === false || knownWithheld(summary) > 0;
+}
+
+function renderCorrectionEvidenceNotice(summary, chapterIncomplete = false) {
+  const notice = $('#correctionEvidenceNotice');
+  const partial = correctionEvidenceIncomplete(summary) || chapterIncomplete;
+  notice.hidden = !partial;
+  const withheld = knownWithheld(summary);
+  notice.textContent = partial ? '校订明细不完整。仅显示能准确定位的校订，其余请以实际修订稿为准。'
+    + (withheld ? '未列出 ' + withheld + ' 处。' : '') : '';
+}
+
+function exactChangedSegments(segments) {
+  const rows = [];
+  let previousEnd = 0;
+  for (const row of (Array.isArray(segments) ? segments : [])) {
+    if (row?.changed !== true || typeof row.text !== 'string' || typeof row.replacement !== 'string'
+        || !Number.isSafeInteger(row.start) || !Number.isSafeInteger(row.end)
+        || row.start < previousEnd || row.end < row.start) continue;
+    let length = 0;
+    for (const char of row.text) length += 1;
+    if (row.end - row.start !== length || (!row.text.length && !row.replacement.length)) continue;
+    rows.push(row);
+    previousEnd = row.end;
+  }
+  return rows;
+}
+
+function partialDiffHtml(rows, render) {
+  return rows.length ? rows.map(row => render([row])).join('<br>')
+    : '<span>没有能准确定位的校订明细。</span>';
+}
+
+function renderDiff(chapterReports, summary) {
+  const reports = Array.isArray(chapterReports) ? chapterReports.filter(Boolean) : [];
+  const chapterIncomplete = reports.some(correctionEvidenceIncomplete);
+  const partial = correctionEvidenceIncomplete(summary) || chapterIncomplete;
+  renderCorrectionEvidenceNotice(summary, chapterIncomplete);
+  const withFix = reports.filter(chapter => (Array.isArray(chapter.segments) && chapter.segments.length)
+    || correctionEvidenceIncomplete(chapter));
   if (!withFix.length) {
-    $('#diffOriginal').innerHTML = '<span style="color:#a3a69b">本次未发现需要修正的内容。</span>';
-    $('#diffCorrected').innerHTML = '<span style="color:#a3a69b">文本已通过规则层与统计层校验。</span>';
-    $('#diffSummary').textContent = '未发现修正';
+    if (partial) {
+      $('#diffOriginal').innerHTML = partialDiffHtml([], segsToOriginal);
+      $('#diffCorrected').innerHTML = partialDiffHtml([], segsToCorrected);
+      $('#diffSummary').textContent = '校订明细不完整 · 已定位 0 处';
+    } else {
+      $('#diffOriginal').innerHTML = '<span style="color:#a3a69b">本次未发现需要修正的内容。</span>';
+      $('#diffCorrected').innerHTML = '<span style="color:#a3a69b">文本已通过规则层与统计层校验。</span>';
+      $('#diffSummary').textContent = '未发现修正';
+    }
     return;
   }
   const origHtml = [];
   const corrHtml = [];
-  withFix.forEach(c => {
-    origHtml.push(`<div class="diff-chapter">${escapeHtml(c.title)}</div>`);
-    corrHtml.push(`<div class="diff-chapter">${escapeHtml(c.title)}</div>`);
-    origHtml.push(segsToOriginal(c.segments));
-    corrHtml.push(segsToCorrected(c.segments));
+  let total = 0;
+  withFix.forEach(chapter => {
+    const tooLittle = correctionEvidenceIncomplete(chapter) || (partial && chapter.diff_complete !== true);
+    const native = Array.isArray(chapter.segments) ? chapter.segments : [];
+    const rows = tooLittle ? exactChangedSegments(native) : native;
+    const label = '<div class="diff-chapter">' + escapeHtml(chapter.title)
+      + (tooLittle ? '（仅定位明细）' : '') + '</div>';
+    origHtml.push(label, tooLittle ? partialDiffHtml(rows,segsToOriginal) : segsToOriginal(rows));
+    corrHtml.push(label, tooLittle ? partialDiffHtml(rows,segsToCorrected) : segsToCorrected(rows));
+    total += tooLittle ? rows.length : (chapter.count || 0);
   });
   $('#diffOriginal').innerHTML = origHtml.join('<br>');
   $('#diffCorrected').innerHTML = corrHtml.join('<br>');
-
-  const total = withFix.reduce((a, c) => a + (c.count || 0), 0);
-  $('#diffSummary').textContent = `共 ${withFix.length} 个章节存在修正，合计 ${total} 处`;
+  $('#diffSummary').textContent = partial ? '校订明细不完整 · 已定位 ' + total + ' 处'
+    : '共 ' + withFix.length + ' 个章节发生改动 · 合计 ' + total + ' 处';
 }
-
 function renderCover(result, emptyMessage = '未生成封面') {
   const img = $('#coverImg');
   const empty = $('#coverPlaceholder');
@@ -578,6 +802,118 @@ function bindOfflineReviewer() {
     status.textContent = '回复卡已生成；请自行交回，不会自动发送。';
   });
 }
+function roleReviewControls(job, current, readReceipt) {
+  const node = document.createElement('li');
+  node.dataset.epubReceipt = '';
+  node.dataset.roleReview = '';
+  node.hidden = true;
+  node.style.display = 'none';
+  const roleNames = {editorial:'编辑',proofreading:'校对',visual:'视觉',accessibility:'无障碍',delivery:'交付'};
+  const baseRoles = ['editorial','proofreading','visual'];
+  const group = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = '分角色离线审阅';
+  const intro = document.createElement('p');
+  intro.textContent = '每轮包含编辑、校对和视觉三项，可增加无障碍及交付。角色只是分工，不认证身份，也不构成发布审批。';
+  group.append(legend,intro);
+  const optional = [];
+  for (const key of ['accessibility','delivery']) {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    label.append(check, document.createTextNode(' ' + roleNames[key]));
+    group.append(label,document.createTextNode(' '));
+    optional.push([key,check]);
+  }
+  const generate = document.createElement('button');
+  generate.type = 'button';
+  generate.className = 'chip';
+  generate.textContent = '生成角色审阅请求包';
+  const download = document.createElement('button');
+  download.type = 'button';
+  download.className = 'chip';
+  download.textContent = '下载角色请求 ZIP';
+  download.hidden = true;
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  status.style.overflowWrap = 'anywhere';
+  node.append(group,generate,download,status);
+  let requestGeneration = 0;
+  let built = null;
+  const reset = () => {
+    ++requestGeneration;
+    built = null;
+    generate.disabled = false;
+    download.hidden = true;
+    download.disabled = false;
+    status.textContent = '';
+  };
+  for (const [,check] of optional) check.addEventListener('change',reset);
+  generate.addEventListener('click',async () => {
+    const receipt = readReceipt();
+    if (!current() || !receipt) return;
+    reset();
+    const version = requestGeneration;
+    const roles = [...baseRoles,...optional.filter(([,check])=>check.checked).map(([key])=>key)];
+    const fresh = () => current() && readReceipt() === receipt && requestGeneration === version;
+    generate.disabled = true;
+    status.textContent = '正在生成本地角色请求包…';
+    try {
+      const url = '/api/jobs/' + encodeURIComponent(job) + '/artifact-role-review-round?sha256='
+        + receipt.sha256 + '&roles=' + encodeURIComponent(roles.join(','));
+      const response = await fetch(url,{method:'POST',cache:'no-store'});
+      const packet = await response.json();
+      if (!fresh()) return;
+      if (!response.ok || packet?.schema !== 'autobookforge.web-role-review-round-bundle.v1' || packet.job_id !== job
+          || packet.sha256 !== receipt.sha256 || packet.bytes !== receipt.bytes
+          || !Array.isArray(packet.roles) || packet.roles.length !== roles.length || !roles.every((role,i)=>packet.roles[i]===role)
+          || typeof packet.round_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(packet.round_sha256)
+          || packet.reviewer_identity_verified !== false
+          || packet.publication_approved !== false || !Number.isSafeInteger(packet.zip_bytes) || packet.zip_bytes <= 0
+          || packet.zip_bytes > 16384 || typeof packet.zip_base64 !== 'string' || packet.zip_base64.length > 21848) {
+        status.textContent = '无法核对当前 EPUB 的角色请求包。';
+        return;
+      }
+      const text = atob(packet.zip_base64);
+      if (text.length !== packet.zip_bytes || !text.startsWith('PK\x03\x04')) {
+        status.textContent = '请求包的 ZIP 数据无效。';
+        return;
+      }
+      built = {receipt,version,sha:packet.round_sha256,bytes:Uint8Array.from(text,c=>c.charCodeAt(0))};
+      download.hidden = false;
+      status.textContent = '已准备 ' + roles.map(role=>roleNames[role]).join('、') + '。轮次 SHA-256：' + built.sha
+        + '。ZIP 不含 EPUB；下载后请自行分发对应角色请求卡和同一 EPUB。';
+    } catch { if (fresh()) status.textContent = '无法生成角色请求包。'; }
+    finally { if (fresh()) generate.disabled = false; }
+  });
+  download.addEventListener('click',async () => {
+    const bundle = built;
+    if (!current() || !bundle || readReceipt() !== bundle.receipt) return;
+    const fresh = () => current() && built === bundle && readReceipt() === bundle.receipt && requestGeneration === bundle.version;
+    download.disabled = true;
+    try {
+      const response = await fetch('/api/jobs/' + encodeURIComponent(job) + '/artifact-receipt',{cache:'no-store'});
+      const latest = await response.json();
+      if (!fresh()) return;
+      if (!response.ok || latest?.schema !== 'autobookforge.epub-byte-receipt.v1' || latest.job_id !== job || latest.format !== 'epub'
+          || latest.sha256 !== bundle.receipt.sha256 || latest.bytes !== bundle.receipt.bytes) {
+        reset();
+        status.textContent = '当前 EPUB 已改变。请重新核对文件并生成新的审阅轮次。';
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([bundle.bytes],{type:'application/zip'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'epub-role-review-' + bundle.sha.slice(0,12) + '.zip';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),0);
+      status.textContent = '已生成本地下载。手动分发角色请求卡；返回后可使用本地审阅工具汇总。轮次 SHA-256：' + bundle.sha;
+    } catch { if (fresh()) status.textContent = '无法重新核对 EPUB；没有下载请求包。'; }
+    finally { if (fresh()) download.disabled = false; }
+  });
+  return {node,reset,show:()=>{ node.hidden = false; node.style.display = 'block'; }};
+}
+
 function authorReviewControls(job, current, readReceipt) {
   const node = document.createElement('li');
   node.dataset.epubReceipt = '';
@@ -856,6 +1192,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       if (!current() || !activeReceipt || !verifiedDownload.hasAttribute('href')) event.preventDefault();
     });
     const authorReview = authorReviewControls(artifactJob,current,() => activeReceipt);
+    const roleReview = roleReviewControls(artifactJob,current,() => activeReceipt);
     const delivery = deliveryPreflightControls(artifactJob,current,() => activeReceipt);
     const channel = document.createElement('li');
     channel.dataset.epubReceipt = '';
@@ -1453,6 +1790,9 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       verifiedDownload.hidden = true;
       verifiedDownload.removeAttribute('href');
       authorReview.reset();
+      roleReview.reset();
+      roleReview.node.hidden = true;
+      roleReview.node.style.display = 'none';
       delivery.reset();
       channel.hidden = true;
       channel.style.display = 'none';
@@ -1494,6 +1834,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
         verifiedDownload.href = '/api/jobs/' + encodeURIComponent(artifactJob) + '/artifact-download?sha256=' + receipt.sha256;
         verifiedDownload.hidden = false;
         authorReview.show();
+        roleReview.show();
         delivery.show();
         channel.hidden = false;
         channel.style.display = 'block';
@@ -1510,7 +1851,7 @@ function renderFiles(result, emptyMessage = '无产出文件') {
       finally { if (current()) button.disabled = false; }
     });
     row.append(button, status, inspect, verifiedDownload);
-    ul.append(details, channel, comparison, isbn, accessibility, authorReview.node, delivery.node);
+    ul.append(details, channel, comparison, isbn, accessibility, authorReview.node, roleReview.node, delivery.node);
   }
 }
 
@@ -1561,9 +1902,17 @@ async function previewCorrect(text) {
     renderPunctuationAdvice(report.paired_punctuation_advice, 'preview_request_text');
     $('#progressWrap').hidden = true;
     setSteps(-1);
-    $('#diffOriginal').innerHTML = segsToOriginal(report.segments || []);
-    $('#diffCorrected').innerHTML = segsToCorrected(report.segments || []);
-    $('#diffSummary').textContent = `共 ${s.total_corrections || 0} 处修正`;
+    renderCorrectionEvidenceNotice(s);
+    if (correctionEvidenceIncomplete(s)) {
+      const rows = exactChangedSegments(report.segments);
+      $('#diffOriginal').innerHTML = partialDiffHtml(rows,segsToOriginal);
+      $('#diffCorrected').innerHTML = partialDiffHtml(rows,segsToCorrected);
+      $('#diffSummary').textContent = '校订明细不完整 · 已定位 ' + rows.length + ' 处';
+    } else {
+      $('#diffOriginal').innerHTML = segsToOriginal(report.segments || []);
+      $('#diffCorrected').innerHTML = segsToCorrected(report.segments || []);
+      $('#diffSummary').textContent = `共 ${s.total_corrections || 0} 处修正`;
+    }
     renderFiles({}, '预览模式不产出文件');
     $('#tabLlm').hidden = true;
     renderCover({}, '预览模式不生成封面');
@@ -1604,6 +1953,155 @@ function downloadReport(kind) {
 }
 
 /* ---------------- 事件绑定 ---------------- */
+const GOLD_REVIEW_CHECKS = Object.freeze([
+  ['punctuation', '成对标点'], ['numbering', '结构编号'], ['chapter_balance', '章节均衡'],
+  ['rule', '规则校对'], ['cleaner_fidelity', '正文清洗保真'],
+  ['repetition', '段落重复'], ['terminology', '术语变体'],
+]);
+const GOLD_REVIEW_STATES = new Map([
+  ['collected','已收集证据'], ['not_assessed','未评估'], ['not_requested','未请求'],
+]);
+
+function readGoldReviewSummary(raw) {
+  const packet = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+  const record = obj => obj !== null && typeof obj === 'object' && !Array.isArray(obj);
+  if (!record(packet) || packet.schema !== 'autobookforge.gold-review-packet.v1'
+      || typeof packet.source_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(packet.source_sha256)
+      || !Number.isSafeInteger(packet.source_bytes) || packet.source_bytes < 1 || packet.source_bytes > 4 * 1024 * 1024
+      || packet.source_basis !== 'utf8_input_after_optional_bom' || packet.llm_used !== false
+      || packet.source_edited !== false || packet.publication_approved !== false
+      || packet.disposition !== 'human_review_required' || !record(packet.checks)
+      || Object.keys(packet.checks).length !== GOLD_REVIEW_CHECKS.length || !Array.isArray(packet.coverage_holds)
+      || packet.coverage_holds.length > GOLD_REVIEW_CHECKS.length) throw new Error('Invalid review packet');
+  const holds = new Set(packet.coverage_holds);
+  const known = new Set(GOLD_REVIEW_CHECKS.map(([key])=>key));
+  if (holds.size !== packet.coverage_holds.length || [...holds].some(key=>!known.has(key))) {
+    throw new Error('Invalid coverage');
+  }
+  const checks = GOLD_REVIEW_CHECKS.map(([key,label])=>{
+    const check = packet.checks[key];
+    if (!record(check) || !GOLD_REVIEW_STATES.has(check.state)
+        || (check.state === 'not_assessed' && !holds.has(key))
+        || (check.state === 'not_requested' && holds.has(key))) throw new Error('Invalid check');
+    return [key,label,GOLD_REVIEW_STATES.get(check.state),holds.has(key) ? '覆盖待核'
+      : check.state === 'not_requested' ? '不适用' : '报告未标记覆盖缺口'];
+  });
+  return {sha256:packet.source_sha256, bytes:packet.source_bytes, checks};
+}
+
+function bindGoldReviewPacket() {
+  const input = $('#goldReviewPacketFile');
+  const result = $('#goldReviewPacketResult');
+  const status = $('#goldReviewPacketStatus');
+  const rows = $('#goldReviewPacketChecks');
+  const digest = $('#goldReviewSourceSha');
+  const size = $('#goldReviewSourceBytes');
+  let generation = 0;
+  input.addEventListener('change',async()=>{
+    const current = ++generation;
+    const file = input.files[0];
+    const fresh = () => current === generation && input.files[0] === file;
+    result.hidden = true;
+    rows.replaceChildren();
+    digest.textContent = '';
+    size.textContent = '';
+    status.textContent = '';
+    if (!file) return;
+    const limit = 2 * 1024 * 1024;
+    if (!/\.json$/i.test(file.name) || !file.size || file.size > limit) {
+      status.textContent = '请选择 2 MiB 以内的非空 JSON 文件。';
+      return;
+    }
+    try {
+      const raw = await file.arrayBuffer();
+      if (!fresh()) return;
+      if (raw.byteLength !== file.size || raw.byteLength > limit) throw new Error('Invalid size');
+      const summary = readGoldReviewSummary(raw);
+      const body = summary.checks.map(([key,...cells])=>{
+        const row = document.createElement('tr');
+        row.dataset.goldCheck = key;
+        cells.forEach((value, i)=>{
+          const cell = document.createElement(i ? 'td' : 'th');
+          if (!i) cell.scope = 'row';
+          cell.textContent = value;
+          row.append(cell);
+        });
+        return row;
+      });
+      rows.replaceChildren(...body);
+      digest.textContent = summary.sha256;
+      size.textContent = String(summary.bytes);
+      result.hidden = false;
+      status.textContent = '已读取本地报告；未核验原稿。';
+    } catch {
+      if (fresh()) status.textContent = '无法读取：文件不是有效的金牌精校报告，或检查状态有冲突。';
+    }
+  });
+}
+
+function bindFixedLayoutCheck() {
+  const node = $('#fixedLayoutCheck');
+  const plan = $('#fixedLayoutManifest');
+  const pictures = $('#fixedLayoutPngs');
+  const button = $('#btnFixedLayoutCheck');
+  const status = $('#fixedLayoutStatus');
+  const cli = $('#fixedLayoutCli');
+  const code = $('code', cli);
+  let revision = 0;
+  function clear() {
+    ++revision;
+    status.textContent = '';
+    code.textContent = '';
+    cli.hidden = true;
+    button.disabled = false;
+  }
+  plan.addEventListener('change',clear);
+  pictures.addEventListener('change',clear);
+  button.addEventListener('click',async () => {
+    clear();
+    const chosen = plan.files[0];
+    const pngs = [...pictures.files];
+    const isPortable = (name,suffix) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.(json|png)$/i.test(name)
+      && name.toLowerCase().endsWith(suffix) && !/^(con|prn|aux|nul|(com|lpt)[0-9])\./i.test(name);
+    if (!chosen || !isPortable(chosen.name,'.json') || !chosen.size || chosen.size > 24 * 1024
+        || pngs.length < 1 || pngs.length > 4 || pngs.some(pic=>!isPortable(pic.name,'.png') || !pic.size || pic.size > 4*1024*1024)
+        || pngs.reduce((n,pic)=>n+pic.size,0) > 12*1024*1024
+        || new Set(pngs.map(pic=>pic.name.toLowerCase())).size !== pngs.length) {
+      status.textContent = '请选择大小合规的 JSON 和 1–4 张文件名互不重复的 PNG。';
+      return;
+    }
+    const request = revision;
+    const fresh = () => node.isConnected && request === revision && plan.files[0] === chosen
+      && pictures.files.length === pngs.length && pngs.every((file,i)=>pictures.files[i]===file);
+    const form = new FormData();
+    form.append('manifest',chosen);
+    for (const image of pngs) form.append('images',image);
+    button.disabled = true;
+    status.textContent = '正在核对固定页清单和 PNG…';
+    try {
+      const reply = await fetch('/api/fixed-layout-preflight',{method:'POST',body:form});
+      const check = await reply.json();
+      if (!fresh()) return;
+      const within = (n, min, max) => Number.isSafeInteger(n) && n>=min && n<=max;
+      if (!reply.ok || check?.schema !== 'autobookforge.web-fixed-layout-preflight.v1'
+          || typeof check.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(check.manifest_sha256)
+          || !within(check.page_count,1,4) || check.png_count !== pngs.length || check.png_count > check.page_count
+          || !within(check.pixels,1,8000000) || !within(check.pages_with_zones,0,check.page_count)
+          || !within(check.ruby_spans,0,8*check.pages_with_zones) || check.export_created !== false
+          || check.reader_verified !== false || check.publication_approved !== false) {
+        status.textContent = '固定版式输入未通过检查；请核对清单、PNG 指纹和坐标。';
+        return;
+      }
+      status.textContent = '输入已核对：' + check.page_count + ' 页，' + check.pages_with_zones + ' 页含亲子阅读区，'
+        + check.ruby_spans + ' 条儿童注音。清单 SHA-256：' + check.manifest_sha256
+        + '。未生成 EPUB，未预览画面或验证阅读器。';
+      code.textContent = 'autobookforge fixed-layout-edition "' + chosen.name + '" -o "fixed-proof.epub"';
+      cli.hidden = false;
+    } catch { if (fresh()) status.textContent = '固定版式检查未完成；没有导出。'; }
+    finally { if (fresh()) button.disabled = false; }
+  });
+}
+
 function bind() {
   const dz = $('#dropzone');
   const input = $('#fileInput');
@@ -1627,8 +2125,26 @@ function bind() {
 
   $('#btnStart').addEventListener('click', () => startConvert());
   $('#btnAuthoredPreflight').addEventListener('click', () => startConvert(true));
+  $('#layoutPickManifest').addEventListener('click', () => {
+    const setup = LAYOUT_STRUCTURES[segValue('#segStyle')];
+    if (setup?.input) $(setup.input).click();
+    else if (setup?.composition) {
+      $('#compositionUpload').open = true;
+      $('#authoredCompositionFile').focus();
+    }
+  });
+  $('#layoutCheckManifest').addEventListener('click', () => {
+    const setup = LAYOUT_STRUCTURES[segValue('#segStyle')];
+    if (!setup?.input || !$(setup.input).files[0]) return;
+    startConvert(true);
+    if ($('#authoredPreflightStatus').textContent) $('#authoredPreflightStatus').focus();
+  });
+  for (const id of ['#dramaticScriptFile', '#authoredVerseFile', '#scholarlyNoteFile', '#referenceTableFile', '#systemPanelFile', '#authoredChatFile', '#authoredGlossaryFile', '#authoredSelfCheckFile']) {
+    $(id).addEventListener('change', refreshLayoutStructure);
+  }
+  refreshLayoutStructure();
   for (const event of ['input', 'change']) document.addEventListener(event, e => {
-    if (e.target.closest('.side, #viewUpload')) invalidateAuthoredPreflight();
+    if (e.target.id !== 'compositionApprovalCheck' && e.target.closest('.side, #viewUpload')) invalidateAuthoredPreflight();
   });
   document.addEventListener('click', e => {
     if (e.target.closest('.side .seg button, #llmToggle')) invalidateAuthoredPreflight();
@@ -1645,6 +2161,14 @@ function bind() {
     $('#dramaticScriptFile').value = '';
     $('#authoredVerseFile').value = '';
     $('#scholarlyNoteFile').value = '';
+    $('#referenceTableFile').value = '';
+    $('#systemPanelFile').value = '';
+    $('#authoredChatFile').value = '';
+    $('#authoredGlossaryFile').value = '';
+    $('#authoredSelfCheckFile').value = '';
+    $('#authoredCompositionFile').value = '';
+    $('#authoredCompositionChildren').value = '';
+    refreshLayoutStructure();
     setSteps(0, -1); setProgress(0, '就绪'); setStatus('等待任务', false);
   });
 
@@ -1662,11 +2186,26 @@ function bind() {
   $$('.seg').forEach(seg => seg.addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (!btn) return;
-    $$('button', seg).forEach(b => b.classList.remove('on'));
-    btn.classList.add('on');
+    const stylePicker = seg.closest('#segStyle');
+    if (stylePicker) {
+      $$('button', stylePicker).forEach(button => {
+        const picked = button === btn;
+        button.classList.toggle('on', picked);
+        button.setAttribute('aria-pressed', String(picked));
+      });
+      const label = (btn.querySelector('span') || btn).textContent;
+      const candidate = btn.hasAttribute('data-layout-candidate') ? '（候选）' : '';
+      $('#layoutSelection').textContent = '当前版式：' + label + candidate;
+      refreshLayoutStructure();
+    } else {
+      $$('button', seg).forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+    }
   }));
 
   bindTypography();
+  bindFixedLayoutCheck();
+  bindGoldReviewPacket();
   bindOfflineReviewer();
   bindLlm();
   loadFonts();

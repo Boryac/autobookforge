@@ -18,13 +18,13 @@ _CN_UNITS = {
 
 # 内置章节标题正则（当外部 YAML 缺失时使用）
 DEFAULT_VOLUME_PATTERNS: tuple[str, ...] = (
-    r"^第[0-9零〇一二三四五六七八九十百千两]+[卷部篇][\s　:：].{0,40}$",
+    r"^第[0-9０-９零〇一二三四五六七八九十百千两]+[卷部篇][\s　:：].{0,40}$",
     r"^Part\s+[0-9IVXLC]+[:：\s].{0,60}$",
 )
 DEFAULT_CHAPTER_PATTERNS: tuple[str, ...] = (
-    r"^第[0-9零〇一二三四五六七八九十百千两]+[章回][\s　:：]?.{0,60}$",
+    r"^第[0-9０-９零〇一二三四五六七八九十百千两]+[章回][\s　:：]?.{0,60}$",
     r"^[0-9]+[、.．][\s　]?.{1,40}$",
-    r"^Chapter\s+[0-9]+[:：\s].{0,80}$",
+    r"^Chapter\s+[0-9０-９]+[.．:：\s].{0,80}$",
     r"^序[章言]?[\s　:：].{0,40}$",
     r"^后记$",
     r"^尾声$",
@@ -37,6 +37,7 @@ DEFAULT_SECTION_PATTERNS: tuple[str, ...] = (
 # 句末标点（决定“断行是否可合并”）
 SENTENCE_END_CHARS = set("。！？…!?；;") | set("”』」》】）)\"'")
 # 零宽与不可见字符
+# Legacy classification only; joined glyphs and break opportunities are authored text.
 ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
 
 

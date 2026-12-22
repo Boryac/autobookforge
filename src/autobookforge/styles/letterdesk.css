@@ -1,0 +1,103 @@
+/* Correspondence Desk / 书札. A dateline margin for correspondence and
+ * complete, ordered event cells for an independent diary chapter.
+ * Every visible date and event comes from the source; no pseudo labels.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.8;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  max-width: 52rem;
+  margin-inline: auto;
+  padding-inline: .8rem;
+  padding-inline: clamp(.8rem, 2.6vw, 1.35rem);
+}
+h1.chapter-title {
+  max-width: 29em;
+  margin: 1.55em auto 1em;
+  padding-block-end: .54em;
+  border-block-end: thin solid currentColor;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.57em;
+  line-height: 1.41;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body { min-width: 0; }
+.chapter-body > p {
+  max-width: 34em;
+  margin-block: .52em;
+  margin-inline: auto;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.chapter-body > .abf-letter {
+  box-sizing: border-box;
+  max-width: 43em;
+  min-width: 0;
+  margin: 1.35em auto 1.55em;
+  padding: .76em .55em;
+  border-block: thin solid currentColor;
+}
+.chapter-body > .abf-letter > .abf-letter-date {
+  margin-block: 0 .7em;
+  font-size: .96em;
+  line-height: 1.5;
+  text-align: left;
+  text-align: start;
+}
+.chapter-body > .abf-letter > .abf-letter-salutation { margin: 0 0 .58em; }
+.chapter-body > .abf-letter > .abf-letter-body { min-width: 0; margin: 0; }
+.chapter-body .abf-letter-body > p { margin-block: 0 .56em; }
+.chapter-body > .abf-letter > .abf-letter-signoff {
+  margin-block: .75em .05em;
+  padding-block-start: .48em;
+  border-block-start: thin solid currentColor;
+  border-block-start-color: color-mix(in srgb, currentColor 38%, transparent);
+}
+.chapter-body > .abf-timeline { max-width: 41em; min-width: 0; margin-inline: auto; }
+.chapter-body .abf-timeline h2 { font-size: 1.2em; }
+.chapter-body .abf-timeline ol {
+  padding-inline-start: 1.45em;
+  border-inline-start: 0;
+  list-style-type: decimal;
+}
+.chapter-body .abf-timeline .abf-timeline-pair { display: block; min-width: 0; overflow-wrap: anywhere; }
+.chapter-body .abf-timeline ol > li {
+  min-width: 0;
+  padding-block: .42em .62em;
+  border-block-start: thin solid currentColor;
+  border-block-start-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+.chapter-body .abf-timeline-date { font-size: .96em; }
+.chapter-body .abf-timeline-event { margin: .26em 0 0; }
+@media screen and (min-width: 50em) {
+  @supports (display: grid) {
+    div[class^="abf-indent-"]:not(.abf-vertical) .chapter-body > .abf-letter {
+      display: grid;
+      grid-template-columns: minmax(5em, 1fr) minmax(0, 4fr);
+      column-gap: 1.5em;
+      align-items: start;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-letter > .abf-letter-date {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      margin: 0;
+      padding-inline-end: .6em;
+      border-inline-end: thin solid currentColor;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-letter > :not(.abf-letter-date) { grid-column: 2; }
+    div[class^="abf-indent-"]:not(.abf-vertical) .abf-timeline ol {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      column-gap: 2.15em;
+      row-gap: .4em;
+      list-style-position: outside;
+    }
+  }
+}

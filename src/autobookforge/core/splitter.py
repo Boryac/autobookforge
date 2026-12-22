@@ -28,6 +28,7 @@ from .markers import (
     MarkerFamily,
     default_families,
     discover,
+    is_explicit_matter_heading,
     load_families_from_yaml,
     render_title,
 )
@@ -215,6 +216,9 @@ def _drop_empty_chapters(chapters: list[Chapter], warnings: list[str]) -> list[C
     out: list[Chapter] = []
     for ch in chapters:
         body_len = len(ch.content.strip())
+        if body_len and ch.level == 2 and is_explicit_matter_heading(ch.title):
+            out.append(ch)
+            continue
         if body_len < EMPTY_BODY_EPS:
             # 空壳章（目录页 / 重复标注 / 站点分隔）直接丢弃。
             # 刻意不做「标题接续给下一章」——目录里的标题与被接章的标题常不同名，

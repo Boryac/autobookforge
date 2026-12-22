@@ -6,6 +6,9 @@ from pathlib import Path
 
 from PIL import __version__ as PILLOW_VERSION
 
+from _arch_alley import ARCH_CREDIT
+from _lamplit_alley import ALLEY_CREDIT
+from _violet_bloom import BLOOM_CREDIT
 from check_asset_print_quality import _safe_local
 from check_publisher_asset import unique_fields
 from make_chapter_texture import (BACKGROUND_CREDIT, BACKGROUND_PRESETS, BACKGROUND_SIZE,
@@ -67,7 +70,9 @@ def prepare(manifest, output):
             credit = DUSK_CREDIT if preset == "dusk-flight" else BACKGROUND_CREDIT
         else:
             hint = "chapter-illustration"
-            credit = {"botanical-engraving": "AutoBookForge 程序植物版画",
+            credit = {"lamplit-alley": ALLEY_CREDIT, "alley-through-arch": ARCH_CREDIT,
+                      "violet-bloom-study": BLOOM_CREDIT,
+                      "botanical-engraving": "AutoBookForge 程序植物版画",
                       "river-mist-landscape": "AutoBookForge 程序山水"}.get(preset, "AutoBookForge 程序插图")
         image = render_texture(preset)
         digest = sha256(image).hexdigest()

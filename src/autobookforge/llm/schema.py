@@ -2,7 +2,7 @@
 
 LLM 输出必须落进固定字段才能被程序消费。本模块提供：
 
-* :func:`extract_json` —— 从可能夹带 markdown 围栏、前后寒暄的文本中抽出第一个完整 JSON；
+* :func:`extract_json` —— 从单个可能带围栏或说明文字的输出解析准确 JSON，不改写值；
 * :func:`validate` —— 轻量 JSON Schema 子集校验（type / required / properties / items / enum / 长度 / 区间）；
 * :func:`repair_instruction` —— 校验失败时生成最小回灌指令，只让模型修正字段，不重发原始输入。
 
@@ -13,86 +13,62 @@ LLM 输出必须落进固定字段才能被程序消费。本模块提供：
 from __future__ import annotations
 
 import json
-from typing import Any, Optional, Sequence
+import math
+from typing import Any, Sequence
 
 
 class SchemaError(ValueError):
     """JSON 解析失败。"""
 
 
-def _find_json_span(text: str) -> Optional[str]:
-    """括号平衡扫描，抽出第一个完整 JSON 对象或数组。"""
-    start = -1
-    opener = ""
-    for i, ch in enumerate(text):
-        if ch in "{[":
-            start = i
-            opener = ch
-            break
-    if start < 0:
-        return None
-    closer = "}" if opener == "{" else "]"
-    depth = 0
-    in_str = False
-    esc = False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch == opener:
-            depth += 1
-        elif ch == closer:
-            depth -= 1
-            if depth == 0:
-                return text[start : i + 1]
-    return None
+MAX_JSON_CHARS = 2 * 1024 * 1024
+
+
+def _unique_fields(pairs):
+    output = {}
+    for key, value in pairs:
+        if key in output:
+            raise SchemaError("JSON 含重复字段")
+        output[key] = value
+    return output
+
+
+def _reject_constant(_value):
+    raise SchemaError("JSON 含非有限数值")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise SchemaError("JSON 含非有限数值")
+    return number
 
 
 def extract_json(text: str) -> Any:
-    """从模型输出中抽取 JSON。支持 ```json 围栏与前后多余文字。"""
-    if text is None:
-        raise SchemaError("输出为空")
-    s = str(text).strip()
-    if not s:
-        raise SchemaError("输出为空")
-
-    # 去掉 markdown 围栏
-    if s.startswith("```"):
-        first_nl = s.find("\n")
-        if first_nl >= 0:
-            s = s[first_nl + 1 :]
-        if s.rstrip().endswith("```"):
-            s = s.rstrip()[:-3]
-
-    candidates = [s.strip()]
-    span = _find_json_span(s)
-    if span and span != candidates[0]:
-        candidates.append(span)
-
-    last_err: Optional[Exception] = None
-    for cand in candidates:
-        try:
-            return json.loads(cand)
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-            # 常见修复：中文引号、尾随逗号
-            fixed = cand.replace("，", ",").replace("：", ":")
-            fixed = fixed.replace("“", '"').replace("”", '"')
-            fixed = fixed.replace("'", '"') if fixed.count("'") % 2 == 0 else fixed
-            for prefix in ("", "["):
-                try:
-                    return json.loads(fixed)
-                except Exception:  # noqa: BLE001
-                    continue
-    raise SchemaError(f"无法解析 JSON: {last_err}")
+    """Accept one genuine object/array; wrappers never modify its text values."""
+    if not isinstance(text, str) or len(text) > MAX_JSON_CHARS:
+        raise SchemaError("输出为空、类型不符或超限")
+    content = text.strip()
+    fence = chr(96) * 3
+    if content.startswith(fence):
+        first_nl = content.find("\n")
+        if first_nl < 0 or not content.endswith(fence):
+            raise SchemaError("JSON 围栏不完整")
+        content = content[first_nl+1:-3].strip()
+    # Compatibility: one explanatory prefix/suffix is allowed, not an
+    # initial malformed object, appended second object or unknown repair.
+    start = next((i for i,c in enumerate(content) if c in "{["), -1)
+    if start < 0:
+        raise SchemaError("输出没有 JSON 对象或数组")
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_fields, parse_constant=_reject_constant,
+                               parse_float=_finite_float)
+    try:
+        value, end = decoder.raw_decode(content, start)
+    except (ValueError, RecursionError) as error:
+        raise SchemaError("无法解析准确 JSON；请重新生成") from error
+    if any(c in "{}[]" for c in content[end:]) or any(c in "]}" for c in content[:start]):
+        raise SchemaError("输出含歧义或额外 JSON")
+    return value
 
 
 # --------------------------------------------------------------------------- #
@@ -104,7 +80,8 @@ _TYPE_CHECKS = {
     "array": lambda v: isinstance(v, list),
     "string": lambda v: isinstance(v, str),
     "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
-    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "number": lambda v: (isinstance(v, (int, float)) and not isinstance(v, bool)
+                         and (not isinstance(v, float) or math.isfinite(v))),
     "boolean": lambda v: isinstance(v, bool),
 }
 
@@ -129,7 +106,7 @@ def validate(obj: Any, spec: dict, path: str = "$") -> list[str]:
                 errors.append(f"{path}.{key} 缺失")
         props = spec.get("properties") or {}
         for key, sub in props.items():
-            if key in obj and obj[key] is not None:
+            if key in obj and (obj[key] is not None or key not in (spec.get("required") or [])):
                 errors.extend(validate(obj[key], sub, f"{path}.{key}"))
         if spec.get("no_extra"):
             for key in obj:

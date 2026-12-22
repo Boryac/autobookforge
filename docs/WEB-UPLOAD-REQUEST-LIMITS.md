@@ -5,6 +5,7 @@ The Web API limits whole multipart request bodies before FastAPI can pass the ov
 | Endpoint | Maximum whole request |
 | --- | ---: |
 | POST /api/upload, including author preflight | 32 MiB + 256 KiB |
+| Fixed-layout input validation | 12 MiB + 256 KiB |
 | Prior EPUB artifact comparison, spine comparison, or chapter comparison | 32 MiB + 64 KiB |
 | Offline review response card import | 24 KiB |
 

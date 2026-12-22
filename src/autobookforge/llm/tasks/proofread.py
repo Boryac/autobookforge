@@ -11,10 +11,9 @@
 * **修改点输出**：模型只回 ``original`` / ``replacement`` / ``type``，
   不重写整段，输出量减少约 85%。
 * **分块 + 重叠**：按句子边界切块（档位决定块长），相邻块保留 10% - 20% 重叠用于
-  上下文校验；重叠区产生的重复修改点在落库前按坐标去重。
+  上下文校验；重叠区产生的重复建议按坐标去重。
 * **批量合并**：一次请求处理多个文本块（档位决定批量数）。
-* **坐标可追溯**：LLM 修改点被映射回「规则纠错前」的原文坐标，
-  因此能与规则层 / 统计层修正一起进入同一份 diff 报告。
+* **仅供复核**：建议使用确定性处理后的章节坐标，不改写正文或已应用纠错报告。
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from threading import Lock
 from typing import Optional, Sequence
+from unicodedata import category
 
 from ...corrector.rule_engine import Correction
 from ..budget import BudgetTier, get_tier, iter_batches, iter_chunks
@@ -34,6 +34,7 @@ from .base import TaskResult
 DEFAULT_MIN_CHARS = 40
 DEFAULT_MAX_CHUNKS = 400
 MAX_FIX_PER_BLOCK = 40
+MAX_FIX_LITERAL = 40
 # 同一修改点在单个块内的最大落地处数：错别字常在同一段重复出现，
 # 全部替换更符合「这个片段是错的」的语义，但设上限以避免异常放大。
 MAX_SAME_FIX = 20
@@ -132,18 +133,27 @@ def _select_chunks(chunks: list[_ChunkRef], *, per_chapter_limit: int, global_li
     return picked[:global_limit]
 
 
+def _local_literal(value: object) -> bool:
+    """A model fix is short visible text, not a structural or control edit."""
+    return (isinstance(value, str) and 1 <= len(value) <= MAX_FIX_LITERAL and bool(value.strip())
+            and all(category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"} for char in value))
+
+
 def _plan_replacements(
     chunk_text: str, fixes: Sequence[dict]
 ) -> list[tuple[int, str, str, str]]:
     """在一个块内定位修改点，返回 (块内偏移, 原文, 修正, 类型)。区间互不重叠。"""
     used: list[tuple[int, int]] = []
     out: list[tuple[int, str, str, str]] = []
-    for f in list(fixes)[:MAX_FIX_PER_BLOCK]:
-        orig = str(f.get("original") or "")
-        repl = str(f.get("replacement") or "")
-        ctype = str(f.get("type") or "校对")
-        if not orig or orig == repl:
+    for f in fixes[:MAX_FIX_PER_BLOCK]:
+        if not isinstance(f, dict):
             continue
+        orig, repl = f.get("original"), f.get("replacement")
+        if not _local_literal(orig) or not _local_literal(repl) or orig == repl:
+            continue
+        ctype = f.get("type")
+        if not _local_literal(ctype):
+            ctype = "校对"
         search_from = 0
         hits = 0
         while hits < MAX_SAME_FIX:
@@ -202,10 +212,10 @@ def proofread_chapters(
     min_chars: int = DEFAULT_MIN_CHARS,
     max_chunks: int = DEFAULT_MAX_CHUNKS,
 ) -> tuple[TaskResult, Outcome]:
-    """对章节正文做校对，就地写回 ``ch.content``。
+    """提出待人工复核的校对建议，不修改章节或已应用纠错报告。
 
-    ``base_corrections`` / ``base_texts`` 为规则层的修正与原文快照（按章节下标索引），
-    用于把 LLM 修改点映射回原文坐标。
+    建议使用当前章节（确定性处理之后）的坐标。保留旧的规则层参数
+    以兼容调用方，但不把模型建议映射或计为已应用纠错。
     """
     res = TaskResult(task=mode, items_total=len(chapters))
     outcome = Outcome()
@@ -276,7 +286,7 @@ def proofread_chapters(
     groups = list(iter_batches(picked, tier.batch_size))
     fail_streak = 0
     with closing(client.iter_parallel(_run_group, groups)) as responses:
-        for obj in responses:
+        for group, obj in zip(groups, responses):
             if not isinstance(obj, dict):
                 continue
             if obj.get("__error__"):
@@ -288,14 +298,24 @@ def proofread_chapters(
                 continue
             fail_streak = 0
             res.calls += 1
-            for blk in (obj.get("blocks", []) or []):
-                try:
-                    bid = int(blk.get("id"))
-                except (TypeError, ValueError):
+            allowed = {c.gid for c in group}
+            blocks = obj.get("blocks")
+            if not isinstance(blocks, list) or len(blocks) > 4 * len(allowed):
+                continue
+            seen: set[int] = set()
+            for blk in blocks:
+                if not isinstance(blk, dict):
                     continue
+                bid = blk.get("id")
+                if type(bid) is not int or bid not in allowed:
+                    continue
+                if bid in seen:
+                    fixes_by_gid.pop(bid, None)
+                    continue
+                seen.add(bid)
                 fixes = blk.get("fixes")
                 if isinstance(fixes, list) and fixes:
-                    fixes_by_gid.setdefault(bid, []).extend(fixes)
+                    fixes_by_gid[bid] = fixes[:MAX_FIX_PER_BLOCK]
 
     if not fixes_by_gid:
         res.ok = True
@@ -311,51 +331,30 @@ def proofread_chapters(
         for pos, orig, repl, ctype in _plan_replacements(c.text, fixes):
             per_chapter_items.setdefault(c.chapter, []).append((c.start + pos, orig, repl, ctype))
 
-    # 4) 逐章落库
-    total_applied = 0
+    # The actual chapter remains immutable; only exact, current spans are
+    # offered as review suggestions, never as applied pipeline corrections.
+    suggestions: dict[int, list[dict]] = {}
     for ci, items in per_chapter_items.items():
-        ch = chapters[ci]
-        merged = _merge_non_overlapping(items)
-        if not merged:
-            continue
-        text = ch.content or ""
-        corrections: list[Correction] = []
-        for pos, orig, repl, ctype in merged:
-            if pos >= len(text) or text[pos : pos + len(orig)] != orig:
-                # 文本已被前一处替换影响（理论上不会，替换按倒序执行），保守跳过
-                found = text.find(orig)
-                if found < 0:
-                    continue
-                pos = found
-            corrections.append(
-                Correction(
-                    pos,
-                    pos + len(orig),
-                    orig,
-                    repl,
-                    "llm",
-                    ctype or "校对",
-                    0.9,
-                    f"大模型{'校对' if mode == 'proofread' else ('纠错' if mode == 'spelling' else '语法修正')}",
-                )
-            )
-        if not corrections:
-            continue
-        # 倒序替换，避免偏移
-        new_text = text
-        for c in sorted(corrections, key=lambda c: c.start, reverse=True):
-            new_text = new_text[: c.start] + c.replacement + new_text[c.end :]
-        ch.content = new_text
+        text = chapters[ci].content or ""
+        proposed = []
+        for pos, orig, repl, ctype in _merge_non_overlapping(items):
+            if pos < 0 or text[pos:pos + len(orig)] != orig:
+                continue
+            proposed.append({
+                "start": pos,
+                "end": pos + len(orig),
+                "original": orig,
+                "replacement": repl,
+                "category": ctype or "校对",
+            })
+        if proposed:
+            suggestions[ci] = proposed
 
-        # 5) 坐标映射回规则纠错前的原文，统一进报告
-        rule_corr = (base_corrections or {}).get(ci) or []
-        base_text = (base_texts or {}).get(ci) or text
-        mapped = map_to_original(corrections, rule_corr, base_text) if rule_corr else corrections
-        outcome.corrections_by_chapter[ci] = mapped
-        total_applied += len(mapped)
-
-    outcome.applied = total_applied
     outcome.chunks = len(picked)
-    res.applied = total_applied
-    res.ok = total_applied > 0
+    count = sum(map(len, suggestions.values()))
+    res.data["proofread_suggestions_by_chapter"] = suggestions
+    res.data["proofread_suggestion_count"] = count
+    if count:
+        res.notes.append(f"{count} 项字词校对建议待人工复核；未改写正文")
+    res.ok = bool(count)
     return res, outcome

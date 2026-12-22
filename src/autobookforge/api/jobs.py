@@ -13,8 +13,14 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable, Optional, TypeVar
 
+from ..core.authored_chat import AuthoredChat
+from ..core.authored_glossary import AuthoredGlossary
+from ..core.authored_self_check import AuthoredSelfCheck
+from ..core.authored_composition import AuthoredComposition
+from ..core.authored_system_panel import AuthoredSystemPanel
 from ..core.authored_verse import AuthoredVerse
 from ..core.scholarly_note import ScholarlyNote
+from ..core.reference_table import ReferenceTable
 from ..core.dramatic_script import DramaticScript
 from ..pipeline.config import load_config
 from ..pipeline.orchestrator import AutoBookPipeline, PipelineOptions, PipelineResult
@@ -79,6 +85,12 @@ class Job:
     options: dict = field(default_factory=dict)
     _scheduled: bool = field(default=False, init=False, repr=False)
     _scholarly_note: ScholarlyNote | None = field(default=None, repr=False)
+    _reference_table: ReferenceTable | None = field(default=None, repr=False)
+    _authored_system_panel: AuthoredSystemPanel | None = field(default=None, repr=False)
+    _authored_composition: AuthoredComposition | None = field(default=None, repr=False)
+    _authored_chat: AuthoredChat | None = field(default=None, repr=False)
+    _authored_glossary: AuthoredGlossary | None = field(default=None, repr=False)
+    _authored_self_check: AuthoredSelfCheck | None = field(default=None, repr=False)
     _authored_verse: AuthoredVerse | None = field(default=None, repr=False)
     _dramatic_script: DramaticScript | None = field(default=None, repr=False)
 
@@ -116,6 +128,12 @@ class JobManager:
         self, filename: str, input_path: str, options: dict, *, dramatic_script: DramaticScript | None = None,
         authored_verse: AuthoredVerse | None = None,
         scholarly_note: ScholarlyNote | None = None,
+        reference_table: ReferenceTable | None = None,
+        authored_system_panel: AuthoredSystemPanel | None = None,
+        authored_composition: AuthoredComposition | None = None,
+        authored_chat: AuthoredChat | None = None,
+        authored_glossary: AuthoredGlossary | None = None,
+        authored_self_check: AuthoredSelfCheck | None = None,
     ) -> Job:
         job = Job(
             id=uuid.uuid4().hex[:12],
@@ -125,6 +143,12 @@ class JobManager:
             _dramatic_script=dramatic_script,
             _authored_verse=authored_verse,
             _scholarly_note=scholarly_note,
+            _reference_table=reference_table,
+            _authored_system_panel=authored_system_panel,
+            _authored_composition=authored_composition,
+            _authored_chat=authored_chat,
+            _authored_glossary=authored_glossary,
+            _authored_self_check=authored_self_check,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -238,6 +262,12 @@ class JobManager:
                 dramatic_script=job._dramatic_script,
                 authored_verse=job._authored_verse,
                 scholarly_note=job._scholarly_note,
+                reference_table=job._reference_table,
+                authored_system_panel=job._authored_system_panel,
+                authored_composition=job._authored_composition,
+                authored_chat=job._authored_chat,
+                authored_glossary=job._authored_glossary,
+                authored_self_check=job._authored_self_check,
             )
             result: PipelineResult = pipeline.run(job.input_path, options, self._update_progress(job))
             if result.success:

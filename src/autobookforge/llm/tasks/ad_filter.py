@@ -6,16 +6,18 @@
   匹配明确的广告 / 水印模式，命中行直接删除，不进入模型（真实语料命中率约八成）。
 * **只送不确定行**：仅把规则未判定但含可疑特征的行送模型，输入量减少约 80%。
 * **语境输入**：每行附带前后各一句，帮助模型区分「推广水印」与「正文中正常提到的网址」。
-* **保守优先**：拿不准一律保留；明显是正文的长行即使被判删除也会被安全阀拦下。
+* **保守优先**：保护版权、署名和明显正文链接；模型只建议复核，不自动删除。
 """
 
 from __future__ import annotations
 
-from typing import Optional, Sequence
+import re
+from typing import Optional
 
 from ...core.boilerplate import (
     AdConfig,
     find_site,
+    is_protected_watermark_line,
     looks_like_watermark,
 )
 from ...core.boilerplate import URL_RE, _BARE_HOST_RE, _QQ_RE, _WECHAT_RE  # noqa: PLC2701
@@ -28,16 +30,7 @@ from .base import TaskResult
 LINES_PER_REQUEST = 40
 MAX_SUSPICIOUS = 600
 
-_PROSE_PUNCT_RE = None  # 延迟编译
-
-
-def _prose_punct():
-    global _PROSE_PUNCT_RE
-    if _PROSE_PUNCT_RE is None:
-        import re
-
-        _PROSE_PUNCT_RE = re.compile(r"[。！？…”」』]")
-    return _PROSE_PUNCT_RE
+_PROSE_PUNCT_RE = re.compile(r"[。！？…”」』]")
 
 
 def is_suspicious(s: str, cfg: AdConfig) -> bool:
@@ -49,7 +42,7 @@ def is_suspicious(s: str, cfg: AdConfig) -> bool:
         return False
     cjk = sum(1 for ch in s if "\u4e00" <= ch <= "\u9fff")
     # 明显是正文的行（中文多且带句末标点）不进候选，既防误删也省调用
-    if cjk >= 15 and _prose_punct().search(s):
+    if cjk >= 15 and _PROSE_PUNCT_RE.search(s):
         return False
     if URL_RE.search(s) or _BARE_HOST_RE.search(s) or _QQ_RE.search(s) or _WECHAT_RE.search(s):
         return True
@@ -58,9 +51,7 @@ def is_suspicious(s: str, cfg: AdConfig) -> bool:
     promo_hits = sum(1 for f in cfg.promo_fragments if f in s)
     if promo_hits >= 1 and n <= 80:
         return True
-    if n <= 26 and not _prose_punct().search(s):
-        import re
-
+    if n <= 26 and not _PROSE_PUNCT_RE.search(s):
         if re.search(r"[0-9A-Za-z@#*=_\-+·]{3,}", s):
             return True
     return False
@@ -71,7 +62,7 @@ def _is_clearly_prose(s: str) -> bool:
     if len(s) >= 70:
         return True
     cjk = sum(1 for ch in s if "\u4e00" <= ch <= "\u9fff")
-    hits = len(_prose_punct().findall(s))
+    hits = len(_PROSE_PUNCT_RE.findall(s))
     if cjk >= 10 and hits >= 1:
         return True
     return cjk >= 24
@@ -105,7 +96,7 @@ def filter_text(
     candidates: list[int] = []
     for i, raw in enumerate(raw_lines):
         s = raw.strip().strip("\u3000")
-        if not s:
+        if not s or is_protected_watermark_line(s, cfg):
             continue
         if looks_like_watermark(s, cfg):
             drop_by_rule.add(i)
@@ -114,9 +105,11 @@ def filter_text(
             candidates.append(i)
 
     res.data["rule_dropped"] = len(drop_by_rule)
+    res.data["llm_dropped"] = 0
+    res.data["llm_review_line_numbers"] = []
     if not candidates:
         res.ok = True
-        res.notes.append("规则层已覆盖全部明确水印，无需调用模型")
+        res.notes.append("没有需要送检的可疑行")
         out = "\n".join(l for i, l in enumerate(raw_lines) if i not in drop_by_rule)
         res.data["dropped"] = len(drop_by_rule)
         return res, out
@@ -126,19 +119,25 @@ def filter_text(
         candidates = candidates[:MAX_SUSPICIOUS]
 
     # 第二级：语境判定
+    def context(index: int) -> str:
+        if not 0 <= index < len(raw_lines):
+            return ""
+        value = raw_lines[index].strip()
+        return "" if is_protected_watermark_line(value, cfg) else value[:40]
+
     rows: list[dict] = []
     for i in candidates:
         rows.append(
             {
                 "id": i,
                 "line": raw_lines[i].strip().strip("\u3000"),
-                "prev": raw_lines[i - 1].strip()[:40] if i > 0 else "",
-                "next": raw_lines[i + 1].strip()[:40] if i + 1 < len(raw_lines) else "",
+                "prev": context(i - 1),
+                "next": context(i + 1),
             }
         )
 
     res.items_sent = len(rows)
-    drop_by_llm: set[int] = set()
+    review: set[int] = set()
     batch_size = max(10, min(LINES_PER_REQUEST, tier.batch_size * 8))
     for group in iter_batches(rows, batch_size):
         user = user_ad_filter(group)
@@ -155,29 +154,24 @@ def filter_text(
             res.notes.append(f"语境判定失败（该批全部保留）：{exc}")
             continue
         res.calls += 1
+        allowed = {row["id"] for row in group}
         for row in (obj or {}).get("lines", []) or []:
-            try:
-                rid = int(row.get("id"))
-            except (TypeError, ValueError):
+            if not isinstance(row, dict) or row.get("action") != "drop":
                 continue
-            if str(row.get("action", "")).lower() != "drop":
+            rid = row.get("id")
+            if type(rid) is not int or rid not in allowed:
                 continue
-            if not (0 <= rid < len(raw_lines)):
-                continue
-            if _is_clearly_prose(raw_lines[rid].strip()):
-                continue  # 安全阀
-            drop_by_llm.add(rid)
+            if not _is_clearly_prose(raw_lines[rid].strip()):
+                review.add(rid)
 
-    drop = drop_by_rule | drop_by_llm
-    out = "\n".join(l for i, l in enumerate(raw_lines) if i not in drop)
-    res.data["dropped"] = len(drop)
-    res.data["llm_dropped"] = len(drop_by_llm)
-    res.applied = len(drop_by_llm)
+    out = "\n".join(line for i, line in enumerate(raw_lines) if i not in drop_by_rule)
+    res.data["dropped"] = len(drop_by_rule)
+    res.data["llm_review_line_numbers"] = [rid + 1 for rid in sorted(review)]
     res.ok = True
-    if drop_by_llm:
-        res.notes.append(f"语境判定额外删除 {len(drop_by_llm)} 行")
+    if review:
+        res.notes.append(f"上下文判断建议复核 {len(review)} 行；未自动删除")
     else:
-        res.notes.append("语境判定未发现新的广告行")
+        res.notes.append("上下文判断未发现新的可疑广告行")
     return res, out
 
 
@@ -187,7 +181,7 @@ def suspicious_lines(text: str, cfg: Optional[AdConfig] = None) -> list[tuple[in
     out: list[tuple[int, str]] = []
     for i, raw in enumerate((text or "").split("\n")):
         s = raw.strip().strip("\u3000")
-        if s and not looks_like_watermark(s, cfg) and is_suspicious(s, cfg):
+        if s and not is_protected_watermark_line(s, cfg) and not looks_like_watermark(s, cfg) and is_suspicious(s, cfg):
             out.append((i, s))
     return out
 
@@ -200,7 +194,7 @@ def preview(text: str, cfg: Optional[AdConfig] = None) -> dict:
     susp = 0
     for raw in lines:
         s = raw.strip().strip("\u3000")
-        if not s:
+        if not s or is_protected_watermark_line(s, cfg):
             continue
         if looks_like_watermark(s, cfg):
             rule_drop += 1
@@ -210,5 +204,5 @@ def preview(text: str, cfg: Optional[AdConfig] = None) -> dict:
         "lines": len(lines),
         "rule_dropped": rule_drop,
         "suspicious": susp,
-        "note": "规则层可直接删除的行不会送入模型",
+        "note": "明确规则可直接删除；模型只建议复核",
     }

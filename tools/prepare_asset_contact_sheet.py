@@ -69,15 +69,7 @@ def _card(canvas, draw, fonts, index, folder, entry, choice, budget):
     }
 
 
-def prepare(registry, selection, output):
-    folder, entries = load_registry(registry)
-    if (not leaf(selection) or not selection.lower().endswith(".json")
-            or not isinstance(output, str) or not KEY.fullmatch(output)):
-        raise ValueError("choose an adjacent selection JSON and a fresh output directory name")
-    destination = folder / output
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(destination)
-    raw = read_regular(folder / selection, 16 * 1024)
+def render_sheet(folder, entries, raw, *, title="Illustration contact sheet"):
     spec = json.loads(raw.decode("utf8"), object_pairs_hook=unique_fields)
     if (not isinstance(spec, dict) or set(spec) != {"schema", "scope", "assets"}
             or spec["schema"] != "autobookforge.asset-contact-sheet-selection.v1"
@@ -104,7 +96,7 @@ def prepare(registry, selection, output):
     budget = _Budget()
     with Image.new("RGB", (WIDTH, height), PAPER) as canvas:
         draw = ImageDraw.Draw(canvas)
-        draw.text((MARGIN, 18), "Illustration contact sheet", fill=INK, font=ImageFont.load_default(size=26))
+        draw.text((MARGIN, 18), title, fill=INK, font=ImageFont.load_default(size=26))
         draw.text((MARGIN, 56), "Whole frame / no crop / visual review only", fill=INK,
                   font=ImageFont.load_default(size=15))
         draw.line((MARGIN, 79, WIDTH - MARGIN, 79), fill=RULE)
@@ -120,6 +112,19 @@ def prepare(registry, selection, output):
         "renderer": "Pillow " + PILLOW_VERSION, "scope": spec["scope"], "assets": records,
         "color_managed_print_proof": False, "publication_approved": False,
     }
+    return sheet, receipt
+
+
+def prepare(registry, selection, output):
+    folder, entries = load_registry(registry)
+    if (not leaf(selection) or not selection.lower().endswith(".json")
+            or not isinstance(output, str) or not KEY.fullmatch(output)):
+        raise ValueError("choose an adjacent selection JSON and a fresh output directory name")
+    destination = folder / output
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    raw = read_regular(folder / selection, 16 * 1024)
+    sheet, receipt = render_sheet(folder, entries, raw)
     destination.mkdir()
     with (destination / receipt["sheet"]).open("xb") as stream:
         stream.write(sheet)

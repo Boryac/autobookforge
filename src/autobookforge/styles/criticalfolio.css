@@ -1,0 +1,87 @@
+/* Critical Folio / 笺注. The native note is the chapter's final item.
+ * Only an eligible wide horizontal chapter receives an apparatus column.
+ * No generated labels, offsets, overlays, reordered nodes, or fixed heights.
+ */
+body {
+  font-family: var(--abf-font-body, "Noto Serif CJK SC", serif);
+  line-height: 1.79;
+}
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 55rem;
+  margin-inline: auto;
+  padding-inline: .85rem;
+  padding-inline: clamp(.85rem, 2.8vw, 1.55rem);
+}
+h1.chapter-title {
+  margin: 1.4em auto .9em;
+  max-width: 29em;
+  padding-block-start: .5em;
+  border-block-start: double currentColor;
+  font-family: var(--abf-font-title, "Noto Serif CJK SC", serif);
+  font-size: 1.62em;
+  line-height: 1.4;
+  font-weight: 600;
+  text-align: left;
+  text-align: start;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+h1.chapter-title::before, h1.chapter-title::after { content: none; }
+.chapter-body {
+  max-width: 35em;
+  min-width: 0;
+  margin-inline: auto;
+}
+.chapter-body > p {
+  margin-block: .32em .65em;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.chapter-body > aside.footnote[role="doc-footnote"] {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  margin: 1.8em 0 1em;
+  padding: .68em 0 0;
+  border-block-start: thin solid currentColor;
+  font-size: .96em;
+  line-height: 1.66;
+  text-align: left;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.chapter-body > aside.footnote > p { margin: .38em 0; text-indent: 0; }
+.chapter-body a[role="doc-noteref"], .chapter-body a.footnote-back {
+  color: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.chapter-body a[role="doc-noteref"]:focus, .chapter-body a.footnote-back:focus {
+  outline: thin solid currentColor;
+  outline-offset: .18em;
+}
+@media screen and (min-width: 46em) {
+  @supports (display: grid) and selector(div:has(> aside.footnote)) {
+    div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body:has(> aside.footnote[role="doc-footnote"]) {
+      display: grid;
+      grid-template-columns: minmax(0, 3fr) minmax(11em, 1.5fr);
+      max-width: none;
+      column-gap: 1.95em;
+      align-items: start;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body:has(> aside.footnote[role="doc-footnote"]) > * {
+      grid-column: 1;
+      min-width: 0;
+    }
+    div[class^="abf-indent-"]:not(.abf-vertical) > .chapter-body > aside.footnote[role="doc-footnote"] {
+      grid-column: 2;
+      margin: .32em 0 1em;
+      padding: .2em 0 .5em .72em;
+      border-block-start: 0;
+      border-inline-start: thin solid currentColor;
+    }
+  }
+}

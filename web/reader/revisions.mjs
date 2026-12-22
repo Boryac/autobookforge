@@ -1,4 +1,4 @@
-import {readView} from './catalog.mjs';
+import {readView,publicTranslationAt} from './catalog.mjs';
 
 const chapterLabel = ({id,title}) => ({id,title});
 
@@ -95,6 +95,29 @@ export function knownLocalRevisions(catalog, route) {
     }));
 }
 
+
+/** Continue a declared loaded neighbor only at one unchanged original in the same chapter. */
+export function loadedRevisionContinuation(catalog,route,destinationId,anchor){
+  const view=readView(catalog,route);
+  if(!view||!anchor||!Number.isSafeInteger(anchor.paragraph)||anchor.paragraph<1||
+     !Number.isSafeInteger(anchor.offset)||anchor.offset<0)return null;
+  const editions=new Map(view.work.editions.map(edition=>[edition.id,edition]));
+  const destination=editions.get(destinationId);
+  if(!destination||destination===view.edition||destination.sample!==view.edition.sample||
+     (view.edition.supersedes!==destination.id&&destination.supersedes!==view.edition.id)||
+     !declaredAncestors(editions,view.edition)||!declaredAncestors(editions,destination))return null;
+  const chapter=destination.chapters.find(candidate=>candidate.id===view.chapter.id);
+  if(!chapter||chapter.picture_pages?.length||view.chapter.picture_pages?.length)return null;
+  const {offset}=anchor;
+  const source=view.chapter.paragraphs[anchor.paragraph-1];
+  if(!source||offset>=source.length)return null;
+  const before=source.charCodeAt(offset-1),at=source.charCodeAt(offset);
+  if(at>=0xdc00&&at<=0xdfff&&before>=0xd800&&before<=0xdbff)return null;
+  if(view.chapter.paragraphs.indexOf(source)!==view.chapter.paragraphs.lastIndexOf(source))return null;
+  const next=chapter.paragraphs.indexOf(source);
+  if(next===-1||chapter.paragraphs.lastIndexOf(source)!==next)return null;
+  return {chapterId:chapter.id,paragraph:next+1,offset};
+}
 
 // A revision is a new edition ID with an explicit edge to the currently read
 // edition. No edits to the active book/edition are made during staging.
@@ -218,6 +241,33 @@ export function compareAnchoredRevisionChapter(current,candidate){
   }
   return {state:'ready',rows,skipped,remaining};
 }
+/** Compare availability only where an unchanged original is unique in both chapter texts. */
+export function compareRetainedPublicTranslations(current,candidate){
+  if(!current||!candidate||current.id!==candidate.id)return {state:'unsupported'};
+  const approved=current.public_translations??(current.public_translation?[current.public_translation]:[]);
+  if(!approved.length)return {state:'empty'};
+  const before=current.paragraphs,after=candidate.paragraphs;
+  if(!Array.isArray(before)||!Array.isArray(after)||current.picture_pages?.length||candidate.picture_pages?.length)
+    return {state:'unsupported'};
+  if(before.length>MAX_COMPARE_PARAGRAPHS||after.length>MAX_COMPARE_PARAGRAPHS)return {state:'too-long'};
+  let units=0;
+  for(const paragraphs of [before,after]){
+    for(const text of paragraphs){
+      if(typeof text!=='string'||(units+=text.length)>MAX_COMPARE_UNITS)return {state:'too-long'};
+    }
+  }
+  const oldCounts=countsOf(before),newCounts=countsOf(after);
+  const rows=[...approved].sort((a,b)=>a.paragraph-b.paragraph).map(({paragraph,language})=>{
+    const original=before[paragraph-1];
+    if(oldCounts.get(original)!==1||newCounts.get(original)!==1)return {paragraph,language,state:'unconfirmed'};
+    const nextParagraph=after.indexOf(original)+1;
+    const next=publicTranslationAt(candidate,nextParagraph);
+    return {paragraph,language,nextParagraph,state:!next?'missing':next.language.toLowerCase()===language.toLowerCase()
+      ?'present':'other-language',...(next?{nextLanguage:next.language}:{})};
+  });
+  return {state:'ready',rows};
+}
+
 // Orders and relationships are declared metadata; no dates, "latest", or reader history.
 export function localEditionLineage(work) {
   if(!Array.isArray(work?.editions)||work.editions.length>25)return [];

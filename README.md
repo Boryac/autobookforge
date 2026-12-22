@@ -2,7 +2,7 @@
 
 面向书稿整理、精细排版和本地交付的电子书生产工具。通过确定性的编码检测、文本清洗、分章、纠错、版式和封面生成，输出可进一步核对的 EPUB；可选转换 MOBI / AZW3。出版级质量需要独立的编辑和实际设备/印刷验收。
 
-**核心指标**：默认零大语言模型 API 调用，纯本地 CPU 运行，API 成本为零；另提供可选的 LLM 增强层（API 地址与密钥由使用者自行填写），用于章节命名、封面设计参数与语义级校对。
+**核心指标**：默认零大语言模型 API 调用，纯本地 CPU 运行，API 成本为零；另提供可选的 LLM 增强层（API 地址与密钥由使用者自行填写），用于章节标题、封面候选、受限字面校对等建议；不替代编辑和作者审核。
 
 ---
 
@@ -34,7 +34,7 @@
 | 质量自检 | 自研 | 章长分布、正文覆盖率、序号单调率，异常自动告警 |
 | 规则层纠错 | 自研规则引擎 | JSON 规则库 + 混淆集，同音错别字/标点误用/搭配不当/重复字词 |
 | 统计层纠错 | 自研轻量 NGram | 混淆集候选生成 + 词表打分，CPU 秒级，无需模型权重 |
-| 精排排版 | 自研 CSS 注入 | 简约/文艺/商务/古籍/国学 五套基础外观预设及独立侧题、开卷、双栏、诗笺、工序、图鉴、叙语、表册候选，规避 Kindle text-indent 覆盖 |
+| 精排排版 | 自研 CSS 注入 | 简约/文艺/商务/古籍/国学 五套基础外观预设及独立侧题、开卷、双栏、诗笺、工序、图鉴、叙语、表册、大字、译读、排演、轻文、笺注、特写、书札、选集、竖笺、词目、习读等结构候选；实际阅读器表现待验 |
 | EPUB 生成 | EbookLib | EPUB3，嵌套目录，封面，结构自检 |
 | MOBI/AZW3 | Calibre ebook-convert | 可选，未安装时优雅降级 |
 | 封面生成 | Pillow 直绘 | 基础配色及显式 folio/plate 构图，1600x2560，无浏览器依赖 |
@@ -77,8 +77,17 @@ pip install -e .
 
 第一次制书可先阅读[本地出版工作流](docs/LOCAL-PUBLISHING-WORKFLOW.md)：从整理原稿、选择版式、核对素材，到纠错、预检、交付和定稿归档。复杂结构和可选功能都有各自指南；样书未经独立验收不能称为正式出版级。
 
+- [真实 EPUB 版式校样](docs/PREPARE-LAYOUT-PREVIEW-BOARD.md)：可在本地检查不同结构、宽度和样式开关。
+- [无 LLM 金牌精校检查包](docs/PREPARE-GOLD-REVIEW.md)：一次收集七项确定性检查，Studio 可核对源稿，Web 可本地查看。另可[明确选择规则提案](docs/REVIEW-RULE-CORRECTIONS.md)。
+- [40 个 PRD 品类验收矩阵](docs/PRD-TEMPLATE-MATRIX.md)：独立结构及未完成的出版级验收，不按 CSS 数量计完成。
+- [整书组合](docs/AUTHORED-COMPOSITION.md)：明确章节可使用不同底纹、插图、书信、诗节、面板等；Web 可核对后明确批准当前清单。
+- [受控出版 Skills](docs/PRD-PUBLICATION-SKILL-ROUTES.md)：Python 的证据门、作者确认及实际可运行入口。
+
 ```bash
-# 基础用法：TXT 转 EPUB（文艺风格，双层纠错）
+# 第一次先核对 TXT 原文和样式，不自动纠错，不调用模型
+autobookforge convert novel.txt -o ./preview --no-llm --correct-level 0
+
+# 核对完成后，可另存双层纠错候选
 autobookforge convert novel.txt -o ./output
 
 # 指定风格与纠错档位
@@ -104,7 +113,7 @@ autobookforge watch ./novels -o ./output
 | `input_file` | 必填 | 输入 TXT 文件路径 |
 | `--output, -o` | `./output` | 输出目录 |
 | `--format, -f` | `epub` | 输出格式，逗号分隔 |
-| `--style, -s` | `literary` | Python 基础排版预设：minimal/literary/business/classic/guoxue；另有 [marginal 侧题候选](docs/MARGINAL-LAYOUT-CANDIDATE.md)、[openfolio 开卷候选](docs/OPENFOLIO-LAYOUT-CANDIDATE.md)、[doublecolumn 双栏候选](docs/DOUBLECOLUMN-LAYOUT-CANDIDATE.md)、[versefolio 诗笺候选](docs/VERSEFOLIO-LAYOUT-CANDIDATE.md)、[stepmanual 工序候选](docs/STEPMANUAL-LAYOUT-CANDIDATE.md)、[atlasfolio 图鉴候选](docs/ATLASFOLIO-LAYOUT-CANDIDATE.md)、[taleschat 叙语候选](docs/TALESCHAT-LAYOUT-CANDIDATE.md)、[registryfolio 表册候选](docs/REGISTRYFOLIO-LAYOUT-CANDIDATE.md)（基础别名：简约/文艺/商务/古籍/国学） |
+| `--style, -s` | `literary` | Python 基础排版预设：minimal/literary/business/classic/guoxue；另有 [marginal 侧题候选](docs/MARGINAL-LAYOUT-CANDIDATE.md)、[openfolio 开卷候选](docs/OPENFOLIO-LAYOUT-CANDIDATE.md)、[doublecolumn 双栏候选](docs/DOUBLECOLUMN-LAYOUT-CANDIDATE.md)、[versefolio 诗笺候选](docs/VERSEFOLIO-LAYOUT-CANDIDATE.md)、[stepmanual 工序候选](docs/STEPMANUAL-LAYOUT-CANDIDATE.md)、[atlasfolio 图鉴候选](docs/ATLASFOLIO-LAYOUT-CANDIDATE.md)、[taleschat 叙语候选](docs/TALESCHAT-LAYOUT-CANDIDATE.md)、[registryfolio 表册候选](docs/REGISTRYFOLIO-LAYOUT-CANDIDATE.md)、[largeprint 大字](docs/LARGEPRINT-LAYOUT-CANDIDATE.md)、[parallelfolio 译读](docs/PARALLELFOLIO-LAYOUT-CANDIDATE.md)、[rehearsal 排演](docs/REHEARSAL-LAYOUT-CANDIDATE.md)、[lightserial 轻文](docs/LIGHTSERIAL-LAYOUT-CANDIDATE.md)（基础别名：简约/文艺/商务/古籍/国学） |
 | `--correct-level, -c` | `2` | 纠错强度：0=关闭，1=仅规则，2=规则+统计 |
 | `--cover / --no-cover` | 生成 | 是否生成封面 |
 | `--cover-style` | `auto` | 封面样式：auto/minimal/literary/business/classic/tech/design/folio/plate |
@@ -314,30 +323,30 @@ JSON 规则库驱动，毫秒级完成常见中文拼写与搭配纠错。覆盖
 
 ## LLM 增强层（可选）
 
-基础链路完全不依赖大模型。若希望进一步提升章节命名、封面设计与语义级校对的水平，可启用可选的 LLM 增强层：**API 地址、API Key、模型名称全部由使用者自行填写**（Web UI 的「LLM 增强 → 模型与任务设置」，或直接编辑 `configs/llm.yaml`）。未配置时整层静默跳过，基础链路不受影响。
+基础链路完全不依赖大模型。若希望辅助查看章节命名、封面设计与语义级校对建议，可启用可选的 LLM 增强层：**API 地址、API Key、模型名称全部由使用者自行填写**（Web UI 的「LLM 增强 → 模型与任务设置」，或直接编辑 `configs/llm.yaml`）。未配置时整层静默跳过，基础链路不受影响。
 
 ### 七项任务
 
 | 任务 | 说明 | 默认 |
 | --- | --- | --- |
-| 生成章节名 | 为空标题或仅有序号的章节补写标题（8-15 字，风格对齐全书） | 开 |
-| 空白章节名补全 | 按前后章节风格补全空标题；正文不足 200 字直接用「第X章」兜底 | 开 |
-| 个性化封面参数 | 输出程序化设计参数（背景 / 字体 / 装饰 / 版面），本地渲染，不消耗图片 API | 开 |
-| 精准校对 | 错别字 + 标点 + 语法，以修改点方式返回（已覆盖第六、七项能力） | 开 |
-| 去广告兜底 | 仅对规则层无法判定的可疑行做语境判定 | 开 |
-| 目录层级修正 | 仅在章节标题明显错乱时启用 | 关 |
+| 生成章节名 | 只报告作者可复核的弱标题建议，不覆盖已有正文/章题 | 开 |
+| 空白章节名补全 | 长章空白标题仅报告建议；短章用确定性「第X章」兜底 | 开 |
+| 个性化封面参数 | 只记录未批准设计参数；默认导出保留内置封面，外部图像/封面需独立审核 | 开 |
+| 精准校对 | 只报告经字面和范围校验的建议；模型结果不自动进入 EPUB，须通过作者明确选择和原文核对 | 开 |
+| 去广告兜底 | 模型仅报告可疑行位置，不自动删除；保留版权、署名和已识别的正文链接 | 开 |
+| 目录层级修正 | 仅报告可核验目录层级建议，不改变已作者指定结构 | 关 |
 | 错别字 / 通顺性单独修正 | 关闭精准校对时单独运行的精简指令 | 关 |
 
 ### 统一降本设计
 
-| 机制 | 做法 | 实测口径 |
+| 机制 | 做法 | 核算方式 |
 | --- | --- | --- |
-| 规则前置 | 规则能判定的绝不送模型（广告行、已合格的章节标题） | 调用量减少 60% - 80% |
-| 摘要输入 | 章节名与封面任务只发 50-100 字摘要与关键词，不发正文 | 输入量减少 95% 以上 |
-| 批量合并 | 多个文本块 / 章节合并为一次请求 | 请求数减少 50% - 80% |
-| 修改点输出 | 只返回修改位置与内容，不重写整段 | 输出量减少约 85% |
-| 结构化输出 | 字段与取值枚举固定，校验失败用最小指令回灌修复 | 重试率接近 0 |
-| 前缀缓存 | system prompt 恒为 messages 首条且字节稳定 | 命中部分成本降低 50% - 90% |
+| 规则前置 | 规则能判定的绝不送模型（广告行、已合格的章节标题） | 比较实际送检数量 |
+| 摘要输入 | 章节名与封面任务只发 50-100 字摘要与关键词，不发正文 | 比较摘要与原文输入估计 |
+| 批量合并 | 多个文本块 / 章节合并为一次请求 | 报告实际批量调用数 |
+| 修改点输出 | 只返回修改位置与内容，不重写整段 | 比较修改点与全文输出估计 |
+| 结构化输出 | 字段与取值枚举固定，校验失败用最小指令回灌修复 | 报告实际重试 |
+| 前缀缓存 | system prompt 恒为 messages 首条且字节稳定 | 报告服务方提供的缓存命中 |
 
 每次运行都会输出降本核算（调用次数、输入 / 输出 token、缓存命中、各机制节省比例）：CLI 在 `--llm` 运行时直接打印，Web UI 在「LLM 增强」标签页以表格展示。
 
@@ -378,24 +387,15 @@ autobookforge convert 小说.txt -o output --llm --llm-budget standard
 
 也可启动 Web UI 后在右侧「LLM 增强」磁贴填写。常见端点预设（OpenAI / DeepSeek / 通义 / Kimi / 智谱 / 本地 vLLM / Ollama）见 `configs/llm.yaml`。
 
-### 实测（22.7 万字 / 71 章）
+### 验收与费用边界
 
-| 项 | 结果 |
-| --- | --- |
-| LLM 调用次数 | 18 次（覆盖 71 章命名 + 896 个文本块校对 + 5423 行广告筛查） |
-| 输入 / 输出 token | 3,924 / 1,512 |
-| 批量合并节省 | 78% |
-| 摘要输入节省 | 99.6% |
-| 修改点输出节省 | 94.9% |
-| 总耗时 | 4.14 秒（其中 LLM 相关 0.23 秒） |
-
-规则层与统计层仍是默认路径，LLM 只补充规则无法覆盖的部分。
+成本、速度和缓存收益取决于稿件、模型、预算和服务方，不能把历史内部测试当成当前版本的承诺。当前分支只使用本地固定模型输出测试，未调用真实供应商 API；查看[精确模型输出与原文保护](docs/LLM-EXACT-OUTPUT.md)、[候选封面独立确认](docs/LLM-COVER-REVIEW.md)。
 
 ---
 
 ## 排版风格与封面
 
-五套 Python 排版预设（`src/autobookforge/styles/`），共享章节结构，不代表五套独立出版版式已通过验收：
+五套基础 Python 排版预设（`src/autobookforge/styles/`），共享章节结构，不代表五套独立出版版式已通过验收：
 
 | 风格 | 特点 |
 | --- | --- |
@@ -424,7 +424,7 @@ AutoBookForge/
 │   ├── core/                   编码检测、清洗、分章、EPUB 生成、格式转换
 │   ├── corrector/              双层纠错引擎、报告、数据（规则库/混淆集/词表）
 │   ├── cover/                  封面生成器与 HTML 模板
-│   ├── styles/                 五套 Python 排版预设 CSS + 基础样式
+│   ├── styles/                 五种基础预设 + 独立结构候选 CSS
 │   ├── llm/                    可选 LLM 增强层（客户端 / 七项任务 / 降本核算 / 设置）
 │   ├── pipeline/               编排器、配置加载、缓存、目录监听
 │   ├── api/                    FastAPI 服务与后台任务
@@ -443,7 +443,7 @@ AutoBookForge/
 python -m pytest -q
 ```
 
-共 104 项测试。覆盖：编码检测（UTF-8/GBK）、清洗（广告/断行/缩进）、分章（多章/卷分组/短章合并/中文数字）、纠错（规则层/统计层/报告）、EPUB 生成与结构自检、封面六风格、端到端流水线，以及 LLM 增强层（设置读写与环境变量覆盖、预算档位切块、结构化输出校验与修复重试、前缀缓存与本地缓存、七项任务的批量合并与规则前置、程序化封面渲染）。测试样本位于 `tests/fixtures/`；LLM 相关测试使用本地 mock 端点，不需要真实 API。
+测试覆盖 Python 确定性导出、原文及素材证据、静态交付核对、本地模型模拟和 Studio/Reader 局部交互。当前持续开发分支未运行完整 Rust/Tauri 构建、全套测试、真实设备或印厂验收；逐项已执行证据与剩余范围见 [PRD 核对](docs/PRD-V2-STATUS-AUDIT.md)。本地模型模拟不需要真实 API。
 
 ---
 
@@ -451,9 +451,9 @@ python -m pytest -q
 
 ### 默认路线与可选的 LLM 增强
 
-基础链路以规则库 + 统计层替代大模型逐字校对：云端模型逐字校对一本 10 万字小说约需 14 万 tokens，而本地规则 + 统计层在 CPU 上秒级完成，成本为零。代价是复杂语义级错误的召回率低于大模型，但网络小说这类文本的常见错误，规则层已能覆盖绝大部分。
+基础链路以规则库及可选统计层进行离线校对，避免把完整书稿交给云模型。规则未确认的复杂语义问题仍需要人工编辑。严格原文对照建议先关闭纠错，再逐项复核并只输出新候选；规则置信标记不是实测准确率。
 
-需要更强效果时，可启用可选的 LLM 增强层（见上文）。它复用同一套规则前置与批量合并策略，把调用量压到几十次量级；规则层与统计层仍是默认路径，LLM 只补充规则无法覆盖的部分。
+可选模型只能在明确具证据和约束的流程中提供建议，实际样书仍走确定性生成、原稿/结构/素材核对、视觉及人工验收。
 
 ### 许可
 
@@ -487,21 +487,11 @@ LLM 设置弹层（API 地址、密钥、模型名由使用者自行填写，任
 字体资源放在项目根的 `ttf/` 目录。程序启动时扫描该目录、读取每款字体的 name 表得到家族名，
 并合并 `configs/fonts.yaml` 里的稳定 id 与角色映射。**新增字体只需把文件丢进 `ttf/`，无需改代码。**
 
-当前内置（全部 SIL OFL 1.1，允许嵌入与再分发）：
+当前配置中登记了若干字体 ID，但不能把配置项当作实际字体文件或授权。2026-12-22 隔离开发树实际核对 13 个配置条目、7 个家族名、对应预期文件 0 个；35 个不同的[官方候选字体家族](docs/FONT-ACQUISITION-PLAN.md)待逐项来源、授权与字形核验，不是已安装或获准嵌入的资源。
 
-| id | 字体 | 角色 | 说明 |
-| --- | --- | --- | --- |
-| `source-han-serif` | 思源宋体 | 正文 | 传统宋体，书卷气最足 |
-| `source-han-serif-bold` / `-semibold` | 思源宋体 粗 / 半粗 | 章题 | 同族字重 |
-| `lxgw-neo-zhisong` | 霞鹜新致宋 | 正文 | 笔画柔和开阔 |
-| `lxgw-wenkai`（+ Light / Medium / Mono） | 霞鹜文楷 | 正文 | 楷体，手写温度 |
-| `chill-duan-hei-song` | 寒蝉端黑宋 Pro | 章题 | 黑宋，现代书卷气 |
-| `zhuque-fangsong` | 朱雀仿宋 | 引文 / 注文 | 清瘦疏朗 |
+使用 [本地字体验收](docs/VERIFY-LOCAL-FONT-INTAKE.md) 检查用户提供的文件及来源摘要。字体授权需按实际家族和许可证单独核对，尤其 OFL 与 IPA 等许可不同。字体缺失时走系统回退链，实际呈现取决于阅读器。
 
-CJK 字体不能整份嵌入（20–36 MB），构建期按**本书字符集**做子集化（fontTools），输出 woff2。
-实测 22 万字书稿：思源宋体 11.09 MB → 0.35 MB。子集结果按「字体 + 字符集 + 格式」缓存到系统临时目录，
-重复转换从 10 秒降到 1 秒内。装饰符号（饰条菱形、圈码、罗马数字、全角空格）已纳入字符集兜底，
-不会被裁掉。
+CJK 字体可按本书字符集子集化，并按全书嵌入字节预算控制；体积和兼容性依字体、原文和实际读器，不保证任意书稿的压缩比或速度。
 
 ### 嵌入档位与格式
 
@@ -513,10 +503,9 @@ CJK 字体不能整份嵌入（20–36 MB），构建期按**本书字符集**�
 | `full` | 正文 + 章题 + 引文 + 注文 | 1.7 MB 左右 |
 
 格式：`woff2`（体积最优，默认）/ `ttf`（兼容老 Kindle）/ `both`（CSS 双 src 回退，体积翻倍）。
-嵌入总体积超过上限（默认 3 MB）时自动降级到 `body` 档，并在报告里说明。
+默认 3 MiB 总预算；超预算字体按可核对的回退路径跳过，详情见报告。
 
-每款字体都走**三层回退链**：内嵌字体 → 系统同风格字体 → generic 族。阅读器拒绝内嵌字体时版面不崩。
-子集化不改名、只裁剪字形，符合 OFL 对保留字体名的要求；`OFL.txt` 与字体清单随书打入 `fonts/`。
+每款字体都走**三层回退链**：内嵌字体 → 系统同风格字体 → generic 族。阅读器拒绝内嵌字体时采用对应系统回退；版式是否保持仍需真实读端复核。嵌入清单记录实际文件、家族与摘要；不自动宣称所有字体均为 OFL 或授予再分发许可。
 
 ### 五种排版风格
 
