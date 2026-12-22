@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStudio } from '../../state/store';
 import { api, isTauri } from '../../ipc';
 import { EditionLineagePanel } from './EditionLineagePanel';
+import { recoveryReceiptMatches, reviewMatchesHistory } from '../../core/exportHistory';
 import type { ExportHistoryEntry, RecoveryPreview, RecoveryResult, RetainedEpubAudit } from '../../core/exportHistory';
 
 type HistoryProps = { outDir: string; busy: boolean };
@@ -19,7 +20,7 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
   const [chosen, setChosen] = useState<{ title: string; preview: RecoveryPreview } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [receipt, setReceipt] = useState<RecoveryResult | null>(null);
+  const [receipt, setReceipt] = useState<{ result: RecoveryResult; preview: RecoveryPreview } | null>(null);
   const [audit, setAudit] = useState<RetainedEpubAudit | null>(null);
   const desktop = isTauri();
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -84,7 +85,7 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
   }
 
   async function inspect(row: ExportHistoryEntry) {
-    if (lock.current || busy || !desktop) return;
+    if (lock.current || busy || !desktop || !matchingSnapshots.has(row.snapshot)) return;
     lock.current = true;
     discard();
     setError('');
@@ -96,7 +97,7 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
         cancel(preview.review_id);
         return;
       }
-      if (preview.snapshot !== row.snapshot || !/^[0-9a-f]{64}$/.test(preview.snapshot_blake3) || !preview.artifacts.length) {
+      if (!reviewMatchesHistory(preview, row)) {
         cancel(preview.review_id);
         throw new Error(t('无法确认此快照，请刷新后再试。', 'Could not verify this snapshot. Refresh and try again.'));
       }
@@ -140,7 +141,10 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
     setReceipt(null);
     try {
       const completed = await api.recoverExportCopy(outDir, preview.snapshot, preview.review_id, preview.snapshot_blake3);
-      if (mounted.current) setReceipt(completed);
+      if (!mounted.current) return;
+      if (recoveryReceiptMatches(preview, completed)) setReceipt({ result: completed, preview });
+      else setError(t('复制回执与确认的快照不一致。副本可能已创建；请先检查目标文件夹，不要直接重试。',
+        'The copy receipt did not match the reviewed snapshot. The copy may already exist; check the destination before trying again.'));
     } catch (error) {
       if (mounted.current) setError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -174,7 +178,7 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
               disabled={pending || busy} onClick={() => setEditionSnapshot(row.snapshot)}>
               {t('查找登记版次', 'Find registered editions')}
             </button>}
-            <button className="btn-secondary" disabled={pending || busy || !row.files.length} onClick={() => void inspect(row)}>{t('检查恢复副本…', 'Inspect recovery…')}</button>
+            <button className="btn-secondary" disabled={pending || busy || !row.files.length || !matchingSnapshots.has(row.snapshot)} onClick={() => void inspect(row)}>{t('检查恢复副本…', 'Inspect recovery…')}</button>
           </li>
         ))}
       </ol>}
@@ -205,7 +209,17 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
         <button className="btn-secondary" onClick={discard}>{t('取消', 'Cancel')}</button>{' '}
         <button className="btn-vermilion" disabled={pending || busy} onClick={() => void recover()}>{t('确认复制', 'Confirm copy')}</button>
       </section>}
-      {receipt && <p role="status" style={{ overflowWrap: 'anywhere' }}>{t('已复制到：', 'Copied to: ')} <code>{receipt.folder}</code> ({receipt.files.length})</p>}
+      {receipt && <div style={{ overflowWrap: 'anywhere' }}>
+        <p role="status">{t('已复制到：', 'Copied to: ')} <code>{receipt.result.folder}</code> ({receipt.result.files.length})</p>
+        <details>
+          <summary>{t('复制前已核对的存档摘要', 'Archive digest checked before copying')}</summary>
+          <p>{t('快照', 'Snapshot')}: <code>{receipt.preview.snapshot}</code> / <code>{receipt.preview.snapshot_blake3}</code></p>
+          <p>{t('以下是存档哈希，不是对新副本的独立校验。', 'These archive hashes do not independently verify the new copy.')}</p>
+          <ul>{receipt.preview.artifacts.map(artifact => <li key={artifact.file}>
+            <code>{artifact.file}</code> · {artifact.archived.bytes} B · <code>{artifact.archived.blake3}</code>
+          </li>)}</ul>
+        </details>
+      </div>}
     </section>
   );
 }

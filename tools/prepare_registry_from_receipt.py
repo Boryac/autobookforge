@@ -8,7 +8,7 @@ import stat
 from check_publisher_asset import unique_fields
 from prepare_asset_derivatives import (
     MAX_FILE_BYTES, MAX_RENDER_BYTES, MAX_RENDER_FILE, MAX_SOURCE_BYTES, MAX_TOTAL_PIXELS,
-    PILLOW_VERSION, _render,
+    PILLOW_VERSION, _render, valid_matte,
 )
 from prepare_registered_figure import DIGEST, KEY, leaf, line, read_regular
 
@@ -20,6 +20,7 @@ _RECORD_FIELDS = {"source", "source_sha256", "output", "source_size", "crop", "r
 
 
 _FIT_RECORD_FIELDS = (_RECORD_FIELDS - {"crop"}) | {"operation", "fit_box"}
+_MATTE_RECORD_FIELDS = _FIT_RECORD_FIELDS | {"matte_rgb"}
 
 
 def _digest(value):
@@ -57,7 +58,9 @@ def prepare(receipt, selection, output, *, receipt_sha256):
     records = {}
     seen_receipt_names = set()
     for record in info["assets"]:
-        if (not isinstance(record, dict) or set(record) not in (_RECORD_FIELDS, _FIT_RECORD_FIELDS)
+        if (not isinstance(record, dict) or set(record) not in (_RECORD_FIELDS, _FIT_RECORD_FIELDS, _MATTE_RECORD_FIELDS)
+                or ("matte_rgb" in record) != (record.get("operation") == "flatten-fit")
+                or ("matte_rgb" in record and not valid_matte(record["matte_rgb"]))
                 or not leaf(record["source"]) or not leaf(record["output"])
                 or Path(record["source"]).suffix.lower() not in {".png", ".jpeg", ".jpg"}
                 or Path(record["output"]).suffix.lower() != ".png"
@@ -101,6 +104,8 @@ def prepare(receipt, selection, output, *, receipt_sha256):
             raise ValueError("selected PNG differs from its receipt SHA-256")
         if "operation" in record:
             operation = {"operation": record["operation"], "fit_box": record["fit_box"]}
+            if "matte_rgb" in record:
+                operation["matte_rgb"] = record["matte_rgb"]
         else:
             operation = {"crop": record["crop"], "resize_width": record["resize"][0]}
         replay, metadata = _render({"source": record["source"], **operation}, original, pixels_left)

@@ -69,6 +69,13 @@ def proof(root):
         css = {style: archive.read(diff[0]) for style, archive in zip(STYLES,(candidate,control),strict=True)}
         marker = b"grid-template-columns: minmax(0, 3fr) minmax(0, 1fr)"
         assert marker in css["atlasfolio"] and marker not in css["literary"]
+        native_css = css["atlasfolio"]
+        assert b"@container abf-atlas-chapter (min-width: 42em)" in native_css
+        assert b"@container abf-atlas-chapter" not in css["literary"]
+        image_rules = re.findall(rb"(?:figure\.abf-chapter-figure (?:> )?img)\s*\{([^}]+)\}", native_css)
+        assert image_rules and any(b"max-height: 640px;" in rule for rule in image_rules)
+        assert not any(re.search(rb"(?:^|;)\s*width\s*:\s*100%", rule) for rule in image_rules)
+
     evidence = {"source_sha256": sha256(original).hexdigest(), "original_art_sha256": ART,
         "figure_manifest_sha256": sha256(fig_path.read_bytes()).hexdigest(),
         "authored_figure_order": ["title","art","caption","prose"], "active_chapter": 0,

@@ -47,7 +47,7 @@ it('drops obsolete directory approvals and async evidence and copies only a fres
   });
   const copy = vi.spyOn(api, 'recoverExportCopy')
     .mockImplementationOnce(() => new Promise(resolve => { resolveCopy = resolve; }))
-    .mockImplementation(async dir => ({ folder: dir + '/recovered', files: ['book.epub'] }));
+    .mockImplementation(async dir => ({ folder: dir + '/' + dir + '-old-sibling', files: ['book.epub'] }));
 
   function Harness({ dir }: { dir: string }) {
     const { setLang } = useStudio();
@@ -97,6 +97,7 @@ it('drops obsolete directory approvals and async evidence and copies only a fres
     await click('Refresh history');
     expect(button('Show matching export record')).toBeUndefined();
     await click('View registered editions');
+    expect(button('Inspect recovery')?.disabled).toBe(true);
     expect(button('Show matching export record')).toBeUndefined();
     expect(button('Find registered editions')).toBeUndefined();
     await click('Refresh history');
@@ -127,10 +128,27 @@ it('drops obsolete directory approvals and async evidence and copies only a fres
     expect(host.textContent).toContain('Spine documents: 2');
     expect(host.textContent).toContain('This is not certification');
     expect(copy).toHaveBeenCalledTimes(1);
+    copy.mockResolvedValueOnce({ folder: 'B/wrong-sibling', files: ['book.epub'] });
     await click('Confirm copy');
-    expect(copy).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain('Copied to:');
+    expect(host.textContent).toContain('The copy may already exist');
+    expect(button('Confirm copy')).toBeUndefined();
+    await click('Inspect recovery');
+    copy.mockResolvedValueOnce({ folder: 'B\\B-old-sibling', files: ['wrong.epub'] });
+    await click('Confirm copy');
+    expect(host.textContent).not.toContain('Copied to:');
+    await click('Inspect recovery');
+    copy.mockResolvedValueOnce({ folder: 'B\\B-old-sibling', files: ['book.epub', 'book.epub'] });
+    await click('Confirm copy');
+    expect(host.textContent).not.toContain('Copied to:');
+    await click('Inspect recovery');
+    await click('Confirm copy');
+    expect(copy).toHaveBeenCalledTimes(5);
     expect(copy).toHaveBeenLastCalledWith('B', 'same-id', 3, 'b'.repeat(64));
-    expect(host.textContent).toContain('B/recovered');
+    expect(host.textContent).toContain('B/B-old-sibling');
+    expect(host.textContent).toContain('Archive digest checked before copying');
+    expect(host.textContent).toContain('b'.repeat(64));
+    expect(host.textContent).toContain('a'.repeat(64));
   } finally {
     await act(() => root.unmount());
     list.mockRestore();

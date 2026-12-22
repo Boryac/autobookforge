@@ -7,3 +7,40 @@ Use a local PDF, its exact SHA-256 receipt, and two explicit adjacent page numbe
 An existing PyMuPDF runtime is required. The PNG has solid blue trim guides, dashed red bleed guides, and a dashed green binding axis in the chosen gap between both full page rasters. That gap is a proof visualization and does not change book geometry. The JSON receipt records original PDF boxes in points, PNG guide coordinates in pixels, exact PDF/PNG SHA-256, dimensions and page order. Annotations are not rendered. The source does not change and the destination must be new.
 
 The tool accepts only bounded local PDFs with unrotated selected pages, plain direct Media/Crop/Trim/Bleed boxes and matching MediaBox/CropBox. It renders a moderate-resolution review spread (70–110 dpi) and refuses unsupported or oversized inputs. Use trusted local PDFs; this is not an untrusted document sandbox, full print simulation, sheet imposition, binding compensation, or a press approval.
+
+## Optional: confirm a real opening and chapter starts
+
+Use the original manual form above if you want any adjacent-raster comparison.
+To also verify logical book sides, explicitly choose the physical binding edge
+and the side occupied by PDF page index 1. For example, a right-bound sequence
+whose first PDF page is recto uses PDF index 3 on the left and index 2 on the
+right for its first paired opening:
+
+    python tools/render_pdf_facing_proof.py book.pdf spread.png --sha256 RECEIPT --left 3 --right 2 --dpi 72 --binding-gutter-mm 6 --binding-edge right --first-pdf-page recto --chapter-opening 3
+
+On a left-bound sequence with first PDF page recto, use left 2 / right 3.
+If a trimmed excerpt begins on a verso, declare it explicitly: left-bound
+index 1/2, right-bound index 2/1. A real logical opening starts with the
+earlier PDF index on verso and continues with the later index on recto.
+Physical placement mirrors with the binding edge; language is not used.
+[Typst's page setup guide](https://typst.app/docs/guides/page-setup/#page-margins)
+describes why inner sides depend on binding and excerpt context.
+
+Repeat --chapter-opening for up to 64 known chapter-opening **PDF sequence
+indices, one-based from the first file page**, not printed folios, labels,
+TOC titles, or booklet sheet numbers. Unlisted chapters are not inspected.
+This checks only author-declared parity. The tool rejects a mismatched
+opening, swapped physical positions, verso chapter opener, duplicate or
+out-of-range index before writing. It does not determine whether a page
+actually contains a chapter or rearrange/impose any PDF.
+
+Actual CLI fixture used four distinctly colored, exact pinned PDF pages
+with labels starting from Excerpt-21. The right-bound PNG visibly put
+index 3 (green recto) on the physical left and index 2 (blue verso) on the
+right. Source SHA-256:
+01831e2b4be464e957ed430c57d0a88df73c8ce2665e8d9d67ec8c5cbb319c66.
+Generated 577 × 360 PNG, 2,793 B, observed SHA-256:
+7f5c358bb9771824de08b13d6797205950a505decc53066b8609ad748fc0cf4b.
+Declaring index 2 as the chapter opener failed before any output. Both
+binding directions and a verso-start excerpt were verified in real native
+PDF raster tests. No physical binding or print certification.

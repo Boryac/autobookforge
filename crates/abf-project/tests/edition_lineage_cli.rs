@@ -10,6 +10,8 @@ use serde_json::Value;
 
 const OLD_NAME: &str = "private-original.md";
 const NEW_NAME: &str = "private-revised.md";
+const SIDE_NAME: &str = "private-other.md";
+const SIDE: &[u8] = b"# PRIVATE_BOOK\r\nOther authored payload.\r\n";
 const OLD: &[u8] = b"# PRIVATE_BOOK\r\nOriginal authored payload.\r\n";
 const NEW: &[u8] = b"# PRIVATE_BOOK\r\nRevised authored payload.\r\n";
 
@@ -41,6 +43,14 @@ impl Fixture {
         content_fingerprint(manifest.as_bytes())
     }
 
+    fn compare(&self, pin: &str, left: &str, right: &str) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_abf-edition-lineage"))
+            .arg(&self.0)
+            .args([pin, left, right])
+            .output()
+            .unwrap()
+    }
+
     fn cli(&self, pin: &str, edition: &str) -> Output {
         Command::new(env!("CARGO_BIN_EXE_abf-edition-lineage"))
             .args([self.0.as_os_str(), pin.as_ref(), edition.as_ref()])
@@ -51,7 +61,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        for file in [LINEAGE_FILE, OLD_NAME, NEW_NAME] {
+        for file in [LINEAGE_FILE, OLD_NAME, NEW_NAME, SIDE_NAME] {
             let _ = fs::remove_file(self.0.join(file));
         }
         let _ = fs::remove_dir(&self.0);
@@ -151,4 +161,74 @@ fn disconnected_cycle_holds_even_when_selected_branch_itself_is_valid() {
     assert!(String::from_utf8(response.stderr)
         .unwrap()
         .contains("one root"));
+}
+
+#[test]
+fn cli_compares_exact_two_paths_and_ignores_unselected_missing_manuscript() {
+    let fixture = Fixture::new("compare");
+    let root = content_fingerprint(OLD);
+    let base = fixture.manifest(&root);
+    let side = content_fingerprint(SIDE);
+    fs::write(fixture.0.join(SIDE_NAME), SIDE).unwrap();
+    let manifest = format!(
+        "{base}[[editions]]\nid='side'\nsource='{SIDE_NAME}'\nsource_blake3='{side}'\nparent_id='old'\nparent_source_blake3='{root}'\n\
+         [[editions]]\nid='unselected'\nsource='unavailable-private.md'\nsource_blake3='{}'\nparent_id='old'\nparent_source_blake3='{root}'\n",
+        "0".repeat(64)
+    );
+    let pin = fixture.pins(&manifest);
+    let actual = |left, right| fixture.compare(&pin, left, right);
+    let json = |out: Output| {
+        assert!(out.status.success(), "{:?}", out);
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !stdout.contains("PRIVATE_BOOK")
+                && !stdout.contains("payload")
+                && !stdout.contains(".md")
+        );
+        serde_json::from_str::<Value>(&stdout).unwrap()
+    };
+    let divergent = json(actual("new", "side"));
+    assert_eq!(divergent["manifest_blake3"], pin);
+    assert_eq!(divergent["relationship"], "diverged");
+    assert_eq!(divergent["latest_common_ancestor"], "old");
+    assert_eq!(divergent["root_to_common"].as_array().unwrap().len(), 1);
+    assert_eq!(divergent["root_to_common"][0]["source_blake3"], root);
+    assert_eq!(divergent["left_only"][0]["id"], "new");
+    assert_eq!(divergent["right_only"][0]["id"], "side");
+    assert_eq!(divergent["unverified_branch_edition_count"], 1);
+    assert_eq!(divergent["publication_approved"], false);
+
+    for (left, right, relation, common, expected) in [
+        ("old", "side", "left_ancestor", "old", (0, 1)),
+        ("side", "old", "right_ancestor", "old", (1, 0)),
+        ("side", "side", "same_edition", "side", (0, 0)),
+    ] {
+        let same_or_contained = json(actual(left, right));
+        assert_eq!(same_or_contained["relationship"], relation);
+        assert_eq!(same_or_contained["latest_common_ancestor"], common);
+        assert_eq!(
+            (
+                same_or_contained["left_only"].as_array().unwrap().len(),
+                same_or_contained["right_only"].as_array().unwrap().len()
+            ),
+            expected
+        );
+    }
+
+    assert!(!actual("new", "unknown").status.success());
+    assert!(!fixture
+        .compare(&"0".repeat(64), "new", "side")
+        .status
+        .success());
+    for (name, original) in [(SIDE_NAME, SIDE), (NEW_NAME, NEW), (OLD_NAME, OLD)] {
+        fs::write(fixture.0.join(name), b"Stale bytes.").unwrap();
+        let stale = actual("new", "side");
+        assert!(!stale.status.success() && stale.stdout.is_empty());
+        fs::write(fixture.0.join(name), original).unwrap();
+    }
+    assert_eq!(
+        fs::read(fixture.0.join(LINEAGE_FILE)).unwrap(),
+        manifest.as_bytes()
+    );
+    assert!(!fixture.0.join("unavailable-private.md").exists());
 }

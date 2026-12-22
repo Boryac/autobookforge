@@ -23,6 +23,7 @@ MAX_TOTAL_PIXELS = 32_000_000
 MAX_RENDER_PIXELS = 4_000_000
 FIELDS = {"source", "source_sha256", "crop", "resize_width", "output"}
 FIT_FIELDS = {"source", "source_sha256", "operation", "fit_box", "output"}
+MATTE_FIELDS = FIT_FIELDS | {"matte_rgb"}
 
 
 def _fit_size(source_width, source_height, max_width, max_height):
@@ -33,11 +34,26 @@ def _fit_size(source_width, source_height, max_width, max_height):
     return max(1, (2 * source_width * max_height + source_height) // (2 * source_height)), max_height
 
 
+def valid_matte(value):
+    return (type(value) is list and len(value) == 3
+            and all(type(channel) is int and 0 <= channel <= 255 for channel in value))
+
+
+def _opaque_matte(render, color):
+    result = Image.new("RGB", render.size, tuple(color))
+    with render.getchannel("A") as alpha:
+        result.paste(render, (0,0), alpha)
+    return result
+
+
 def _render(row, original, pixels_left):
     fit = "operation" in row
+    flatten = row.get("operation") == "flatten-fit"
+    if ("matte_rgb" in row) != flatten or (flatten and not valid_matte(row["matte_rgb"])):
+        raise ValueError("flatten-fit needs exactly three explicit 8-bit matte_rgb channels.")
     if fit:
         bounds = row["fit_box"]
-        if (row["operation"] not in ("fit", "grayscale-fit") or not isinstance(bounds, list) or len(bounds) != 2
+        if (row["operation"] not in ("fit", "grayscale-fit", "flatten-fit") or not isinstance(bounds, list) or len(bounds) != 2
                 or any(type(value) is not int or not 1 <= value <= 4096 for value in bounds)):
             raise ValueError("fit needs a [width, height] pixel box from 1 to 4096")
     else:
@@ -54,6 +70,9 @@ def _render(row, original, pixels_left):
             if (max(source_size) > 8192 or source_size[0] * source_size[1] > min(MAX_SOURCE_PIXELS, pixels_left)
                     or getattr(check, "is_animated", False) or check.get_format_mimetype() == "image/apng"):
                 raise ValueError("source must be a bounded static PNG or JPEG")
+            if flatten and ("icc_profile" in check.info
+                            or ("srgb" not in check.info and {"gamma","chromaticity"} & check.info.keys())):
+                raise ValueError("Unsupported input color profile for explicit matte; select a verified sRGB derivative.")
             if fit:
                 width, height = _fit_size(*source_size, *bounds)
             else:
@@ -71,6 +90,8 @@ def _render(row, original, pixels_left):
             if image.getexif().get(274, 1) != 1:
                 raise ValueError("source EXIF orientation is not upright; review and re-pin an upright image")
             use_alpha = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
+            if flatten and not use_alpha:
+                raise ValueError("flatten-fit requires a source with actual transparency.")
             mode = "RGBA" if use_alpha else "RGB"
             if fit:
                 region = image.convert(mode)
@@ -78,10 +99,18 @@ def _render(row, original, pixels_left):
                 with image.crop(tuple(box)) as cropped:
                     region = cropped.convert(mode)
             with region:
+                if flatten:
+                    with region.getchannel("A") as alpha:
+                        if alpha.getextrema()[0] == 255:
+                            raise ValueError("flatten-fit requires a source with actual transparency.")
                 with region.resize((width, height), Image.Resampling.LANCZOS) as render:
                     grayscale = row.get("operation") == "grayscale-fit"
                     output_mode = "LA" if use_alpha else "L"
-                    with (render.convert(output_mode) if grayscale else nullcontext(render)) as final:
+                    if flatten:
+                        final_context = _opaque_matte(render, row["matte_rgb"])
+                    else:
+                        final_context = render.convert(output_mode) if grayscale else nullcontext(render)
+                    with final_context as final:
                         final.info.clear()
                         with BytesIO() as output:
                             final.save(output, format="PNG", compress_level=6)
@@ -91,6 +120,8 @@ def _render(row, original, pixels_left):
     if len(derivative) > MAX_RENDER_FILE:
         raise ValueError("PNG derivative exceeds 4 MiB")
     operation = {"operation": row["operation"], "fit_box": bounds} if fit else {"crop": box}
+    if flatten:
+        operation["matte_rgb"] = row["matte_rgb"]
     return derivative, dict(source_size=list(source_size), **operation, resize=[width, height],
                             resize_method="lanczos", derivative_sha256=sha256(derivative).hexdigest())
 
@@ -117,7 +148,7 @@ def prepare(manifest, output):
     names = set()
     source_remaining, pixels_left, render_remaining = MAX_SOURCE_BYTES, MAX_TOTAL_PIXELS, MAX_RENDER_BYTES
     for row in spec["assets"]:
-        if (not isinstance(row, dict) or set(row) not in (FIELDS, FIT_FIELDS) or not leaf(row["source"]) or not leaf(row["output"])
+        if (not isinstance(row, dict) or set(row) not in (FIELDS, FIT_FIELDS, MATTE_FIELDS) or not leaf(row["source"]) or not leaf(row["output"])
                 or Path(row["source"]).suffix.lower() not in {".png", ".jpg", ".jpeg"}
                 or Path(row["output"]).suffix.lower() != ".png"
                 or row["output"].casefold() in names

@@ -470,17 +470,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const importBook = useCallback(
     async (load: () => Promise<BookAst>, label: string) => {
-      ++preflightEpoch.current;
+      if (busyNow.current) return null;
+      const epoch = ++preflightEpoch.current;
+      const navigation = viewRevision.current;
+      const current = () => preflightEpoch.current === epoch && viewRevision.current === navigation;
       setBusy(true);
       // 瞬时完成的导入不弹「解析中」，仅在超过 400ms 时才提示。
       const hint = window.setTimeout(() => toast(t('toast_importing'), '#F79009'), IMPORT_HINT_MS);
       try {
         const book = await load();
+        if (!current()) return null;
         loadAst(book);
         toast(`${t('toast_import_done')} · ${label}`, '#12B76A');
         return book;
       } catch (e) {
-        toast(t('toast_import_fail', { msg: (e as Error).message }), '#F04438');
+        if (current()) toast(t('toast_import_fail', { msg: (e as Error).message }), '#F04438');
         return null;
       } finally {
         window.clearTimeout(hint);
@@ -537,17 +541,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     },
     [openForge, stepForge, t, toast],
   );
-
-  const build = useCallback(async (title?: string) => {
-    const draft = currentAst.current;
-    if (!draft || !isTauri() || busyNow.current || preflightAction.current) return;
-    setBusy(true);
-    try {
-      await exportSnapshot(draft, currentOptions.current, title);
-    } finally {
-      setBusy(false);
-    }
-  }, [exportSnapshot, setBusy]);
 
   const buildCheckedDraft = useCallback(async (title?: string) => {
     const draft = currentAst.current;
@@ -744,7 +737,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     openForge,
     stepForge,
     closeForge,
-    build,
+    build: buildCheckedDraft,
     buildCheckedDraft,
     fixPreflightDraft,
     proof,

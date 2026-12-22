@@ -47,7 +47,9 @@ pub(crate) fn run_review_tagged(
         if !overlaps_any(line_span, regions) {
             // Isolated copied UI is a review proposal, never an automatic strip.
             if isolated {
-                if let Some(reason) = copied_web_line(content) {
+                if let Some(reason) = copied_web_line(content)
+                    .filter(|_| !inside_authored_multiline_quote(text, line_span, regions))
+                {
                     patches.push((None, ProofPatch::review(
                         *next_id,
                         line_span,
@@ -126,7 +128,7 @@ pub(crate) fn run_review_tagged(
     patches
 }
 
-fn contains_http_literal(line: &str) -> bool {
+pub(crate) fn contains_http_literal(line: &str) -> bool {
     // Identify only an explicit scheme; do not parse, normalize, fetch, or
     // send the URL anywhere. Keep the entire physical line as authored.
     line.match_indices("://").any(|(separator, _)| {
@@ -163,6 +165,61 @@ fn exact_page_continuation(line: &str) -> bool {
     let rest = rest.strip_prefix('请').unwrap_or(rest);
     rest.strip_prefix("点击下一页继续阅读")
         .is_some_and(|suffix| matches!(suffix, "" | "。" | "!" | "！"))
+}
+
+
+fn inside_authored_multiline_quote(text: &str, candidate: Span, regions: &[Span]) -> bool {
+    // Only consulted for an already exact copied control. Bound the extra work
+    // and require an observed directional pair on either side of the row.
+    const NEARBY_BYTES: usize = 4 * 1024;
+    const NEARBY_LINES: usize = 12;
+    let mut lo = candidate.start.saturating_sub(NEARBY_BYTES);
+    let mut hi = candidate.end.saturating_add(NEARBY_BYTES).min(text.len());
+    while !text.is_char_boundary(lo) {
+        lo += 1;
+    }
+    while !text.is_char_boundary(hi) {
+        hi -= 1;
+    }
+    if let Some((relative, _)) = text[lo..candidate.start].rmatch_indices('\n').nth(NEARBY_LINES) {
+        lo += relative + 1;
+    }
+    if let Some((relative, _)) = text[candidate.end..hi].match_indices('\n').nth(NEARBY_LINES) {
+        hi = candidate.end + relative;
+    }
+
+    let mut pairs = [(0, '\0'); 8];
+    let mut depth = 0;
+    for (relative, mark) in text[lo..hi].char_indices() {
+        let at = lo + relative;
+        let closer = match mark {
+            '“' => '”',
+            '「' => '」',
+            '『' => '』',
+            '”' | '」' | '』' => {
+                if depth == 0 {
+                    continue;
+                }
+                let (start, expected) = pairs[depth - 1];
+                depth -= 1;
+                if mark != expected {
+                    depth = 0;
+                } else if start < candidate.start && at >= candidate.end
+                    && !overlaps_any(Span::new(start, at + mark.len_utf8()), regions)
+                {
+                    return true;
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if depth == pairs.len() {
+            return false;
+        }
+        pairs[depth] = (at, closer);
+        depth += 1;
+    }
+    false
 }
 
 fn copied_web_line(line: &str) -> Option<&'static str> {
@@ -407,6 +464,54 @@ mod tests {
             format!("{literal}\r\n\r\n{bare}\r\n\r\n正文é。\r\n")
         );
         assert_eq!(console.source_text(), text);
+    }
+
+
+    #[test]
+    fn matched_multiline_author_quotes_hold_copied_ui_but_not_the_real_scaffold_outside() {
+        use crate::{ProofreadConfig, ProofreadEngine};
+        use abf_ir::AuthorSource;
+
+        let prompt = "本章未完，点击下一页继续阅读";
+        let nav = "上一页｜返回目录｜下一页";
+        let link = "原文资料：https://例子.测试/目录/cafe\u{0301}";
+        let raw = format!(
+            "她逐字念出：“先看「页脚」这一段。\r\n\r\n{prompt}\r\n\r\n{nav}\r\n\r\n{link}\r\n”她合上资料。\r\n\r\n{prompt}\r\n\r\n正文结束。"
+        );
+        let source = AuthorSource::new(raw.as_str());
+        let report = ProofreadEngine::run(
+            &source,
+            &ProofreadConfig { levels: vec![ProofLevel::L1], ..Default::default() },
+            None, None,
+        );
+        assert_eq!(report.patches.len(), 1, "{:?}", report.patches);
+        let at = raw.rfind(prompt).unwrap();
+        assert_eq!(report.patches[0].span, Span::new(at, at + prompt.len()));
+        assert_eq!(report.patches[0].status, crate::PatchStatus::Proposed);
+        assert_eq!(report.to_overlay().apply(&source).unwrap(), raw);
+    }
+
+    #[test]
+    fn unmatched_separate_or_code_quote_delimiters_do_not_hold_an_unrelated_candidate() {
+        use crate::{ProofreadConfig, ProofreadEngine};
+        use abf_ir::AuthorSource;
+
+        let ad = "【广告】下载本站APP！";
+        for raw in [
+            format!("她写了未闭合的『引文。\n\n{ad}\n\n承接正文。"),
+            format!("引文“旧记录。\n\n{ad}\n\n异种的结束」"),
+            format!("她说：“上一段。”\n\n{ad}\n\n「这是另一段。」"),
+            format!("~~~text\n“仅供技术演示\n~~~\n\n{ad}\n\n正文的末尾。”"),
+        ] {
+            let source = AuthorSource::new(raw.as_str());
+            let report = ProofreadEngine::run(
+                &source,
+                &ProofreadConfig { levels: vec![ProofLevel::L1], ..Default::default() },
+                None, None,
+            );
+            assert_eq!(report.patches.len(), 1, "{raw}");
+            assert_eq!(report.patches[0].original, ad);
+        }
     }
 
     fn ids() -> u32 {

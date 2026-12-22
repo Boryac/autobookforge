@@ -9,6 +9,33 @@ const MAX_PACKAGE: usize = 8 * 1024 * 1024;
 const MAX_SOURCE: usize = 4 * 1024 * 1024;
 const MAX_REVIEW_RANGE: usize = 16 * 1024;
 const MAX_PROPOSAL: usize = 1024;
+pub const EDITORIAL_RECEIPT_SCHEMA: &str = "autobookforge.plugin-editorial-review-receipt.v1";
+const MAX_RECEIPT: usize = 2048;
+
+#[derive(Serialize)]
+struct ReviewReceipt<'a> {
+    schema: &'static str,
+    scope_id: &'a str,
+    plugin_id: &'a str,
+    author_scope_blake3: &'a str,
+    plugin_package_blake3: &'a str,
+    source_blake3: &'a str,
+    proposal_blake3: &'a str,
+    author_approved: bool,
+    audit: &'a EditorialAudit,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, thiserror::Error)]
+pub enum EditorialReceiptError {
+    #[error("editorial review cannot be recorded: {0:?}")]
+    Denied(EditorialDecision),
+    #[error("editorial review receipt is invalid or exceeds its byte limit")]
+    InvalidReceipt,
+    #[error("editorial review receipt does not match the independently retained digest")]
+    ReceiptPinMismatch,
+    #[error("editorial review receipt differs from the exact rerun of the bound inputs")]
+    InputsMismatch,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +120,7 @@ pub struct EditorialGate<'a> {
     package: &'a [u8],
     source: &'a str,
     scope: AuthorScope,
+    author_scope_blake3: blake3::Hash,
 }
 
 fn valid_id(s: &str) -> bool {
@@ -155,6 +183,7 @@ impl<'a> EditorialGate<'a> {
             package,
             source,
             scope,
+            author_scope_blake3: blake3::hash(author_scope_json),
         })
     }
 
@@ -216,6 +245,70 @@ impl<'a> EditorialGate<'a> {
             files_read_or_written: false,
         }
     }
+
+    /// Serialize coordinates and exact input bindings for a positive internal review.
+    /// This is an inert observation, not author consent, identity, or host permission.
+    pub fn issue_review_receipt(
+        &self,
+        current_package: &[u8],
+        current_source: &str,
+        proposal_json: &[u8],
+    ) -> Result<Vec<u8>, EditorialReceiptError> {
+        let audit = self.review(current_package, current_source, proposal_json);
+        if audit.decision != EditorialDecision::EligibleForReadOnlyReview {
+            return Err(EditorialReceiptError::Denied(audit.decision));
+        }
+        self.encode_review_receipt(proposal_json, &audit)
+    }
+
+    fn encode_review_receipt(
+        &self,
+        proposal_json: &[u8],
+        audit: &EditorialAudit,
+    ) -> Result<Vec<u8>, EditorialReceiptError> {
+        let result = serde_json::to_vec(&ReviewReceipt {
+            schema: EDITORIAL_RECEIPT_SCHEMA,
+            scope_id: &self.scope.scope_id,
+            plugin_id: &self.scope.plugin_id,
+            author_scope_blake3: self.author_scope_blake3.to_hex().as_str(),
+            plugin_package_blake3: &self.scope.package_blake3,
+            source_blake3: &self.scope.source_blake3,
+            proposal_blake3: blake3::hash(proposal_json).to_hex().as_str(),
+            author_approved: false,
+            audit,
+        })
+        .map_err(|_| EditorialReceiptError::InvalidReceipt)?;
+        if result.len() > MAX_RECEIPT {
+            return Err(EditorialReceiptError::InvalidReceipt);
+        }
+        Ok(result)
+    }
+
+    /// The caller supplies a separately retained receipt pin and all original raw
+    /// observations; never take opaque receipt bytes as permission to dispatch.
+    pub fn verify_review_receipt(
+        &self,
+        current_package: &[u8],
+        current_source: &str,
+        proposal_json: &[u8],
+        receipt_json: &[u8],
+        retained_receipt_blake3: &str,
+    ) -> Result<EditorialAudit, EditorialReceiptError> {
+        if receipt_json.is_empty() || receipt_json.len() > MAX_RECEIPT {
+            return Err(EditorialReceiptError::InvalidReceipt);
+        }
+        if blake3::hash(receipt_json).to_hex().as_str() != retained_receipt_blake3 {
+            return Err(EditorialReceiptError::ReceiptPinMismatch);
+        }
+        let audit = self.review(current_package, current_source, proposal_json);
+        if audit.decision != EditorialDecision::EligibleForReadOnlyReview {
+            return Err(EditorialReceiptError::Denied(audit.decision));
+        }
+        if self.encode_review_receipt(proposal_json, &audit)? != receipt_json {
+            return Err(EditorialReceiptError::InputsMismatch);
+        }
+        Ok(audit)
+    }
 }
 
 #[cfg(test)]
@@ -254,6 +347,101 @@ mod tests {
             "byte_start": start, "byte_end": end,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn bound_receipt_revalidates_exact_raw_gate_and_proposal_without_disclosing_bytes() {
+        let author_scope = serde_json::to_vec(&scope()).unwrap();
+        let gate = EditorialGate::from_author_scope(PACKAGE, SOURCE, &author_scope).unwrap();
+        let position = scope()["regions"][0]["byte_start"].as_u64().unwrap() as usize;
+        let proposal = first(position, position + 3);
+        let receipt = gate
+            .issue_review_receipt(PACKAGE, SOURCE, &proposal)
+            .unwrap();
+        let pin = blake3::hash(&receipt).to_hex();
+        assert_eq!(
+            gate.verify_review_receipt(PACKAGE, SOURCE, &proposal, &receipt, pin.as_str())
+                .unwrap(),
+            gate.review(PACKAGE, SOURCE, &proposal)
+        );
+        let data: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+        for (field, bytes) in [
+            ("author_scope_blake3", author_scope.as_slice()),
+            ("plugin_package_blake3", PACKAGE),
+            ("source_blake3", SOURCE.as_bytes()),
+            ("proposal_blake3", proposal.as_slice()),
+        ] {
+            assert_eq!(data[field], blake3::hash(bytes).to_hex().as_str());
+        }
+        assert_eq!(data["author_approved"], false);
+        assert_eq!(data["audit"]["executed"], false);
+        let encoded = std::str::from_utf8(&receipt).unwrap();
+        assert!(
+            !encoded.contains("opaque")
+                && SOURCE
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .all(|line| !encoded.contains(line))
+        );
+        let mut forged = data.clone();
+        forged["author_approved"] = serde_json::Value::Bool(true);
+        let forged = serde_json::to_vec(&forged).unwrap();
+        assert_eq!(
+            gate.verify_review_receipt(
+                PACKAGE,
+                SOURCE,
+                &proposal,
+                &forged,
+                blake3::hash(&forged).to_hex().as_str()
+            ),
+            Err(EditorialReceiptError::InputsMismatch)
+        );
+
+        let mut changed_receipt = receipt.clone();
+        changed_receipt.push(b' ');
+        assert!(gate
+            .verify_review_receipt(PACKAGE, SOURCE, &proposal, &changed_receipt, pin.as_str())
+            .is_err());
+        assert!(gate
+            .verify_review_receipt(
+                PACKAGE,
+                SOURCE,
+                &proposal,
+                &changed_receipt,
+                blake3::hash(&changed_receipt).to_hex().as_str()
+            )
+            .is_err());
+        assert!(gate
+            .verify_review_receipt(PACKAGE, SOURCE, &proposal, &receipt, &"0".repeat(64))
+            .is_err());
+        assert!(gate
+            .verify_review_receipt(PACKAGE, SOURCE, &proposal, &vec![0; 2049], pin.as_str())
+            .is_err());
+
+        let mut changed_scope = author_scope.clone();
+        changed_scope.push(b' ');
+        let other_gate = EditorialGate::from_author_scope(PACKAGE, SOURCE, &changed_scope).unwrap();
+        let mut changed_proposal = proposal.clone();
+        changed_proposal.push(b' ');
+        assert_eq!(
+            gate.review(PACKAGE, SOURCE, &changed_proposal),
+            other_gate.review(PACKAGE, SOURCE, &proposal)
+        ); // same semantics, different raw bytes
+        assert!(gate
+            .verify_review_receipt(PACKAGE, SOURCE, &changed_proposal, &receipt, pin.as_str())
+            .is_err());
+        assert!(other_gate
+            .verify_review_receipt(PACKAGE, SOURCE, &proposal, &receipt, pin.as_str())
+            .is_err());
+        assert!(gate
+            .verify_review_receipt(b"changed", SOURCE, &proposal, &receipt, pin.as_str())
+            .is_err());
+        assert!(gate
+            .verify_review_receipt(PACKAGE, "changed", &proposal, &receipt, pin.as_str())
+            .is_err());
+        assert!(gate
+            .issue_review_receipt(PACKAGE, SOURCE, &first(position + 1, position + 3))
+            .is_err());
     }
 
     #[test]

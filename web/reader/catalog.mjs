@@ -114,6 +114,7 @@ export function validateCatalog(input) {
   let chars = 0;
   let allImageBytes = 0;
   let translations = 0;
+  let publicAudio=0;
   const authors = list(input.authors, '作者', 1000).map(value => ({
     id: slug(value?.id, '作者'), name: str(value.name, '作者姓名', 150), bio: str(value.bio, '作者简介', 2000, true),
   }));
@@ -174,6 +175,16 @@ export function validateCatalog(input) {
           imageBytes+=bytes;allImageBytes+=bytes;
           if(imageBytes>MAX_INLINE_EDITION_BYTES||allImageBytes>2*MAX_INLINE_EDITION_BYTES)throw Error('书库章内插图总容量过大。');
           return validatedInlineFigure(chapter.inline_figure,chapter.paragraphs.length);
+        })(),
+        ...(() => {
+          if(chapter.public_audio===undefined)return {};
+          const audio=chapter.public_audio;
+          if(!audio||typeof audio!=='object'||Array.isArray(audio)||Object.keys(audio).length!==2||
+             typeof audio.sha256!=='string'||audio.sha256.length!==64||!/^[a-f0-9]{64}$/.test(audio.sha256)||
+             !Number.isInteger(audio.bytes)||audio.bytes<44||audio.bytes>8*1024*1024||
+             edition.sample===true||++publicAudio>1)
+            throw Error('公开章音频仅支持书库中一个完整版本的一个章节，且必须提供音频摘要和字节数。');
+          return {public_audio:{sha256:audio.sha256,bytes:audio.bytes}};
         })(),
         ...chapterQuizzes(chapter.quizzes,edition.sample,added=>{
           chars+=added;
@@ -566,7 +577,7 @@ export async function readVerifiedBundledCatalog(response,expectedSha256){
   const sha256=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
   if(sha256===expectedSha256){
     const textOnly=!edition.chapters.some(ch=>ch.public_translation||ch.public_translations?.length||
-      ch.inline_figure||ch.annotations.length||ch.quizzes?.length);
+      ch.inline_figure||ch.public_audio||ch.annotations.length||ch.quizzes?.length);
     if(textOnly)result.binding={edition,sha256};
     if(edition.chapters.some(ch=>ch.paragraphs.length)){
       freezeCatalog(catalog);

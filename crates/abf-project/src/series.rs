@@ -7,7 +7,7 @@ use std::{
 };
 
 use abf_ir::content_fingerprint;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     bookfile::{Bookfile, DEFAULT_BOOKFILE},
@@ -19,6 +19,7 @@ pub const SERIES_FILENAME: &str = "Series.toml";
 pub const SERIES_SCHEMA: &str = "autobookforge.series.v1";
 const MAX_SERIES_BYTES: usize = 64 * 1024;
 const MAX_BOOKFILE_BYTES: usize = 512 * 1024;
+const MAX_MEMBERS: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SeriesError {
@@ -28,6 +29,8 @@ pub enum SeriesError {
     InvalidManifest,
     #[error("series must provide bounded distinct book IDs and Bookfile.toml paths")]
     InvalidMembers,
+    #[error("series batch requires 1–32 distinct explicit book IDs")]
+    InvalidSelection,
     #[error("series style or terminology defaults are invalid")]
     InvalidDefaults,
     #[error("the requested book is not a member of the pinned series")]
@@ -117,7 +120,7 @@ fn read_snapshot(root: &Path, relative: &str, limit: usize) -> Result<Vec<u8>, S
 fn members_ok(manifest: &Manifest) -> bool {
     let mut ids = HashSet::new();
     let mut paths = HashSet::new();
-    (1..=32).contains(&manifest.books.len())
+    (1..=MAX_MEMBERS).contains(&manifest.books.len())
         && manifest.books.iter().all(|book| {
             valid_id(&book.id) && ids.insert(&book.id) && valid_digest(&book.bookfile_blake3)
             && book.bookfile.len()<=1024 && book.bookfile.split('/').all(portable_segment)
@@ -168,16 +171,8 @@ fn inherit(
     Ok(true)
 }
 
-/// Resolve one chosen child entirely in memory. Relative manuscript/asset
-/// paths retain their original Bookfile directory meaning, not the series root.
-/// No project files are written. Output TOML is reserialized (not a comment-
-/// preserving rewrite) and validated with the canonical native Bookfile schema.
-pub fn resolve_book(
-    root: &Path,
-    manifest_blake3: &str,
-    book_id: &str,
-) -> Result<ResolvedBook, SeriesError> {
-    if !valid_digest(manifest_blake3) || !valid_id(book_id) {
+fn load_manifest(root: &Path, manifest_blake3: &str) -> Result<Manifest, SeriesError> {
+    if !valid_digest(manifest_blake3) {
         return Err(SeriesError::InvalidIdentity);
     }
     let series_bytes = read_snapshot(root, SERIES_FILENAME, MAX_SERIES_BYTES)?;
@@ -195,11 +190,36 @@ pub fn resolve_book(
     if !defaults_ok(&manifest) {
         return Err(SeriesError::InvalidDefaults);
     }
+    Ok(manifest)
+}
+
+/// Resolve one chosen child entirely in memory. Relative manuscript/asset
+/// paths retain their original Bookfile directory meaning, not the series root.
+/// No project files are written. Output TOML is reserialized (not a comment-
+/// preserving rewrite) and validated with the canonical native Bookfile schema.
+pub fn resolve_book(
+    root: &Path,
+    manifest_blake3: &str,
+    book_id: &str,
+) -> Result<ResolvedBook, SeriesError> {
+    if !valid_digest(manifest_blake3) || !valid_id(book_id) {
+        return Err(SeriesError::InvalidIdentity);
+    }
+    let manifest = load_manifest(root, manifest_blake3)?;
     let member = manifest
         .books
         .iter()
         .find(|member| member.id == book_id)
         .ok_or(SeriesError::UnknownMember)?;
+    resolve_member(root, manifest_blake3, &manifest, member)
+}
+
+fn resolve_member(
+    root: &Path,
+    manifest_blake3: &str,
+    manifest: &Manifest,
+    member: &Member,
+) -> Result<ResolvedBook, SeriesError> {
     let child_bytes = read_snapshot(root, &member.bookfile, MAX_BOOKFILE_BYTES)?;
     if content_fingerprint(&child_bytes) != member.bookfile_blake3 {
         return Err(SeriesError::StaleBookfile);
@@ -208,7 +228,7 @@ pub fn resolve_book(
     Bookfile::parse_validated(input).map_err(|_| SeriesError::InvalidBookfile)?;
     let mut table: toml::Table = toml::from_str(input).map_err(|_| SeriesError::InvalidBookfile)?;
     let mut fields = Vec::new();
-    if let Some(style) = manifest.style {
+    if let Some(style) = &manifest.style {
         if let Some(preset) = style.preset {
             let value = toml::Value::try_from(preset).map_err(|_| SeriesError::InvalidDefaults)?;
             if inherit(&mut table, "style", "preset", value)? {
@@ -226,11 +246,12 @@ pub fn resolve_book(
             }
         }
     }
-    if let Some(proofread) = manifest.proofread {
+    if let Some(proofread) = &manifest.proofread {
         let value = toml::Value::Array(
             proofread
                 .terms
-                .into_iter()
+                .iter()
+                .cloned()
                 .map(toml::Value::String)
                 .collect(),
         );
@@ -246,12 +267,95 @@ pub fn resolve_book(
     Ok(ResolvedBook {
         manifest_blake3: manifest_blake3.into(),
         original_bookfile_blake3: member.bookfile_blake3.clone(),
-        series_id: manifest.series_id,
+        series_id: manifest.series_id.clone(),
         book_id: member.id.clone(),
         child_directory: path.parent().ok_or(SeriesError::InvalidFile)?.into(),
         inherited_fields: fields,
         effective_bookfile,
         effective_toml,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct SeriesBookPreview {
+    pub book_id: String,
+    pub original_bookfile_blake3: String,
+    pub effective_bookfile_blake3: String,
+    pub inherited_fields: Vec<&'static str>,
+    pub kept_child_fields: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SeriesBatchPreview {
+    pub schema: &'static str,
+    pub series_id: String,
+    pub manifest_blake3: String,
+    pub unselected_book_count: usize,
+    pub books: Vec<SeriesBookPreview>,
+    pub export_started: bool,
+    pub publication_approved: bool,
+}
+
+/// Verify the requested book set and the independently pinned manifest before
+/// returning a metadata-only preview. Unselected Bookfiles and manuscript
+/// files are not opened; no writes or export are performed.
+pub fn preview_books(
+    root: &Path,
+    manifest_blake3: &str,
+    book_ids: &[&str],
+) -> Result<SeriesBatchPreview, SeriesError> {
+    if !(1..=MAX_MEMBERS).contains(&book_ids.len()) || book_ids.iter().any(|id| !valid_id(id)) {
+        return Err(SeriesError::InvalidSelection);
+    }
+    let selected: HashSet<_> = book_ids.iter().copied().collect();
+    if selected.len() != book_ids.len() {
+        return Err(SeriesError::InvalidSelection);
+    }
+    let manifest = load_manifest(root, manifest_blake3)?;
+    if selected
+        .iter()
+        .any(|id| !manifest.books.iter().any(|book| book.id.as_str() == *id))
+    {
+        return Err(SeriesError::UnknownMember);
+    }
+    let mut defaults = Vec::new();
+    if let Some(style) = &manifest.style {
+        if style.preset.is_some() {
+            defaults.push("style.preset");
+        }
+        if style.base_font_size.is_some() {
+            defaults.push("style.base_font_size");
+        }
+    }
+    if manifest.proofread.is_some() {
+        defaults.push("proofread.terms");
+    }
+    let mut books = Vec::with_capacity(book_ids.len());
+    for member in &manifest.books {
+        if !selected.contains(member.id.as_str()) {
+            continue;
+        }
+        let resolved = resolve_member(root, manifest_blake3, &manifest, member)?;
+        books.push(SeriesBookPreview {
+            book_id: resolved.book_id,
+            original_bookfile_blake3: resolved.original_bookfile_blake3,
+            effective_bookfile_blake3: content_fingerprint(resolved.effective_toml.as_bytes()),
+            kept_child_fields: defaults
+                .iter()
+                .copied()
+                .filter(|field| !resolved.inherited_fields.contains(field))
+                .collect(),
+            inherited_fields: resolved.inherited_fields,
+        });
+    }
+    Ok(SeriesBatchPreview {
+        schema: "autobookforge.series-batch-preflight.v1",
+        series_id: manifest.series_id,
+        manifest_blake3: manifest_blake3.into(),
+        unselected_book_count: manifest.books.len() - books.len(),
+        books,
+        export_started: false,
+        publication_approved: false,
     })
 }
 

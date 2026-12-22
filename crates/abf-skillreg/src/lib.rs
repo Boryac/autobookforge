@@ -17,7 +17,10 @@ pub mod registry;
 pub mod submission;
 pub mod validate;
 
-pub use intake::{review_local_intake, IntakeMember, IntakeReview, IntakeSource, INTAKE_SCHEMA};
+pub use intake::{
+    review_local_intake, review_local_upgrade, IntakeMember, IntakeMemberChange, IntakeRelease,
+    IntakeReview, IntakeSource, IntakeUpgradeReview, INTAKE_SCHEMA,
+};
 pub use pack::{pack_checksum, SkillPack, SkillPackManifest};
 pub use registry::{CommunityEntry, CommunityIndex};
 pub use submission::{ReviewChecklist, ReviewEvent, Submission, SubmissionState};

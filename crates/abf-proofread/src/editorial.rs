@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use abf_ir::{AuthorSource, Overlay, OverlayError, Span};
 use serde::Serialize;
 
+use crate::cleaning::contains_http_literal;
 use crate::{
     detect_protect_regions, PatchStatus, ProofLevel, ProofPatch, ProofreadConfig, ProofreadEngine,
 };
@@ -134,6 +135,13 @@ impl EditorialSession {
         let mut offset = 0;
         for line in self.source.as_str().split_inclusive('\n') {
             let end = offset + line.len();
+            // Protect authored links before narrowing to the selected scope:
+            // the user may select just the URL path, without its scheme.
+            if contains_http_literal(line) {
+                protected.push(Span::new(offset, end));
+                offset = end;
+                continue;
+            }
             let folded = line.to_ascii_lowercase();
             if [
                 "©",
@@ -279,6 +287,32 @@ impl EditorialSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn studio_preview_holds_http_literals_even_when_scope_starts_inside_the_url() {
+        let literal = "她抄录 HTTPS://例子.测试/迫不急待/cafe\u{0301} 并合上记录簿。";
+        let bare = "http://example.invalid/迫不急待/字";
+        let prose = "她迫不急待地赶往车站。";
+        let raw = format!("{literal}\r\n{bare}\r\n{prose}\r\n");
+        let source = AuthorSource::new(raw.as_str());
+        let full = source.full_span();
+        let mut session = EditorialSession::new(source, full).unwrap();
+        let inside_url = raw.find("迫不急待").unwrap();
+        let clipped = session.preview(Span::new(inside_url, inside_url + "迫不急待".len())).unwrap();
+        assert!(clipped.patches.is_empty(), "{:?}", clipped.patches);
+
+        let preview = session.preview(full).unwrap();
+        assert_eq!(preview.patches.len(), 1);
+        let patch = &preview.patches[0];
+        let expected = raw.rfind("迫不急待").unwrap();
+        assert_eq!(patch.span, Span::new(expected, expected + "迫不急待".len()));
+        session.apply_human_approved(preview.preview_id, preview.revision, &raw, &[patch.id]).unwrap();
+        assert_eq!(session.effective_text().unwrap(),
+            format!("{literal}\r\n{bare}\r\n她迫不及待地赶往车站。\r\n"));
+        session.rollback_human_approved().unwrap();
+        assert_eq!(session.effective_text().unwrap(), raw);
+    }
 
     #[test]
     fn approval_is_single_use_and_batch_rollback_is_atomic() {

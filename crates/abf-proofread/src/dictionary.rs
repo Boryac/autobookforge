@@ -1,9 +1,9 @@
 //! L2 离线词典 / 统计：内置成语/错别字词典、专有名词一致性、高频冗余（叠字 / 叠词 /
 //! 叠标点）检测。纯离线、零网络。
 
-use abf_ir::Span;
+use std::collections::{BTreeMap, HashSet};
 
-use crate::firewall::levenshtein;
+use abf_ir::Span;
 use crate::offline_review::OfflineReviewRule;
 use crate::patch::{ProofLevel, ProofPatch};
 use crate::util::overlaps_any;
@@ -56,6 +56,79 @@ fn is_dup_punct(ch: char) -> bool {
     )
 }
 
+enum CanonicalMatch<'a> {
+    None,
+    Hold,
+    Unique(&'a str),
+}
+
+fn canonical_match<'a>(window: &[(usize, char)], terms: &[&'a str]) -> CanonicalMatch<'a> {
+    let mut unique = None;
+    for &term in terms {
+        // Equal Unicode-scalar lengths make edit distance one exactly one substitution.
+        let differences = window.iter().zip(term.chars())
+            .filter(|(source, canonical)| source.1 != *canonical)
+            .take(2).count();
+        match differences {
+            0 => return CanonicalMatch::Hold,
+            1 if unique.is_some() => return CanonicalMatch::Hold,
+            1 => unique = Some(term),
+            _ => {}
+        }
+    }
+    unique.map_or(CanonicalMatch::None, CanonicalMatch::Unique)
+}
+
+fn canonical_candidates<'a>(
+    chars: &[(usize, char)],
+    terms: &'a [String],
+    mut available: impl FnMut(Span) -> bool,
+) -> Vec<(Span, &'a str)> {
+    type ByLength<'a> = BTreeMap<usize, Vec<&'a str>>;
+    let mut groups: BTreeMap<char, ByLength<'a>> = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for term in terms.iter().map(String::as_str) {
+        if !seen.insert(term) {
+            continue;
+        }
+        let mut scalars = term.chars();
+        if let Some(first) = scalars.next() {
+            let length = scalars.count() + 1;
+            if (2..=chars.len()).contains(&length) {
+                groups.entry(first).or_default().entry(length).or_default().push(term);
+            }
+        }
+    }
+
+    let mut proposals = Vec::new();
+    let mut holds: Vec<Span> = Vec::new();
+    for (i, &(start, first)) in chars.iter().enumerate() {
+        let Some(lengths) = groups.get(&first) else { continue };
+        for (&length, group) in lengths {
+            let Some(window) = chars.get(i..i + length) else { break };
+            let &(last, ch) = &window[length - 1];
+            let span = Span::new(start, last + ch.len_utf8());
+            match canonical_match(window, group) {
+                CanonicalMatch::Hold => {
+                    // Same-window exact/ambiguous terms also protect longer/shorter overlaps.
+                    if let Some(last) = holds.last_mut().filter(|last| last.end >= span.start) {
+                        last.end = last.end.max(span.end);
+                    } else {
+                        holds.push(span);
+                    }
+                }
+                CanonicalMatch::Unique(term) if available(span) => proposals.push((span, term)),
+                _ => {}
+            }
+        }
+    }
+    proposals.retain(|(span, _)| {
+        let next = holds.partition_point(|held| held.end <= span.start);
+        !holds.get(next).is_some_and(|held| held.overlaps(span))
+    });
+    proposals
+}
+
 /// L2 扫描，产出词典 / 统计类补丁。
 ///
 /// * `taken`：已被上游层占用的区间（避免重叠）；
@@ -103,47 +176,32 @@ pub(crate) fn run_review_tagged(
         }
     }
 
-    // 2) 专有名词一致性：与规范名仅差 1 个编辑距离的近似写法。
+    // 2) Canonical terms: exact authored alternatives and competing edits stay untouched.
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
     if !terms.is_empty() {
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
-        for term in terms {
-            let tchars: Vec<char> = term.chars().collect();
-            let tl = tchars.len();
-            if tl < 2 || chars.len() < tl {
-                continue;
+        let candidates = canonical_candidates(&chars, terms, |span| free(span, &claimed));
+        let mut i = 0;
+        while let Some(&(span, term)) = candidates.get(i) {
+            let mut next = i + 1;
+            let mut end = span.end;
+            // Source-ordered connected overlaps are competing suggestions, not priority by input order.
+            while let Some(&(other, _)) = candidates.get(next).filter(|(other, _)| other.start < end) {
+                end = end.max(other.end);
+                next += 1;
             }
-            for i in 0..=(chars.len() - tl) {
-                let window: Vec<char> = chars[i..i + tl].iter().map(|&(_, c)| c).collect();
-                if window == tchars {
-                    continue;
-                }
-                let last = chars[i + tl - 1];
-                let span = Span::new(chars[i].0, last.0 + last.1.len_utf8());
-                if !free(span, &claimed) {
-                    continue;
-                }
-                // 仅在“近似且首字相同”时提示，降低误报。
-                if window[0] == tchars[0]
-                    && levenshtein(&window.iter().collect::<String>(), term) == 1
-                {
-                    patches.push((None, ProofPatch::review(
-                        *next_id,
-                        span,
-                        text[span.start..span.end].to_string(),
-                        term.clone(),
-                        ProofLevel::L2,
-                        "专有名词一致性（疑似笔误）",
-                        0.8,
-                    )));
-                    *next_id += 1;
-                    claimed.push(span);
-                }
+            if next == i + 1 {
+                patches.push((None, ProofPatch::review(
+                    *next_id, span, &text[span.start..span.end], term,
+                    ProofLevel::L2, "专有名词一致性（疑似笔误）", 0.8,
+                )));
+                *next_id += 1;
+                claimed.push(span);
             }
+            i = next;
         }
     }
 
     // 3) 高频冗余：叠字 / 叠词 / 叠标点。
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut i = 0usize;
     while i < chars.len() {
         let (b, c) = chars[i];
@@ -207,6 +265,64 @@ fn is_han(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn conflicting_canonical_targets_hold_and_declared_alternates_are_never_rewritten() {
+        let text = "陆汇恩见了陆慧恩，陆惠恩也到了。陆慧思随后报到。";
+        let at = text.find("陆慧思").unwrap();
+        for terms in [
+            vec!["陆慧恩".into(), "陆惠恩".into()],
+            vec!["陆惠恩".into(), "陆慧恩".into(), "陆慧恩".into()],
+        ] {
+            let mut id = 1;
+            let patches = run(text, &[], &[], &terms, &mut id);
+            assert_eq!(patches.len(), 1, "{patches:?}");
+            assert_eq!(patches[0].span, Span::new(at, at + "陆慧思".len()));
+            assert_eq!(patches[0].original, "陆慧思");
+            assert_eq!(patches[0].replacement.as_deref(), Some("陆慧恩"));
+            assert_eq!(patches[0].status, crate::PatchStatus::Proposed);
+        }
+    }
+
+    #[test]
+    fn long_neutral_fixture_keeps_exact_pins_and_an_unambiguous_unprotected_term() {
+        let mut text = "山谷有轻风。\r\n".repeat(8_000);
+        let protected = Span::new(text.len(), text.len() + "陆慧思".len());
+        text.push_str("陆慧思记录了第一行。\r\n");
+        let taken = Span::new(text.len(), text.len() + "陆慧思".len());
+        text.push_str("陆慧思记录了第二行。\r\n");
+        let available = Span::new(text.len(), text.len() + "陆慧思".len());
+        text.push_str("陆慧思记录了第三行。");
+        let terms = ["陆慧恩", "陆惠恩", "陆慧恩", "沈梦庭"].map(str::to_owned);
+        let start = std::time::Instant::now();
+        let patches = run(&text, &[protected], &[taken], &terms, &mut 0);
+        eprintln!("native canonical fixture: {} bytes, {:?}, {} proposals", text.len(), start.elapsed(), patches.len());
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].span, available);
+        assert_eq!(patches[0].replacement.as_deref(), Some("陆慧恩"));
+        assert_eq!(available.slice(&text), Some("陆慧思"));
+    }
+
+
+    #[test]
+    fn shorter_correction_cannot_cross_a_longer_exact_canonical_name() {
+        let text = "欧阳锋爵来访。";
+        let terms = ["欧阳峰", "欧阳锋爵"].map(str::to_owned);
+        let patches = run(text, &[], &[], &terms, &mut 0);
+        assert!(patches.is_empty(), "{patches:?}");
+    }
+
+    #[test]
+    fn overlapping_different_length_corrections_are_held_in_either_input_order() {
+        let text = "陆慧思远来访。";
+        for terms in [
+            ["陆慧恩", "陆慧思近"].map(str::to_owned),
+            ["陆慧思近", "陆慧恩"].map(str::to_owned),
+        ] {
+            assert!(run(text, &[], &[], &terms, &mut 0).is_empty());
+        }
+    }
 
     #[test]
     fn fixes_idiom_typo() {

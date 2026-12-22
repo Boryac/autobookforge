@@ -20,6 +20,7 @@ function releaseAt(catalog,workId,editionId){
   const edition=work?.editions.find(item=>item.id===editionId);
   if(!edition)throw Error('修订增量找不到当前书稿和版本。');
   if(edition.chapters.some(ch=>ch.public_translation||ch.public_translations?.length))throw Error('增量 v1 不支持公开译文，请改用完整版本的 JSON。');
+  if(edition.chapters.some(ch=>ch.public_audio))throw Error('增量 v1 不支持公开章音频，请改用完整版本的 JSON。');
   if(edition.chapters.some(ch=>ch.inline_figure))throw Error('增量 v1 不支持章内插图，请改用完整版本的 JSON。');
   if(edition.chapters.some(ch=>ch.picture_pages?.length||ch.annotations?.length||ch.quizzes?.length))throw Error('增量 v1 只支持无绘本区域、嵌入注释和测验的纯文本版本。');
   if(edition.chapters.some(ch=>own(ch,'language')||own(ch,'direction')))throw Error('增量 v1 不支持带语言或阅读方向标注的章节。');

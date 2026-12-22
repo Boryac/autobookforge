@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import hashlib
 import json
 from pathlib import Path
@@ -43,6 +45,14 @@ class PrintLinkTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 validate_public_url(url)
 
+    def test_mismatched_manifest_pin_refuses_before_prepare(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "link.json"
+            manifest.write_text(json.dumps(dict(chapter_index=0, label=LABEL, url=URL)), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Manifest bytes differ"):
+                prepare(manifest, "held", 45, expected_manifest_sha256="0"*64)
+            self.assertFalse((manifest.parent / "held").exists())
+
     @unittest.skipUnless(cv2 is not None and hasattr(cv2, 'QRCodeEncoder_create'), 'Optional local QR encoder unavailable')
     def test_exact_manifest_vector_decodes_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,7 +61,7 @@ class PrintLinkTests(unittest.TestCase):
             raw = json.dumps(dict(chapter_index=0, label=LABEL, url=URL), ensure_ascii=False).encode("utf8")
             manifest.write_bytes(raw)
             self.assertEqual(load_authored_external_link(manifest).url, URL)
-            receipt = prepare(manifest, "proof", 45)
+            receipt = prepare(manifest, "proof", 45, expected_manifest_sha256=hashlib.sha256(raw).hexdigest())
             svg = (root / "proof" / "print-link.svg").read_bytes()
             self.assertEqual(receipt["svg_sha256"], hashlib.sha256(svg).hexdigest())
             self.assertEqual(receipt["manifest_sha256"], hashlib.sha256(raw).hexdigest())
@@ -96,8 +106,18 @@ class PrintLinkTests(unittest.TestCase):
             epub = Path(result.output_files["epub"])
             frozen = epub.read_bytes()
             digest = hashlib.sha256(frozen).hexdigest()
-            prepare(manifest, "proof", 45)
-            report = verify_delivery(manifest, "proof", epub, digest)
+            manifest_pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
+            from prepare_print_link import main
+            command = ["--out", "proof", "--manifest-sha256", manifest_pin]
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main([*command, "--size-mm", "45", "--", str(manifest)]), 0)
+                self.assertTrue(json.loads(output.getvalue())["local_raster_decode_matches"])
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main([*command, "--verify-epub", str(epub), "--epub-sha256", digest,
+                                       "--", str(manifest)]), 0)
+                report = json.loads(output.getvalue())
+            with self.assertRaisesRegex(ValueError, "Manifest bytes differ"):
+                verify_delivery(manifest, "proof", epub, digest, expected_manifest_sha256="0"*64)
             self.assertTrue(report["ok"])
             self.assertFalse(report["publication_approved"])
             with self.assertRaises(Exception):

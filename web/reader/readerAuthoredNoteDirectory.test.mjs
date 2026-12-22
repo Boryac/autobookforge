@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {paginateChapter} from './pagination.mjs';
 
 const requireStudio=createRequire(new URL('../../studio/package.json',import.meta.url));
 let jsdom;
@@ -68,4 +69,61 @@ test('authored note directory navigation returns focus to the exact note, not it
   const original=details.querySelector('[data-authored-note-return]');
   original.click();
   assert.equal(document.activeElement.dataset.paragraph,'2');
+});
+
+test('an open continuation note stays visible when font changes and returns to its original source offset', {
+  skip:jsdom?false:'requires the existing Studio jsdom development dependency',
+},async t=>{
+  const {JSDOM}=requireStudio(jsdom);
+  const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{
+    url:'http://localhost/#read/book/edition/chapter',
+  });
+  const {document}=window;
+  t.after(()=>window.close());
+  const source=Array.from({length:110},(_,i)=>String(i).padStart(3,'0')+' unique reader text. ').join('');
+  const fixture={version:1,authors:[{id:'author',name:'Author'}],works:[{id:'book',title:'Book',author:'author',
+    editions:[{id:'edition',label:'Edition',format:'web',chapters:[{
+      id:'chapter',title:'Chapter',paragraphs:[source],
+      annotations:[{id:'exact',paragraph:1,label:'Exact note',text:'AUTHOR NOTE TEXT'}],
+    }]}]}]};
+  for(const [key,value] of Object.entries({
+    window,document,localStorage:window.localStorage,getComputedStyle:window.getComputedStyle.bind(window),fetch:async()=>new Response(JSON.stringify(fixture)),
+  })){
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];});
+  }
+  Object.defineProperty(window.HTMLElement.prototype,'scrollIntoView',{value(){}});
+  const ready=new Promise(resolve=>{
+    const observer=new window.MutationObserver(()=>{
+      if(document.querySelector('[data-reader-authored-note-directory]')){observer.disconnect();resolve();}
+    });
+    observer.observe(document.querySelector('#view'),{childList:true,subtree:true});
+  });
+  await import('./app.mjs?continuation-note-font');
+  await ready;
+  const profile=document.querySelector('.pager select');
+  profile.value='compact';
+  profile.dispatchEvent(new window.Event('change'));
+  const initial=paginateChapter([source],'compact',{});
+  const after=paginateChapter([source],'compact',{font:28});
+  const previousFinal=initial.at(-1)[0].start;
+  assert.ok(after.some(parts=>parts.some(part=>part.start<=previousFinal&&previousFinal<part.end&&!part.final)),
+    'fixture turns old final anchor into a nonfinal fragment');
+  document.querySelector('.prose').focus();
+  document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown',{key:'PageDown',bubbles:true}));
+  const origin=initial[1][0].start;
+  document.querySelector('[data-reader-authored-note-reference]').click();
+  assert.equal(document.activeElement.tagName,'SUMMARY');
+  const font=document.querySelector('#font');
+  font.value='28';
+  font.dispatchEvent(new window.Event('input'));
+  const button=document.querySelector('details[open] [data-authored-note-return]');
+  assert.ok(button,'the exact active author note is still reachable');
+  assert.equal(document.activeElement,button.closest('details').querySelector('summary'));
+  button.click();
+  const expected=after.flat().find(part=>part.start<=origin&&origin<part.end);
+  assert.equal(document.activeElement.dataset.paragraph,'1');
+  assert.equal(document.activeElement.textContent,expected.text);
+  assert.equal(window.location.hash,'#read/book/edition/chapter');
 });

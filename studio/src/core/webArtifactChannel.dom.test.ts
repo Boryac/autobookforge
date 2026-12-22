@@ -7,6 +7,12 @@ import script from '../../../web/app.js?raw';
 it('runs the generic handoff preset only explicitly for the current receipt', async () => {
   document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
   vi.useFakeTimers();
+  const create=vi.fn((_blob:Blob)=>'blob:channel-proof');
+  vi.stubGlobal('URL',class extends URL {
+    static createObjectURL=create;
+    static revokeObjectURL=vi.fn();
+  });
+  const downloadClick=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
   let job='first';
   const digest='a'.repeat(64);
   const requests:string[]=[];
@@ -38,7 +44,8 @@ it('runs the generic handoff preset only explicitly for the current receipt', as
     job='second';start();await flush();
     const outcome=(job_id:string,state:string)=>({ok:true,json:async()=>({
       schema:'autobookforge.epub-channel-preflight.v1',job_id,sha256:digest,bytes:321,preset:'local-editorial-epub',
-      state,checks:[{id:'size_at_most_16_mib',state},{id:'first_stored_mimetype',state:'pass'},{id:'local_xhtml_spine',state:'pass'}],
+      state, author:'hidden title', checks:[{id:'size_at_most_16_mib',state, prose:'hidden prose'},
+        {id:'first_stored_mimetype',state:'pass'},{id:'local_xhtml_spine',state:'pass'}],
     })});
     pending[0](outcome('first','pass'));await flush();
     expect(document.querySelector('#fileList')!.textContent).not.toContain('本地审阅预设通过');
@@ -47,5 +54,35 @@ it('runs the generic handoff preset only explicitly for the current receipt', as
     expect(preset().closest('li')!.textContent).toContain('本地审阅预设暂缓');
     expect(preset().closest('li')!.textContent).toContain('暂缓：文件不超过 16 MiB');
     expect(preset().closest('li')!.textContent).toContain('没有上传或发布文件');
-  }finally{vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
+
+    const saved=()=>document.querySelector<HTMLButtonElement>('[data-channel-report-download]');
+    expect(create).not.toHaveBeenCalled();
+    const captured=saved()!;
+    captured.click();
+    expect(requests[2]).toBe(requests[1]);
+    pending[2](outcome('second','hold'));await flush();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(downloadClick).toHaveBeenCalledTimes(1);
+    const blob=create.mock.calls[0][0];
+    vi.useRealTimers();
+    const text=await new Promise<string>((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(String(reader.result));
+      reader.onerror=reject;
+      reader.readAsText(blob);
+    });
+    vi.useFakeTimers();
+    expect(JSON.parse(text)).toEqual({
+      schema:'autobookforge.epub-channel-preflight.v1',sha256:digest,bytes:321,preset:'local-editorial-epub',state:'hold',
+      publication_approved:false,epubcheck_run:false,checks:[{id:'size_at_most_16_mib',state:'hold'},
+      {id:'first_stored_mimetype',state:'pass'},{id:'local_xhtml_spine',state:'pass'}],
+    });
+    captured.click();
+    receipt();await flush();
+    pending[3](outcome('second','hold'));await flush();
+    expect(saved()).toBeNull();
+    captured.click();await flush();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(4);
+  }finally{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
 });

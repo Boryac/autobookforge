@@ -4,10 +4,12 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StudioProvider, useStudio } from '../state/store';
 import { PreflightCanvas } from '../components/views/Preflight';
+import { OverviewCanvas } from '../components/views/Overview';
 import type { AutoFixResult, BookAst, BuildOptions, PreflightReport } from '../types';
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke }));
+vi.mock('../filedrop', () => ({ useFileDrop: () => {} }));
 vi.mock('../components/views/ExportHistory', () => ({ ExportHistory: () => null }));
 vi.mock('../components/views/ReaderCompatibility', () => ({ ReaderCompatibility: () => null }));
 vi.mock('../components/views/QualityDossierPanel', () => ({ QualityDossierPanel: () => null }));
@@ -34,7 +36,7 @@ const gate = <T,>() => {
 };
 
 function Harness() {
-  const { ast, original: baseline, loadAst, setAst, setOptions, setView, pfReport } = useStudio();
+  const { ast, original: baseline, loadAst, setAst, setOptions, setView, view, pfReport } = useStudio();
   useEffect(() => { loadAst(original); setView('preflight'); }, [loadAst, setView]);
   return <>
     <button onClick={() => setAst(draft('我的新稿'))}>Test edit</button>
@@ -47,6 +49,7 @@ function Harness() {
     <output id="baseline-text">{baseline?.chapters[0].blocks[0].text}</output>
     <output id="metadata">{ast?.author}</output>
     <output id="active-preflight">{pfReport?.checks[0]?.label ?? 'pending'}</output>
+    {view === 'overview' && <OverviewCanvas />}
     <PreflightCanvas />
   </>;
 }
@@ -88,6 +91,34 @@ describe('Preflight workbench snapshot guard', () => {
     Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
     localStorage.removeItem('abf.lang');
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it('uses a fresh checked snapshot from the actual Overview export button', async () => {
+    await click('Test leave');
+    const cta = 'Forge Book (EPUB & PDF)';
+    const blocked = gate<PreflightReport>();
+    checks.push(blocked.pending);
+    await click(cta);
+    expect(count('preflight')).toBe(2);
+    expect(count('build_from_ast')).toBe(0);
+    await act(async () => blocked.resolve(denied));
+    expect(count('build_from_ast')).toBe(0);
+
+    const stale = gate<PreflightReport>();
+    checks.push(stale.pending);
+    await click(cta);
+    await click('Test output change');
+    await act(async () => stale.resolve(warning));
+    expect(count('build_from_ast')).toBe(0);
+
+    await click(cta);
+    const requests = native.invoke.mock.calls.filter(([cmd]) => cmd === 'preflight');
+    const exactChecked = requests[requests.length - 1][1];
+    const builds = native.invoke.mock.calls.filter(([cmd]) => cmd === 'build_from_ast');
+    expect(builds).toHaveLength(1);
+    expect(builds[0][1].ast).toBe(exactChecked.ast);
+    expect(builds[0][1].options).toBe(exactChecked.options);
+    expect(exactChecked.options.out_dir).toBe('new-output');
   });
 
   it('offers only the current native trial and sends one explicit local handoff after a destination', async () => {

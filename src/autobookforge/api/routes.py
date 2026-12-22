@@ -60,7 +60,7 @@ from .artifact_delivery import preflight_epub_delivery
 from .artifact_isbn import isbn13, review_epub_isbn
 from .artifact_review import REVIEW_CARD_LIMIT, ReviewCardError, make_review_request, validate_review_response
 from .artifact_text_preview import epub_text_preview
-from .artifact_review_excerpt import make_epub_review_excerpt
+from .artifact_review_excerpt import make_epub_review_excerpt, make_epub_review_selection
 from .artifact_role_review import make_role_round_bundle, role_check
 from .authored_preflight import AuthoredPreflightInputError, preflight_authored_manuscript
 from .authored_chat_upload import read_uploaded_authored_chat
@@ -914,11 +914,12 @@ def get_epub_chapter(job_id: str, sha256: str, ordinal: int):
 
 
 @router.get("/jobs/{job_id}/artifact-review-excerpt")
-def get_epub_review_excerpt(job_id: str, sha256: str, ordinal: int, paragraph_sha256: str):
-    if not 1 <= ordinal <= 256 or re.fullmatch(r"[0-9a-f]{64}", paragraph_sha256) is None:
+def get_epub_review_excerpt(job_id: str, sha256: str, ordinal: int, paragraph_sha256: str, purpose: str = 'html'):
+    if purpose not in {"html", "selection"} or not 1 <= ordinal <= 256 or re.fullmatch(r"[0-9a-f]{64}", paragraph_sha256) is None:
         raise HTTPException(status_code=400, detail="请选择一个已核对的公开普通段落。")
+    review = make_epub_review_selection if purpose == "selection" else make_epub_review_excerpt
     return _read_current_epub_view(
-        job_id, sha256, lambda data, digest: make_epub_review_excerpt(data, digest, ordinal, paragraph_sha256),
+        job_id, sha256, lambda data, digest: review(data, digest, ordinal, paragraph_sha256),
     )
 
 

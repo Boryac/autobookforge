@@ -41,9 +41,10 @@ it('focuses an invalid heading level rather than valid headings or other kinds, 
     await act(async () => { click('.abf-preflight-head button'); });
     const locate = () => host.querySelector('[aria-label="定位标题层级"]');
     expect(locate()).not.toBeNull();
-    const buttons = [...locate()!.querySelectorAll('button')];
+    const buttons = [...locate()!.querySelectorAll<HTMLButtonElement>('button[data-preflight-locate-block]')];
     expect(buttons).toHaveLength(1);
     expect(buttons[0].textContent).toContain('Exact chapter');
+    expect(locate()!.querySelectorAll('button[aria-label*="Exact chapter"]')).toHaveLength(1);
     await act(() => buttons[0].click());
     expect(host.querySelector('.abf-chapter-title')?.textContent).toBe('Exact chapter');
     const heading = host.querySelector('.abf-chapter [data-draft-block-index="0"]')!;

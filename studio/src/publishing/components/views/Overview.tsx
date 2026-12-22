@@ -1,5 +1,5 @@
 // 模块 1：项目总览。上下文栏 = 项目状态 / 书架；画布 = 快速锻造 + 章节遥测 + 书稿体检 BI + 模板。
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '../../state/store';
 import { CountUp } from '../CountUp';
 import { AlertTriangle, Bolt, Check, Clock, Flame } from '../icons';
@@ -57,8 +57,49 @@ interface ShelfItem {
   onClick: (el: HTMLElement) => void;
 }
 
+type SampleChoice = { sample: typeof SAMPLES[number]; opener: HTMLElement; current: () => boolean; loaded?: (book: BookAst) => void };
+
+function useSampleOpening() {
+  const { ast, options, dirty, busy, captureImportWorkspace, importBook, lang } = useStudio();
+  const [choice, setChoice] = useState<SampleChoice | null>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const approved = choice?.current() ? choice : null;
+  useLayoutEffect(() => { if (approved) cancel.current?.focus(); }, [approved]);
+  const t = (zh: string, en: string) => lang === 'en' ? en : zh;
+  function close() {
+    setChoice(null);
+    approved?.opener.focus();
+  }
+
+  async function open(sample: typeof SAMPLES[number], loaded?: (book: BookAst) => void) {
+    const result = await importBook(() => api.ingestSample(sample.id), sample.title);
+    if (result) loaded?.(result);
+  }
+
+  function request(sample: typeof SAMPLES[number], opener: HTMLElement, loaded?: (book: BookAst) => void) {
+    if (busy) return;
+    const current = captureImportWorkspace(ast, options);
+    if (!current()) return;
+    if (dirty) setChoice({ sample, opener, current, loaded });
+    else void open(sample, loaded);
+  }
+
+  return { request, confirmation: approved && <div role="group" aria-label={t('确认切换到示例书稿', 'Confirm switch to sample manuscript')}
+    onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
+    <p>{t(`打开「${approved.sample.title}」会替换当前工作稿及未保存的修改。原文件不变。`,
+      `Opening “${approved.sample.title}” will replace the current draft and its unsaved changes. The original file is not modified.`)}</p>
+    <button type="button" className="btn-secondary" ref={cancel} onClick={close}>{t('取消', 'Cancel')}</button>{' '}
+    <button type="button" className="btn-vermilion" disabled={busy} onClick={() => {
+      if (!approved.current()) return;
+      close();
+      void open(approved.sample, approved.loaded);
+    }}>{t('替换为示例书稿', 'Replace with sample')}</button>
+  </div> };
+}
+
 export function OverviewContext() {
-  const { t, ast, options, setOptions, setView, toast, dirty, importBook, busy, proof } = useStudio();
+  const { t, ast, options, setOptions, setView, toast, dirty, busy, proof } = useStudio();
+  const sampleOpening = useSampleOpening();
   const words = ast?.word_count ?? 0;
   const chapters = ast?.chapters.length ?? 0;
   const decided = proof.length === 0 ? 100 : Math.round((proof.filter((x) => x.status !== 'Proposed').length / proof.length) * 100);
@@ -76,7 +117,7 @@ export function OverviewContext() {
       key: s.id, title: s.title, sub: `${s.author} · ${t('ov_shelf_sample')}`,
       short: firstChars(s.title, 2), right: 'TXT', pct: 0,
       color: SHELF_COLORS[(idx + 1) % SHELF_COLORS.length], active: false,
-      onClick: () => void importBook(() => api.ingestSample(s.id), s.title),
+      onClick: (el: HTMLElement) => sampleOpening.request(s, el),
     })),
   ];
 
@@ -136,7 +177,11 @@ export function OverviewContext() {
             key={p.key}
             className={`project-item ${p.active ? 'active' : ''}`}
             style={busy && !p.active ? { opacity: 0.55, pointerEvents: 'none' } : undefined}
+            role="button" tabIndex={busy && !p.active ? -1 : 0} aria-disabled={busy && !p.active}
             onClick={(e) => p.onClick(e.currentTarget)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); p.onClick(e.currentTarget); }
+            }}
           >
             <div className="mini-cover" style={{ background: p.color }}>{p.short}</div>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -150,6 +195,8 @@ export function OverviewContext() {
           </div>
         ))}
       </div>
+
+      {sampleOpening.confirmation}
 
       <div className="kpi-row-3 stagger-item" style={stagger(4)}>
         <div className="kpi-mini">
@@ -174,7 +221,8 @@ export function OverviewContext() {
 }
 
 export function OverviewCanvas() {
-  const { t, lang, ast, importBook, build, busy, options, setOptions, setView, setLayout, toast, proof, setProofSelectedId } = useStudio();
+  const { t, lang, ast, build, busy, options, setOptions, setView, setLayout, toast, proof, setProofSelectedId } = useStudio();
+  const sampleOpening = useSampleOpening();
   const [sampleIdx, setSampleIdx] = useState(0);
   const [importedName, setImportedName] = useState<string | null>(null);
   const [report, setBi] = useState<{ ast: BookAst; report: StudioBiReport } | null>(null);
@@ -194,11 +242,6 @@ export function OverviewCanvas() {
     return () => { alive = false; };
   }, [ast]);
 
-  const ingestSample = (id: string, label: string) =>
-    void importBook(() => api.ingestSample(id), label).then((book) => {
-      if (book) setImportedName(book.title);
-    });
-
   const rows = useMemo(
     () =>
       (ast?.chapters ?? []).map((c, idx) => ({
@@ -210,10 +253,12 @@ export function OverviewCanvas() {
   );
   const maxWords = Math.max(1, ...rows.map((r) => r.words));
 
-  function importNextSample() {
-    const s = SAMPLES[sampleIdx % SAMPLES.length];
-    setSampleIdx((n) => n + 1);
-    ingestSample(s.id, s.title);
+  function importNextSample(opener: HTMLElement) {
+    const sample = SAMPLES[sampleIdx % SAMPLES.length];
+    sampleOpening.request(sample, opener, book => {
+      setSampleIdx(n => n + 1);
+      setImportedName(book.title);
+    });
   }
 
   return (
@@ -229,8 +274,8 @@ export function OverviewCanvas() {
 
       <div className="glass-card stagger-item" style={stagger(1, { padding: 18 })}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>{t('ov_qf_title')}</div>
-        <div className="dropzone" id="ov-dropzone" role="button" tabIndex={0} onClick={importNextSample}
-          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); importNextSample(); } }}>
+        <div className="dropzone" id="ov-dropzone" role="button" tabIndex={busy ? -1 : 0} aria-disabled={busy} onClick={e => importNextSample(e.currentTarget)}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); importNextSample(e.currentTarget); } }}>
           <div className="file-icons-row">
             {['TXT', 'MD', 'EPUB'].map((x) => <div className="file-badge-ico" key={x}>{x}</div>)}
           </div>
@@ -240,6 +285,7 @@ export function OverviewCanvas() {
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--slate-light)', marginTop: 4 }}>{lang === 'en' ? 'Click to cycle through the included samples.' : '点击切换内置示例。'}</div>
         </div>
+        {sampleOpening.confirmation}
         <ImportWizard />
         <WorkspaceShelf />
         {ast && <LocalPublicationWorkflow />}

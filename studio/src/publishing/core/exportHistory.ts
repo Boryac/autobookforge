@@ -49,3 +49,24 @@ export interface RegisteredEditionLineage {
   archive_files_read: false;
   publication_approved: false;
 }
+
+const DIGEST = /^[0-9a-f]{64}$/;
+const LEAF = /^[^\\/:\x00-\x1f]+$/u;
+const isLeaf = (value: unknown): value is string =>
+  typeof value === 'string' && LEAF.test(value) && value !== '.' && value !== '..';
+
+export function reviewMatchesHistory(preview: RecoveryPreview, row: ExportHistoryEntry): boolean {
+  const names = preview.artifacts.map(artifact => artifact.file);
+  return preview.snapshot === row.snapshot && DIGEST.test(preview.snapshot_blake3)
+    && isLeaf(preview.folder_name) && names.length > 0 && new Set(names).size === names.length
+    && preview.artifacts.every(artifact => isLeaf(artifact.file) && DIGEST.test(artifact.archived.blake3)
+      && Number.isSafeInteger(artifact.archived.bytes) && artifact.archived.bytes >= 0);
+}
+
+export function recoveryReceiptMatches(preview: RecoveryPreview, result: RecoveryResult): boolean {
+  const tail = typeof result?.folder === 'string' ? result.folder.split(/[\\/]/).pop() : undefined;
+  if (tail !== preview.folder_name || !Array.isArray(result?.files)
+      || result.files.length !== preview.artifacts.length) return false;
+  const observed = new Set(result.files);
+  return observed.size === result.files.length && preview.artifacts.every(artifact => observed.has(artifact.file));
+}

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../ipc';
 import { preflightFix, studioEpubOptions } from '../core/preflight';
+import { needsHeadingLevelCorrection, type PreflightHeadingTarget } from '../core/studioPreflightHeadingFix';
 import { useStudio } from '../state/store';
 import type { DraftSearchTarget } from '../core/studioDraftSearch';
 import type { BlockDto, BookAst, BuildOptions, PreflightReport } from '../types';
@@ -46,7 +47,7 @@ const BLOCK_LOCATORS = [
     id: 'typography.heading_level',
     label: '定位标题层级',
     note: '定位当前稿中缺失层级或层级不在 1–6 的标题，最多显示 20 处。预览可能已回退到默认层级。',
-    matches: (block: BlockDto) => block.kind === 'heading' && ((block.level ?? 0) === 0 || (block.level ?? 0) > 6),
+    matches: needsHeadingLevelCorrection,
   },
 ] as const;
 
@@ -72,9 +73,11 @@ export function PreflightPanel({ buildGateReport = null, onLocateChapter, onLoca
   onLocateBlock?: (target: DraftSearchTarget) => void;
   onLocateChapter?: (source: BookAst, id: string) => void;
 }) {
-  const { ast, options, busy, setBusy, setError, captureStudioBuild } = useStudio();
+  const { ast, options, busy, setBusy, setError, captureStudioBuild, commitPreflightHeadingLevel, undoChapterStructure } = useStudio();
   const [saved, setSaved] = useState<SavedPreflightReport | null>(buildGateReport);
   const [discarded, setDiscarded] = useState(false);
+  const [headingFix,setHeadingFix]=useState<{ from:SavedPreflightReport; target:PreflightHeadingTarget; choice:string }|null>(null);
+  const [correction,setCorrection]=useState<{ from:BookAst; options:BuildOptions; message:string; undo:boolean }|null>(null);
   const latest = useRef({ ast, options });
   const mounted = useRef(true);
   const request = useRef(0);
@@ -131,6 +134,15 @@ export function PreflightPanel({ buildGateReport = null, onLocateChapter, onLoca
   }
 
   const report = saved && saved.ast === ast && saved.options === options && saved.current() ? saved.report : null;
+  const activeFix=report&&headingFix?.from===saved?headingFix:null;
+  const correctionCurrent=correction?.from===ast&&correction.options===options?correction:null;
+  function commitHeadingFix(){
+    if(!ast||busy||!activeFix||!activeFix.choice||!activeFix.from.current())return;
+    const next=commitPreflightHeadingLevel(ast,activeFix.target,Number(activeFix.choice));
+    if(!next)return;
+    setHeadingFix(null);
+    setCorrection({from:next,options,message:'只调整了所选标题的层级，原稿文件未改。请重新检查。',undo:true});
+  }
   const locations = onLocateChapter && ast && report?.checks.some(check => check.id === 'encoding.replacement' && check.severity === 'error')
     ? locateReplacementChapters(ast) : [];
   const blockLocations = new Map(onLocateBlock && ast && report
@@ -156,6 +168,14 @@ export function PreflightPanel({ buildGateReport = null, onLocateChapter, onLoca
         </span>
       </div>
 
+      {correctionCurrent&&<div aria-label="所选标题修正">
+        <p role="status">{correctionCurrent.message}</p>
+        {correctionCurrent.undo&&<button type="button" className="abf-btn tiny" disabled={busy} onClick={()=>{
+          if(!ast||ast!==correctionCurrent.from)return;
+          const prior=undoChapterStructure(ast);
+          if(prior)setCorrection({from:prior,options,message:'已撤销标题层级修正，请重新检查。',undo:false});
+        }}>撤销层级修正</button>}
+      </div>}
       {report && (
         <>
           <p className="abf-hint">范围：整份当前书稿及 EPUB 导出选项，不是所选章节，也不是 EPUB 成品验证。</p>
@@ -188,7 +208,7 @@ export function PreflightPanel({ buildGateReport = null, onLocateChapter, onLoca
                       <div aria-label={locationsForCheck.label} role="group">
                         <p>{locationsForCheck.note}</p>
                         {locationsForCheck.hits.map(({ chapter, index }) => (
-                          <button type="button" className="abf-btn tiny" key={JSON.stringify([chapter.id, index])}
+                          <div key={JSON.stringify([chapter.id,index])}><button type="button" className="abf-btn tiny" data-preflight-locate-block
                             onClick={event => {
                               if (!saved.current()) return;
                               const button = event.currentTarget;
@@ -204,9 +224,22 @@ export function PreflightPanel({ buildGateReport = null, onLocateChapter, onLoca
                             {chapter.title || '无标题章节'} · 第 {index + 1} 块
                             {c.id === 'typography.heading_level' && (' · 层级：' + (chapter.blocks[index].level ?? '缺失'))}
                           </button>
+                          {c.id==='typography.heading_level'&&<button type="button" className="abf-btn tiny" disabled={busy}
+                            aria-label={`调整此标题层级：${chapter.title || chapter.id} · 第 ${index + 1} 段`} onClick={()=>{
+                            if(saved.current())setHeadingFix({from:saved,target:{chapterId:chapter.id,blockIndex:index,original:chapter.blocks[index]},choice:''});
+                          }}>调整此标题层级</button>}
+                          </div>
                         ))}
                       </div>
                     )}
+                    {c.id==='typography.heading_level'&&activeFix&&<section aria-label="调整所选标题层级">
+                      <p>{activeFix.target.original.text.slice(0,160)}（当前：{activeFix.target.original.level??'缺失'}）</p>
+                      <label>新层级 <select name="preflight-heading-new-level" disabled={busy} value={activeFix.choice} onChange={event=>{
+                        setHeadingFix({...activeFix,choice:event.currentTarget.value});
+                      }}><option value="">请选择新层级</option>{[1,2,3,4,5,6].map(level=><option key={level} value={level}>{level}</option>)}</select></label>
+                      <button type="button" disabled={busy||!activeFix.choice} onClick={commitHeadingFix}>确认仅修正这个标题</button>
+                      <button type="button" onClick={()=>setHeadingFix(null)}>取消修正</button>
+                    </section>}
                     {fix && <div className="abf-check-fix">建议：{fix}</div>}
                   </div>
                 </li>

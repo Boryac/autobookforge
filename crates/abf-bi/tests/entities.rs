@@ -124,3 +124,73 @@ fn ids_do_not_depend_on_insert_order_and_duplicate_ids_are_rejected() {
     assert!(truncated.truncated);
     assert_eq!(truncated.mentions.len(), 1);
 }
+
+#[test]
+fn protected_technical_literals_are_not_entity_mentions_but_prose_and_quoted_names_are() {
+    use abf_ir::BlockKind;
+
+    let mut book = Book::new(BookMeta::default());
+    let mut main = Chapter::new("north", "Main");
+    let prose = "🙂 林舟从外面走来，\x60林舟\x60 与「林舟」是原话。";
+    main.push(Block::paragraph(prose).with_span(Span::new(20, 20 + prose.len())));
+    main.push(Block::paragraph("~~~text\r\n林舟\r\n~~~"));
+    main.push(Block::paragraph(
+        "| 林舟 | 名称 |\n| --- | --- |\n| 林舟 | 示例 |",
+    ));
+    main.push(Block {
+        kind: BlockKind::Quote,
+        ..Block::paragraph("【术语】误作新条：这是引文。")
+    });
+    main.push(Block::paragraph("【术语】公开词：作者确实登记。"));
+    main.push(Block::dialogue("林舟：我到了。"));
+    book.push(main);
+    let mut other = Chapter::new("south", "Other");
+    other.push(Block::paragraph("林舟是另一个人的名字。"));
+    book.push(other);
+
+    let options = EntityIndexOptions {
+        definitions: vec![EntityDefinition {
+            id: "lin".into(),
+            kind: EntityKind::Character,
+            label: "林舟".into(),
+            aliases: Vec::new(),
+            chapter_ids: vec!["north".into()],
+        }],
+        ..EntityIndexOptions::default()
+    };
+    let before = book.clone();
+    let report = build_entity_index(&book, &options).unwrap();
+    let hits = report.mentions_at(0, 0);
+    assert_eq!(hits.len(), 2);
+    for (mention, expected) in hits
+        .iter()
+        .zip([prose.find("林舟").unwrap(), prose.rfind("林舟").unwrap()])
+    {
+        assert_eq!(mention.start_byte, expected);
+        assert_eq!(mention.end_byte, expected + "林舟".len());
+        assert_eq!(
+            mention.start_utf16,
+            prose[..expected].encode_utf16().count()
+        );
+        assert_eq!(mention.end_utf16, mention.start_utf16 + 2);
+        assert_eq!(
+            mention.anchor.source_span,
+            Some(Span::new(20, 20 + prose.len()))
+        );
+        assert_eq!(mention.candidate_ids, vec!["lin"]);
+    }
+    assert!(report.mentions_at(0, 1).is_empty() && report.mentions_at(0, 2).is_empty());
+    assert!(report.mentions_at(1, 0).is_empty());
+    assert_eq!(report.mentions_at(0, 5)[0].surface, "林舟");
+    assert!(report.entries.iter().all(|entry| entry.label != "误作新条"));
+    assert!(report.entries.iter().any(|entry| entry.label == "公开词"));
+
+    let default = analyze(&book).entity_index;
+    assert_eq!(default.mentions_at(0, 0).len(), 2);
+    assert!(default.mentions_at(0, 1).is_empty());
+    assert!(default
+        .entries
+        .iter()
+        .all(|entry| entry.label != "误作新条"));
+    assert_eq!(book, before);
+}

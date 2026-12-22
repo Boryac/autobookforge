@@ -7,4 +7,5 @@ description = "AutoBookForge 书稿体检 BI 看板：确定性章节统计、�
 
 [dependencies]
 abf-ir.workspace = true
+abf-proofread.workspace = true
 serde.workspace = true

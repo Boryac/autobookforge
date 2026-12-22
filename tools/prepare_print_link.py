@@ -58,7 +58,15 @@ def _svg(matrix, size_mm):
     return ("\n".join([*parts, "</g>", "</svg>"]) + "\n").encode("ascii")
 
 
-def prepare(manifest, output, size_mm):
+def _manifest_pin(raw, expected):
+    actual = sha256(raw).hexdigest()
+    if expected is not None and (not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)
+                                 or actual != expected):
+        raise ValueError("Manifest bytes differ from the selected exact SHA-256.")
+    return actual
+
+
+def prepare(manifest, output, size_mm, *, expected_manifest_sha256=None):
     manifest = Path(manifest)
     if str(manifest).startswith(("\\\\", "//")) or manifest.suffix.lower() != ".json":
         raise ValueError("Choose a local declaration.")
@@ -75,6 +83,7 @@ def prepare(manifest, output, size_mm):
     if type(size_mm) is not int or not 30 <= size_mm <= 80:
         raise ValueError("Choose an integer placement size from 30 to 80 mm.")
     before = read_regular(manifest, 8 * 1024)
+    manifest_sha256 = _manifest_pin(before, expected_manifest_sha256)
     spec = parse_authored_external_link(before)
     try:
         matrix = _qr(spec.url)
@@ -86,7 +95,7 @@ def prepare(manifest, output, size_mm):
     svg = _svg(matrix, size_mm)
     receipt = {
         "schema": "autobookforge.print-link.v1",
-        "manifest_sha256": sha256(before).hexdigest(),
+        "manifest_sha256": manifest_sha256,
         "url": spec.url,
         "width_mm": size_mm,
         "grid_modules_including_quiet_zone": matrix.shape[0],
@@ -105,7 +114,7 @@ def prepare(manifest, output, size_mm):
 
 
 
-def verify_delivery(manifest, proof, epub, expected_sha256):
+def verify_delivery(manifest, proof, epub, expected_sha256, *, expected_manifest_sha256=None):
     """Check the current EPUB and actual vector placement against one declaration."""
     from autobookforge.api.artifact_receipt import read_epub_snapshot
     from autobookforge.api.artifact_spine import visit_epub_documents
@@ -123,6 +132,7 @@ def verify_delivery(manifest, proof, epub, expected_sha256):
            for p in (root, *root.parents)):
         raise ValueError("Proof must be an ordinary local directory.")
     raw = read_regular(manifest, 8 * 1024)
+    manifest_sha256 = _manifest_pin(raw, expected_manifest_sha256)
     spec = parse_authored_external_link(raw)
     receipt_raw = read_regular(root / "receipt.json", 4 * 1024)
     receipt = json.loads(receipt_raw, object_pairs_hook=unique_fields)
@@ -131,7 +141,7 @@ def verify_delivery(manifest, proof, epub, expected_sha256):
             "quiet_zone_modules", "svg_sha256", "local_raster_decode_matches", "destination_reached",
             "print_approved"}
     if (not isinstance(receipt, dict) or set(receipt) != keys or receipt["schema"] != "autobookforge.print-link.v1"
-            or receipt["manifest_sha256"] != sha256(raw).hexdigest() or receipt["url"] != spec.url
+            or receipt["manifest_sha256"] != manifest_sha256 or receipt["url"] != spec.url
             or receipt["svg_sha256"] != sha256(svg).hexdigest()
             or receipt["local_raster_decode_matches"] is not True or receipt["destination_reached"] is not False
             or receipt["print_approved"] is not False or receipt["quiet_zone_modules"] != 4):
@@ -188,7 +198,7 @@ def verify_delivery(manifest, proof, epub, expected_sha256):
     if matches != [(expected_member, True)]:
         raise ValueError("Expected one exact visible authored hyperlink in the declared EPUB chapter.")
     return {"schema": "autobookforge.link-delivery-local.v1", "ok": True,
-            "epub_sha256": expected_sha256, "manifest_sha256": sha256(raw).hexdigest(),
+            "epub_sha256": expected_sha256, "manifest_sha256": manifest_sha256,
             "print_receipt_sha256": sha256(receipt_raw).hexdigest(), "svg_sha256": sha256(svg).hexdigest(),
             "link_member": expected_member, "destination_reached": False, "publication_approved": False}
 
@@ -197,6 +207,7 @@ def main(argv=None):
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--out", required=False, help="New adjacent directory name, or existing proof directory with --verify-epub.")
     parser.add_argument("--verify-epub", type=Path, help="Check the existing vector proof against this exact local EPUB.")
+    parser.add_argument("--manifest-sha256", help="Optional SHA-256 pin of the exact authored-link JSON.")
     parser.add_argument("--epub-sha256", help="Required SHA-256 for --verify-epub.")
     parser.add_argument("--size-mm", type=int, default=45)
     args = parser.parse_args(argv)
@@ -204,9 +215,10 @@ def main(argv=None):
         if args.out is None or (args.verify_epub is None) != (args.epub_sha256 is None):
             raise ValueError('Select --out and supply both EPUB path and SHA-256 for verification.')
         if args.verify_epub is not None:
-            result = verify_delivery(args.manifest, args.out, args.verify_epub, args.epub_sha256)
+            result = verify_delivery(args.manifest, args.out, args.verify_epub, args.epub_sha256,
+                                     expected_manifest_sha256=args.manifest_sha256)
         else:
-            result = prepare(args.manifest, args.out, args.size_mm)
+            result = prepare(args.manifest, args.out, args.size_mm, expected_manifest_sha256=args.manifest_sha256)
     except Exception as exc:
         print(f"Print-link candidate not written or incomplete: {exc}", file=sys.stderr)
         return 1

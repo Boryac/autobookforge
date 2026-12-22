@@ -24,10 +24,10 @@ class CoverPromoTest(unittest.TestCase):
             image.save(self.cover)
         self.pin = sha256(self.cover.read_bytes()).hexdigest()
 
-    def cli(self, output, source=None, digest=None, scope="local synthetic proof", hero=False):
+    def cli(self, output, source=None, digest=None, scope="local synthetic proof", hero=False, story=False):
         return subprocess.run(
             [sys.executable, "-B", str(Path(__file__).with_name("prepare_cover_promos.py")),
-             str(source or self.cover), output, "--sha256", digest or self.pin, "--use", scope] + (["--hero"] if hero else []),
+             str(source or self.cover), output, "--sha256", digest or self.pin, "--use", scope] + (["--hero"] if hero else []) + (["--story"] if story else []),
             capture_output=True,
         )
 
@@ -85,6 +85,46 @@ class CoverPromoTest(unittest.TestCase):
         self.assertEqual(self.cover.read_bytes(), original)
         self.assertEqual(self.cli("reject-hero", digest="0" * 64, hero=True).returncode, 2)
         self.assertFalse((self.root / "reject-hero").exists())
+
+    def test_story_9_16_keeps_full_art_in_both_actual_center_crops(self):
+        before = self.cover.read_bytes()
+        legacy = self.cli("story-control",hero=True)
+        made = self.cli("story",hero=True,story=True)
+        self.assertEqual(made.returncode,0,made.stderr)
+        self.assertEqual(legacy.returncode,0,legacy.stderr)
+        root = self.root/"story"
+        receipt = json.loads((root/"receipt.json").read_bytes())
+        control = json.loads((self.root/"story-control"/"receipt.json").read_bytes())
+        self.assertEqual(receipt["outputs"][:-1],control["outputs"])
+        for item in control["outputs"]:
+            self.assertEqual((root/item["file"]).read_bytes(),(self.root/"story-control"/item["file"]).read_bytes())
+        story = receipt["outputs"][-1]
+        self.assertEqual((story["file"],story["canvas_pixels"]),("promo-story.png",[1080,1920]))
+        self.assertEqual(story["cover_rect_xywh"],[240,510,600,900])
+        regions = story["verified_center_crops"]
+        self.assertEqual([(r["aspect"],r["rect_xywh"],r["inset_pixels"]) for r in regions],
+                         [("1:1",[0,420,1080,1080],72),("4:5",[0,285,1080,1350],72)])
+        blob=(root/"promo-story.png").read_bytes()
+        self.assertEqual(sha256(blob).hexdigest(),story["sha256"])
+        self.assertLess(len(blob),8*1024*1024)
+        with Image.open(root/"promo-story.png") as page, Image.open(self.cover) as source:
+            self.assertEqual(page.size,(1080,1920))
+            x,y,w,h = story["cover_rect_xywh"]
+            for row in regions:
+                cx,cy,cw,ch = row["rect_xywh"]
+                inset=row["inset_pixels"]
+                self.assertGreaterEqual(x,cx+inset)
+                self.assertGreaterEqual(y,cy+inset)
+                self.assertLessEqual(x+w,cx+cw-inset)
+                self.assertLessEqual(y+h,cy+ch-inset)
+                with page.crop((cx,cy,cx+cw,cy+ch)) as cropped:
+                    with cropped.crop((x-cx,y-cy,x+w-cx,y+h-cy)) as exact:
+                        self.assertEqual(exact.tobytes(),source.tobytes())
+        self.assertEqual(self.cover.read_bytes(),before)
+        self.assertFalse(receipt["added_copy"])
+        self.assertFalse(receipt["publication_approved"])
+        self.assertEqual(self.cli("rejected-story",digest="0"*64,story=True).returncode,2)
+        self.assertFalse((self.root/"rejected-story").exists())
 
     def test_wrong_digest_invalid_cover_and_rotated_input_leave_no_folder(self):
         truncated = self.root / "bad.png"

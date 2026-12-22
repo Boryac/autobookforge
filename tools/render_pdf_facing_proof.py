@@ -68,7 +68,42 @@ def _guides(base,width,height,boxes,left_width,gap):
             draw(middle,y,_GUIDES["binding_rgb"])
 
 
-def render_facing(source: Path, receipt: str, left: int, right: int, dpi: int, gap_mm: str, output: Path) -> dict:
+def _logical_parity(left, right, page_count, binding_edge, first_pdf_page, chapter_openings):
+    """Check physical sides under the author's stated PDF-sequence convention only."""
+    if binding_edge is None and first_pdf_page is None and not chapter_openings:
+        return None
+    if binding_edge not in ("left", "right") or first_pdf_page not in ("recto", "verso"):
+        raise ValueError("Parity requires an explicit binding edge and first PDF page side.")
+    if (type(chapter_openings) is not tuple or len(chapter_openings) > 64
+        or any(type(page) is not int or not 1 <= page <= page_count for page in chapter_openings)
+        or len(set(chapter_openings)) != len(chapter_openings)):
+        raise ValueError("Declare up to 64 unique chapter-opening PDF page indices within this exact edition.")
+
+    def side(page):
+        recto = (page % 2 == 1) == (first_pdf_page == "recto")
+        return "recto" if recto else "verso"
+
+    lower, upper = sorted((left, right))
+    if side(lower) != "verso":
+        raise ValueError("These adjacent pages are on different openings: the earlier PDF index must be verso.")
+    physical = (lower, upper) if binding_edge == "left" else (upper, lower)
+    if (left, right) != physical:
+        raise ValueError("Selected left/right page order disagrees with the declared binding edge.")
+    wrong = sorted(page for page in chapter_openings if side(page) != "recto")
+    if wrong:
+        raise ValueError("Declared chapter openings are verso in this PDF sequence: " + ", ".join(map(str, wrong)))
+    return {
+        "basis": "one-based PDF sequence; printed labels not interpreted",
+        "binding_edge": binding_edge, "first_pdf_page": first_pdf_page,
+        "positions": {"left":{"pdf_page":left,"side":side(left)},
+                      "right":{"pdf_page":right,"side":side(right)}},
+        "declared_recto_chapter_openings": sorted(chapter_openings),
+    }
+
+
+def render_facing(source: Path, receipt: str, left: int, right: int, dpi: int, gap_mm: str, output: Path, *,
+                  binding_edge: str | None=None, first_pdf_page: str | None=None,
+                  chapter_openings: tuple[int, ...]=()) -> dict:
     _digest(receipt)
     if (type(left) is not int or type(right) is not int or min(left,right)<1 or abs(right-left)!=1
             or type(dpi) is not int or not 70<=dpi<=110):
@@ -89,6 +124,7 @@ def render_facing(source: Path, receipt: str, left: int, right: int, dpi: int, g
             if (doc.needs_pass or doc.is_encrypted or doc.is_repaired or
                     not max(left,right)<=doc.page_count<=500 or doc.xref_length()>20000):
                 raise ValueError("Unsupported document structure or selected page.")
+            parity=_logical_parity(left,right,doc.page_count,binding_edge,first_pdf_page,chapter_openings)
             pages=[doc[i-1] for i in (left,right)]
             geometry=[_page_geometry(doc,page) for page in pages]
             estimated=[(math.ceil(page.rect.width*dpi/72)+1,math.ceil(page.rect.height*dpi/72)+1)
@@ -124,7 +160,8 @@ def render_facing(source: Path, receipt: str, left: int, right: int, dpi: int, g
     return {"schema":"autobookforge.local-pdf-facing-proof.v1","source_sha256":receipt,"source_bytes":len(raw),
             "png_sha256":sha256(png).hexdigest(),"png_bytes":len(png),"png_width":width,"png_height":height,
             "dpi":dpi,"binding_gutter_mm":gap_mm,"binding_gutter_px":gap,"binding_axis_px":rasters[0].width+gap//2,
-            "geometry":placed,"guides":_GUIDES,"annotations_rendered":False,"print_certified":False}
+            "geometry":placed,"guides":_GUIDES,"annotations_rendered":False,"print_certified":False,
+            **({"logical_parity":parity} if parity is not None else {})}
 
 
 def main():
@@ -136,9 +173,15 @@ def main():
     parser.add_argument("--right",required=True,type=int)
     parser.add_argument("--dpi",required=True,type=int)
     parser.add_argument("--binding-gutter-mm",required=True)
+    parser.add_argument("--binding-edge",choices=("left","right"),help="Explicit physical binding edge")
+    parser.add_argument("--first-pdf-page",choices=("recto","verso"),help="Author-declared side of PDF index 1")
+    parser.add_argument("--chapter-opening",action="append",type=int,default=[],
+                        help="Verify a specific one-based PDF index opens on recto; repeat as needed")
     args=parser.parse_args()
     try:
-        receipt=render_facing(args.source,args.sha256,args.left,args.right,args.dpi,args.binding_gutter_mm,args.output)
+        receipt=render_facing(args.source,args.sha256,args.left,args.right,args.dpi,args.binding_gutter_mm,args.output,
+                             binding_edge=args.binding_edge,first_pdf_page=args.first_pdf_page,
+                             chapter_openings=tuple(args.chapter_opening))
     except (OSError,ValueError) as error:
         parser.exit(2,f"Not generated: {getattr(error,'strerror',None) or str(error)}\n")
     print(json.dumps(receipt))

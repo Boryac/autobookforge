@@ -3,8 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useStudio, type ProofItem, type ProofStatus } from '../../state/store';
 import { ReviewQueueControls } from './ReviewQueueControls';
 import { StudioEditorialReview } from './StudioEditorialReview';
-import { api } from '../../ipc';
-import { downloadText } from '../../download';
+import { ProofReviewPackageButton } from './ProofReviewPackageButton';
 import { byteLength, byteOffset } from '../../core/text';
 import { replayClass } from '../fx';
 import { Book, Check, Skip, X } from '../icons';
@@ -185,23 +184,12 @@ export function ProofreadCanvas() {
 }
 
 function ProofreadCanvasBody() {
-  const { t, lang, ast, proof, proofOpts, proofSelectedId, setProofSelectedId, decidePatch, toast } = useStudio();
+  const { t, lang, ast, proof, proofSelectedId, setProofSelectedId, decidePatch, toast } = useStudio();
   const activeItem = proof.find((x) => x.id === proofSelectedId) ?? proof[0] ?? null;
   const proposed = activeItem?.status === 'Proposed';
   const start = activeItem ? (proposed ? currentProofStart(ast, activeItem) : exactStart(activeItem)) : null;
   const canApprove = proposed && start !== null;
 
-  async function exportReview() {
-    if (!ast) return;
-    try {
-      const html = await api.exportReviewPackage(ast, proofOpts);
-      downloadText(`${ast.title || 'book'}-review.html`, html, 'text/html;charset=utf-8');
-      const pending = proof.filter((x) => x.status === 'Proposed').length;
-      toast(t('toast_review_done', { n: pending }), '#12B76A');
-    } catch (e) {
-      toast(t('toast_export_fail', { msg: (e as Error).message }), '#F04438');
-    }
-  }
   const [stamp, setStamp] = useState<{ status: Exclude<ProofStatus, 'Proposed'>; key: number } | null>(null);
   const stampRef = useRef<HTMLDivElement>(null);
   const stampKey = stamp?.key ?? 0;
@@ -222,9 +210,7 @@ function ProofreadCanvasBody() {
           {t('prf_zero')}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-          <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} disabled={!ast} onClick={() => void exportReview()}>
-            <Book size={13} /> {t('prf_review')}
-          </button>
+          <ProofReviewPackageButton />
         </div>
         <div className="glass-card stagger-item" style={stagger(1, { padding: 16, marginTop: 14 })}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>{t('prf_contract')}</div>
@@ -244,9 +230,7 @@ function ProofreadCanvasBody() {
           {t('prf_diff_review', { ch: activeItem.ch })}<span style={{ color: 'var(--vermilion)' }}>{start !== null ? activeItem.to ?? t('prf_strip') : null}</span>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} disabled={!ast} onClick={() => void exportReview()}>
-            <Book size={13} /> {t('prf_review')}
-          </button>
+          <ProofReviewPackageButton />
           <button className="btn-secondary" style={{ color: '#067647', borderColor: 'rgba(18,183,106,0.4)' }} disabled={!canApprove} onClick={() => decide(activeItem, 'Approved')}>
             <Check size={13} /> {t('prf_approve')} <kbd className="mono" style={{ fontSize: 10, opacity: 0.7 }}>A</kbd>
           </button>

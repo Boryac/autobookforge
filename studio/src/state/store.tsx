@@ -5,6 +5,7 @@ import type { BlockDto, BookAst, BuildOptions, BuildReportDto, StudioMode } from
 import { prepareStudioChapterInsertion, prepareStudioChapterMerge, prepareStudioChapterSplit, type ChapterMergePlan, type ChapterMergeRequest,
   type ChapterSplitPlan, type ChapterSplitRequest, type ChapterInsertionPlan, type ChapterInsertionRequest } from '../core/studioChapterSplit';
 
+import { correctPreflightHeadingLevel, type PreflightHeadingTarget } from '../core/studioPreflightHeadingFix';
 import { prepareStudioChapterBatchMove, type ChapterBatchMoveRequest } from '../core/studioChapterBatchMove';
 
 export const DEFAULT_OPTIONS: BuildOptions = {
@@ -69,6 +70,7 @@ export interface StudioState {
   commitChapterMerge: (source: BookAst, request: ChapterMergeRequest) => ChapterMergePlan | null;
   commitChapterInsertion: (source: BookAst, request: ChapterInsertionRequest) => ChapterInsertionPlan | null;
   commitChapterBatchMove: (source: BookAst, request: ChapterBatchMoveRequest) => BookAst | null;
+  commitPreflightHeadingLevel: (source: BookAst, target: PreflightHeadingTarget, level: number) => BookAst | null;
   undoChapterStructure: (source: BookAst) => BookAst | null;
   appendAuthoredParagraph: (source: BookAst, chapterId: string, text: string) => BookAst | null;
   commitDraftBlockBatch: (source: BookAst, edits: readonly DraftBlockEdit[]) => BookAst | null;
@@ -346,6 +348,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
+  const commitPreflightHeadingLevel = useCallback((source: BookAst, target: PreflightHeadingTarget, level: number) => {
+    if (astRef.current !== source) return null;
+    const next = correctPreflightHeadingLevel(source, target, level);
+    return next && commitChapterStructure(source, next) ? next : null;
+  }, [commitChapterStructure]);
+
   const appendAuthoredParagraph = useCallback((source: BookAst, chapterId: string, text: string) => {
     if (astRef.current !== source || !text.trim() || text.length > 20_000 ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/.test(text) || source.total_blocks >= 10_000)
@@ -494,6 +502,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     commitChapterMerge,
     commitChapterInsertion,
     commitChapterBatchMove,
+    commitPreflightHeadingLevel,
     undoChapterStructure,
     appendAuthoredParagraph,
     resetToOriginal,

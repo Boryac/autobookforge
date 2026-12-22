@@ -79,14 +79,33 @@ def _select_text(doc, expected):
     if (len(matches) != 1 or matches[0][0] not in plain or
             any(unicodedata.category(char) in {"Cc","Cf","Cs"} for char in matches[0][1])):
         raise ArtifactSpineError("Selected paragraph is missing, hidden, rich or ambiguous.")
-    return matches[0][1]
+    node, literal = matches[0]
+    return literal, paragraphs.index(node) + 1
 
 
-def make_epub_review_excerpt(payload, expected_sha256, ordinal, paragraph_sha256):
+def _read_selected_paragraph(payload, expected_sha256, ordinal, paragraph_sha256):
     if (type(ordinal) is not int or not 1 <= ordinal <= 256
             or not isinstance(paragraph_sha256, str) or re.fullmatch("[a-f0-9]{64}", paragraph_sha256) is None):
         raise ArtifactSpineError("Invalid review excerpt selection.")
-    literal = _select_text(_one_document(payload, expected_sha256, ordinal), paragraph_sha256)
+
+    document = _one_document(payload, expected_sha256, ordinal)
+    literal, position = _select_text(document, paragraph_sha256)
+    return document, literal, position
+
+
+def make_epub_review_selection(payload, expected_sha256, ordinal, paragraph_sha256):
+    document, literal, position = _read_selected_paragraph(payload, expected_sha256, ordinal, paragraph_sha256)
+    title = document.findtext(_HTML + "head/" + _HTML + "title", "").strip()
+    if (not 0 < len(title) <= 160 or literal.strip() != literal
+            or any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in title)):
+        raise ArtifactSpineError("Selected title or paragraph cannot enter the native selection.")
+    return {"schema": "autobookforge.epub-review-selection-proof.v1", "sha256": expected_sha256,
+            "bytes": len(payload), "ordinal": ordinal, "paragraph_sha256": paragraph_sha256,
+            "title_sha256": sha256(title.encode("utf-8")).hexdigest(), "paragraph_ordinal": position}
+
+
+def make_epub_review_excerpt(payload, expected_sha256, ordinal, paragraph_sha256):
+    _, literal, _ = _read_selected_paragraph(payload, expected_sha256, ordinal, paragraph_sha256)
     html = ("<!doctype html><html lang=\"zh\"><head><meta charset=\"utf-8\">"
             f'<meta http-equiv="Content-Security-Policy" content="{_REVIEW_CSP}">'
             "<title>公开段落审阅</title></head><body><main><h1>公开段落审阅</h1>"

@@ -95,3 +95,91 @@ test('verified checklist follows only an explicit exact-edition chapter jump, wi
   assert.equal(document.querySelector('#reader-comment-checklist-file').closest('details')
     .querySelectorAll('[data-reader-comment-checklist-locate]').length,0);
 });
+
+test('closing an exact local checklist forgets revealed text and supersedes a pending read', {
+  skip:jsdom?false:'requires the existing Studio jsdom development dependency',
+},async t=>{
+  const {JSDOM}=requireStudio(jsdom);
+  const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{
+    url:'http://localhost/#read/book/edition/chapter',
+  });
+  const {document}=window;
+  t.after(()=>window.close());
+  const fixture={version:1,authors:[{id:'author',name:'Author'}],works:[{id:'book',title:'Book',author:'author',
+    editions:[{id:'edition',label:'Edition',format:'web',sample:false,chapters:[
+      {id:'chapter',title:'Chapter',paragraphs:['Exact paragraph']},
+    ]}]}]};
+  const raw=JSON.stringify(fixture),digest=createHash('sha256').update(raw).digest('hex');
+  const meta=document.createElement('meta');
+  meta.name='abf-reader-catalog-sha256';meta.content=digest;document.head.append(meta);
+  for(const [key,value] of Object.entries({
+    window,document,localStorage:window.localStorage,fetch:async()=>new Response(raw),
+  })){
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];});
+  }
+  Object.defineProperty(window.HTMLElement.prototype,'scrollIntoView',{value(){}});
+  const view=document.querySelector('#view');
+  const ready=new Promise(resolve=>{
+    const observer=new window.MutationObserver(()=>{
+      if(document.querySelector('#reader-comment-checklist-file')){observer.disconnect();resolve();}
+    });
+    observer.observe(view,{childList:true,subtree:true});
+  });
+  await import('./app.mjs?checklist-private-dismiss');
+  await ready;
+  const input=document.querySelector('#reader-comment-checklist-file');
+  const panel=input.closest('details');
+  const select=(
+    comment, buffer=bytes=>Promise.resolve(bytes),
+  )=>{
+    const bytes=new TextEncoder().encode(JSON.stringify({
+      type:'abf-reader-comment-checklist',version:1,work_id:'book',edition_id:'edition',
+      scope:'full',catalog_sha256:digest,includes_comment_text:true,groups:[
+        {chapter_id:'chapter',paragraph:1,items:[{ordinal:1,comment}]},
+      ],
+    }));
+    Object.defineProperty(input,'files',{configurable:true,value:[{size:bytes.length,arrayBuffer:()=>buffer(bytes.buffer)}]});
+    input.dispatchEvent(new window.Event('change'));
+  };
+  const display=open=>{
+    panel.open=open;panel.dispatchEvent(new window.Event('toggle'));
+  };
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const disclosure=()=>panel.querySelector('[data-reader-comment-checklist-disclosure]');
+  display(true);
+  select('SYNTHETIC PREVIOUS COMMENT');
+  await flush();
+  assert.ok(disclosure());
+  disclosure().open=true;
+  disclosure().dispatchEvent(new window.Event('toggle'));
+  assert.match(panel.textContent,/SYNTHETIC PREVIOUS COMMENT/);
+  display(false);
+  display(true);
+  await flush();
+  assert.doesNotMatch(panel.textContent,/SYNTHETIC PREVIOUS COMMENT/);
+  assert.equal(disclosure(),null);
+
+  let complete;
+  select('SYNTHETIC STALE COMMENT',bytes=>new Promise(resolve=>{complete=()=>resolve(bytes);}));
+  assert.ok(complete);
+  display(false);
+  display(true);
+  complete();
+  await flush();
+  assert.equal(disclosure(),null,'an earlier file read must not become a fresh selection');
+  assert.doesNotMatch(panel.textContent,/SYNTHETIC STALE COMMENT/);
+
+  select('SYNTHETIC FRESH COMMENT');
+  await flush();
+  assert.ok(disclosure());
+  disclosure().open=true;
+  disclosure().dispatchEvent(new window.Event('toggle'));
+  assert.match(panel.textContent,/SYNTHETIC FRESH COMMENT/);
+  panel.querySelector('[data-reader-comment-checklist-clear]').click();
+  assert.equal(disclosure(),null);
+  assert.doesNotMatch(panel.textContent,/SYNTHETIC FRESH COMMENT/);
+  assert.equal(document.activeElement,input);
+  assert.equal(window.location.hash,'#read/book/edition/chapter');
+});

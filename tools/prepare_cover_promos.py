@@ -16,6 +16,8 @@ FORMATS = (
     ("promo-portrait.png", (1080, 1440), (900, 1194)),
 )
 HERO_FORMAT = ("promo-hero.png", (1600, 900), (920, 540))
+STORY_FORMAT = ("promo-story.png", (1080, 1920), (900, 900))
+_STORY_CROP_INSET = 72
 PAPER = (245, 241, 234)
 MAX_SOURCE = 8 * 1024 * 1024
 
@@ -50,7 +52,24 @@ def _render(cover, canvas_size, fit_box):
     return artifact, [x, y, width, height]
 
 
-def prepare(source, output, *, expected_sha256, scope, hero=False):
+def _story_crops(canvas, placement):
+    """Check publication-independent center crops against actual cover geometry."""
+    width, height = canvas
+    x, y, cover_w, cover_h = placement
+    checked = []
+    inset = _STORY_CROP_INSET
+    for label, ratio_w, ratio_h in (("1:1", 1, 1), ("4:5", 4, 5)):
+        crop_w = width
+        crop_h = (width*ratio_h)//ratio_w
+        crop_y = (height-crop_h)//2
+        if not (x >= inset and y >= crop_y+inset and x+cover_w <= crop_w-inset
+                and y+cover_h <= crop_y+crop_h-inset):
+            raise ValueError("Story cover does not fit both checked centered crops with their inset.")
+        checked.append({"aspect":label,"rect_xywh":[0,crop_y,crop_w,crop_h],"inset_pixels":inset})
+    return checked
+
+
+def prepare(source, output, *, expected_sha256, scope, hero=False, story=False):
     source = Path(source)
     expected_format = {".jpg":"JPEG", ".jpeg":"JPEG", ".png":"PNG"}.get(source.suffix.lower())
     if (str(source).startswith(("\\\\", "//")) or not leaf(source.name) or not expected_format
@@ -84,11 +103,14 @@ def prepare(source, output, *, expected_sha256, scope, hero=False):
             if image.getexif().get(274, 1) != 1:
                 raise ValueError("cover is not stored upright; review and re-pin an upright derivative")
             with image.convert("RGBA") as cover:
-                formats = (*FORMATS, HERO_FORMAT) if hero else FORMATS
+                formats = FORMATS + ((HERO_FORMAT,) if hero else ()) + ((STORY_FORMAT,) if story else ())
                 for name, canvas_size, fit_box in formats:
                     artifact, placement = _render(cover, canvas_size, fit_box)
-                    prepared.append((name, artifact, {"file":name,"canvas_pixels":list(canvas_size),
-                                                      "cover_rect_xywh":placement,"sha256":sha256(artifact).hexdigest()}))
+                    record = {"file":name,"canvas_pixels":list(canvas_size),
+                              "cover_rect_xywh":placement,"sha256":sha256(artifact).hexdigest()}
+                    if name == STORY_FORMAT[0]:
+                        record["verified_center_crops"] = _story_crops(canvas_size, placement)
+                    prepared.append((name, artifact, record))
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError("cannot fully decode the selected cover") from exc
     receipt = {"schema":"autobookforge.cover-promo.v1", "source":source.name, "source_sha256":digest,
@@ -111,6 +133,7 @@ def main():
     parser.add_argument("--sha256", required=True, dest="expected_sha256")
     parser.add_argument("--use", required=True, dest="scope")
     parser.add_argument("--hero", action="store_true", help="also render a 1600x900 landscape hero")
+    parser.add_argument("--story", action="store_true", help="also render a 1080x1920 portrait with checked center crops")
     args = parser.parse_args()
     try:
         print(json.dumps(prepare(**vars(args)), ensure_ascii=False))

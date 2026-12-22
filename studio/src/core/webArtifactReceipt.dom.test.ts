@@ -23,9 +23,7 @@ it('discards a previous receipt and shows only exact current completed job evide
     file.dispatchEvent(new Event('change'));
     click('#btnStart');
     await vi.advanceTimersByTimeAsync(0);
-    const oldLink = document.querySelector<HTMLAnchorElement>('#fileList [data-verified-epub-download]')!;
-    expect(oldLink.hidden).toBe(true);
-    expect(oldLink.hasAttribute('href')).toBe(false);
+    expect(document.querySelector('#fileList [data-verified-epub-download]')).toBeNull();
     click('#fileList button');
     job = 'second';
     click('#btnStart');
@@ -45,10 +43,17 @@ it('discards a previous receipt and shows only exact current completed job evide
     expect(download.getAttribute('href')).toBe('/api/jobs/second/artifact-download?sha256=' + 'b'.repeat(64));
     expect(download.target).toBe('_blank');
     expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) => String(url).includes('artifact-download'))).toBe(false);
-    expect(oldLink.dispatchEvent(new MouseEvent('click',{cancelable:true}))).toBe(false);
     click('#fileList button');
-    expect(download.hidden).toBe(true);
+    expect(document.querySelector('#fileList [data-verified-epub-download]')).toBeNull();
+    expect(download.isConnected).toBe(false);
     expect(download.hasAttribute('href')).toBe(false);
+    expect(download.dispatchEvent(new MouseEvent('click',{cancelable:true}))).toBe(false);
+    pending[2](receipt('second','c'));
+    await vi.advanceTimersByTimeAsync(0);
+    const replacement = document.querySelector<HTMLAnchorElement>('#fileList [data-verified-epub-download]')!;
+    expect(replacement).not.toBe(download);
+    expect(replacement.getAttribute('href')).toBe('/api/jobs/second/artifact-download?sha256=' + 'c'.repeat(64));
+    expect(download.dispatchEvent(new MouseEvent('click',{cancelable:true}))).toBe(false);
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();

@@ -4,10 +4,12 @@
 //! 所有操作只改内存中的补丁状态，再通过 [`abf_ir::Overlay`] 合成为“生效文本”；原文
 //! （[`abf_ir::AuthorSource`]）始终只读，可随时还原。
 
-use abf_ir::{AuthorSource, Overlay, OverlayError};
+use std::collections::HashSet;
+
+use abf_ir::{content_fingerprint, text_fingerprint, AuthorSource, Overlay, OverlayError};
 use serde::{Deserialize, Serialize};
 
-use crate::patch::{PatchStatus, ProofPatch};
+use crate::patch::{PatchKind, PatchStatus, ProofPatch};
 
 /// Diff 行标记。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +191,43 @@ pub struct ReviewConsole {
     patches: Vec<ProofPatch>,
 }
 
+/// Exact source/action coordinates for an explicit approval, not an identity credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalTicket {
+    pub patch_id: u32,
+    pub source_blake3: String,
+    pub action_blake3: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ReviewApprovalError {
+    #[error("Patch ID is missing or ambiguous.")]
+    PatchIdentity,
+    #[error("Source or patch changed since approval was prepared.")]
+    StaleTicket,
+    #[error("Only a pending patch can be approved using an exact ticket.")]
+    NotProposed,
+    #[error("Patch metadata or original span does not match the current source.")]
+    InvalidPatch,
+    #[error("Approval would create overlapping operations.")]
+    Overlap,
+}
+
+fn action_fingerprint(patch: &ProofPatch) -> Result<String, ReviewApprovalError> {
+    let material = serde_json::to_vec(&(
+        patch.id,
+        patch.span,
+        patch.kind,
+        patch.level,
+        patch.status,
+        text_fingerprint(&patch.original),
+        patch.replacement.as_deref().map(text_fingerprint),
+    ))
+    .map_err(|_| ReviewApprovalError::InvalidPatch)?;
+    Ok(content_fingerprint(&material))
+}
+
 impl ReviewConsole {
     pub fn new(source: AuthorSource, patches: Vec<ProofPatch>) -> Self {
         Self {
@@ -219,19 +258,101 @@ impl ReviewConsole {
             .count()
     }
 
-    fn find_mut(&mut self, id: u32) -> Option<&mut ProofPatch> {
-        self.patches.iter_mut().find(|p| p.id == id)
+    fn unique_index(&self, id: u32) -> Result<usize, ReviewApprovalError> {
+        let mut matches = self
+            .patches
+            .iter()
+            .enumerate()
+            .filter(|(_, patch)| patch.id == id);
+        let index = matches
+            .next()
+            .map(|(index, _)| index)
+            .ok_or(ReviewApprovalError::PatchIdentity)?;
+        if matches.next().is_some() {
+            return Err(ReviewApprovalError::PatchIdentity);
+        }
+        Ok(index)
     }
 
-    /// 审校通过某条补丁。
-    pub fn accept(&mut self, id: u32) -> bool {
-        match self.find_mut(id) {
-            Some(p) => {
-                p.status = PatchStatus::Accepted;
-                true
-            }
-            None => false,
+    fn find_mut(&mut self, id: u32) -> Option<&mut ProofPatch> {
+        let index = self.unique_index(id).ok()?;
+        self.patches.get_mut(index)
+    }
+
+    fn check_patch(&self, patch: &ProofPatch) -> Result<(), ReviewApprovalError> {
+        if patch.span.slice(&self.source) != Some(patch.original.as_str())
+            || !matches!(
+                (patch.kind, &patch.replacement),
+                (PatchKind::Review, Some(_)) | (PatchKind::Strip, None)
+            )
+        {
+            return Err(ReviewApprovalError::InvalidPatch);
         }
+        Ok(())
+    }
+
+    fn commit_acceptance(&mut self, individual: Option<usize>) -> Result<(), ReviewApprovalError> {
+        let mut ids = HashSet::new();
+        let mut spans = Vec::new();
+        for (index, patch) in self.patches.iter().enumerate() {
+            if individual.is_some_and(|selected| selected != index) && !patch.is_accepted() {
+                continue;
+            }
+            if !ids.insert(patch.id) {
+                return Err(ReviewApprovalError::PatchIdentity);
+            }
+            self.check_patch(patch)?;
+            spans.push(patch.span);
+        }
+        // Same span ordering and crossing rule as Overlay::apply.
+        spans.sort_unstable_by_key(|span| (span.start, span.end));
+        if spans.windows(2).any(|pair| pair[1].start < pair[0].end) {
+            return Err(ReviewApprovalError::Overlap);
+        }
+        if let Some(index) = individual {
+            self.patches[index].status = PatchStatus::Accepted;
+        } else {
+            for patch in &mut self.patches {
+                patch.status = PatchStatus::Accepted;
+            }
+        }
+        Ok(())
+    }
+
+    /// Prepare an exact ticket for the current pending action. This does not accept it.
+    pub fn approval_ticket(&self, id: u32) -> Result<ApprovalTicket, ReviewApprovalError> {
+        let patch = &self.patches[self.unique_index(id)?];
+        if patch.status != PatchStatus::Proposed {
+            return Err(ReviewApprovalError::NotProposed);
+        }
+        self.check_patch(patch)?;
+        Ok(ApprovalTicket {
+            patch_id: id,
+            source_blake3: text_fingerprint(&self.source),
+            action_blake3: action_fingerprint(patch)?,
+        })
+    }
+
+    /// Accept only the exact current action. A failure never changes any status.
+    pub fn accept_exact(&mut self, ticket: &ApprovalTicket) -> Result<(), ReviewApprovalError> {
+        let index = self.unique_index(ticket.patch_id)?;
+        let patch = &self.patches[index];
+        if text_fingerprint(&self.source) != ticket.source_blake3
+            || action_fingerprint(patch)? != ticket.action_blake3
+        {
+            return Err(ReviewApprovalError::StaleTicket);
+        }
+        if patch.status != PatchStatus::Proposed {
+            return Err(ReviewApprovalError::NotProposed);
+        }
+        self.commit_acceptance(Some(index))
+    }
+
+    /// Compatibility entry point for a local approval without a snapshot ticket.
+    pub fn accept(&mut self, id: u32) -> bool {
+        self.unique_index(id)
+            .and_then(|index| self.commit_acceptance(Some(index)))
+            .is_ok()
     }
 
     /// 驳回某条补丁。
@@ -256,10 +377,14 @@ impl ReviewConsole {
         }
     }
 
+    /// Explicit bulk approval succeeds only when the entire selection is valid.
+    pub fn accept_all_checked(&mut self) -> Result<(), ReviewApprovalError> {
+        self.commit_acceptance(None)
+    }
+
+    /// Compatibility entry point: an invalid selection leaves every status unchanged.
     pub fn accept_all(&mut self) {
-        for p in &mut self.patches {
-            p.status = PatchStatus::Accepted;
-        }
+        let _ = self.accept_all_checked();
     }
 
     pub fn reject_all(&mut self) {
@@ -304,6 +429,131 @@ mod tests {
     use super::*;
     use crate::patch::{PatchStatus, ProofLevel, ProofPatch};
     use abf_ir::Span;
+
+    #[test]
+    fn single_acceptance_refuses_wrong_source_text_and_crossing_actions_before_status_change() {
+        let text = "甲乙丙\r\n丁。";
+        let mut review = ReviewConsole::new(
+            AuthorSource::new(text),
+            vec![
+                ProofPatch::review(
+                    1,
+                    Span::new(0, 6),
+                    "甲乙",
+                    "甲",
+                    ProofLevel::L1,
+                    "精确",
+                    1.0,
+                ),
+                ProofPatch::review(
+                    2,
+                    Span::new(3, 9),
+                    "乙丙",
+                    "丙",
+                    ProofLevel::L1,
+                    "冲突",
+                    1.0,
+                ),
+                ProofPatch::strip(3, Span::new(0, 3), "不是原片段", ProofLevel::L1, "过期"),
+                ProofPatch::strip(4, Span::new(1, 3), "", ProofLevel::L1, "字符中间"),
+            ],
+        );
+        assert!(!review.accept(3));
+        assert!(!review.accept(4));
+        assert_eq!(review.accepted_count(), 0);
+        assert!(review.accept(1));
+        let before = review.effective_text().unwrap();
+        assert!(!review.accept(2));
+        assert_eq!(review.accepted_count(), 1);
+        assert_eq!(review.effective_text().unwrap(), before);
+        assert!(review.revert(1));
+        assert_eq!(review.effective_text().unwrap(), text);
+        assert_eq!(review.source_text(), text);
+    }
+
+    #[test]
+    fn legacy_bulk_acceptance_never_creates_a_partially_or_invalidly_applied_selection() {
+        let text = "before\r\nafter";
+        let mut review = ReviewConsole::new(
+            AuthorSource::new(text),
+            vec![
+                ProofPatch::review(
+                    1,
+                    Span::new(0, 6),
+                    "before",
+                    "left",
+                    ProofLevel::L1,
+                    "a",
+                    1.0,
+                ),
+                ProofPatch::review(2, Span::new(3, 6), "ore", "end", ProofLevel::L1, "b", 1.0),
+            ],
+        );
+        assert!(review.reject(1));
+        review.accept_all();
+        assert_eq!(review.accepted_count(), 0);
+        assert_eq!(review.patches()[0].status, PatchStatus::Rejected);
+        assert_eq!(review.patches()[1].status, PatchStatus::Proposed);
+        assert_eq!(review.effective_text().unwrap(), text);
+    }
+
+    #[test]
+    fn exact_approval_rejects_changed_source_action_or_status_and_undo_restores_bytes() {
+        let text = "甲乙\r\n以后。";
+        let make = |source: &str, replacement: &str| {
+            ReviewConsole::new(
+                AuthorSource::new(source),
+                vec![ProofPatch::review(
+                    1,
+                    Span::new(0, 3),
+                    "甲",
+                    replacement,
+                    ProofLevel::L1,
+                    "review",
+                    1.0,
+                )],
+            )
+        };
+        let mut current = make(text, "丙");
+        let ticket = current.approval_ticket(1).unwrap();
+        for mut stale in [make("甲乙\r\n从前。", "丙"), make(text, "丁")] {
+            assert_eq!(
+                stale.accept_exact(&ticket),
+                Err(ReviewApprovalError::StaleTicket)
+            );
+            assert_eq!(stale.accepted_count(), 0);
+        }
+        assert!(current.reject(1));
+        assert_eq!(
+            current.accept_exact(&ticket),
+            Err(ReviewApprovalError::StaleTicket)
+        );
+        assert_eq!(current.patches()[0].status, PatchStatus::Rejected);
+        assert!(current.revert(1));
+        let fresh = current.approval_ticket(1).unwrap();
+        current.accept_exact(&fresh).unwrap();
+        assert_eq!(current.effective_text().unwrap(), "丙乙\r\n以后。");
+        assert!(current.revert(1));
+        assert_eq!(current.effective_text().unwrap(), text);
+        assert_eq!(current.source_text(), text);
+    }
+
+    #[test]
+    fn duplicate_ids_fail_closed_for_single_bulk_and_ticket_actions() {
+        let mut current = console();
+        current.patches[1].id = current.patches[0].id;
+        assert_eq!(
+            current.approval_ticket(1),
+            Err(ReviewApprovalError::PatchIdentity)
+        );
+        assert_eq!(
+            current.accept_all_checked(),
+            Err(ReviewApprovalError::PatchIdentity)
+        );
+        assert!(!current.accept(1));
+        assert!(!current.revert(1));
+        assert_eq!(current.accepted_count(), 0);
+    }
 
     fn console() -> ReviewConsole {
         let src = AuthorSource::new("中文广告正文");

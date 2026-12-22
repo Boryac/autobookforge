@@ -84,6 +84,16 @@
   "protected_ranges": []
 }</pre>
               </details>
+              <details>
+                <summary>按行号生成章节清单（不上传草稿）</summary>
+                <label for="cleanerScopeDraft">下载的 TXT 草稿</label>
+                <input type="file" id="cleanerScopeDraft" accept=".txt,text/plain">
+                <label for="cleanerHeadingLines">按原顺序填写章标题的行号，空行也计，例如 1, 14, 28</label>
+                <input type="text" id="cleanerHeadingLines" maxlength="1000" autocomplete="off">
+                <button type="button" class="chip" id="btnCleanerBuildScope">核对草稿并生成清单</button>
+                <p id="cleanerScopeStatus" role="status"></p>
+                <ol id="cleanerScopeHeadings"></ol>
+              </details>
               <label for="cleanerExportScope">草稿的章节确认 JSON（最多 32 KiB）</label>
               <input type="file" id="cleanerExportScope" accept=".json,application/json">
               <label for="cleanerExportTitle">书名</label>
@@ -533,6 +543,23 @@
           <button class="chip chip-block" id="btnReset">重新选择文件</button>
         </div>
 
+        <details class="layout-candidates" id="printLinkHandoff">
+          <summary>外链与纸书二维码：准备本地命令</summary>
+          <p>只核对本地文件指纹。不会打开链接，也不会自动生成二维码、写文件或发布。</p>
+          <label for="printLinkManifest">作者外链 JSON（最多 8 KiB）</label>
+          <input type="file" id="printLinkManifest" accept=".json,application/json">
+          <label for="printLinkEpub">对应的已导出 EPUB（最多 32 MiB）</label>
+          <input type="file" id="printLinkEpub" accept=".epub,application/epub+zip">
+          <label for="printLinkEpubPin">已核验的 EPUB SHA-256（可选）</label>
+          <input type="text" id="printLinkEpubPin" maxlength="64" autocomplete="off" spellcheck="false">
+          <label for="printLinkDirectory">与清单同级的新打样目录名</label>
+          <input type="text" id="printLinkDirectory" maxlength="64" value="print-link-proof">
+          <label for="printLinkMm">二维码边长（毫米，30–80）</label>
+          <input type="number" id="printLinkMm" min="30" max="80" step="1" value="45">
+          <button type="button" class="chip" id="btnPrintLinkHandoff">核对文件并准备命令</button>
+          <p id="printLinkHandoffStatus" role="status"></p>
+          <textarea id="printLinkCommand" cols="28" rows="7" readonly hidden aria-label="离线二维码生成及验证命令"></textarea>
+        </details>
         <details class="layout-candidates" id="privateEdition">
           <summary>私有版本快照：准备归档与恢复</summary>
           <p>只在当前浏览器计算文件指纹，不上传、不保存。页面仅生成手动 PowerShell 命令，不会归档或恢复文件。</p>
@@ -554,10 +581,12 @@
             <legend>准备恢复</legend>
             <label for="privateArchive">本地快照 ZIP</label>
             <input type="file" id="privateArchive" accept=".zip,application/zip">
-            <label for="privateArchivePin">创建回执中的 archive_sha256</label>
-            <input type="text" id="privateArchivePin" autocomplete="off" spellcheck="false">
+            <label for="privateArchivePin">创建时保存的 JSON 回执或 archive_sha256</label>
+            <textarea id="privateArchivePin" cols="28" rows="4" maxlength="4096" autocomplete="off" spellcheck="false"
+                      aria-describedby="privateArchiveReceiptHint"></textarea>
+            <small id="privateArchiveReceiptHint">粘贴原始回执可查看原稿、配置和 EPUB 的名称及大小。请勿用当前 ZIP 重新计算的值代替原回执。</small>
             <button type="button" class="chip" id="privatePrepareRestore" aria-controls="privateRestoreStatus privateRestoreCommand">核对 ZIP 并准备恢复命令</button>
-            <p id="privateRestoreStatus" role="status"></p>
+            <p id="privateRestoreStatus" role="status" style="overflow-wrap:anywhere"></p>
             <textarea id="privateRestoreCommand" cols="28" rows="5" readonly hidden aria-label="手动恢复命令"></textarea>
           </fieldset>
         </details>
@@ -681,5 +710,6 @@
 
 <script src="app.js"></script>
 <script src="/web/private-edition.js"></script>
+<script src="/web/print-link.js"></script>
 </body>
 </html>

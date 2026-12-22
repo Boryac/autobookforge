@@ -2,6 +2,7 @@
 //! Automatic labels identify exact textual names, not real-world identities.
 
 use abf_ir::{BlockKind, Book};
+use abf_proofread::detect_protect_regions;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
@@ -205,7 +206,12 @@ fn entries(
     for block in book.chapters.iter().flat_map(|ch| ch.blocks.iter()) {
         for (kind, form) in [
             (EntityKind::Character, speaker(block)),
-            (EntityKind::Term, declared_term(&block.text)),
+            (
+                EntityKind::Term,
+                (block.kind == BlockKind::Paragraph)
+                    .then(|| declared_term(&block.text))
+                    .flatten(),
+            ),
         ] {
             if let Some(label) = form.filter(|label| forms.insert((kind, *label))) {
                 rows.push(EntityEntry {
@@ -243,6 +249,7 @@ fn offsets(text: &str) -> impl Iterator<Item = (usize, usize, char)> + '_ {
 
 /// Exact, case-sensitive, longest surface at each position. Conflicting dictionary
 /// definitions remain unresolved unless explicit chapter scoping leaves one ID.
+/// Code and literal table spans are not lexical evidence.
 pub fn build_entity_index(
     book: &Book,
     options: &EntityIndexOptions,
@@ -287,16 +294,38 @@ fn build_index(
             if block.kind == BlockKind::Separator {
                 continue;
             }
+            // Reuse the proofreader's exact literal spans. Keep UTF-8/UTF-16
+            // positions in the original IR block rather than scanning a stripped copy.
+            let text = block.text.strip_prefix('\u{feff}').unwrap_or(&block.text);
+            let bom = block.text.len() - text.len();
+            let mut literal = if text.contains(['`', '~', '|']) {
+                detect_protect_regions(text)
+            } else {
+                Vec::new()
+            }
+            .into_iter()
+            .map(|span| (span.start + bom, span.end + bom))
+            .peekable();
             let mut scan_after = 0;
             for (start, start_utf16, c) in offsets(&block.text) {
                 if start < scan_after {
+                    continue;
+                }
+                while literal.peek().is_some_and(|&(_, end)| end <= start) {
+                    literal.next();
+                }
+                let next_literal_start = literal.peek().map(|&(start, _)| start);
+                if next_literal_start.is_some_and(|literal_start| literal_start <= start) {
                     continue;
                 }
                 let Some(group) = surfaces.get(&c) else {
                     continue;
                 };
                 let hit = group.iter().find_map(|(form, entries)| {
-                    if !block.text[start..].starts_with(*form) || !bounded(&block.text, start, form)
+                    if !block.text[start..].starts_with(*form)
+                        || !bounded(&block.text, start, form)
+                        || next_literal_start
+                            .is_some_and(|literal_start| literal_start < start + form.len())
                     {
                         return None;
                     }

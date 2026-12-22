@@ -9,11 +9,12 @@ import {parseReaderInput, validateCatalog} from '../../web/reader/catalog.mjs';
 import {loadPublicAnnotations} from './public-annotations.mjs';
 import {loadPublicInlineFigures} from './public-inline-figure.mjs';
 import {loadPublicTranslations} from './public-translation.mjs';
+import {AUDIO_FILE,loadPublicAudio} from './public-audio.mjs';
 
 const READER=fileURLToPath(new URL('../../web/reader/',import.meta.url));
 const FILES=['app.mjs','catalog.mjs','feedback.mjs','inlineFigure.mjs','notes.mjs','pagination.mjs','pictures.mjs','reader.css','readingStats.mjs','revisionDelta.mjs','revisions.mjs'];
 const MAX_BYTES=8*1024*1024;
-const HELP='用法：node tools/web-reader/package.mjs --input 书稿.json --out 新目录 (--trial-chapters N [--last-chapter-paragraphs M] | --full) [--public-annotations 公开作者注释.json] [--public-inline-figure 公开章内插图.json] [--public-translation 公开译文.json]';
+const HELP='用法：node tools/web-reader/package.mjs --input 书稿.json --out 新目录 (--trial-chapters N [--last-chapter-paragraphs M] | --full) [--public-annotations 公开作者注释.json] [--public-inline-figure 公开章内插图.json] [--public-translation 公开译文.json] [--public-audio 公开章音频.json]';
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 function count(raw,label){
   if(typeof raw!=='string'||!/^\d{1,4}$/.test(raw)||Number(raw)<1)throw Error(label+'必须是正整数。');
@@ -21,7 +22,7 @@ function count(raw,label){
 }
 function args(values){
   const flags={};
-  const allowed=new Set(['--input','--out','--full','--trial-chapters','--last-chapter-paragraphs','--edition-id','--edition-label','--supersedes','--public-annotations','--public-inline-figure','--public-translation']);
+  const allowed=new Set(['--input','--out','--full','--trial-chapters','--last-chapter-paragraphs','--edition-id','--edition-label','--supersedes','--public-annotations','--public-inline-figure','--public-translation','--public-audio']);
   for(let i=0;i<values.length;i++){
     const key=values[i];
     if(!allowed.has(key)||own(flags,key))throw Error('存在未知或重复参数。');
@@ -34,7 +35,7 @@ function args(values){
   const trial=own(flags,'--trial-chapters');
   if(!flags['--input']||!flags['--out']||full===trial||(full&&own(flags,'--last-chapter-paragraphs')))throw Error('请选择一种导出模式及明确的输入和新输出路径。');
   if(flags['--supersedes']&&!flags['--edition-id'])throw Error('指定旧版本时必须同时填写新的版本 ID。');
-  return {input:flags['--input'],out:flags['--out'],full,publicAnnotations:flags['--public-annotations']??null,publicFigure:flags['--public-inline-figure']??null,publicTranslation:flags['--public-translation']??null,
+  return {input:flags['--input'],out:flags['--out'],full,publicAnnotations:flags['--public-annotations']??null,publicFigure:flags['--public-inline-figure']??null,publicTranslation:flags['--public-translation']??null,publicAudio:flags['--public-audio']??null,
     editionId:flags['--edition-id']??null,editionLabel:flags['--edition-label']??null,supersedes:flags['--supersedes']??null,
     chapters:trial?count(flags['--trial-chapters'],'章数'):null,
     paragraphs:own(flags,'--last-chapter-paragraphs')?count(flags['--last-chapter-paragraphs'],'末章段数'):null};
@@ -50,7 +51,7 @@ async function loadBook(file){
   if(!input||Array.isArray(input)||typeof input!=='object'||own(input,'version'))throw Error('请提供单独的 Rust Book IR 或 Studio BookAst，而不是既有读者书库。');
   return {source:parseReaderInput(input),bytes};
 }
-function prepare(source,options,publicAnnotations,inlineFigures,publicTranslation){
+function prepare(source,options,publicAnnotations,inlineFigures,publicTranslation,audio){
   const [work]=source.works;
   const [edition]=work.editions;
   if(!options.full && options.chapters>edition.chapters.length)throw Error('试读章数超过原稿章数。');
@@ -69,6 +70,7 @@ function prepare(source,options,publicAnnotations,inlineFigures,publicTranslatio
     const notes=publicAnnotations?.get(index+1)?.filter(note=>note.paragraph<=chapter.paragraphs.length);
     if(notes?.length)chapter.annotations=notes;
     if(inlineFigures?.has(index+1))chapter.inline_figure=inlineFigures.get(index+1);
+    if(audio?.chapter===index+1)chapter.public_audio={sha256:audio.sha256,bytes:audio.bytes.length};
     const pairs=publicTranslation?.published.get(index+1);
     if(pairs?.length){
       if(publicTranslation.grouped)chapter.public_translations=pairs;
@@ -120,7 +122,7 @@ async function copyReaderAsset(filename,dest){
   if(!info.isFile())throw Error('阅读器运行文件不完整。');
   await fs.copyFile(source,dest,constants.COPYFILE_EXCL);
 }
-async function publish(catalog,options){
+async function publish(catalog,options,audio){
   const destination=path.resolve(options.out);
   const parent=await fs.realpath(path.dirname(destination));
   const out=path.join(parent,path.basename(destination));
@@ -128,10 +130,11 @@ async function publish(catalog,options){
   const catalogBytes=Buffer.from(JSON.stringify(catalog,null,2)+'\n','utf8');
   if(catalogBytes.length>MAX_BYTES)throw Error("打包目录超过 8 MiB 限制。");
   const stage=await fs.mkdtemp(path.join(parent,'.abf-reader-stage-'));
-  const manifest=[...FILES,'catalog.json','index.html'];
+  const manifest=[...FILES,...(audio?[AUDIO_FILE]:[]),'catalog.json','index.html'];
   let claimed=false;
   try {
     for(const file of FILES)await copyReaderAsset(file,path.join(stage,file));
+    if(audio)await fs.writeFile(path.join(stage,AUDIO_FILE),audio.bytes,{flag:'wx'});
     // Commit only the byte sequence the selected public edition will actually serve.
 
     const catalogSha256=createHash('sha256').update(catalogBytes).digest('hex');
@@ -169,8 +172,9 @@ if(process.argv.includes('--help')){
     const chapters=source.works[0].editions[0].chapters;
     const translated=options.publicTranslation ? await loadPublicTranslations(options.publicTranslation,bytes,chapters,selected) : null;
     const figure=options.publicFigure ? await loadPublicInlineFigures(options.publicFigure,bytes,chapters,selected) : null;
-    const catalog=prepare(source,options,notes,figure,translated);
-    const output=await publish(catalog,options);
+    const audio=options.publicAudio?await loadPublicAudio(options.publicAudio,bytes,chapters,options):null;
+    const catalog=prepare(source,options,notes,figure,translated,audio);
+    const output=await publish(catalog,options,audio);
     console.log((options.full?'已生成包含完整正文的本地站点：':'已生成只含选定试读的本地站点：')+output);
     console.log('未上传或部署。');
   }catch(error){

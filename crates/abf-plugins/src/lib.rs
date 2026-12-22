@@ -19,8 +19,8 @@ pub mod permissions;
 pub mod registry;
 
 pub use editorial_gate::{
-    EditorialAudit, EditorialDecision, EditorialGate, EditorialScopeError, ReviewedRange,
-    EDITORIAL_SCOPE_SCHEMA,
+    EditorialAudit, EditorialDecision, EditorialGate, EditorialReceiptError, EditorialScopeError,
+    ReviewedRange, EDITORIAL_RECEIPT_SCHEMA, EDITORIAL_SCOPE_SCHEMA,
 };
 pub use license::{LicenseInfo, PluginLicensePolicy, ThirdPartyNotices};
 pub use manifest::{parse_version, PluginKind, PluginManifest, PLUGIN_SCHEMA_VERSION};

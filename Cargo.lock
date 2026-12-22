@@ -29,6 +29,7 @@ name = "abf-bi"
 version = "0.1.0"
 dependencies = [
  "abf-ir",
+ "abf-proofread",
  "serde",
 ]
 

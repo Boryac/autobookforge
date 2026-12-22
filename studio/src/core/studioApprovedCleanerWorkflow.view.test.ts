@@ -14,7 +14,7 @@ import data from './fixtures/approvedCleanerWorkflow.json';
 // actual Python fidelity/approval/export tools. Only Tauri ingest and browser
 // download transport are intercepted; Studio state, review and bytes are real.
 const path='C:\\Bench\\'+data.sourceName;
-const digest=(bytes:ArrayBuffer|Uint8Array)=>createHash('sha256').update(ArrayBuffer.isView(bytes)?bytes:new Uint8Array(bytes)).digest('hex');
+const digest=(bytes:ArrayBuffer|Uint8Array):string=>createHash('sha256').update(ArrayBuffer.isView(bytes)?bytes:new Uint8Array(bytes)).digest('hex');
 const encode=(text:string)=>new TextEncoder().encode(text).buffer;
 const ast=(title:string):BookAst=>({title,source_kind:'txt',word_count:2,total_blocks:4,
   chapters:data.chapters.map((chapter,i)=>({id:'chapter-'+i,title:chapter.heading,word_count:1,blocks:[

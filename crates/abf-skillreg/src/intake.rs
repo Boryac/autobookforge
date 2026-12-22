@@ -73,15 +73,24 @@ fn plain(label: &str) -> bool {
         })
 }
 
+fn numeric_version(version: &str) -> Option<[u64; 3]> {
+    let mut parts = version.split('.');
+    let mut number = [0; 3];
+    for item in &mut number {
+        let part = parts.next()?;
+        if part.is_empty()
+            || !part.bytes().all(|byte| byte.is_ascii_digit())
+            || (part != "0" && part.starts_with('0'))
+        {
+            return None;
+        }
+        *item = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(number)
+}
+
 fn stable_version(version: &str) -> bool {
-    let parts: Vec<_> = version.split('.').collect();
-    parts.len() == 3
-        && parts.into_iter().all(|part| {
-            !part.is_empty()
-                && part.bytes().all(|b| b.is_ascii_digit())
-                && (part == "0" || !part.starts_with('0'))
-                && part.parse::<u64>().is_ok()
-        })
+    numeric_version(version).is_some()
 }
 
 fn pin_hex(value: &str) -> bool {
@@ -254,6 +263,123 @@ pub fn review_local_intake(
     })
 }
 
+/// Exact caller-selected release inputs. The retained receipt pin comes
+/// independently of the release archive; this API does not open member paths.
+pub struct IntakeRelease<'a> {
+    pub receipt_bytes: &'a [u8],
+    pub retained_receipt_blake3: &'a str,
+    pub source: IntakeSource<'a>,
+    pub members: &'a [IntakeMember<'a>],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IntakeMemberChange {
+    pub name: String,
+    pub before_blake3: Option<String>,
+    pub after_blake3: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IntakeUpgradeReview {
+    pub schema: &'static str,
+    pub before_receipt_blake3: String,
+    pub after_receipt_blake3: String,
+    pub before: IntakeReview,
+    pub after: IntakeReview,
+    pub unchanged_member_count: usize,
+    pub member_changes: Vec<IntakeMemberChange>,
+    pub compatibility_verified: bool,
+    pub upgrade_approved: bool,
+}
+
+fn verified_release(release: &IntakeRelease<'_>) -> Result<IntakeReview, SkillRegError> {
+    if release.receipt_bytes.is_empty()
+        || release.receipt_bytes.len() > MAX_RECEIPT
+        || !pin_hex(release.retained_receipt_blake3)
+        || blake3::hash(release.receipt_bytes).to_hex().as_str() != release.retained_receipt_blake3
+    {
+        return Err(hold(
+            "release receipt bytes do not match their independently retained digest",
+        ));
+    }
+    review_local_intake(
+        release.receipt_bytes,
+        IntakeSource {
+            label: release.source.label,
+            evidence: release.source.evidence,
+        },
+        release.members,
+    )
+}
+
+fn inventory<'a>(members: &'a [IntakeMember<'a>]) -> BTreeMap<&'a str, &'a [u8]> {
+    members
+        .iter()
+        .map(|member| (member.name, member.bytes))
+        .collect()
+}
+
+/// Compare two separately reviewed immutable inputs after the native schema and
+/// output firewall. Nothing is registered, installed, executed, or approved.
+pub fn review_local_upgrade(
+    before: IntakeRelease<'_>,
+    after: IntakeRelease<'_>,
+) -> Result<IntakeUpgradeReview, SkillRegError> {
+    let reviewed_before = verified_release(&before)?;
+    let reviewed_after = verified_release(&after)?;
+    if reviewed_before.name != reviewed_after.name
+        || reviewed_before.author != reviewed_after.author
+        || reviewed_before.source_label != reviewed_after.source_label
+        || reviewed_before.license != reviewed_after.license
+    {
+        return Err(hold(
+            "release provenance or license declarations differ; separate review is required",
+        ));
+    }
+    let old_version = numeric_version(&reviewed_before.version)
+        .ok_or_else(|| hold("invalid baseline version"))?;
+    let new_version = numeric_version(&reviewed_after.version)
+        .ok_or_else(|| hold("invalid candidate version"))?;
+    if new_version <= old_version {
+        return Err(hold("candidate must have a strictly newer stable version"));
+    }
+
+    let old = inventory(before.members);
+    let new = inventory(after.members);
+    if old.get("LICENSE") != new.get("LICENSE") {
+        return Err(hold(
+            "release license bytes differ; separate review is required",
+        ));
+    }
+    let names: BTreeSet<_> = old.keys().copied().chain(new.keys().copied()).collect();
+    let mut unchanged_member_count = 0;
+    let mut member_changes = Vec::new();
+    for name in names {
+        let left = old.get(name);
+        let right = new.get(name);
+        if left == right {
+            unchanged_member_count += 1;
+        } else {
+            member_changes.push(IntakeMemberChange {
+                name: name.into(),
+                before_blake3: left.map(|bytes| blake3::hash(bytes).to_hex().to_string()),
+                after_blake3: right.map(|bytes| blake3::hash(bytes).to_hex().to_string()),
+            });
+        }
+    }
+    Ok(IntakeUpgradeReview {
+        schema: "autobookforge.native-skill-package-upgrade-review.v1",
+        before_receipt_blake3: before.retained_receipt_blake3.into(),
+        after_receipt_blake3: after.retained_receipt_blake3.into(),
+        before: reviewed_before,
+        after: reviewed_after,
+        unchanged_member_count,
+        member_changes,
+        compatibility_verified: false,
+        upgrade_approved: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +435,100 @@ mod tests {
             })).collect::<Vec<_>>()
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn compares_two_real_releases_only_after_independently_pinned_intakes() {
+        assert!(numeric_version("1.10.0").unwrap() > numeric_version("1.9.0").unwrap());
+        let old = package(FIXTURE);
+        let old_receipt = receipt(&old);
+        let old_pin = blake3::hash(&old_receipt).to_hex();
+        let changed_manifest = std::str::from_utf8(PACK)
+            .unwrap()
+            .replace("1.0.0", "1.10.0");
+        let new_source = b"Independent maintainer release evidence for edition 1.10.0";
+        let new_evidence_pin = blake3::hash(new_source).to_hex();
+        let mut new = package(FIXTURE);
+        new[0].bytes = changed_manifest.as_bytes();
+        new[3].name = "fixtures/revised.json";
+        let new_receipt = |members: &[IntakeMember<'_>]| {
+            let mut data: serde_json::Value = serde_json::from_slice(&receipt(members)).unwrap();
+            data["version"] = json!("1.10.0");
+            data["source_evidence_blake3"] = json!(new_evidence_pin.as_str());
+            serde_json::to_vec(&data).unwrap()
+        };
+        let old_input = || IntakeRelease {
+            receipt_bytes: &old_receipt,
+            retained_receipt_blake3: old_pin.as_str(),
+            source: source(),
+            members: &old,
+        };
+        let run = |members: &[IntakeMember<'_>], reviewed: &[u8], pin: &str| {
+            review_local_upgrade(
+                old_input(),
+                IntakeRelease {
+                    receipt_bytes: reviewed,
+                    retained_receipt_blake3: pin,
+                    source: IntakeSource {
+                        label: SOURCE_LABEL,
+                        evidence: new_source,
+                    },
+                    members,
+                },
+            )
+        };
+        let reviewed = new_receipt(&new);
+        let reviewed_pin = blake3::hash(&reviewed).to_hex();
+        let result = run(&new, &reviewed, reviewed_pin.as_str()).unwrap();
+        assert_eq!(
+            (
+                result.before.version.as_str(),
+                result.after.version.as_str()
+            ),
+            ("1.0.0", "1.10.0")
+        );
+        let summary = &result.member_changes;
+        assert_eq!(
+            summary
+                .iter()
+                .map(|x| (
+                    x.name.as_str(),
+                    x.before_blake3.is_some(),
+                    x.after_blake3.is_some()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("fixtures/ok.json", true, false),
+                ("fixtures/revised.json", false, true),
+                ("pack.toml", true, true)
+            ]
+        );
+        assert_eq!(result.unchanged_member_count, 2);
+        assert!(!result.compatibility_verified && !result.upgrade_approved);
+        assert!(
+            !result.after.package_installed && !result.after.listed && !result.after.skill_executed
+        );
+        assert!(!serde_json::to_string(&result)
+            .unwrap()
+            .contains("Independent maintainer release evidence"));
+        assert!(run(&new, &reviewed, old_pin.as_str()).is_err());
+        assert!(review_local_upgrade(old_input(), old_input()).is_err());
+        let mut changed_receipt = reviewed.clone();
+        changed_receipt.push(b' ');
+        assert!(run(&new, &changed_receipt, reviewed_pin.as_str()).is_err());
+
+        new[2].bytes = b"MIT license, but not the same legal terms.";
+        let changed_license = new_receipt(&new);
+        assert!(run(
+            &new,
+            &changed_license,
+            blake3::hash(&changed_license).to_hex().as_str()
+        )
+        .is_err());
+        new[2].bytes = LICENCE;
+        new[3].bytes = br#"{"final_text":"fails the native firewall"}"#;
+        let invalid = new_receipt(&new);
+        assert!(run(&new, &invalid, blake3::hash(&invalid).to_hex().as_str()).is_err());
     }
 
     #[test]

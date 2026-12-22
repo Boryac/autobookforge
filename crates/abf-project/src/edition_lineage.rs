@@ -180,14 +180,8 @@ fn graph(manifest: &Manifest) -> Result<HashMap<&str, &Edition>, LineageError> {
     Ok(by_id)
 }
 
-/// No file is changed, no authorship or lineage beyond the pinned declaration
-/// is inferred. Only selected ancestors' actual bytes are opened and verified.
-pub fn verify_lineage(
-    root: &Path,
-    manifest_pin: &str,
-    selected_id: &str,
-) -> Result<VerifiedLineage, LineageError> {
-    if !valid_digest(manifest_pin) || !valid_id(selected_id) {
+fn open_manifest(root: &Path, manifest_pin: &str) -> Result<Manifest, LineageError> {
+    if !valid_digest(manifest_pin) {
         return Err(LineageError::InvalidIdentity);
     }
     let (file, len) = open_bounded(root, LINEAGE_FILE, MAX_MANIFEST)?;
@@ -203,7 +197,13 @@ pub fn verify_lineage(
     if manifest.schema != LINEAGE_SCHEMA || !valid_id(&manifest.work_id) {
         return Err(LineageError::InvalidIdentity);
     }
-    let by_id = graph(&manifest)?;
+    Ok(manifest)
+}
+
+fn root_path<'m>(
+    by_id: &HashMap<&'m str, &'m Edition>,
+    selected_id: &str,
+) -> Result<Vec<&'m Edition>, LineageError> {
     let mut current = *by_id.get(selected_id).ok_or(LineageError::UnknownEdition)?;
     let mut ancestry = Vec::new();
     loop {
@@ -213,18 +213,38 @@ pub fn verify_lineage(
         };
         current = by_id[parent];
     }
-    let count = manifest.editions.len();
-    let mut verified = Vec::with_capacity(ancestry.len());
-    for edition in ancestry.into_iter().rev() {
-        let source_bytes = source_pin(root, edition)?;
-        verified.push(VerifiedEdition {
-            id: edition.id.clone(),
-            source_blake3: edition.source_blake3.clone(),
-            source_bytes,
-            parent_id: edition.parent_id.clone(),
-            parent_source_blake3: edition.parent_source_blake3.clone(),
-        });
+    ancestry.reverse();
+    Ok(ancestry)
+}
+
+fn read_path(root: &Path, path: &[&Edition]) -> Result<Vec<VerifiedEdition>, LineageError> {
+    path.iter()
+        .map(|edition| {
+            Ok(VerifiedEdition {
+                id: edition.id.clone(),
+                source_blake3: edition.source_blake3.clone(),
+                source_bytes: source_pin(root, edition)?,
+                parent_id: edition.parent_id.clone(),
+                parent_source_blake3: edition.parent_source_blake3.clone(),
+            })
+        })
+        .collect()
+}
+
+/// No file is changed, no authorship or lineage beyond the pinned declaration
+/// is inferred. Only selected ancestors' actual bytes are opened and verified.
+pub fn verify_lineage(
+    root: &Path,
+    manifest_pin: &str,
+    selected_id: &str,
+) -> Result<VerifiedLineage, LineageError> {
+    if !valid_id(selected_id) {
+        return Err(LineageError::InvalidIdentity);
     }
+    let manifest = open_manifest(root, manifest_pin)?;
+    let by_id = graph(&manifest)?;
+    let verified = read_path(root, &root_path(&by_id, selected_id)?)?;
+    let count = manifest.editions.len();
     Ok(VerifiedLineage {
         review_scope: "declared_selected_ancestry_only",
         work_id: manifest.work_id,
@@ -233,6 +253,89 @@ pub fn verify_lineage(
         declared_edition_count: count,
         unverified_branch_edition_count: count - verified.len(),
         root_to_selected: verified,
+        publication_approved: false,
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineageRelationship {
+    SameEdition,
+    LeftAncestor,
+    RightAncestor,
+    Diverged,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ComparedLineage {
+    pub schema: &'static str,
+    pub review_scope: &'static str,
+    pub work_id: String,
+    pub manifest_blake3: String,
+    pub left_edition: String,
+    pub right_edition: String,
+    pub relationship: LineageRelationship,
+    pub latest_common_ancestor: String,
+    pub declared_edition_count: usize,
+    pub unverified_branch_edition_count: usize,
+    pub root_to_common: Vec<VerifiedEdition>,
+    pub left_only: Vec<VerifiedEdition>,
+    pub right_only: Vec<VerifiedEdition>,
+    pub publication_approved: bool,
+}
+
+/// Compare two tips from a single pinned declaration. Both paths must verify;
+/// the common prefix is read once, and unrelated manuscript bytes stay unopened.
+pub fn compare_lineage(
+    root: &Path,
+    manifest_pin: &str,
+    left_id: &str,
+    right_id: &str,
+) -> Result<ComparedLineage, LineageError> {
+    if !valid_id(left_id) || !valid_id(right_id) {
+        return Err(LineageError::InvalidIdentity);
+    }
+    let manifest = open_manifest(root, manifest_pin)?;
+    let by_id = graph(&manifest)?;
+    let left = root_path(&by_id, left_id)?;
+    let right = root_path(&by_id, right_id)?;
+    let common = left
+        .iter()
+        .zip(&right)
+        .take_while(|(a, b)| a.id == b.id)
+        .count();
+    let latest_common_ancestor = left
+        .get(common.checked_sub(1).ok_or(LineageError::InvalidGraph)?)
+        .ok_or(LineageError::InvalidGraph)?
+        .id
+        .clone();
+    let root_to_common = read_path(root, &left[..common])?;
+    let left_only = read_path(root, &left[common..])?;
+    let right_only = read_path(root, &right[common..])?;
+    let relationship = match (left_only.is_empty(), right_only.is_empty()) {
+        (true, true) => LineageRelationship::SameEdition,
+        (true, false) => LineageRelationship::LeftAncestor,
+        (false, true) => LineageRelationship::RightAncestor,
+        (false, false) => LineageRelationship::Diverged,
+    };
+    let declared_edition_count = manifest.editions.len();
+    Ok(ComparedLineage {
+        schema: "autobookforge.edition-lineage-comparison.v1",
+        review_scope: "declared_two_selected_ancestries_only",
+        work_id: manifest.work_id,
+        manifest_blake3: manifest_pin.into(),
+        left_edition: left_id.into(),
+        right_edition: right_id.into(),
+        relationship,
+        latest_common_ancestor,
+        declared_edition_count,
+        unverified_branch_edition_count: declared_edition_count
+            - common
+            - left_only.len()
+            - right_only.len(),
+        root_to_common,
+        left_only,
+        right_only,
         publication_approved: false,
     })
 }

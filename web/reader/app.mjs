@@ -402,12 +402,28 @@ function readerQuizPanel(chapter) {
     const reset=node('button','\u91cd\u65b0\u9009\u62e9',{
       type:'reset',class:'button','aria-label':question+' \u91cd\u65b0\u9009\u62e9',
     });
-    form.append(group,check,reset,result);
-    form.addEventListener('change',()=>{result.textContent='';});
+    const referenceId='reader-quiz-reference-'+index;
+    const reference=node('p',null,{id:referenceId,hidden:'',lang:'zh-CN'});
+    const reveal=node('button','显示参考答案',{
+      type:'button',class:'button','data-reader-quiz-answer-toggle':'',
+      'aria-controls':referenceId,'aria-expanded':'false','aria-label':question+' 显示参考答案',
+    });
+    const setReference=shown=>{
+      const action=shown?'隐藏参考答案':'显示参考答案';
+      reveal.textContent=action;
+      reveal.setAttribute('aria-label',question+' '+action);
+      reveal.setAttribute('aria-expanded',String(shown));
+      reference.hidden=!shown;
+      if(shown)reference.replaceChildren('参考答案：',node('span',quiz.choices[quiz.answer],authoredLocale));
+      else reference.replaceChildren();
+    };
+    reveal.addEventListener('click',()=>setReference(reference.hidden));
+    form.append(group,check,reset,reveal,result,reference);
+    form.addEventListener('change',()=>{result.textContent='';setReference(false);});
     form.addEventListener('reset',event=>{
       queueMicrotask(()=>{
         if(event.defaultPrevented||!form.isConnected)return;
-        result.textContent='';
+        result.textContent='';setReference(false);
         if(panel.open&&document.activeElement===reset)choices[0]?.focus({preventScroll:true});
       });
     });
@@ -820,11 +836,34 @@ function readerCommentChecklist(view,binding,goToSource,carried){
   const input=node('input',null,{id:'reader-comment-checklist-file',type:'file',accept:'.json,application/json'});
   const status=node('p',null,{role:'status'});
   const groups=node('ol');
+  const clear=node('button','清除本次清单',{
+    type:'button',class:'button','data-reader-comment-checklist-clear':'',
+  });
   panel.append(node('summary','\u6253\u5f00\u672c\u5730\u7559\u8a00\u6838\u5bf9\u6e05\u5355'),
     node('p','\u53ea\u6838\u5bf9\u7248\u672c\u548c\u539f\u6587\u4f4d\u7f6e\uff0c\u4e0d\u8bc1\u660e\u8eab\u4efd\u6216\u5ba1\u6838\u7ed3\u679c\uff0c\u4e0d\u4fee\u6539\u539f\u6587\u3002'),
-    node('label','\u9009\u62e9\u5f53\u524d\u7248\u672c\u7684\u6838\u5bf9\u6e05\u5355 JSON',{for:input.id}),input,status,groups);
+    node('label','\u9009\u62e9\u5f53\u524d\u7248\u672c\u7684\u6838\u5bf9\u6e05\u5355 JSON',{for:input.id}),input,clear,status,groups);
   let version=0;
   const current=ticket=>ticket===version&&panel.isConnected&&panel.open&&catalog===origin&&window.location.hash===hash;
+  function dismissChecklist(){
+    version++;
+    input.value='';
+    groups.replaceChildren();
+    status.textContent='';
+  }
+  clear.addEventListener('click',()=>{
+    if(!panel.isConnected||!panel.open)return;
+    dismissChecklist();
+    input.focus();
+  });
+  // Details toggle events may coalesce after a close and immediate reopen.
+  // Observe the actual attribute transitions, including that intermediate close.
+  const visibility=new window.MutationObserver(changes=>{
+    if(changes.some((change,index)=>change.oldValue!==null&&
+      (index+1<changes.length?changes[index+1].oldValue===null:!panel.open))){
+      dismissChecklist();
+    }
+  });
+  visibility.observe(panel,{attributes:true,attributeFilter:['open'],attributeOldValue:true});
   function showChecklist(verified,ticket){
     for(const {chapterId,paragraph,items} of verified.groups){
       const chapter=view.edition.chapters.find(item=>item.id===chapterId);
@@ -1102,7 +1141,10 @@ function paragraphComparison(view, currentAnchor){
     node('p','两种模拟阅读宽度按同一原文段落和位置对齐；仅对照正文，分页是估算，不代表任何实体阅读器。'));
   const status=node('p',null,{role:'status','data-comparison-location':''});
   const grid=node('div',null,{class:'reader-comparison-grid'});
-  panel.append(status,grid);
+  const align=node('button','与主阅读位置对齐',{
+    type:'button',class:'button','data-reader-comparison-align':'',hidden:'',
+  });
+  panel.append(align,status,grid);
   let profiles=null, anchor=null;
   const controls={};
   for(const [kind,label] of [['phone','手机模拟'],['wide','宽屏模拟']]){
@@ -1145,16 +1187,22 @@ function paragraphComparison(view, currentAnchor){
       }));
     }
   }
+  function alignToMain(){
+    if(!panel.isConnected||!panel.open||!profiles)return;
+    anchor=currentAnchor()??{paragraph:1,offset:0};
+    render();
+  }
+  align.addEventListener('click',alignToMain);
   panel.addEventListener('toggle',()=>{
-    if(!panel.open||profiles)return;
-    profiles=compareParagraphPages(view.chapter.paragraphs);
+    if(!panel.open||!panel.isConnected)return;
+    profiles??=compareParagraphPages(view.chapter.paragraphs);
     if(!profiles){
       status.textContent='当前章节过长，无法打开双栏对照；常规阅读不受影响。';
       grid.hidden=true;
       return;
     }
-    anchor=currentAnchor()??{paragraph:1,offset:0};
-    render();
+    align.hidden=false;
+    alignToMain();
   });
   return panel;
 }
@@ -1255,7 +1303,7 @@ function revisionTranslationPanel(view,offer,isCurrent){
   return panel;
 }
 
-function revisionPanel(view,currentAnchor,currentResumeAnchor) {
+function revisionPanel(view,currentResumeAnchor) {
   const panel=node('details',null,{class:'contents'});
   const revisionRoute=routeFor(window.location.hash);
   const loaded=knownLocalRevisions(catalog,revisionRoute);
@@ -1360,7 +1408,7 @@ function revisionPanel(view,currentAnchor,currentResumeAnchor) {
         function switchRevision(resume) {
           if(!isCurrent())return;
           const activeRoute=routeFor(window.location.hash);
-          const anchor=resume&&digestBound?currentAnchor():null;
+          const anchor=resume&&digestBound?currentResumeAnchor():null;
           const paragraph=anchor?resumeRevisionParagraph(catalog,offer,activeRoute,anchor.paragraph):null;
           if(resume&&paragraph===null){
             status.textContent='当前没有可唯一对应的分页段落。仍可使用普通切换打开新版本。';
@@ -1368,7 +1416,7 @@ function revisionPanel(view,currentAnchor,currentResumeAnchor) {
           }
           const result=applyRevision(catalog,offer,activeRoute);
           if(!result){status.textContent='当前阅读位置已变化，请重新选择修订版。';return;}
-          pendingRevisionResume=paragraph===null?null:{hash:result.hash,paragraph,offset:anchor.offset};
+          pendingRevisionResume=paragraph===null?null:{catalog:result.catalog,hash:result.hash,paragraph,offset:anchor.offset};
           catalog=result.catalog;
           window.location.hash=result.hash;
         }
@@ -1379,7 +1427,7 @@ function revisionPanel(view,currentAnchor,currentResumeAnchor) {
         if(digestBound&&offer.chapterRetained){
           const resume=node('button','切换并从原段继续',{type:'button',class:'button','data-revision-resume':''});
           resume.addEventListener('click',()=>switchRevision(true));
-          item.append(resume,node('small','仅分页模式，且当前页起始段在新旧同章中原文一致、各出现一次时可定位。'));
+          item.append(resume,node('small','仅分页模式；当前阅读段在新旧同章中原文一致、各出现一次时，保留段内位置。'));
         }
         if(digestBound){
           const locateMove=node('button','查找此段原文是否移到其他章',
@@ -1391,8 +1439,8 @@ function revisionPanel(view,currentAnchor,currentResumeAnchor) {
           locateMove.addEventListener('click',()=>{
             if(!isCurrent())return;
             request=null;goMoved.hidden=true;
-            const anchor=currentAnchor();
-            if(!anchor){movedStatus.textContent='请先切换到分页阅读，再查找当前页的原文段落。';return;}
+            const anchor=currentResumeAnchor();
+            if(!anchor){movedStatus.textContent='请先切换到分页阅读，再查找当前阅读的原文段落。';return;}
             const route=routeFor(window.location.hash);
             const match=movedRevisionPublicAnchor(catalog,offer,route,anchor);
             if(!match){movedStatus.textContent='没有可安全定位的跨章唯一相同段落。仍可使用普通版本切换。';return;}
@@ -1404,7 +1452,7 @@ function revisionPanel(view,currentAnchor,currentResumeAnchor) {
           goMoved.addEventListener('click',()=>{
             if(!isCurrent()||!request||goMoved.hidden)return;
             const route=routeFor(window.location.hash);
-            const anchor=currentAnchor();
+            const anchor=currentResumeAnchor();
             const target=anchor&&anchor.paragraph===request.anchor.paragraph&&anchor.offset===request.anchor.offset?
               movedRevisionPublicAnchor(catalog,offer,route,anchor):null;
             if(!target||target.chapterId!==request.match.chapterId||target.paragraph!==request.match.paragraph||
@@ -1416,7 +1464,7 @@ function revisionPanel(view,currentAnchor,currentResumeAnchor) {
             const result=applyRevision(catalog,offer,route);
             if(!result){request=null;goMoved.hidden=true;movedStatus.textContent='当前版本已变化，请重新选择修订清单。';return;}
             const destination=readLink(view.work,offer.edition,target.chapterId);
-            pendingRevisionResume={hash:destination,paragraph:target.paragraph,offset:target.offset};
+            pendingRevisionResume={catalog:result.catalog,hash:destination,paragraph:target.paragraph,offset:target.offset};
             catalog=result.catalog;
             window.location.hash=destination;
           });
@@ -1740,9 +1788,10 @@ function prosePager(view,text,tocPosition,onEnd){
   navigation.append(prev,position,next,announcement);
   let showTranslations=true;
   let visibleTranslations=[];
-  let translationToggle=null,translationMatch=null;
+  let translationToggle=null,translationMatch=null,translationReturnAnchor=null;
   function setTranslationVisibility(show){
     showTranslations=show;
+    if(!show)translationReturnAnchor=null;
     translationToggle?.setAttribute('aria-pressed',String(show));
     for(const aside of visibleTranslations)aside.hidden=!show;
   }
@@ -1812,7 +1861,7 @@ function prosePager(view,text,tocPosition,onEnd){
       element.replaceChildren(translation.text.slice(0,offset),node('mark',translation.text.slice(offset,end)),translation.text.slice(end));
     }else element.textContent=translation.text;
   }
-  function revealTranslation(match){
+  function revealTranslation(match,origin=null){
     const approved=publicTranslationAt(view.chapter,match.paragraph);
     if(!approved||!locateCompanionPage(match.paragraph))return;
     noteReturnAnchor=null;
@@ -1825,6 +1874,7 @@ function prosePager(view,text,tocPosition,onEnd){
     setTranslationVisibility(true);
     const target=text.querySelector('[data-reader-translation="'+match.paragraph+'"]');
     if(!target)return;
+    translationReturnAnchor=origin;
     const focusTarget=target.querySelector('mark')??target;
     focusTarget.tabIndex=-1;
     focusTarget.focus({preventScroll:true});
@@ -1842,11 +1892,19 @@ function prosePager(view,text,tocPosition,onEnd){
     summary.scrollIntoView({block:'nearest'});
     return true;
   }
+  function companionPage(paragraph){
+    for(const [target,parts] of pages.entries()){
+      const fragment=parts.find(part=>part.paragraph===paragraph&&part.final);
+      if(fragment)return {target,anchor:{paragraph,offset:fragment.start}};
+    }
+    return null;
+  }
   function locateCompanionPage(paragraph){
-    const target=pages.findIndex(parts=>parts.some(part=>part.paragraph===paragraph&&part.final));
-    if(target<0)return false;
-    const fragment=pages[target].find(part=>part.paragraph===paragraph&&part.final);
-    pagePositions.set(key,{paragraph,offset:fragment.start});
+    const companion=companionPage(paragraph);
+    if(!companion)return false;
+    const {target,anchor}=companion;
+    translationReturnAnchor=null;
+    pagePositions.set(key,anchor);
     if(index!==target){
       highlighted=null;
       index=target;
@@ -1877,9 +1935,22 @@ function prosePager(view,text,tocPosition,onEnd){
       }else paragraph.textContent=partText;
       content.push(paragraph);
       const paragraphNotes=authored.get(part.paragraph)??[];
+      const translation=publicTranslationAt(view.chapter,part.paragraph);
       if(!part.final){
+        if(!translation&&!paragraphNotes.length)continue;
+        const controls=node('div',null,{class:'link-row'});
+        if(translation){
+          const read=node('button','阅读本段译文',{
+            type:'button',class:'button','data-reader-translation-reference':String(part.paragraph),
+            lang:'zh-CN','aria-label':'阅读第 '+part.paragraph+' 段已公开译文',
+          });
+          read.addEventListener('click',()=>{
+            if(!read.isConnected||paragraph.parentElement!==text)return;
+            revealTranslation({paragraph:part.paragraph},{paragraph:part.paragraph,offset:part.start});
+          });
+          controls.append(read);
+        }
         if(paragraphNotes.length){
-          const controls=node('div',null,{class:'link-row'});
           const selected=paragraphNotes[0];
           const reference=node('button','\u9605\u8bfb\u672c\u6bb5\u4f5c\u8005\u6ce8\u91ca\uff08'+paragraphNotes.length+'\uff09',{
             type:'button',class:'button','data-reader-authored-note-reference':String(part.paragraph),
@@ -1891,8 +1962,9 @@ function prosePager(view,text,tocPosition,onEnd){
               {noteId:selected.id,paragraph:part.paragraph,offset:part.start}:null;
           });
           controls.append(reference);
-          content.push(controls);
+
         }
+        content.push(controls);
         continue;
       }
       function focusOriginalFragment(){
@@ -1901,7 +1973,6 @@ function prosePager(view,text,tocPosition,onEnd){
         paragraph.focus({preventScroll:true});
         paragraph.scrollIntoView({block:'nearest'});
       }
-      const translation=publicTranslationAt(view.chapter,part.paragraph);
       if(translation?.paragraph===part.paragraph){
         const translationAside=node('aside',null,{class:'reader-public-translation',tabindex:'-1',lang:'zh-CN',
           'aria-label':'\u7b2c '+part.paragraph+' \u6bb5\u8bd1\u6587','data-reader-translation':String(part.paragraph)});
@@ -1911,7 +1982,13 @@ function prosePager(view,text,tocPosition,onEnd){
           'aria-label':'\u8fd4\u56de\u7b2c '+part.paragraph+' \u6bb5\u539f\u6587',
         });
         returnOriginal.addEventListener('click',()=>{
-          if(translationAside.parentElement===text&&!translationAside.hidden)focusOriginalFragment();
+          if(translationAside.parentElement!==text||translationAside.hidden)return;
+          if(translationReturnAnchor?.paragraph===part.paragraph){
+            const {paragraph,offset}=translationReturnAnchor;
+            locateParagraph(paragraph,offset);
+            return;
+          }
+          focusOriginalFragment();
         });
         returnControls.append(returnOriginal);
         const translatedText=node('p',null,{lang:translation.language,dir:translation.direction});
@@ -1977,14 +2054,37 @@ function prosePager(view,text,tocPosition,onEnd){
     onEnd(index===pages.length-1);
   }
   function recompute(){
+    const visit=noteReturnAnchor;
+    const priorNote=visit?currentDisclosures.get(visit.noteId):null;
+    const translatedVisit=translationReturnAnchor;
+    const priorTranslation=translatedVisit&&showTranslations
+      ? visibleTranslations.find(aside=>Number(aside.dataset.readerTranslation)===translatedVisit.paragraph):null;
+    const active=document.activeElement;
+    const focusedControl=priorNote?.open&&priorNote.contains(active)
+      ? ['summary','[data-authored-note-return]','[data-authored-note-directory-return]'].find(selector=>active.matches(selector))
+      : null;
     pages=paginateChapter(view.chapter.paragraphs,select.value,currentReaderSettings,{materializeText:false});
-    index=pageAtAnchor(pages,pagePositions.get(key));
+    // The former final fragment can now be a continuation. Keep the exact
+    // opened note or translation in view without replacing the source offset.
+    const companion=priorNote?.open?companionPage(visit.paragraph):priorTranslation?companionPage(translatedVisit.paragraph):null;
+    if(companion){
+      index=companion.target;
+      pagePositions.set(key,companion.anchor);
+    }else index=pageAtAnchor(pages,pagePositions.get(key));
     renderPage();
+    if(companion&&focusedControl){
+      currentDisclosures.get(visit.noteId)?.querySelector(focusedControl)?.focus({preventScroll:true});
+    }else if(companion&&priorTranslation?.contains(active)){
+      const updated=visibleTranslations.find(aside=>Number(aside.dataset.readerTranslation)===translatedVisit.paragraph);
+      const control=active===priorTranslation?updated:updated?.querySelector('[data-reader-translation-return]');
+      control?.focus({preventScroll:true});
+    }
   }
   function move(request){
     const target=Math.max(0,Math.min(pages.length-1,request));
     if(index===target)return false;
     noteReturnAnchor=null;
+    translationReturnAnchor=null;
     index=target;
     recordReading('page_turns',view);
     pagePositions.set(key,pageAnchor(pages,index));
@@ -2021,6 +2121,7 @@ function prosePager(view,text,tocPosition,onEnd){
   function reveal(match,focus=true) {
     translationMatch=null;
     noteReturnAnchor=null;
+    translationReturnAnchor=null;
     highlighted=match;
     const anchor={paragraph:match.paragraph,offset:match.offset};
     pagePositions.set(key,anchor);
@@ -2031,6 +2132,7 @@ function prosePager(view,text,tocPosition,onEnd){
   function locateParagraph(paragraph,offset=0){
     translationMatch=null;
     noteReturnAnchor=null;
+    translationReturnAnchor=null;
     if(!Number.isInteger(paragraph)||paragraph<1||paragraph>view.chapter.paragraphs.length)return;
     if(!Number.isSafeInteger(offset)||offset<0||(offset>0&&offset>=view.chapter.paragraphs[paragraph-1].length))return;
     const anchor={paragraph,offset};
@@ -2054,6 +2156,11 @@ function prosePager(view,text,tocPosition,onEnd){
     const remembered=pagePositions.get(key);
     return remembered&&pageAtAnchor(pages,remembered)===index?remembered:visible;
   }
+  function currentComparisonAnchor(){
+    // Continuous reading has no reliable scroll cursor. Only use a source
+    // position already remembered by an explicit locate or prior navigation.
+    return currentResumeAnchor()??pagePositions.get(key)??null;
+  }
   function rememberChapterEnd(){
     if(select.value==='continuous'&&view.chapter.paragraphs.length){
       pagePositions.set(key,{paragraph:view.chapter.paragraphs.length,offset:0});
@@ -2066,7 +2173,7 @@ function prosePager(view,text,tocPosition,onEnd){
     return (select.value==='continuous'?(anchored??marked):(marked??anchored))
       ?? text.querySelector('[data-paragraph]');
   }
-  return {section,recompute,reveal,revealTranslation,focusResult,locateParagraph,currentAnchor,currentResumeAnchor,readingTarget,rememberChapterEnd};
+  return {section,recompute,reveal,revealTranslation,focusResult,locateParagraph,currentAnchor,currentResumeAnchor,currentComparisonAnchor,readingTarget,rememberChapterEnd};
 }
 
 function render(focus=false) {
@@ -2251,7 +2358,7 @@ function render(focus=false) {
     });
   }
   const search=editionSearchPanel(view,moveToMatch,clearSearchReturn);
-  const panels = [link('返回'+work.title,'#work/'+work.id,'back'),contents,search.panel,revisionPanel(view,pager.currentAnchor,pager.currentResumeAnchor)];
+  const panels = [link('返回'+work.title,'#work/'+work.id,'back'),contents,search.panel,revisionPanel(view,pager.currentResumeAnchor)];
   const sections=chapterSectionNavigation(chapter,text,pager);
   if(sections)panels.splice(2,0,sections);
   if(hasProse)panels.push(pager.section);
@@ -2322,7 +2429,7 @@ function render(focus=false) {
       chapterPrint('reader-print-a5','\u5bfc\u51fa\u672c\u7ae0 A5 \u6253\u5370 HTML','a5'));
   }
   panels.push(nav('章节切换',turns));
-  if(hasProse)panels.push(paragraphComparison(view,pager.currentAnchor));
+  if(hasProse)panels.push(paragraphComparison(view,pager.currentComparisonAnchor));
   if (edition.sample && !next) {
     editionEnd=node('aside',null,{class:'sample-end','aria-labelledby':'reader-sample-ending'});
     editionEnd.hidden=!atEnd;
@@ -2377,6 +2484,15 @@ function render(focus=false) {
   }
   if(chapter.quizzes?.length)panels.push(readerQuizPanel(chapter));
   const exactBinding=isIssueCatalogBinding(bundledIssueBinding,catalog)?bundledIssueBinding:null;
+  if(exactBinding&&chapter.public_audio){
+    const audio=node('section',null,{class:'contents','aria-labelledby':'reader-chapter-audio-heading'});
+    const player=node('audio',null,{controls:'',preload:'none',src:'./chapter-audio.wav','aria-labelledby':'reader-chapter-audio-heading'});
+    const state=node('p',null,{role:'status'});
+    player.addEventListener('error',()=>{state.textContent='音频暂时无法播放，正文仍可正常阅读。';});
+    audio.append(node('h2','本章音频',{id:'reader-chapter-audio-heading'}),
+      node('p','作者为这一章选定的录音。'),player,state);
+    panels.push(audio);
+  }
   if((readerIssueAvailable(edition)||exactBinding)&&chapter.paragraphs.length){
     const returnToDraft=node('button','返回问题卡草稿',{
       type:'button',id:'reader-return-issue-draft',class:'button',hidden:'',
