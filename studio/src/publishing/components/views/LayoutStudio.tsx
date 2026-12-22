@@ -67,6 +67,7 @@ const NOTE_RE = /^注[：:]/;
 
 /** 展示语义：真实摄取区分标题 / 段落 / 诗行组 / 语义块；分隔符与「注：」在排版时识别。 */
 type DisplayKind =
+  | 'heading'
   | 'separator'
   | 'note'
   | 'verse'
@@ -78,6 +79,7 @@ type DisplayKind =
   | 'paragraph';
 
 function displayKind(b: BlockDto): DisplayKind {
+  if (b.kind === 'heading') return 'heading';
   if (b.kind === 'separator') return 'separator';
   if (b.kind === 'verse') return 'verse';
   if (
@@ -101,11 +103,11 @@ function paginate(blocks: BlockDto[], capacity: number): BlockDto[][] {
   let current: BlockDto[] = [];
   let used = 0;
   for (const b of blocks) {
-    if (b.kind === 'heading') continue;
     // 花饰、脚注药丸与语义框的留白折算为等效字符数；诗行按行数放宽。
     const kind = displayKind(b);
     const extra =
       kind === 'separator' ? 40
+        : kind === 'heading' ? 36
         : kind === 'note' ? 24
           : kind === 'verse' ? b.text.split('\n').length * 8
             : kind === 'exercise' || kind === 'knowledge' ? 30
@@ -142,6 +144,14 @@ function renderBlocks(blocks: BlockDto[], dropCap: boolean, indent: number, ment
       {b.text.slice(0, active.start)}{active.link}{b.text.slice(active.end)}
     </> : b.text;
     if (kind === 'separator') return <div className="fleuron" key={i}>— ❖ —</div>;
+    if (kind === 'heading') {
+      const level = b.level;
+      const valid = typeof level === 'number' && Number.isInteger(level) && level >= 1 && level <= 6;
+      const Tag = valid ? (`h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') : 'div';
+      return <Tag key={i} dir="auto" data-authored-preview-heading
+        style={{ fontFamily: 'inherit', fontWeight: 700, fontSize: valid && level <= 2 ? '1.17em' : '1.04em',
+          lineHeight: 1.35, marginBlock: '.55em .25em', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{text}</Tag>;
+    }
     if (kind === 'verse') {
       let verseOffset = 0;
       return (

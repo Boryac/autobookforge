@@ -5,6 +5,8 @@
 //! 从而实现增量构建。
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,25 @@ use crate::ProjectError;
 
 /// 缓存清单文件名。
 pub const CACHE_FILE: &str = "abf-cache.json";
+const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
+const MANIFEST_LIMIT: &str = "cache manifest exceeds the 16 MiB limit";
+
+#[derive(Default)]
+struct ManifestBuffer(Vec<u8>);
+
+impl Write for ManifestBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_MANIFEST_BYTES - self.0.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, MANIFEST_LIMIT));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// 单条缓存记录。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,8 +66,25 @@ impl IncrementalCache {
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(CACHE_FILE);
         let manifest = if path.is_file() {
-            let s = std::fs::read_to_string(&path)?;
-            serde_json::from_str(&s).map_err(|e| ProjectError::Cache(e.to_string()))?
+            let mut file = File::open(path)?;
+            let observed = file.metadata()?;
+            if !observed.is_file() {
+                return Err(ProjectError::Cache("cache manifest is not a regular file".into()));
+            }
+            if observed.len() > MAX_MANIFEST_BYTES as u64 {
+                return Err(ProjectError::Cache(MANIFEST_LIMIT.into()));
+            }
+            let mut bytes = vec![0; observed.len() as usize];
+            file.read_exact(&mut bytes)?;
+            if file.read(&mut [0])? != 0 {
+                let reason = if bytes.len() == MAX_MANIFEST_BYTES {
+                    MANIFEST_LIMIT
+                } else {
+                    "cache manifest changed length during read"
+                };
+                return Err(ProjectError::Cache(reason.into()));
+            }
+            serde_json::from_slice(&bytes).map_err(|e| ProjectError::Cache(e.to_string()))?
         } else {
             CacheManifest {
                 version: 1,
@@ -104,9 +142,10 @@ impl IncrementalCache {
 
     /// 落盘缓存清单。
     pub fn save(&self) -> Result<(), ProjectError> {
-        let s = serde_json::to_string_pretty(&self.manifest)
+        let mut bytes = ManifestBuffer::default();
+        serde_json::to_writer_pretty(&mut bytes, &self.manifest)
             .map_err(|e| ProjectError::Cache(e.to_string()))?;
-        std::fs::write(self.dir.join(CACHE_FILE), s)?;
+        std::fs::write(self.dir.join(CACHE_FILE), bytes.0)?;
         Ok(())
     }
 
@@ -180,6 +219,35 @@ mod tests {
         assert_eq!(c2.entry("ch1").unwrap().fingerprint, fp);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_manifest_is_refused_without_replacing_existing_cache() {
+        let dir = std::env::temp_dir().join(format!("abf-cache-size-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join(CACHE_FILE);
+        struct Cleanup(PathBuf, PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = std::fs::remove_dir(&self.1);
+            }
+        }
+        let _cleanup = Cleanup(path.clone(), dir.clone());
+        let mut cache = IncrementalCache::open(&dir).unwrap();
+        cache.mark("book", "valid", "selected.epub");
+        cache.save().unwrap();
+        let original = std::fs::read(&path).unwrap();
+        // 3 MiB of NULs expand beyond 16 MiB in exact JSON escaping.
+        cache.mark("too-large", "\0".repeat(3 * 1024 * 1024), "unused.epub");
+        assert!(matches!(cache.save(), Err(ProjectError::Cache(reason)) if reason.contains("16 MiB")));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(16 * 1024 * 1024 + 1).unwrap();
+        drop(file);
+        assert!(matches!(IncrementalCache::open(&dir), Err(ProjectError::Cache(reason)) if reason.contains("16 MiB")));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 16 * 1024 * 1024 + 1);
     }
 
     #[test]

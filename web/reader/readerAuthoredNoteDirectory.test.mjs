@@ -127,3 +127,64 @@ test('an open continuation note stays visible when font changes and returns to i
   assert.equal(document.activeElement.textContent,expected.text);
   assert.equal(window.location.hash,'#read/book/edition/chapter');
 });
+
+test('a note explicitly opened from its directory stays available after simulated typography reflow',{
+  skip:jsdom?false:'requires the existing Studio jsdom development dependency',
+},async t=>{
+  const {JSDOM}=requireStudio(jsdom);
+  const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{
+    url:'http://localhost/#read/book/edition/chapter',
+  });
+  const {document}=window;
+  t.after(()=>window.close());
+  const source=Array.from({length:110},(_,i)=>String(i).padStart(3,'0')+' unique reader text. ').join('').trim();
+  const fixture={version:1,authors:[{id:'author',name:'Author'}],works:[{id:'book',title:'Book',author:'author',
+    editions:[{id:'edition',label:'Edition',format:'web',chapters:[{
+      id:'chapter',title:'Chapter',paragraphs:[source],
+      annotations:[{id:'exact',paragraph:1,label:'Directory note',text:'EXACT DIRECTORY COMMENT'}],
+    }]}]}]};
+  for(const [key,value] of Object.entries({
+    window,document,localStorage:window.localStorage,fetch:async()=>new Response(JSON.stringify(fixture)),
+  })){
+    const saved=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(saved)Object.defineProperty(globalThis,key,saved);else delete globalThis[key];});
+  }
+  Object.defineProperty(window.HTMLElement.prototype,'scrollIntoView',{value(){}});
+  const ready=new Promise(resolve=>{
+    const observer=new window.MutationObserver(()=>{
+      if(document.querySelector('[data-reader-authored-note-directory]')){observer.disconnect();resolve();}
+    });
+    observer.observe(document.querySelector('#view'),{childList:true,subtree:true});
+  });
+  await import('./app.mjs?directory-note-font');
+  await ready;
+  const profile=document.querySelector('.pager select');
+  profile.value='compact';profile.dispatchEvent(new window.Event('change'));
+  const directory=document.querySelector('[data-reader-authored-note-directory]');
+  directory.open=true;
+  const exact=directory.querySelector('[data-reader-authored-note-jump="exact"]');
+  exact.click();
+  const initial=paginateChapter([source],'compact',{}).flat().find(part=>part.final);
+  const reflowed=paginateChapter([source],'compact',{font:28}).flat();
+  assert.ok(reflowed.some(part=>part.start<=initial.start&&initial.start<part.end&&!part.final));
+  assert.equal(document.activeElement.tagName,'SUMMARY');
+  assert.match(document.activeElement.parentElement.textContent,/EXACT DIRECTORY COMMENT/);
+  const font=document.querySelector('#font');
+  font.value='28';font.dispatchEvent(new window.Event('input'));
+  const open=document.querySelector('.prose .authored-note[open]');
+  assert.ok(open,'the exact selected note must not disappear when its old page stops being final');
+  assert.match(open.textContent,/EXACT DIRECTORY COMMENT/);
+  assert.equal(document.activeElement,open.querySelector('summary'));
+  font.focus();
+  font.value='19';font.dispatchEvent(new window.Event('input'));
+  assert.equal(document.activeElement,font,'changing settings must not pull focus off its slider');
+  assert.match(document.querySelector('.prose .authored-note[open]').textContent,/EXACT DIRECTORY COMMENT/);
+  font.value='28';font.dispatchEvent(new window.Event('input'));
+  assert.equal(document.activeElement,font);
+  document.querySelector('.prose .authored-note[open] [data-authored-note-return]').click();
+  assert.equal(document.activeElement.dataset.paragraph,'1');
+  assert.equal(document.activeElement.textContent,reflowed.find(part=>part.final).text,
+    'directory had no prior source fragment; return to the corresponding current final fragment');
+  assert.equal(window.location.hash,'#read/book/edition/chapter');
+});

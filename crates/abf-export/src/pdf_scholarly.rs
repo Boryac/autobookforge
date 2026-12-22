@@ -30,6 +30,10 @@ fn term_in_scope(term: &str) -> bool {
         && term.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || matches!(c, '\u{4e00}'..='\u{9fff}'))
 }
 
+fn ascii_word_continuation(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
 impl PreparedIndex {
     pub(super) fn new(book: &Book, settings: &LayoutSettings) -> Result<Self, ExportError> {
         let plan = compile_scholarly(book).map_err(|e| ExportError::Layout(e.to_string()))?;
@@ -66,7 +70,7 @@ impl PreparedIndex {
                     return Err(layout_error("marks require source-anchored visible prose without translation"));
                 }
                 let mut pieces = Vec::new();
-                for run in &compiled.source {
+                for (run_index, run) in compiled.source.iter().enumerate() {
                     match run {
                         Run::Text(text) => pieces.push(Piece::Text(text.clone())),
                         Run::IndexMarker(occurrence) => {
@@ -78,8 +82,14 @@ impl PreparedIndex {
                             let Some(prefix) = left.strip_suffix(term) else {
                                 return Err(layout_error("mark does not match its exact visibly preceding term"));
                             };
-                            if term.starts_with(|c: char| c.is_ascii_alphanumeric())
-                                && prefix.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+                            let right_continues = matches!(
+                                compiled.source.get(run_index + 1),
+                                Some(Run::Text(right)) if right.starts_with(ascii_word_continuation)
+                            );
+                            if (term.starts_with(ascii_word_continuation)
+                                && prefix.ends_with(ascii_word_continuation))
+                                || (term.ends_with(ascii_word_continuation) && right_continues)
+                            {
                                 return Err(layout_error("marked ASCII term must be a complete word or phrase"));
                             }
                             if !prefix.is_empty() { pieces.push(Piece::Text(prefix.to_owned())); }
@@ -177,6 +187,50 @@ mod tests {
         }
         book.chapters[0].blocks[0].text = "Windy[[idx:Wind]].".into();
         assert!(PreparedIndex::new(&book, &settings).is_err());
+    }
+
+    #[test]
+    fn scholarly_pdf_index_holds_ascii_substrings_at_both_word_edges() {
+        let settings = LayoutSettings::default();
+        let fixture = |text: &str| {
+            let mut book = Book::new(BookMeta::default());
+            let mut chapter = Chapter::new("one", "One");
+            chapter.push(Block::paragraph(text).with_span(Span::new(0, text.len())));
+            book.push(chapter);
+            book
+        };
+        for text in [
+            "Wind[[idx:Wind]]mill.",
+            "Wind[[idx:Wind]]_mill.",
+            "_Wind[[idx:Wind]].",
+            "IceWind[[idx:Wind]].",
+        ] {
+            let original = fixture(text);
+            assert!(PreparedIndex::new(&original, &settings).is_err(), "{text:?}");
+            assert_eq!(original, fixture(text));
+        }
+        for text in [
+            "Wind[[idx:Wind]], and a second reference.",
+            "A Wind force[[idx:Wind force]] description.",
+            "古松风[[idx:松风]]入窗。",
+        ] {
+            let original = fixture(text);
+            let proof = PreparedIndex::new(&original, &settings).unwrap();
+            assert_eq!(proof.ordered.len(), 1);
+            let visible: String = proof
+                .block(0, 0)
+                .unwrap()
+                .iter()
+                .map(|piece| match piece {
+                    Piece::Text(text) | Piece::Term { text, .. } => text.as_str(),
+                })
+                .collect();
+            let (prefix, marker) = text.split_once("[[idx:").unwrap();
+            let (_, suffix) = marker.split_once("]]").unwrap();
+            assert_eq!(visible, format!("{prefix}{suffix}"));
+            assert!(proof.append_measured_pages("BODY".into(), b"[1,1]", false).is_ok());
+            assert_eq!(original, fixture(text));
+        }
     }
 }
 

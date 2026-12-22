@@ -1,4 +1,9 @@
 /* Authored roster stays group -> name -> role in DOM and without CSS. */
+div[class^="abf-indent-"]:not(.abf-vertical) {
+  box-sizing: border-box;
+  padding-inline: .85rem;
+  padding-inline: clamp(.85rem, 3vw, 1.5rem);
+}
 .abf-cast-roster { max-width: 39em; margin: 2em auto; padding-inline: .8em; text-align: start; }
 .abf-cast-roster h1 { margin: 0 0 1.2em; font-size: 1.65em; text-indent: 0; }
 .abf-cast-group { padding-block: .8em; border-block-start: thin solid currentColor; }
@@ -7,14 +12,17 @@
 .abf-cast-group li + li { margin-block-start: .45em; }
 .abf-cast-name, .abf-cast-role { margin: 0; text-indent: 0; overflow-wrap: anywhere; }
 .abf-cast-name { font-weight: 600; }
-@media screen and (min-width: 44em) {
-  @supports (display: grid) {
-    .abf-cast-group {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr);
-      gap: 1.2em;
-      align-items: baseline;
+@media screen {
+  @supports (display: grid) and (container-type: inline-size) {
+    .abf-cast-roster { container: abf-cast-measure / inline-size; }
+    @container abf-cast-measure (min-width: 36em) {
+      .abf-cast-group {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr);
+        gap: 1.2em;
+        align-items: baseline;
+      }
+      .abf-cast-group h2 { min-width: 0; overflow-wrap: anywhere; }
     }
-    .abf-cast-group h2 { min-width: 0; overflow-wrap: anywhere; }
   }
 }

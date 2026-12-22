@@ -88,8 +88,13 @@ function fitCover(svg: string): string {
 }
 
 /** 引擎视觉预览：封面 / 卷首 / 章头 SVG + 样式表。 */
-function useVisualPreview(title: string, genre: string | null, palette: number): VisualPreviewDto | null {
-  return useCachedResource(`visual|${title}|${genre ?? ''}|${palette}`, () => api.visualPreview(title, genre, palette));
+function useVisualPreview(title: string, genre: string | null, palette: number) {
+  const scope = JSON.stringify(['cover-art', title, genre, palette]);
+  const result = useCachedResource(scope, async (): Promise<{ scope: string; preview: VisualPreviewDto | null }> => {
+    try { return { scope, preview: await api.visualPreview(title, genre, palette) }; }
+    catch { return { scope, preview: null }; }
+  });
+  return { preview: result?.scope === scope ? result.preview : null, pending: result?.scope !== scope };
 }
 
 function Seal({ lines, style }: { lines: string[]; style?: React.CSSProperties }) {
@@ -106,9 +111,10 @@ function Seal({ lines, style }: { lines: string[]; style?: React.CSSProperties }
 }
 
 export function CoverContext() {
-  const { t, ast, options, setOptions, toast } = useStudio();
+  const { t, lang, ast, options, setOptions, toast } = useStudio();
+  const copy = (zh: string, en: string) => lang === 'en' ? en : zh;
   const [cover, setCover] = coverStore.use();
-  const preview = useVisualPreview(ast?.title ?? '', options.art_direction, options.palette);
+  const { preview, pending } = useVisualPreview(ast?.title ?? '', options.art_direction, options.palette);
 
   return (
     <>
@@ -145,7 +151,7 @@ export function CoverContext() {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
           {ART_DIRECTIONS.map((a) => (
             <button
-              key={a.genre}
+              key={a.genre} type="button" aria-pressed={options.art_direction === a.genre}
               className={`tag-pill ${options.art_direction === a.genre ? 'active' : ''}`}
               style={{ justifyContent: 'center', padding: '8px 6px' }}
               onClick={() => { setOptions({ art_direction: a.genre }); toast(t('toast_motif', { g: t(a.label) }), '#F04438'); }}
@@ -160,34 +166,41 @@ export function CoverContext() {
         <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 6 }}>{t('cov_palette')}</div>
         <div className="palette-grid">
           {ENGINE_PALETTES.map(([bg, fg, accent, label], idx) => (
-            <div key={label} className={`pal-card ${options.palette === idx ? 'active' : ''}`} title={t(label)} onClick={() => { setOptions({ palette: idx }); setCover({ ripple: { color: accent, key: Date.now() } }); }}>
-              <div className="pal-swatch"><span style={{ flex: 2, background: bg }} /><span style={{ flex: 2, background: fg }} /><span style={{ flex: 1, background: accent }} /></div>
+            <button key={label} type="button" className={`pal-card ${options.palette === idx ? 'active' : ''}`}
+              aria-pressed={options.palette === idx} onClick={() => { setOptions({ palette: idx }); setCover({ ripple: { color: accent, key: Date.now() } }); }}>
+              <span className="pal-swatch" aria-hidden><span style={{ flex: 2, background: bg }} /><span style={{ flex: 2, background: fg }} /><span style={{ flex: 1, background: accent }} /></span>
               {t(label)}
-            </div>
+            </button>
           ))}
         </div>
       </div>
 
-      {preview && (
-        <div className="stagger-item" style={stagger(5, { marginTop: 14 })}>
-          <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 6 }}>{t('cov_asset_kit')}</div>
-          <div style={{ borderRadius: 9, overflow: 'hidden', border: '1px solid var(--border-strong)', background: '#fff', padding: 6 }}>
-            <div className="engine-art" style={{ height: 58 }} dangerouslySetInnerHTML={{ __html: fitCover(preview.chapter_banner_svg) }} />
-            <div style={{ fontSize: 10.5, color: 'var(--slate)', marginTop: 5, display: 'flex', justifyContent: 'space-between' }}>
-              <span>{t('cov_vol_opening')}</span>
-              <span className="mono">{preview.sheet.motif}</span>
-            </div>
-          </div>
-        </div>
-      )}
+      <section className="stagger-item" aria-label={t('cov_asset_kit')} style={stagger(5, { marginTop: 14 })}>
+        <h3 style={{ fontSize: 11.5, margin: '0 0 6px' }}>{t('cov_asset_kit')}</h3>
+        {preview ? <>
+          <p className="mono">{preview.sheet.motif}</p>
+          <figure style={{ margin: '0 0 10px' }}>
+            <div className="engine-art" style={{ height: 88 }} aria-hidden
+              dangerouslySetInnerHTML={{ __html: preview.volume_opening_svg }} />
+            <figcaption>{copy('卷首预览', 'Volume opening preview')}</figcaption>
+          </figure>
+          <figure style={{ margin: 0 }}>
+            <div className="engine-art" style={{ height: 58 }} aria-hidden
+              dangerouslySetInnerHTML={{ __html: preview.chapter_banner_svg }} />
+            <figcaption>{t('cov_vol_opening')}</figcaption>
+          </figure>
+        </> : <p role="status">{pending
+          ? copy('正在生成当前风格的预览。', 'Preparing artwork for the current direction.')
+          : copy('当前风格的预览不可用。', 'Artwork for the current direction is unavailable.')}</p>}
+      </section>
     </>
   );
 }
 
 export function CoverCanvas() {
-  const { t, ast, options, setView, busy, report } = useStudio();
+  const { t, lang, ast, options, setView, busy, currentExportReport } = useStudio();
   const [cover, setCover] = coverStore.use();
-  const preview = useVisualPreview(ast?.title ?? '', options.art_direction, options.palette);
+  const { preview, pending } = useVisualPreview(ast?.title ?? '', options.art_direction, options.palette);
   const [tilting, setTilting] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const mockRef = useRef<HTMLDivElement>(null);
@@ -307,7 +320,7 @@ export function CoverCanvas() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--slate)', marginTop: 7 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Droplet size={14} /> {t('cov_motif')}</span>
             <span className="mono" style={{ color: seal }}>
-              {preview ? preview.sheet.motif : t('ov_awaiting')}
+              {preview ? preview.sheet.motif : (pending ? t('ov_awaiting') : lang === 'en' ? 'Unavailable' : '不可用')}
             </span>
           </div>
           <div className="mono" style={{ marginTop: 7, paddingTop: 7, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10.5 }}>
@@ -372,7 +385,7 @@ export function CoverCanvas() {
         <div className="mono stagger-item" style={stagger(4, { fontSize: 11, color: 'var(--slate-light)', marginTop: 6 })}>
           {t('cov_style_sheet', { name: preview.sheet.name, motif: preview.sheet.motif, accent: preview.sheet.accent })}
           <span style={{ color: seal }}> ■</span>
-          {report ? ` • ${report.cover ?? ''}` : ''}
+          {currentExportReport ? ` • ${currentExportReport.cover ?? ''}` : ''}
         </div>
       )}
     </>

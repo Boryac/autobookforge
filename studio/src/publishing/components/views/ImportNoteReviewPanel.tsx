@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { BookAst } from '../../types';
 import { previewImportNoteReview, type AtxNoteReview, type NoteLocator } from '../../core/importNoteReview';
 
@@ -6,7 +7,7 @@ export function ImportNoteReviewPanel({ book, report, copy, locate }: {
   copy: (zh: string, en: string) => string;
   locate: (position: NoteLocator) => void;
 }) {
-  const result = previewImportNoteReview(book, report);
+  const result = useMemo(() => previewImportNoteReview(book, report), [book, report]);
   return <details open style={{ margin: '10px 0' }}>
     <summary>{copy('\u6ce8\u91ca\u5f15\u7528\u6838\u5bf9\uff08\u53ea\u8bfb\uff09', 'Numeric note review (read-only)')}</summary>
     {!result ? <p>{copy('\u6682\u65e0\u53ef\u9760\u7684\u6ce8\u91ca\u6838\u5bf9\u7ed3\u679c\u3002', 'Note review is unavailable for this import.')}</p> : <>
@@ -21,6 +22,23 @@ export function ImportNoteReviewPanel({ book, report, copy, locate }: {
               `Source chapter ${position.sourceChapterIndex + 1}, block ${position.blockIndex + 1}: note ${position.noteId}`)}
           </button>
         </li>)}</ul>}
+      {result.duplicates.state === 'held' && <p role="status">{copy(
+        '无法核对重复定义的位置；未显示该项结果。', 'Duplicate definition evidence could not be verified; no duplicate locations are shown.',
+      )}</p>}
+      {result.duplicates.state === 'ready' && <section aria-label={copy('重复编号的注释定义', 'Repeated note definitions')}>
+        <p>{copy(`报告记录 ${result.duplicates.count} 处重复编号的注释定义。`,
+          `Report lists ${result.duplicates.count} repeated numeric note definitions.`)}</p>
+        {(result.duplicates.partial || result.duplicates.count > result.duplicates.rows.length) && <p>{copy(
+          '只显示已核对的有限位置，不代表完整覆盖。', 'Only bounded verified locations are shown; coverage may be incomplete.',
+        )}</p>}
+        {result.duplicates.rows.length > 0 && <ul>{result.duplicates.rows.map(row =>
+          <li key={`${row.sourceChapterIndex}:${row.repeatBlockIndex}`}>
+            <code>{row.marker}</code>{' '}{copy(
+              `原顺序第 ${row.sourceChapterIndex + 1} 章：首次定义在第 ${row.firstBlockIndex + 1} 块，重复定义在第 ${row.repeatBlockIndex + 1} 块。`,
+              `Source chapter ${row.sourceChapterIndex + 1}: first definition in block ${row.firstBlockIndex + 1}; repeat in block ${row.repeatBlockIndex + 1}.`,
+            )}
+          </li>)}</ul>}
+      </section>}
     </>}
     <p>{copy('\u4ec5\u68c0\u67e5\u63d0\u53d6\u6587\u672c\u4e2d\u7684\u6570\u5b57\u6ce8\u91ca\u6807\u8bb0\uff0c\u4e0d\u4fee\u6539\u539f\u6587\u6216\u94fe\u63a5\u3002',
       'Checks numeric markers in extracted text only. The manuscript and links are not changed.')}</p>

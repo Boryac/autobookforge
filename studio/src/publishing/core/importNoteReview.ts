@@ -6,6 +6,13 @@ export interface AtxNoteLocation {
   normalized_block_utf8?: { start: number; end: number };
 }
 
+export interface AtxDuplicateDefinitionLocation {
+  first_block_index: number;
+  block_index: number;
+  note_id: number;
+  normalized_block_utf8: { start: number; end: number };
+}
+
 export interface AtxNoteReview {
   chapter_count: number;
   relink_generation?: number;
@@ -19,6 +26,9 @@ export interface AtxNoteReview {
       coverage_limited: boolean;
       locations_truncated: boolean;
       ids_truncated: boolean;
+      duplicate_explicit_definition_count?: number;
+      duplicate_explicit_definition_locations?: AtxDuplicateDefinitionLocation[];
+      duplicate_definition_locations_truncated?: boolean;
     };
   }[];
 }
@@ -41,6 +51,79 @@ export interface NoteLocator {
 
 const MAX_LOCATORS = 24;
 const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
+
+interface DuplicateDefinition {
+  sourceChapterIndex: number;
+  firstBlockIndex: number;
+  repeatBlockIndex: number;
+  noteId: number;
+  marker: string;
+}
+type DuplicateEvidence =
+  | { state: 'legacy' | 'held' }
+  | { state: 'ready'; count: number; rows: DuplicateDefinition[]; partial: boolean };
+
+function explicitDefinition(text: string) {
+  const marker = /^\[\^([0-9]+)\]/.exec(text);
+  if (!marker) return null;
+  const id = Number(marker[1]);
+  // Match the exact ASCII prefix emitted by the native u32 parser, with a
+  // real body even when the optional colon is absent.
+  const body = text.slice(marker[0].length).replace(/^\p{White_Space}+/u, '').replace(/^[:：]/u, '')
+    .replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+  if (!integer(id) || id > 0xffffffff || !body) return null;
+  return { marker: marker[0], id };
+}
+
+function duplicateEvidence(book: BookAst, report: AtxNoteReview): DuplicateEvidence {
+  const rows: DuplicateDefinition[] = [];
+  let count = 0;
+  let supplied = 0;
+  let partial = report.chapters.length < report.chapter_count;
+  for (const [index, row] of report.chapters.entries()) {
+    const d = row.diagnostics;
+    const total = d.duplicate_explicit_definition_count;
+    const locations = d.duplicate_explicit_definition_locations;
+    const truncated = d.duplicate_definition_locations_truncated;
+    if (total === undefined && locations === undefined && truncated === undefined) continue;
+    if (total === undefined || !integer(total) || !Array.isArray(locations) || typeof truncated !== 'boolean'
+      || locations.length !== Math.min(total, 64) || truncated !== (total > 64)
+      || d.coverage_limited && total !== 0) return { state: 'held' };
+    supplied++;
+    count += total;
+    if (!integer(count)) return { state: 'held' };
+    partial ||= d.coverage_limited || truncated;
+    if (d.coverage_limited) continue;
+    const blocks = book.chapters[index].blocks;
+    if (blocks.length > 4096 || blocks.reduce((n, block) => n + block.text.length, 0) > 2 * 1024 * 1024) return { state: 'held' };
+    const firsts = new Map<number, number>();
+    let actualCount = 0;
+    const repeats: { first: number; repeat: number; noteId: number; marker: string }[] = [];
+    for (const [blockIndex, { text }] of blocks.entries()) {
+      const found = explicitDefinition(text);
+      if (!found) continue;
+      const first = firsts.get(found.id);
+      if (first === undefined) firsts.set(found.id, blockIndex);
+      else {
+        actualCount++;
+        if (repeats.length < 64) repeats.push({ first, repeat: blockIndex, noteId: found.id, marker: found.marker });
+      }
+    }
+    // Verify each furnished pair against this exact extracted draft and validate
+    // the native repeat token's UTF-8 span (the leading ASCII token has byte==unit length).
+    for (const [i, item] of locations.entries()) {
+      const expected = repeats[i];
+      const span = item?.normalized_block_utf8;
+      if (!expected || !span || item.note_id !== expected.noteId
+        || item.first_block_index !== expected.first || item.block_index !== expected.repeat
+        || span.start !== 0 || span.end !== expected.marker.length || span.end > 32) return { state: 'held' };
+      if (rows.length < MAX_LOCATORS) rows.push({ sourceChapterIndex: index, firstBlockIndex: expected.first,
+        repeatBlockIndex: expected.repeat, noteId: expected.noteId, marker: expected.marker });
+    }
+    if (actualCount !== total || repeats.length !== locations.length) return { state: 'held' };
+  }
+  return supplied ? { state: 'ready', count, rows, partial: partial || supplied !== report.chapters.length } : { state: 'legacy' };
+}
 
 export function previewImportNoteReview(book: BookAst, report: AtxNoteReview | null) {
   if (!report || report.chapter_count !== book.chapters.length || !Array.isArray(report.chapters)
@@ -86,7 +169,7 @@ export function previewImportNoteReview(book: BookAst, report: AtxNoteReview | n
       } catch { /* no exact location on malformed or shifted offsets */ }
     }
   }
-  return { unresolved, partial, checkedChapters: report.chapters.length, locators };
+  return { unresolved, partial, checkedChapters: report.chapters.length, locators, duplicates: duplicateEvidence(book, report) };
 }
 
 export interface ImportNoteRelinkChoice {

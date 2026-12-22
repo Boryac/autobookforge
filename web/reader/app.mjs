@@ -1941,8 +1941,8 @@ function prosePager(view,text,tocPosition,onEnd){
         });
         button.addEventListener('click',()=>{
           if(!button.isConnected||!directory.open||!locateCompanionPage(paragraph))return;
-          noteReturnAnchor=null;
-          openAuthoredDisclosure(note.id);
+          // Directory visits retain the exact companion, but did not start in a prose fragment.
+          noteReturnAnchor=openAuthoredDisclosure(note.id)?{noteId:note.id,paragraph,offset:null}:null;
         });
         directoryEntries.set(note.id,{button,directory});
         item.append(button);entries.append(item);
@@ -1982,6 +1982,7 @@ function prosePager(view,text,tocPosition,onEnd){
     if(!disclosure.open){
       disclosureWasOpen.set(disclosure,true);
       disclosure.open=true;
+      recordReading('authored_note_opens',view);
     }
     summary.focus({preventScroll:true});
     summary.scrollIntoView({block:'nearest'});
@@ -2109,8 +2110,11 @@ function prosePager(view,text,tocPosition,onEnd){
           if(!details.isConnected||!details.open||currentDisclosures.get(note.id)!==details||paragraph.parentElement!==text)return;
           if(noteReturnAnchor?.noteId===note.id){
             const {paragraph,offset}=noteReturnAnchor;
-            locateParagraph(paragraph,offset);
-            return;
+            if(offset!==null){
+              locateParagraph(paragraph,offset);
+              return;
+            }
+            noteReturnAnchor=null;
           }
           focusOriginalFragment();
         });
@@ -2121,6 +2125,7 @@ function prosePager(view,text,tocPosition,onEnd){
           if(!details.isConnected||!details.open||currentDisclosures.get(note.id)!==details)return;
           const entry=directoryEntries.get(note.id);
           if(!entry?.button.isConnected||!entry.directory.contains(entry.button))return;
+          if(noteReturnAnchor?.noteId===note.id&&noteReturnAnchor.offset===null)noteReturnAnchor=null;
           entry.directory.open=true;
           entry.button.focus({preventScroll:true});
           entry.button.scrollIntoView({block:'nearest'});

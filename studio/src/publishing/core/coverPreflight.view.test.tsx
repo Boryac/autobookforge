@@ -2,11 +2,11 @@
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { CoverCanvas } from '../components/views/CoverForge';
+import { CoverCanvas, CoverContext } from '../components/views/CoverForge';
 import { PreflightCanvas } from '../components/views/Preflight';
 import { StudioProvider, useStudio } from '../state/store';
 import { api } from '../ipc';
-import type { BookAst, BuildReportDto, PreflightReport } from '../types';
+import type { BookAst, BuildReportDto, PreflightReport, VisualPreviewDto } from '../types';
 
 vi.mock('../ipc', async original => ({ ...await original<typeof import('../ipc')>(), isTauri: () => true }));
 vi.mock('../components/fx', () => ({
@@ -124,6 +124,68 @@ it('shows unset, exact entered, legacy and invalid ISBN only as metadata, and do
     host.remove();
     build.mockRestore();
     check.mockRestore();
+    env.IS_REACT_ACT_ENVIRONMENT = prior;
+  }
+});
+
+
+it('scopes both cover art surfaces to the exact current request and identifies the actual kit components', async () => {
+  const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prior = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  const alt = { ...baseline, title: 'Alternate title' };
+  function kit(id: string): VisualPreviewDto {
+    const svg = (name: string) => `<svg xmlns="http://www.w3.org/2000/svg" data-kit="${name}"><text>${name}</text></svg>`;
+    return { sheet: { name: id, motif: id, background: '#fff', foreground: '#000', accent: '#faa',
+      display_family: 'serif', body_family: 'serif', line_weight: 1, density: 1 },
+      cover_svg: svg(id + '-cover'), volume_opening_svg: svg(id + '-volume'), chapter_banner_svg: svg(id + '-banner') };
+  }
+  let resolveOld!: (preview: VisualPreviewDto) => void;
+  let resolveCurrent!: (preview: VisualPreviewDto) => void;
+  const old = new Promise<VisualPreviewDto>(resolve => { resolveOld = resolve; });
+  const current = new Promise<VisualPreviewDto>(resolve => { resolveCurrent = resolve; });
+  const preview = vi.spyOn(api, 'visualPreview').mockImplementation(async (title, _genre, palette) => {
+    if (palette === 2) return title === alt.title ? current : old;
+    if (palette === 3) throw new Error('engine unavailable');
+    return kit('initial');
+  });
+  function Harness() {
+    const { loadAst, setAst, setLang } = useStudio();
+    useEffect(() => { loadAst(baseline); setLang('en'); }, [loadAst, setLang]);
+    return <><CoverContext /><CoverCanvas /><button onClick={() => setAst(alt)}>Revise title</button></>;
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const assets = () => host.querySelector('[aria-label="Asset Kit"]')!;
+  const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label)!;
+  const click = (name: string) => act(async () => { button(name).click(); });
+  try {
+    await act(async () => root.render(<StudioProvider><Harness /></StudioProvider>));
+    expect(assets().querySelector('figure [data-kit="initial-volume"]')).not.toBeNull();
+    expect([...assets().querySelectorAll('figcaption')].map(node => node.textContent)).toEqual(['Volume opening preview', 'Chapter Banner']);
+    expect(host.querySelector('.jacket-front [data-kit="initial-volume"]')).not.toBeNull();
+
+    await click('Azure');
+    expect(button('Azure').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Paper').getAttribute('aria-pressed')).toBe('false');
+    expect(host.querySelector('[data-kit^="initial"]')).toBeNull();
+    expect(assets().textContent).toContain('Preparing artwork for the current direction.');
+    await click('Revise title');
+    expect(preview.mock.calls.some(([title, , palette]) => title === alt.title && palette === 2)).toBe(true);
+    await act(async () => resolveOld(kit('obsolete')));
+    expect(host.querySelector('[data-kit^="obsolete"]')).toBeNull();
+    await act(async () => resolveCurrent(kit('current')));
+    expect(assets().querySelector('figure [data-kit="current-volume"]')).not.toBeNull();
+    expect(assets().querySelector('figure [data-kit="current-banner"]')).not.toBeNull();
+    expect(host.querySelector('.jacket-front [data-kit="current-volume"]')).not.toBeNull();
+
+    await click('Terra');
+    expect(assets().textContent).toContain('Artwork for the current direction is unavailable.');
+    expect(host.querySelector('[data-kit^="current"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    preview.mockRestore();
     env.IS_REACT_ACT_ENVIRONMENT = prior;
   }
 });

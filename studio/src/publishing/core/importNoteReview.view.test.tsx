@@ -268,3 +268,66 @@ it.each(['different draft', 'unmounted'] as const)('cannot load a delayed confir
     scope.IS_REACT_ACT_ENVIRONMENT = priorAct;
   }
 });
+
+
+it('shows only exact native duplicate definition positions as read-only evidence, independently of unresolved links', async () => {
+  const scope = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  scope.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+  const duplicates = { ...manuscript, total_blocks: 4, chapters: [
+    { ...manuscript.chapters[0], blocks: [...manuscript.chapters[0].blocks,
+      { kind: 'paragraph' as const, text: '[^01]  First body' }, { kind: 'paragraph' as const, text: '[^1]: Repeated body' }] },
+    manuscript.chapters[1],
+  ] };
+  const locations = [{ first_block_index: 1, block_index: 2, note_id: 1, normalized_block_utf8: { start: 0, end: 4 } }];
+  const valid: AtxNoteReview = { ...note_review, chapters: note_review.chapters.map((row, index) => ({
+    ...row, diagnostics: { ...row.diagnostics, duplicate_explicit_definition_count: index === 0 ? 1 : 0,
+      duplicate_explicit_definition_locations: index === 0 ? locations : [], duplicate_definition_locations_truncated: false },
+  })) };
+  const malformed = { ...valid, chapters: [
+    { ...valid.chapters[0], diagnostics: { ...valid.chapters[0].diagnostics,
+      duplicate_explicit_definition_locations: [{ ...locations[0], first_block_index: 0 }] } },
+    valid.chapters[1],
+  ] };
+  const falseZero = { ...valid, chapters: [
+    { ...valid.chapters[0], diagnostics: { ...valid.chapters[0].diagnostics,
+      duplicate_explicit_definition_count: 0, duplicate_explicit_definition_locations: [] } },
+    valid.chapters[1],
+  ] };
+  expect(previewImportNoteReview(duplicates, valid)?.duplicates).toMatchObject({ state: 'ready', count: 1, partial: false });
+  expect(previewImportNoteReview(duplicates, note_review)?.duplicates).toEqual({ state: 'legacy' });
+  expect(previewImportNoteReview(duplicates, falseZero)?.duplicates).toEqual({ state: 'held' });
+  expect(previewImportNoteReview(duplicates, malformed)).toMatchObject({ unresolved: 1, duplicates: { state: 'held' } });
+  const call = vi.mocked(invoke);
+  call.mockResolvedValue({ manuscript: duplicates, note_review: valid });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(() => root.render(<StudioProvider><Harness /></StudioProvider>));
+    await act(() => {
+      const field = host.querySelector<HTMLInputElement>('form input')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'C:/fixtures/repeated.md');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(() => host.querySelector<HTMLInputElement>('#import-atx-headings')!.click());
+    await act(() => host.querySelector<HTMLInputElement>('#import-atx-note-review')!.click());
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    const row = host.querySelector('section[aria-label="Repeated note definitions"], section[aria-label="\u91cd\u590d\u7f16\u53f7\u7684\u6ce8\u91ca\u5b9a\u4e49"]')!;
+    expect(row).not.toBeNull();
+    expect(row.querySelector('p')?.textContent).toContain('1');
+    expect(row.querySelector('li code')?.textContent).toBe('[^1]');
+    expect(row.querySelector('li')?.textContent).toContain('2');
+    expect(row.querySelector('li')?.textContent).toContain('3');
+    expect(row.querySelector('button')).toBeNull();
+    expect(host.querySelector('button[aria-controls="import-chapter-preview"]')).not.toBeNull();
+    expect(host.querySelector('#active-book')?.textContent).toBe('');
+    expect(call.mock.calls.filter(([cmd]) => cmd === 'ingest_book')).toHaveLength(1);
+    expect(call.mock.calls.some(([cmd]) => String(cmd).includes('relink'))).toBe(false);
+  } finally {
+    await act(() => root.unmount());
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+    call.mockReset();
+    host.remove();
+    scope.IS_REACT_ACT_ENVIRONMENT = false;
+  }
+});

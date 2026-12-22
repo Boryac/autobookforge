@@ -55,6 +55,8 @@ class CastfolioLayoutTest(unittest.TestCase):
                 for name in same:
                     self.assertEqual(cand.read("EPUB/"+name), ctrl.read("EPUB/"+name))
                 self.assertIn(b".abf-cast-group", cand.read("EPUB/style/main.css"))
+                self.assertIn(b"@container abf-cast-measure (min-width: 36em)", cand.read("EPUB/style/main.css"))
+                self.assertIn(b"padding-inline: clamp(.85rem, 3vw, 1.5rem);", cand.read("EPUB/style/main.css"))
                 self.assertNotIn(b".abf-cast-group", ctrl.read("EPUB/style/main.css"))
                 leaf = ET.fromstring(cand.read("EPUB/"+CASTFOLIO_PATH))
                 self.assertEqual(leaf.attrib[f"{{{EPUB}}}prefix"], "z3998: "+CASTFOLIO_VOCAB)
