@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
+import {readVerifiedBundledCatalog} from './catalog.mjs';
+import {verifyReaderCommentChecklist} from './feedback.mjs';
 
 const requireStudio=createRequire(new URL('../../studio/package.json',import.meta.url));
 let jsdom;
@@ -182,4 +184,94 @@ test('closing an exact local checklist forgets revealed text and supersedes a pe
   assert.doesNotMatch(panel.textContent,/SYNTHETIC FRESH COMMENT/);
   assert.equal(document.activeElement,input);
   assert.equal(window.location.hash,'#read/book/edition/chapter');
+});
+
+test('handoff contains only selected bound comments and resets text consent after selection changes', {
+  skip:jsdom?false:'requires the existing Studio jsdom development dependency',
+},async t=>{
+  const {JSDOM}=requireStudio(jsdom);
+  const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{
+    url:'http://localhost/#read/book/edition/chapter',
+  });
+  const {document}=window;
+  t.after(()=>window.close());
+  const fixture={version:1,authors:[{id:'author',name:'Author'}],works:[{id:'book',title:'Book',author:'author',
+    editions:[{id:'edition',label:'Edition',format:'web',sample:false,chapters:[
+      {id:'chapter',title:'One',paragraphs:['ORIGINAL PROSE ONE']},
+      {id:'later',title:'Two',paragraphs:['ORIGINAL PROSE TWO']},
+    ]}]}]};
+  const raw=JSON.stringify(fixture),digest=createHash('sha256').update(raw).digest('hex');
+  const meta=document.createElement('meta');
+  meta.name='abf-reader-catalog-sha256';meta.content=digest;document.head.append(meta);
+  let fetches=0;
+  for(const [key,value] of Object.entries({
+    window,document,localStorage:window.localStorage,fetch:async()=>{fetches++;return new Response(raw);},
+  })){
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];});
+  }
+  Object.defineProperty(window.HTMLElement.prototype,'scrollIntoView',{value(){}});
+  const blobs=[];
+  t.mock.method(URL,'createObjectURL',blob=>{blobs.push(blob);return 'blob:checklist';});
+  t.mock.method(URL,'revokeObjectURL',()=>{});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  const find=selector=>document.querySelector(selector);
+  const ready=new Promise(resolve=>{
+    const observer=new window.MutationObserver(()=>{
+      if(find('#reader-comment-review-file')){observer.disconnect();resolve();}
+    });
+    observer.observe(find('#view'),{childList:true,subtree:true});
+  });
+  await import('./app.mjs?selected-bound-comments');
+  await ready;
+  const input=find('#reader-comment-review-file');
+  input.closest('details').open=true;
+  const file=(chapter,comment)=>{
+    const bytes=new TextEncoder().encode(JSON.stringify({
+      type:'abf-reader-paragraph-comment',version:1,work_id:'book',edition_id:'edition',
+      scope:'full',catalog_sha256:digest,chapter_id:chapter,paragraph:1,comment,
+    }));
+    return {size:bytes.length,arrayBuffer:async()=>bytes.buffer};
+  };
+  Object.defineProperty(input,'files',{value:[
+    file('later','EXCLUDED OTHER CHAPTER'),file('chapter','EXCLUDED SAME GROUP'),file('chapter','KEPT EXACT COMMENT'),
+  ]});
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise(resolve=>setImmediate(resolve));
+  const save=find('[data-reader-comment-checklist-save]');
+  assert.ok(save);
+  save.click();
+  const all=JSON.parse(await blobs[0].text());
+  assert.deepEqual(all.groups.map(group=>[group.chapter_id,group.items.length]),[['chapter',2],['later',1]]);
+  assert.equal(all.includes_comment_text,false);
+  const choices=[...document.querySelectorAll('[data-reader-comment-checklist-select]')];
+  assert.equal(choices.length,3);
+  assert.ok(choices.every(choice=>choice.checked));
+  const consent=find('#reader-comment-checklist-include-text');
+  consent.checked=true;
+  choices[0].click();
+  choices[2].click();
+  assert.equal(consent.checked,false);
+  const {catalog,issueBinding}=await readVerifiedBundledCatalog(new Response(raw),digest);
+  const route={workId:'book',editionId:'edition',chapterId:'chapter'};
+  save.click();
+  const metadata=await blobs[1].text();
+  assert.doesNotMatch(metadata,/KEPT|EXCLUDED|ORIGINAL PROSE/u);
+  assert.deepEqual(verifyReaderCommentChecklist(metadata,catalog,issueBinding,route),{included:false,groups:[
+    {chapterId:'chapter',paragraph:1,items:[{ordinal:1}]},
+  ]});
+  consent.checked=true;
+  save.click();
+  const selected=await blobs[2].text();
+  assert.doesNotMatch(selected,/EXCLUDED|ORIGINAL PROSE/u);
+  assert.deepEqual(verifyReaderCommentChecklist(selected,catalog,issueBinding,route),{included:true,groups:[
+    {chapterId:'chapter',paragraph:1,items:[{ordinal:1,comment:'KEPT EXACT COMMENT'}]},
+  ]});
+  choices[1].click();
+  assert.equal(consent.checked,false);
+  assert.equal(save.disabled,true);
+  save.dispatchEvent(new window.Event('click'));
+  assert.equal(blobs.length,3,'empty selection cannot export even with a synthetic click');
+  assert.equal(fetches,1);
 });

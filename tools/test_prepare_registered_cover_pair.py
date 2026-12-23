@@ -72,3 +72,48 @@ class RegisteredCoverPairTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 prepare(registry, selection.name, output.name)
             self.assertEqual(prepare(registry, selection.name, "again")["candidates"], proof["candidates"])
+
+    def test_panel_crop_must_contribute_actual_art_pixels_before_writing_pair(self):
+        from prepare_registered_cover_pair import MATTE, prepare
+
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            artwork = folder / "art.png"
+            painted = (28, 76, 64, 255)
+            with Image.new("RGBA", (960, 480), (128, 0, 0, 0)) as image:
+                image.paste(painted, (0, 450, 960, 480))
+                image.save(artwork)
+            raw = artwork.read_bytes()
+            evidence = folder / "evidence.txt"
+            evidence.write_bytes(b"Synthetic local cover crop proof")
+            entry = dict(png=artwork.name, png_sha256=sha256(raw).hexdigest(),
+                         evidence=evidence.name, evidence_sha256=sha256(evidence.read_bytes()).hexdigest(),
+                         source_label="Synthetic artwork", credit="Synthetic author",
+                         human_use_scope="Local cover proof")
+            registry = folder / "registry.json"
+            registry.write_text(json.dumps({"schema": "autobookforge.local-assets.v1", "assets": {"art": entry}}),
+                                encoding="utf8")
+            selection = folder / "cover.json"
+            fields = dict(schema="autobookforge.registered-cover-pair.v1", asset_id="art",
+                          scope=entry["human_use_scope"], source_sha256=entry["png_sha256"],
+                          evidence_sha256=entry["evidence_sha256"], title="Sample", author="Author",
+                          width_mm="81.28", height_mm="130.048", target_ppi=300)
+            def select(crop):
+                selection.write_text(json.dumps({**fields, "panel_crop": crop}), encoding="utf8")
+
+            select([0, 0, 960, 450])
+            before = {item.name for item in folder.iterdir()}
+            with self.assertRaisesRegex(ValueError, "crop.*visible.*artwork"):
+                prepare(registry, selection.name, "blank")
+            self.assertEqual({item.name for item in folder.iterdir()}, before)
+
+            visible_crop = [0, 30, 960, 480]
+            select(visible_crop)
+            proof = prepare(registry, selection.name, "visible")
+            self.assertFalse(proof["publication_approved"])
+            panel = next(row for row in proof["candidates"] if row["id"] == "full-width-panel")
+            self.assertEqual(panel["source_crop"], visible_crop)
+            with Image.open(folder / "visible" / panel["png"]) as result:
+                self.assertEqual(result.getpixel((10, 10)), MATTE)
+                self.assertEqual(result.getpixel((10, 430)), painted[:3])
+            self.assertEqual(artwork.read_bytes(), raw)

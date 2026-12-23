@@ -5,7 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 
-from PIL import Image, ImageDraw, __version__ as PILLOW_VERSION
+from PIL import Image, ImageChops, ImageDraw, __version__ as PILLOW_VERSION
 
 from autobookforge.cover.editorial import INK, PAPER, RULE, SUB, _paint
 from autobookforge.cover.generator import load_font
@@ -54,6 +54,10 @@ def _cover(art, crop, title, author, style):
             rect = [0, 0, WIDTH, PANEL_H]
             with art.crop(tuple(crop)) as panel:
                 _fit_art(canvas, panel, rect)
+            with canvas.crop((0, 0, WIDTH, PANEL_H)) as placed, Image.new('RGB', placed.size, MATTE) as matte:
+                with ImageChops.difference(placed, matte) as contribution:
+                    if contribution.getbbox() is None:
+                        raise ValueError("The selected panel crop contributes no visible artwork over the cover matte.")
             draw.line((0, PANEL_H, WIDTH, PANEL_H), fill=RULE, width=3)
             draw.line((111, 584, 260, 584), fill=RULE, width=3)
             text(title, (110, 650, 738, 402), 132, 51, center=False, kind="serif", ink=LIGHT, lines=4)

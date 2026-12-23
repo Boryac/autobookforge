@@ -102,6 +102,7 @@ mod tests {
 }
 
 use abf_ir::Span;
+use crate::cleaning::{inside_authored_multiline_quote, ProtectionIndex};
 
 #[derive(Debug, Clone, Copy)]
 pub enum WorkbenchNavigationMode<'a> {
@@ -199,17 +200,15 @@ pub fn preview_workbench_navigation(
         }
         projected = Some(String::from_utf8(bytes).expect("ASCII line terminator replacement preserves UTF-8"));
     }
-    let regions = crate::engine::detect_protect_regions(projected.as_deref().unwrap_or(body));
-    let mut regions = regions.into_iter().peekable();
+    let protection_view = projected.as_deref().unwrap_or(body);
+    let regions = crate::engine::detect_protect_regions(protection_view);
+    let protected_regions = ProtectionIndex::new(&regions);
     let mut proposals = Vec::new();
     for (index, (start, body_end, end)) in physical_rows(body, bom).enumerate() {
         if start < scope.start || end > scope.end {
             continue;
         }
-        while regions.peek().is_some_and(|span| span.end <= start - bom) {
-            regions.next();
-        }
-        if regions.peek().is_some_and(|span| span.start < end - bom) {
+        if protected_regions.overlaps(Span::new(start - bom, end - bom)) {
             continue;
         }
         let row = &source[start..body_end];
@@ -218,6 +217,10 @@ pub fn preview_workbench_navigation(
         }
         let Some(rule) = classify_workbench_navigation_row(row) else { continue };
         if !match rule { WorkbenchNavigationRule::Exact => exact, WorkbenchNavigationRule::Expanded => expanded } {
+            continue;
+        }
+        // Delimiters may lie outside the selected scope; check exact full-source offsets.
+        if inside_authored_multiline_quote(protection_view, Span::new(start - bom, body_end - bom), &protected_regions) {
             continue;
         }
         if proposals.len() == 128 {
@@ -295,6 +298,34 @@ mod preview_tests {
         let english = "previous chapter | table of contents | next chapter";
         assert_eq!(preview(english, Standard, &["NEXT"]).unwrap().proposals.len(), 1);
         assert!(preview(english, Standard, &["next"]).unwrap().proposals.is_empty());
+    }
+
+    #[test]
+    fn authored_multiline_quotes_protect_canonical_navigation_even_outside_scope() {
+        let start_quote = "\u{feff}Author reads \u{201c}the page aloud:\r\n\r";
+        let quoted_exact = format!("{NAV}\r\n");
+        let quoted_expanded = format!("{ALT}\r");
+        let quote_tail = "End of quotation.\u{201d}\r\r\n~~~text\r\n\u{300c}Unmatched inside code\r\n~~~\r\n\r\n";
+        let outside_exact = format!("{NAV}\r\n");
+        let source = format!("{start_quote}{quoted_exact}\r{quoted_expanded}{quote_tail}{outside_exact}{ALT}");
+        for (start, size) in [
+            (start_quote.len(), quoted_exact.len()),
+            (start_quote.len() + quoted_exact.len() + 1, quoted_expanded.len()),
+        ] {
+            let scope = Span::new(start, start + size);
+            assert!(preview_workbench_navigation(&source, scope, Standard, &[]).unwrap().proposals.is_empty(),
+                "the full source outside this quote-row scope carries the delimiters");
+        }
+        let review = preview(&source, Standard, &[]).unwrap();
+        assert!(!review.limited);
+        let exact_start = source.rfind(NAV).unwrap();
+        let expanded_start = source.rfind(ALT).unwrap();
+        assert_eq!(review.proposals.iter().map(|proposal| (proposal.rule, proposal.span)).collect::<Vec<_>>(), [
+            (WorkbenchNavigationRule::Exact, Span::new(exact_start, exact_start + outside_exact.len())),
+            (WorkbenchNavigationRule::Expanded, Span::new(expanded_start, source.len())),
+        ]);
+        assert_eq!(review.proposals[0].span.slice(&source), Some(outside_exact.as_str()));
+        assert_eq!(review.proposals[1].span.slice(&source), Some(ALT));
     }
 
     #[test]

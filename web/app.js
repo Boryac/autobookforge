@@ -123,6 +123,12 @@ const CLEANER_PREVIEW_FIELDS = Object.freeze([
 let cleanerPreviewRevision = 0;
 let cleanerDraftReceipt = null;
 let cleanerExcerptController = null;
+let cleanerDecisionCount = 0;
+let cleanerSelectedCopyController = null;
+
+function canExportWholeCleanerDraft(selected) {
+  return selected && !selected.truncated && selected.sourceSha !== selected.draftSha && !cleanerDecisionCount;
+}
 let cleanerExportRevision = 0;
 let generatedCleanerScope = null;
 
@@ -146,7 +152,7 @@ function bindReviewedCleanerExport(formFor, valuesNow) {
   const names = ['title','author','style','language'];
   const inputs = names.map(name => $('#cleanerExport' + name[0].toUpperCase() + name.slice(1)));
   const refresh = () => {
-    button.disabled = !(authority.checked && scopeNow() && inputs[0].value.trim() && inputs[1].value.trim());
+    button.disabled = !(canExportWholeCleanerDraft(cleanerDraftReceipt) && authority.checked && scopeNow() && inputs[0].value.trim() && inputs[1].value.trim());
   };
   const reset = () => {
     cleanerExportRevision++;
@@ -232,9 +238,9 @@ function bindReviewedCleanerExport(formFor, valuesNow) {
     const chosen = inputs.map(input => input.value.trim());
     const current = () => selected && selected === cleanerDraftReceipt && selected.file === state.file
       && selected.values.every((value,i) => value === valuesNow()[i]) && revision === cleanerExportRevision
-      && authority.checked && scope === scopeNow()
+      && canExportWholeCleanerDraft(selected) && authority.checked && scope === scopeNow()
       && chosen.every((value,i) => value === inputs[i].value.trim());
-    if (!current() || selected.truncated || selected.sourceSha === selected.draftSha) return;
+    if (!current()) return;
     if (!scope || !/\.json$/i.test(scope.name) || !scope.size || scope.size > 32 * 1024 || !chosen[0] || !chosen[1]) {
       status.textContent = '请选择 32 KiB 以内的章节确认 JSON，并填写书名和作者。';
       return;
@@ -303,6 +309,22 @@ function bindReviewedCleanerExport(formFor, valuesNow) {
 function resetCleanerPreview() {
   cleanerPreviewRevision++;
   cleanerDraftReceipt = null;
+  cleanerDecisionCount = 0;
+  $('#cleanerDecisions').hidden = true;
+  $('#cleanerDecisionCounts').textContent = '';
+  cleanerSelectedCopyController?.abort();
+  cleanerSelectedCopyController = null;
+  $('#cleanerSelectedCopyConfirmed').onchange = null;
+  $('#cleanerSelectedCopyConfirmed').checked = false;
+  $('#cleanerSelectedCopyConfirmed').disabled = true;
+  $('#btnCleanerSelectedCopy').onclick = null;
+  $('#btnCleanerSelectedCopy').disabled = true;
+  $('#cleanerSelectedCopyStatus').textContent = '';
+  for (const id of ['btnCleanerAcceptPending','btnCleanerRejectPending','btnCleanerResetDecisions','btnCleanerExportDecisions']) {
+    const control = $('#' + id);
+    control.onclick = null;
+    control.disabled = true;
+  }
   cleanerExcerptController?.abort();
   cleanerExcerptController = null;
   cleanerExportRevision++;
@@ -415,6 +437,171 @@ function bindCleanerPreview() {
       if (cleanerExcerptController === controller) cleanerExcerptController = null;
     }
   }
+  function bindSpanDecisions(selected,groups,rows) {
+    if (selected.truncated || !groups.length) return;
+    const panel = $('#cleanerDecisions');
+    const notes = $('#btnCleanerExportDecisions');
+    const confirmCopy = $('#cleanerSelectedCopyConfirmed');
+    const copy = $('#btnCleanerSelectedCopy');
+    const copyStatus = $('#cleanerSelectedCopyStatus');
+    const choices = ['pending','accept','reject'];
+    const labels = ['待审','接受','拒绝'];
+    const active = () => selected === cleanerDraftReceipt && selected.revision === cleanerPreviewRevision
+      && selected.file === state.file;
+    const selects = groups.map((_,index) => {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label','第 ' + (index+1) + ' 条的审阅决定');
+      choices.forEach((value,i) => select.add(new Option(labels[i],value)));
+      rows.children[index].append(' ',select);
+      return select;
+    });
+    const copyEligible = () => {
+      const accepted = groups.filter((_,i) => selects[i].value === 'accept');
+      return active() && accepted.length > 0 && accepted.every(row => row.alignment === 'replace'
+        && row.source.end_line_exclusive === row.source.first_line + 1
+        && row.draft.end_line_exclusive === row.draft.first_line + 1);
+    };
+    const refreshCopy = () => {
+      confirmCopy.disabled = !copyEligible() || !!cleanerSelectedCopyController;
+      copy.disabled = confirmCopy.disabled || !confirmCopy.checked;
+    };
+    const refresh = () => {
+      if (!active()) return;
+      const counts = choices.map(value => selects.filter(select => select.value === value).length);
+      cleanerDecisionCount = counts[1] + counts[2];
+      if (cleanerDecisionCount) {
+        cleanerExportRevision++;
+        $('#cleanerExportConfirmed').checked = false;
+        $('#btnCleanerExport').disabled = true;
+        $('#cleanerExportStatus').textContent = '';
+      }
+      $('#cleanerReviewedExport').hidden = !canExportWholeCleanerDraft(selected);
+      $('#cleanerDecisionCounts').textContent = labels.map((label,i) => label + ' ' + counts[i]).join(' · ');
+      notes.disabled = !cleanerDecisionCount;
+      $('#btnCleanerAcceptPending').disabled = !counts[0];
+      $('#btnCleanerRejectPending').disabled = !counts[0];
+      $('#btnCleanerResetDecisions').disabled = !cleanerDecisionCount;
+      cleanerSelectedCopyController?.abort();
+      cleanerSelectedCopyController = null;
+      confirmCopy.checked = false;
+      copyStatus.textContent = '';
+      refreshCopy();
+    };
+    const markPending = value => {
+      if (!active()) return;
+      selects.forEach(select => {if (select.value === 'pending') select.value = value;});
+      refresh();
+    };
+    selects.forEach(select => select.addEventListener('change',refresh));
+    $('#btnCleanerAcceptPending').onclick = () => markPending('accept');
+    $('#btnCleanerRejectPending').onclick = () => markPending('reject');
+    $('#btnCleanerResetDecisions').onclick = () => {
+      if (!active()) return;
+      selects.forEach(select => {select.value = 'pending';});
+      refresh();
+    };
+    const location = ({first_line,end_line_exclusive}) => ({first_line,end_line_exclusive});
+    const decisionRecord = () => {
+      if (!active() || !cleanerDecisionCount || selects.some(select => !choices.includes(select.value))) return null;
+      return {
+        schema:'autobookforge.web-cleaner-decisions.v1',
+        source_sha256:selected.sourceSha,
+        draft_utf8_sha256:selected.draftSha,
+        options:Object.fromEntries(CLEANER_PREVIEW_FIELDS.map((key,i) => [key,selected.values[i]])),
+        applied:false,
+        materialization_authorized:false,
+        decisions:groups.map((group,i) => ({
+          ordinal:i+1,alignment:group.alignment,source:location(group.source),draft:location(group.draft),
+          decision:selects[i].value,
+        })),
+      };
+    };
+    notes.onclick = () => {
+      const record = decisionRecord();
+      if (!record) return;
+      const href = URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = 'cleaner-review-decisions-' + selected.draftSha.slice(0,12) + '.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href),1000);
+    };
+    confirmCopy.onchange = refreshCopy;
+    copy.onclick = async () => {
+      if (!copyEligible() || !confirmCopy.checked || cleanerSelectedCopyController) return;
+      const decision = decisionRecord();
+      if (!decision) return;
+      confirmCopy.checked = false;
+      const controller = new AbortController();
+      cleanerSelectedCopyController = controller;
+      const current = () => !controller.signal.aborted && cleanerSelectedCopyController === controller && active();
+      refreshCopy();
+      copyStatus.textContent = '正在核对原稿与所选替换。';
+      try {
+        const manifest = JSON.stringify(decision,null,2);
+        const manifestSha = await cleanerFingerprint(new TextEncoder().encode(manifest));
+        if (!current()) return;
+        const form = formFor(selected.file,selected.values);
+        form.append('decisions_file',new File([manifest],'cleaner-decisions.json',{type:'application/json'}));
+        form.append('source_sha256',selected.sourceSha);
+        form.append('draft_utf8_sha256',selected.draftSha);
+        form.append('download_receipt',selected.tag);
+        form.append('confirmed','true');
+        const response = await fetch('/api/cleaner-preview/selected-copy',
+          {method:'POST',body:form,cache:'no-store',signal:controller.signal});
+        const headers = response.headers;
+        const length = headers?.get('Content-Length') || '';
+        const digest = headers?.get('X-Selected-Copy-SHA256') || '';
+        if (!current() || !response.ok || headers?.get('X-Cleaner-Copy-State') !== 'reviewed-selected-copy'
+            || headers.get('X-Source-SHA256') !== selected.sourceSha || headers.get('X-Draft-SHA256') !== selected.draftSha
+            || headers.get('X-Decisions-SHA256') !== manifestSha || !/^[a-f0-9]{64}$/.test(digest)
+            || !/^[1-9][0-9]{0,5}$/.test(length) || Number(length) > 528 * 1024
+            || !/^text\/plain(?:;|$)/i.test(headers.get('Content-Type') || '') || !response.body?.getReader) {
+          void response.body?.cancel().catch(() => {});
+          throw new Error('invalid selected copy response');
+        }
+        const bytes = new Uint8Array(Number(length));
+        const reader = response.body.getReader();
+        let done = false, offset = 0;
+        try {
+          while (current()) {
+            const chunk = await reader.read();
+            if (chunk.done) { done = true; break; }
+            if (chunk.value.byteLength > bytes.length - offset) throw new Error('selected copy exceeds receipt');
+            bytes.set(chunk.value,offset);
+            offset += chunk.value.byteLength;
+          }
+        } finally {
+          if (!done) void reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+        if (!current()) return;
+        if (offset !== bytes.length || await cleanerFingerprint(bytes) !== digest) throw new Error('selected copy mismatch');
+        if (!current()) return;
+        const href = URL.createObjectURL(new Blob([bytes],{type:'text/plain;charset=utf-8'}));
+        const link = document.createElement('a');
+        const filename = 'cleaner-selected-copy-' + digest.slice(0,12) + '.txt';
+        link.href = href;
+        link.download = selected.file.name.toLowerCase() === filename ? 'copy-' + filename : filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(href),1000);
+        copyStatus.textContent = '已下载选中替换的 TXT 副本，原稿未修改。';
+      } catch {
+        if (current()) copyStatus.textContent = '未下载。请重新核对所选替换，或确认是否含有不支持的变更。';
+      } finally {
+        if (cleanerSelectedCopyController === controller) {
+          cleanerSelectedCopyController = null;
+          if (active()) refreshCopy();
+        }
+      }
+    };
+    panel.hidden = false;
+    refresh();
+  }
   bindReviewedCleanerExport(formFor, valuesNow);
   button.addEventListener('click',async () => {
     const file = state.file;
@@ -495,7 +682,8 @@ function bindCleanerPreview() {
         });
         download.hidden = false;
         download.disabled = false;
-        $('#cleanerReviewedExport').hidden = report.truncated || report.source_sha256 === report.draft_utf8_sha256;
+        $('#cleanerReviewedExport').hidden = !canExportWholeCleanerDraft(selected);
+        bindSpanDecisions(selected,groups,rows);
       }
     } catch { if (current()) status.textContent = unavailable; }
     finally { if (current()) button.disabled = false; }

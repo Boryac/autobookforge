@@ -67,6 +67,17 @@
             <p>预览草稿 SHA-256：<code id="cleanerPreviewDraft" style="overflow-wrap:anywhere"></code></p>
             <ol id="cleanerPreviewChanges"></ol>
             <div id="cleanerPreviewExcerpt" role="status"></div>
+            <div id="cleanerDecisions" hidden>
+              <p>接受或拒绝仅记录审阅意见，不应用修改，也不授权生成文件。清空决定后，可另行确认整稿导出。</p>
+              <p id="cleanerDecisionCounts" role="status"></p>
+              <button type="button" class="chip" id="btnCleanerAcceptPending">接受待审项</button>
+              <button type="button" class="chip" id="btnCleanerRejectPending">拒绝待审项</button>
+              <button type="button" class="chip" id="btnCleanerResetDecisions">清空审阅决定</button>
+              <button type="button" class="chip" id="btnCleanerExportDecisions" disabled>下载审阅记录 JSON</button>
+              <label><input type="checkbox" id="cleanerSelectedCopyConfirmed" disabled> 已复核选中的单行替换，仅生成新的 TXT 副本</label>
+              <button type="button" class="chip" id="btnCleanerSelectedCopy" disabled>下载选中修改的 TXT 副本</button>
+              <p id="cleanerSelectedCopyStatus" role="status"></p>
+            </div>
             <button type="button" class="chip" id="btnCleanerDraft" hidden disabled>下载未审批的 TXT 副本</button>
             <p id="cleanerDraftStatus" role="status"></p>
             <details id="cleanerReviewedExport" hidden>

@@ -97,4 +97,45 @@ test('chapter-only private backup excludes other notes and prose without changin
   assert.equal(downloads[1],'abf-annotations.json');
   assert.notEqual(downloads[0],downloads[1]);
   assert.equal(fetchCount,1,'exports are entirely local');
+
+  const clear=()=>panel().querySelector('[data-clear-chapter-notes]');
+  assert.ok(clear(),'chapter-only clear must not require all-catalog clear');
+  assert.equal(clear().disabled,false);
+  const confirmations=[];
+  let approved=false;
+  t.mock.method(window,'confirm',message=>{confirmations.push(message);return approved;});
+  clear().click();
+  assert.equal(confirmations.length,1);
+  assert.match(confirmations[0],/本章/u);
+  assert.match(panel().textContent,/SELECTED-PRIVATE-NOTE/u);
+
+  const restore=panel().querySelector('#note-backup');
+  const saved=await blobs[0].arrayBuffer();
+  let finishRead;
+  const reading=new Promise(resolve=>{finishRead=resolve;});
+  Object.defineProperty(restore,'files',{value:[{size:saved.byteLength,arrayBuffer:()=>reading}]});
+  restore.dispatchEvent(new window.Event('change'));
+  assert.equal(restore.disabled,true);
+  approved=true;
+  clear().click();
+  assert.equal(confirmations.length,2);
+  assert.doesNotMatch(panel().textContent,/SELECTED-PRIVATE-NOTE/u);
+  assert.equal(clear().disabled,true);
+  assert.equal(scopedButton().disabled,true);
+  assert.ok(panel().querySelector('#note-text'),'clearing one chapter does not disable notes');
+
+  const settled=new Promise(resolve=>{
+    const observer=new window.MutationObserver(()=>{
+      if(!restore.disabled){observer.disconnect();resolve();}
+    });
+    observer.observe(restore,{attributes:true,attributeFilter:['disabled']});
+  });
+  finishRead(saved);
+  await settled;
+  assert.doesNotMatch(panel().textContent,/SELECTED-PRIVATE-NOTE/u,'stale restore cannot reintroduce a cleared note');
+  navigate('other');
+  panel().open=true;
+  const remaining=await download(scopedButton());
+  assert.deepEqual(remaining.annotations.map(note=>note.text),['UNRELATED-PRIVATE-NOTE']);
+  assert.equal(fetchCount,1,'chapter-only clearing and restore are entirely local');
 });

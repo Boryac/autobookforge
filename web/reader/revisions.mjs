@@ -259,13 +259,15 @@ export function compareRetainedPublicTranslations(current,candidate){
     }
   }
   const oldCounts=countsOf(before),newCounts=countsOf(after);
-  const rows=[...approved].sort((a,b)=>a.paragraph-b.paragraph).map(({paragraph,language})=>{
+  const rows=[...approved].sort((a,b)=>a.paragraph-b.paragraph).map(({paragraph,language,text,direction})=>{
     const original=before[paragraph-1];
     if(oldCounts.get(original)!==1||newCounts.get(original)!==1)return {paragraph,language,state:'unconfirmed'};
     const nextParagraph=after.indexOf(original)+1;
     const next=publicTranslationAt(candidate,nextParagraph);
-    return {paragraph,language,nextParagraph,state:!next?'missing':next.language.toLowerCase()===language.toLowerCase()
-      ?'present':'other-language',...(next?{nextLanguage:next.language}:{})};
+    const row={paragraph,language,nextParagraph};
+    if(!next)return {...row,state:'missing'};
+    if(next.language.toLowerCase()!==language.toLowerCase())return {...row,state:'other-language',nextLanguage:next.language};
+    return {...row,state:'present',nextLanguage:next.language,textChanged:next.text!==text,directionChanged:next.direction!==direction};
   });
   return {state:'ready',rows};
 }

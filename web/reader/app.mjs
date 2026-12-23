@@ -790,13 +790,20 @@ function readerCommentReview(view,binding,goToSource,clearReturn){
   const current=ticket=>version===ticket&&catalog===sourceCatalog&&window.location.hash===hash&&panel.isConnected&&panel.open;
   function showGroups(groups,ticket){
     const list=node('ol');
+    const selection=[];
     for(const {chapterId,paragraph,comments} of groups){
       const group=node('li',null,{'data-reader-comment-review-group':''});
       group.append(node('p',view.edition.label+' \u00b7 '+chapterOrder.get(chapterId).title+' \u00b7 \u7b2c '+paragraph+' \u6bb5'));
       const items=node('ol');
+      const choices=[];
       for(const [index,text] of comments.entries()){
         const item=node('li');
         const body=node('pre',text,{'data-reader-comment-review-text':''});
+        const include=node('input',null,{type:'checkbox','data-reader-comment-checklist-select':''});
+        include.checked=true;
+        choices.push({include,text});
+        const includeLabel=node('label');
+        includeLabel.append(include,' 将本段第 '+(index+1)+' 条留言纳入清单');
         body.style.whiteSpace='pre-wrap';
         body.style.overflowWrap='anywhere';
         const locate=node('button','\u5b9a\u4f4d\u7559\u8a00 '+(index+1)+' \u7684\u539f\u6587',{
@@ -809,8 +816,9 @@ function readerCommentReview(view,binding,goToSource,clearReturn){
           pendingIssueJump={catalog:sourceCatalog,hash:destination,paragraph};
           window.location.hash=destination;
         });
-        item.append(body,locate);items.append(item);
+        item.append(body,locate,includeLabel);items.append(item);
       }
+      selection.push({chapterId,paragraph,choices});
       group.append(items);list.append(group);
     }
     const includeText=node('input',null,{id:'reader-comment-checklist-include-text',type:'checkbox'});
@@ -820,14 +828,29 @@ function readerCommentReview(view,binding,goToSource,clearReturn){
       type:'button',class:'button','data-reader-comment-checklist-save':'',
     });
     const saved=node('p',null,{role:'status','data-reader-comment-checklist-status':''});
+    const selectionStatus=node('p',null,{role:'status'});
+    const selectedCount=()=>selection.reduce((total,group)=>total+group.choices.filter(row=>row.include.checked).length,0);
+    function refreshSelection(){
+      const count=selectedCount();
+      includeText.checked=false;
+      includeText.disabled=!count;
+      save.disabled=!count;
+      selectionStatus.textContent='已选择 '+count+' 条留言。';
+      saved.textContent='';
+    }
+    for(const group of selection)for(const row of group.choices){
+      row.include.addEventListener('change',()=>{if(current(ticket))refreshSelection();});
+    }
+    refreshSelection();
     save.addEventListener('click',()=>{
-      if(!save.isConnected||!current(ticket))return;
+      if(!save.isConnected||!current(ticket)||!selectedCount())return;
       const include=includeText.checked;
       const report={type:'abf-reader-comment-checklist',version:1,work_id:route.workId,edition_id:route.editionId,
         scope:view.edition.sample?'trial':'full',catalog_sha256:binding.sha256,includes_comment_text:include,
-        groups:groups.map(({chapterId,paragraph,comments})=>({chapter_id:chapterId,paragraph,
-          items:comments.map((comment,index)=>({ordinal:index+1,...(include?{comment}:{})})),
-        })),
+        groups:selection.map(({chapterId,paragraph,choices})=>({chapter_id:chapterId,paragraph,
+          items:choices.filter(row=>row.include.checked)
+            .map(({text:comment},index)=>({ordinal:index+1,...(include?{comment}:{})})),
+        })).filter(group=>group.items.length),
       };
       try{
         const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)+'\n'],{type:'application/json'}));
@@ -839,7 +862,7 @@ function readerCommentReview(view,binding,goToSource,clearReturn){
       }catch{saved.textContent='\u65e0\u6cd5\u53d1\u8d77\u672c\u5730\u4fdd\u5b58\u3002';}
     });
     preview.replaceChildren(list,node('p','\u6e05\u5355\u9ed8\u8ba4\u4ec5\u4fdd\u5b58\u6bb5\u843d\u4f4d\u7f6e\u548c\u6761\u76ee\u7f16\u53f7\uff0c\u4e0d\u5305\u542b\u7559\u8a00\u6216\u539f\u6587\u3002\u4e0d\u4f1a\u81ea\u52a8\u53d1\u9001\u3002'),
-      consent,save,saved);
+      selectionStatus,consent,save,saved);
     preview.hidden=false;
   }
   panel.addEventListener('toggle',()=>{if(!panel.open)clearReturn();});
@@ -1003,10 +1026,12 @@ function notePanel(view,goToSource) {
     const controls = node('div',null,{class:'link-row'});
     const download = node('button','导出全部 JSON',{type:'button',class:'button'});
     const chapterDownload = node('button','\u4ec5\u5bfc\u51fa\u672c\u7ae0\u6279\u6ce8',{type:'button',class:'button'});
+    const chapterClear = node('button','仅清除本章私人批注',{type:'button',class:'button','data-clear-chapter-notes':''});
     let exportPending=false;
     const updateExportButtons=()=>{
       download.disabled=exportPending || !notes.size;
       chapterDownload.disabled=exportPending || !notes.list(view).length;
+      chapterClear.disabled=!notes.list(view).length;
     };
     async function exportNotes(chapterOnly){
       if (exportPending || (chapterOnly ? !panel.open || !notes.list(view).length : !notes.size)) return;
@@ -1036,6 +1061,14 @@ function notePanel(view,goToSource) {
     }
     chapterDownload.addEventListener('click',()=>void exportNotes(true));
     download.addEventListener('click',()=>void exportNotes(false));
+    chapterClear.addEventListener('click',()=>{
+      if (!chapterClear.isConnected || !panel.open || !notes.list(view).length) return;
+      if (!window.confirm('清除本章的全部私人批注？其他章节批注不受影响。未导出的批注无法恢复。')) return;
+      const removed=notes.clearChapter(view);
+      listNotes();
+      note.focus();
+      feedback.textContent='已清除本章 '+removed+' 条私人批注。';
+    });
     const clear = node('button','清空并关闭批注',{type:'button',class:'button'});
     clear.addEventListener('click',()=>{
       if (notes.size && !window.confirm('清空当前书库的全部批注？未导出的批注无法恢复。')) return;
@@ -1114,11 +1147,14 @@ function notePanel(view,goToSource) {
       const sourceCatalog=catalog;
       const hash=window.location.hash;
       const allowOlder=allowLegacy.checked;
+      const revision=notes.revision;
+      const current=()=>restore.isConnected && sourceCatalog===catalog && hash===window.location.hash;
       restore.disabled=true;
       try {
         if (file.size>MAX_NOTE_BACKUP_BYTES) throw new Error('\u6279\u6ce8\u5907\u4efd\u8d85\u8fc7 2 MiB\u3002');
         const bytes=await file.arrayBuffer();
-        if (!restore.isConnected || sourceCatalog!==catalog || hash!==window.location.hash) return;
+        if (!current()) return;
+        if (revision!==notes.revision) throw new Error('批注已变更，未恢复备份。请重新选择文件。');
         if (bytes.byteLength>MAX_NOTE_BACKUP_BYTES) throw new Error('\u6279\u6ce8\u5907\u4efd\u8d85\u8fc7 2 MiB\u3002');
         const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
         let payload;
@@ -1126,16 +1162,17 @@ function notePanel(view,goToSource) {
         const older=[1,2,3].includes(payload?.version);
         if(older&&!allowOlder)throw Error('\u65e7\u5907\u4efd\u65e0\u6cd5\u6838\u5bf9\u4f5c\u8005\u6216\u53d1\u884c\u8303\u56f4\uff0c\u8bf7\u660e\u786e\u786e\u8ba4\u518d\u6062\u590d\u3002');
         const checked=await verifyNoteBackup(payload,sourceCatalog);
-        if (!restore.isConnected || sourceCatalog!==catalog || hash!==window.location.hash) return;
+        if (!current()) return;
+        if (revision!==notes.revision) throw new Error('批注已变更，未恢复备份。请重新选择文件。');
         if(older&&!allowLegacy.checked)return;
         const result=notes.restore(checked,sourceCatalog);
         if(older)allowLegacy.checked=false;
         listNotes();
         feedback.textContent='\u5df2\u6062\u590d '+result.added+' \u6761\u6279\u6ce8\uff0c\u8df3\u8fc7 '+result.duplicates+' \u6761\u91cd\u590d\u6279\u6ce8\u3002';
-      } catch(error){feedback.textContent=error.message;}
+      } catch(error){if(current())feedback.textContent=error.message;}
       finally {restore.value='';restore.disabled=false;}
     });
-    controls.append(chapterDownload,download,clear);
+    controls.append(chapterDownload,download,chapterClear,clear);
     body.append(form,items,controls,restoreLabel,restore,restoreHelp,legacyLabel);
     listNotes();
   }
@@ -1373,11 +1410,14 @@ function revisionTranslationPanel(view,offer,isCurrent){
     for(const row of result.rows){
       const location='\u5f53\u524d\u7248\u7b2c '+row.paragraph+' \u6bb5\uff08'+row.language+'\uff09\uff1a';
       const target=row.nextParagraph?'\u540e\u7eed\u7248\u7b2c '+row.nextParagraph+' \u6bb5\uff0c':'';
-      const state=row.state==='present'?'\u6709\u540c\u8bed\u8a00\u516c\u5f00\u8bd1\u6587\u3002'
+      const changes=[row.textChanged?'\u8bd1\u6587\u6587\u5b57\u5df2\u53d8\u66f4':null,row.directionChanged?'\u8bd1\u6587\u65b9\u5411\u5df2\u53d8\u66f4':null].filter(Boolean);
+      const state=row.state==='present'?(changes.join('\u3001')||'\u8bd1\u6587\u6587\u5b57\u548c\u65b9\u5411\u672a\u53d8')+'\u3002'
         :row.state==='missing'?'\u672a\u5305\u542b\u516c\u5f00\u8bd1\u6587\u3002'
         :row.state==='other-language'?'\u4ec5\u6709\u5176\u4ed6\u8bed\u8a00\u7684\u516c\u5f00\u8bd1\u6587\uff08'+row.nextLanguage+'\uff09\u3002'
         :'\u539f\u6587\u672a\u80fd\u552f\u4e00\u5bf9\u5e94\uff0c\u4e0d\u5224\u5b9a\u8bd1\u6587\u72b6\u6001\u3002';
-      list.append(node('li',location+target+state,{'data-revision-translation-state':row.state}));
+      list.append(node('li',location+target+state,{'data-revision-translation-state':row.state,
+        ...(row.state==='present'?{'data-revision-translation-text-changed':String(row.textChanged),
+          'data-revision-translation-direction-changed':String(row.directionChanged)}:{})}));
     }
     content.append(list);
   });

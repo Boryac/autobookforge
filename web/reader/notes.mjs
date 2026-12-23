@@ -204,6 +204,14 @@ export function createNoteSession() {
       entries=entries.filter(entry=>entry.id!==id);
       if(entries.length!==previous)revision++;
     },
+    clearChapter(view) {
+      requireEnabled();
+      const previous=entries.length;
+      entries=entries.filter(entry=>!forChapter(entry,view));
+      const removed=previous-entries.length;
+      if(removed)revision++;
+      return removed;
+    },
     clear() { if(entries.length)revision++; entries=[]; enabled=false; },
     export() { return {version:1, annotations: structuredClone(entries)}; },
   };

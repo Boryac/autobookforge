@@ -137,10 +137,14 @@ test('revision import rejects malformed UTF-8 in both full catalogs and digest-b
 test('staged full successor exposes public translation continuity before explicit switching',options,async t=>{
   const publicText='APPROVED_PUBLISHED_TRANSLATION';
   const privateText='PRIVATE_ALTERNATE_TRANSLATION';
-  const currentChapter={...baseChapters[0],
-    public_translation:{paragraph:2,language:'fr',direction:'ltr',text:publicText}};
-  const nextChapter={...baseChapters[0],title:'New chapter',paragraphs:[header,alpha,beta,'Candidate-only ending.'],
-    private_translation:{paragraph:2,language:'fr',direction:'ltr',text:privateText}};
+  const paragraphs=[header,alpha,beta,'A unique fourth paragraph.','A unique fifth paragraph.'];
+  const pair=(paragraph,text,direction='ltr')=>({paragraph,language:'fr',direction,text});
+  const previousPairs=[pair(2,publicText),pair(3,'APPROVED_UNCHANGED'),
+    pair(4,'APPROVED_OLD_WORDING'),pair(5,'APPROVED_SAME_WORDING')];
+  const nextPairs=[previousPairs[1],pair(4,'APPROVED_NEW_WORDING'),pair(5,'APPROVED_SAME_WORDING','rtl')];
+  const currentChapter={...baseChapters[0],paragraphs,public_translations:previousPairs};
+  const nextChapter={...baseChapters[0],title:'New chapter',paragraphs:[...paragraphs,'Candidate-only ending.'],
+    public_translations:nextPairs,private_translation:pair(2,privateText)};
   const {window,query,wait,input,select}=await harness(t,'staged-public-translation',[nextChapter],{
     stage:false,startingCatalog:rawRelease('v1',[currentChapter]),withDelta:false,
   });
@@ -165,8 +169,14 @@ test('staged full successor exposes public translation continuity before explici
   assert.ok(panel,'continuity review must be available before applying the candidate');
   panel.open=true;
   panel.dispatchEvent(new window.Event('toggle'));
-  assert.equal(panel.querySelector('[data-revision-translation-state]').dataset.revisionTranslationState,'missing');
-  assert.ok(!choices.textContent.includes(publicText),'continuity does not quote translation text');
+  const rows=[...panel.querySelectorAll('[data-revision-translation-state]')];
+  assert.deepEqual(rows.map(({dataset:d})=>[d.revisionTranslationState,d.revisionTranslationTextChanged,d.revisionTranslationDirectionChanged]),[
+    ['missing',undefined,undefined],['present','false','false'],['present','true','false'],['present','false','true'],
+  ]);
+  assert.match(rows[1].textContent,/\u8bd1\u6587\u6587\u5b57\u548c\u65b9\u5411\u672a\u53d8/u);
+  assert.match(rows[2].textContent,/\u8bd1\u6587\u6587\u5b57\u5df2\u53d8\u66f4/u);
+  assert.match(rows[3].textContent,/\u8bd1\u6587\u65b9\u5411\u5df2\u53d8\u66f4/u);
+  assert.doesNotMatch(choices.textContent,/APPROVED_/u,'continuity does not quote approved translation text');
   assert.ok(!choices.textContent.includes(privateText),'staging must not render an undeclared alternate translation');
   assert.equal(window.location.hash,'#read/book/v1/main');
   assert.equal(query('.prose'),oldProse);

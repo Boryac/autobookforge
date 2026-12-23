@@ -37,11 +37,58 @@ def route(adapter,path="/cleaner-preview"):
     if path != "/cleaner-preview":
         env.update(CleanerDraftChanged=adapter.CleanerDraftChanged,
                    download_uploaded_cleaner=adapter.download_uploaded_cleaner)
+    if path == "/cleaner-preview/selected-copy":
+        from autobookforge.core.cleaner_selective_copy import MAX_DECISION_BYTES
+        env.update(selected_uploaded_cleaner_copy=adapter.selected_uploaded_cleaner_copy,
+                   sha256=sha256, BytesIO=BytesIO, MAX_DECISION_BYTES=MAX_DECISION_BYTES)
     exec(compile(ast.Module(body=[endpoint],type_ignores=[]),str(source),"exec"),env)
     return env[endpoint.name],HTTPException
 
 
 class WebCleanerPreviewTest(unittest.TestCase):
+    def test_selected_copy_route_contract_sends_only_exact_approved_txt_body(self):
+        from test_cleaner_selective_copy import encode, review_manifest, BOM
+
+        adapter = load()
+        endpoint, error = route(adapter, "/cleaner-preview/selected-copy")
+        raw = BOM + " 甲😀  \r\n不动的原稿\r 乙  \n末行不换行".encode("utf8")
+        file = lambda: SimpleNamespace(file=BytesIO(raw), filename="private.txt")
+        preview = adapter.preview_uploaded_cleaner(BytesIO(raw), "private.txt")
+        report = preview["report"]
+        declared = encode(review_manifest(report, ["accept", "reject"]))
+        options = {
+            "source_sha256": report["source_sha256"],
+            "draft_utf8_sha256": report["draft_utf8_sha256"],
+            "download_receipt": preview["draft_download_receipt"],
+        }
+        decisions = lambda payload=declared: SimpleNamespace(file=BytesIO(payload), filename="private-notes.json")
+        response = endpoint(file(), decisions(), confirmed=True, **options)
+        expected = BOM + "甲😀\r\n不动的原稿\r 乙  \n末行不换行".encode("utf8")
+        self.assertEqual(response.content, expected)
+        self.assertEqual(response.media_type, "text/plain")
+        self.assertEqual(response.headers["Content-Length"], str(len(expected)))
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.headers["X-Cleaner-Copy-State"], "reviewed-selected-copy")
+        self.assertEqual(response.headers["X-Source-SHA256"], report["source_sha256"])
+        self.assertEqual(response.headers["X-Draft-SHA256"], report["draft_utf8_sha256"])
+        self.assertEqual(response.headers["X-Decisions-SHA256"], sha256(declared).hexdigest())
+        self.assertEqual(response.headers["X-Selected-Copy-SHA256"], sha256(expected).hexdigest())
+        self.assertNotIn("private", response.headers["Content-Disposition"])
+        self.assertNotIn(options["download_receipt"], str(response.headers))
+        with self.assertRaises(error) as held:
+            endpoint(file(), decisions(), **options)
+        self.assertEqual(held.exception.status_code, 400)
+        with self.assertRaises(error) as held:
+            endpoint(file(), decisions(), confirmed=True, **{**options, "download_receipt": "0" * 64})
+        self.assertEqual(held.exception.status_code, 409)
+        with self.assertRaises(error) as held:
+            endpoint(file(), decisions(b"x" * (32 * 1024 + 1)), confirmed=True, **options)
+        self.assertEqual(held.exception.status_code, 400)
+        with (lock := BoundedSemaphore(1)), patch.object(adapter, "_SLOT", lock), self.assertRaises(error) as held:
+            endpoint(file(), decisions(), confirmed=True, **options)
+        self.assertEqual(held.exception.status_code, 429)
+
+
     def test_exact_route_uses_same_bounded_report_without_files_or_echo(self):
         adapter=load()
         from autobookforge.core.cleaner_fidelity import evaluate

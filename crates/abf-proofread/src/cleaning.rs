@@ -72,10 +72,54 @@ pub(crate) fn run_review_tagged(
     scan_review_tagged(text, regions, next_id, None).expect("unbounded L1 scan cannot reach capacity")
 }
 
+// Immutable protection ranges are queried for every physical line, even when
+// nothing can be emitted. A prefix maximum retains the existing existential
+// predicates exactly, including nested, empty and reversed caller spans.
+pub(crate) struct ProtectionIndex<'a> {
+    regions: &'a [Span],
+    prefix: Vec<Span>,
+}
+
+impl<'a> ProtectionIndex<'a> {
+    pub(crate) fn new(regions: &'a [Span]) -> Self {
+        const LINEAR_LIMIT: usize = 32;
+        if regions.len() <= LINEAR_LIMIT {
+            return Self { regions, prefix: Vec::new() };
+        }
+        let mut prefix = regions.to_vec();
+        if !prefix.is_sorted_by_key(|span| span.start) {
+            prefix.sort_unstable_by_key(|span| span.start);
+        }
+        let mut max_end = 0;
+        for span in &mut prefix {
+            max_end = max_end.max(span.end);
+            span.end = max_end;
+        }
+        Self { regions, prefix }
+    }
+
+    fn contains(&self, start: usize, end: usize) -> bool {
+        if self.prefix.is_empty() {
+            return inside_any(start, end, self.regions);
+        }
+        let count = self.prefix.partition_point(|span| span.start <= start);
+        count != 0 && self.prefix[count - 1].end >= end
+    }
+
+    pub(crate) fn overlaps(&self, query: Span) -> bool {
+        if self.prefix.is_empty() {
+            return overlaps_any(query, self.regions);
+        }
+        let count = self.prefix.partition_point(|span| span.start < query.end);
+        count != 0 && self.prefix[count - 1].end > query.start
+    }
+}
+
 fn scan_review_tagged(
     text: &str, regions: &[Span], next_id: &mut u32, mut budget: Option<&mut ProposalBudget>,
 ) -> Result<Vec<(Option<OfflineReviewRule>, ProofPatch)>, L1CapacityError> {
     let mut patches = Vec::new();
+    let protection = ProtectionIndex::new(regions);
     let mut offset = 0usize;
     let mut lines = text.split_inclusive('\n').peekable();
     let mut preceding_blank = true;
@@ -92,7 +136,7 @@ fn scan_review_tagged(
             continue;
         }
         // 整行落在受保护区 → 跳过。
-        if inside_any(content_start, content_end, regions) {
+        if protection.contains(content_start, content_end) {
             continue;
         }
 
@@ -100,11 +144,11 @@ fn scan_review_tagged(
         // substrings around protected spans; composition may cross their edges
         // (Unicode UAX #15, section 1.4).
         let line_span = Span::new(content_start, content_end);
-        if !overlaps_any(line_span, regions) {
+        if !protection.overlaps(line_span) {
             // Isolated copied UI is a review proposal, never an automatic strip.
             if isolated {
                 if let Some(reason) = copied_web_line(content)
-                    .filter(|_| !inside_authored_multiline_quote(text, line_span, regions))
+                    .filter(|_| !inside_authored_multiline_quote(text, line_span, &protection))
                 {
                     reserve(&mut budget, content.len(), 0, reason.len())?;
                     patches.push((None, ProofPatch::review(
@@ -121,21 +165,19 @@ fn scan_review_tagged(
                 }
             }
 
-            if let Some(fixed) = repair_mojibake(content) {
-                if fixed != content {
-                    const REASON: &str = "Mojibake 反向修复（UTF-8 误按 Latin-1/Windows-1252 解码）";
-                    reserve(&mut budget, content.len(), fixed.len(), REASON.len())?;
-                    patches.push((Some(OfflineReviewRule::MojibakeCandidate), ProofPatch::review(
-                        *next_id,
-                        line_span,
-                        content,
-                        fixed,
-                        ProofLevel::L1,
-                        REASON,
-                        0.95,
-                    )));
-                    *next_id += 1;
-                }
+            if let Some(decoded_len) = mojibake_decoded_len(content) {
+                const REASON: &str = "Mojibake 反向修复（UTF-8 误按 Latin-1/Windows-1252 解码）";
+                reserve(&mut budget, content.len(), decoded_len, REASON.len())?;
+                patches.push((Some(OfflineReviewRule::MojibakeCandidate), ProofPatch::review(
+                    *next_id,
+                    line_span,
+                    content,
+                    materialize_mojibake(content, decoded_len),
+                    ProofLevel::L1,
+                    REASON,
+                    0.95,
+                )));
+                *next_id += 1;
                 continue;
             }
 
@@ -177,7 +219,7 @@ fn scan_review_tagged(
             }
             let abs = content_start + rel;
             let span = Span::new(abs, abs + ch.len_utf8());
-            if overlaps_any(span, regions) {
+            if protection.overlaps(span) {
                 continue;
             }
             const REASON_PREFIX: &str = "剥离隐形/零宽控制字符 U+";
@@ -237,7 +279,7 @@ fn exact_page_continuation(line: &str) -> bool {
 }
 
 
-fn inside_authored_multiline_quote(text: &str, candidate: Span, regions: &[Span]) -> bool {
+pub(crate) fn inside_authored_multiline_quote(text: &str, candidate: Span, protection: &ProtectionIndex<'_>) -> bool {
     // Only consulted for an already exact copied control. Bound the extra work
     // and require an observed directional pair on either side of the row.
     const NEARBY_BYTES: usize = 4 * 1024;
@@ -274,7 +316,7 @@ fn inside_authored_multiline_quote(text: &str, candidate: Span, regions: &[Span]
                 if mark != expected {
                     depth = 0;
                 } else if start < candidate.start && at >= candidate.end
-                    && !overlaps_any(Span::new(start, at + mark.len_utf8()), regions)
+                    && !protection.overlaps(Span::new(start, at + mark.len_utf8()))
                 {
                     return true;
                 }
@@ -356,32 +398,44 @@ pub(crate) fn is_invisible(ch: char) -> bool {
 ///
 /// 典型成因：UTF-8 字节流被误按 Windows-1252 / Latin-1 解码。逆向：把码位还原为字节，
 /// 再按 UTF-8 解码；只有当解码成功且结果含 CJK 时才算命中。
-pub(crate) fn repair_mojibake(line: &str) -> Option<String> {
-    // The detector requires every scalar to be suspicious. Reject normal
-    // CJK/ASCII lines before counting or reserving a whole-line byte buffer.
-    let mut chars = line.chars();
-    if !is_suspect_mojibake_char(chars.next()?) || chars.next().is_none() {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(line.len());
-    let mut has_high = false;
-    for ch in line.chars() {
-        if !is_suspect_mojibake_char(ch) {
-            return None;
+fn mojibake_decoded_len(line: &str) -> Option<usize> {
+    let mut chars = line.chars().peekable();
+    let mut decoded_len = 0;
+    let mut has_cjk = false;
+    // Split at UTF-8 non-continuation bytes; the standard validator rejects
+    // invalid leads, truncated scalars, overlong encodings, and surrogates.
+    while let Some(first) = chars.next() {
+        let mut bytes = [0; 4];
+        bytes[0] = mojibake_byte(first)?;
+        let mut len = 1;
+        while let Some(byte) = chars.peek().copied().and_then(mojibake_byte)
+            .filter(|byte| byte & 0b1100_0000 == 0b1000_0000)
+        {
+            *bytes.get_mut(len)? = byte;
+            chars.next();
+            len += 1;
         }
-        let b = char_to_cp1252_byte(ch)?;
-        has_high |= b >= 0x80;
-        bytes.push(b);
+        let scalar = std::str::from_utf8(&bytes[..len]).ok()?;
+        has_cjk |= scalar.chars().any(is_cjk);
+        decoded_len += len;
     }
-    if !has_high {
-        return None;
-    }
-    let decoded = String::from_utf8(bytes).ok()?;
-    if decoded.chars().any(is_cjk) && !line.chars().any(is_cjk) {
-        Some(decoded)
-    } else {
-        None
-    }
+    // A CJK decode both implies high bytes and differs from its source.
+    (has_cjk && !line.chars().any(is_cjk)).then_some(decoded_len)
+}
+
+fn mojibake_byte(ch: char) -> Option<u8> {
+    is_suspect_mojibake_char(ch).then(|| char_to_cp1252_byte(ch)).flatten()
+}
+
+fn materialize_mojibake(line: &str, decoded_len: usize) -> String {
+    let mut bytes = Vec::with_capacity(decoded_len);
+    bytes.extend(line.chars().map(|ch| mojibake_byte(ch).expect("validated mojibake byte")));
+    String::from_utf8(bytes).expect("validated mojibake UTF-8")
+}
+
+#[cfg(test)]
+fn repair_mojibake(line: &str) -> Option<String> {
+    mojibake_decoded_len(line).map(|len| materialize_mojibake(line, len))
 }
 
 fn is_cjk(ch: char) -> bool {
@@ -671,6 +725,56 @@ mod tests {
     }
 
     #[test]
+    fn protection_index_matches_legacy_predicates_at_all_small_endpoints() {
+        let seed = [
+            Span::new(28, 29), Span::new(12, 5), Span::new(20, 20),
+            Span::new(2, 15), Span::new(2, 8), Span::new(13, 14),
+            Span::new(8, 12), Span::new(23, 25),
+        ];
+        let large: Vec<_> = (0..11).flat_map(|_| seed).collect();
+        for regions in [&[][..], &seed[..], &large[..]] {
+            let index = ProtectionIndex::new(regions);
+            for start in 0..=32 {
+                for end in 0..=32 {
+                    let query = Span::new(start, end);
+                    assert_eq!(index.overlaps(query), overlaps_any(query, regions), "{query:?}");
+                    assert_eq!(index.contains(start, end), inside_any(start, end, regions), "{query:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_l1_keeps_unsorted_protected_rows_and_exact_visible_proposals() {
+        let mut raw = String::new();
+        let mut expected_rows = 0;
+        for _ in 0..512 {
+            raw.push_str("Ordinary prose.\r\n");
+            raw.push_str("Code: \x60e\u{0301}\u{200b}\x60.\r\n");
+            expected_rows += 1;
+        }
+        let ad = "\u{3010}\u{5e7f}\u{544a}\u{3011}\u{4e0b}\u{8f7d}\u{672c}\u{7ad9}APP\u{ff01}";
+        raw.push_str(&format!(
+            "\r\n\u{201c}Author quote.\r\n\r\n{ad}\r\n\r\nEnd quote.\u{201d}\r\n\r\n{ad}\r\n\r\nPlain e\u{0301}.\r\nPlain A\u{200b}B.\r\n"
+        ));
+        let mut regions = crate::engine::detect_protect_regions(&raw);
+        assert_eq!(regions.len(), expected_rows);
+        regions.reverse(); // Public callers are not required to supply sorted protection.
+        let mut id = 100;
+        let patches = run_with_capacity(&raw, &regions, &mut id, 3, 4096).unwrap();
+        assert_eq!(id, 103);
+        let expected = [ad, "Plain e\u{0301}.", "\u{200b}"];
+        assert_eq!(patches.len(), expected.len());
+        for (patch, original) in patches.iter().zip(expected) {
+            let at = raw.rfind(original).unwrap();
+            assert_eq!(patch.span, Span::new(at, at + original.len()));
+            assert_eq!(patch.original, original);
+        }
+        assert_eq!(patches[1].replacement.as_deref(), Some("Plain \u{00e9}."));
+        assert_eq!(patches[2].kind, crate::PatchKind::Strip);
+    }
+
+    #[test]
     fn strips_zero_width() {
         let mut id = ids();
         let text = "正常\u{200B}文本";
@@ -678,6 +782,34 @@ mod tests {
         assert_eq!(patches.len(), 1);
         assert_eq!(patches[0].kind, crate::patch::PatchKind::Strip);
         assert_eq!(patches[0].span, Span::new("正常".len(), "正常".len() + 3));
+    }
+
+    #[test]
+    fn mojibake_preserves_exact_capacity_and_rejects_late_invalid_utf8() {
+        let valid = "ä½ å¥½".repeat(4096);
+        let original = run(&valid, &[], &mut 1);
+        assert_eq!(original.len(), 1);
+        let patch = &original[0];
+        let decoded = "你好".repeat(4096);
+        assert_eq!(patch.replacement.as_deref(), Some(decoded.as_str()));
+        assert_eq!(patch.span, Span::new(0, valid.len()));
+        let cost = patch.original.len() + decoded.len() + patch.reason.len();
+        assert_eq!(run_with_capacity(&valid, &[], &mut 1, 1, cost), Ok(original));
+        assert_eq!(
+            run_with_capacity(&valid, &[], &mut 1, 1, cost - 1),
+            Err(L1CapacityError::PayloadBytes),
+        );
+
+        // A suspicious prefix must not allocate/emit a repair merely because
+        // one earlier scalar could be recovered; the entire line must decode.
+        for invalid_tail in ["Â", "ÿ", "A"] {
+            let invalid = format!("{valid}{invalid_tail}");
+            assert_eq!(repair_mojibake(&invalid), None);
+            assert_eq!(run_with_capacity(&invalid, &[], &mut 1, 0, 0), Ok(vec![]));
+        }
+
+        assert_eq!(repair_mojibake("éclair"), None);
+        assert_eq!(repair_mojibake("æµ‹è¯•").as_deref(), Some("测试"));
     }
 
     #[test]

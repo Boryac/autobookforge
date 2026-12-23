@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from hashlib import sha256
 from io import BytesIO
 from threading import BoundedSemaphore
 from pathlib import Path
@@ -25,6 +26,7 @@ from ..core.epub_builder import INDENT_MODES, ORNAMENT_MODES, STYLE_ALIASES, nor
 from ..core.fonts import list_font_options
 from ..core.mobi_converter import find_calibre
 from ..core.boilerplate import AdConfig
+from ..core.cleaner_selective_copy import MAX_DECISION_BYTES
 from ..corrector.engine import create_engine_from_config
 from ..corrector.report import build_report, to_json, to_markdown
 from ..cover.generator import available_styles as cover_styles
@@ -56,6 +58,7 @@ from .artifact_public_sample import PUBLIC_SAMPLE_REQUEST_LIMIT, decode_public_s
 from .cleaner_export_upload import export_uploaded_reviewed_cleaner
 from .cleaner_preview_upload import (
     CleanerDraftChanged, CleanerPreviewBusy, download_uploaded_cleaner, preview_uploaded_cleaner,
+    selected_uploaded_cleaner_copy,
 )
 from .artifact_accessibility import advise_epub_accessibility, advise_epub_spine_language
 from .artifact_navigation import inspect_epub_toc
@@ -1069,6 +1072,49 @@ def download_cleaner_preview_draft(
         "X-Content-Type-Options": "nosniff",
         "X-Source-SHA256": source_sha256,
         "X-Draft-SHA256": draft_utf8_sha256,
+    })
+
+
+@router.post("/cleaner-preview/selected-copy")
+def download_selected_cleaner_copy(
+    file: UploadFile = File(...), decisions_file: UploadFile = File(...),
+    source_sha256: str = Form(...), draft_utf8_sha256: str = Form(...),
+    download_receipt: str = Form(...), confirmed: bool = Form(False),
+    remove_ads: bool = Form(False), normalize_spaces: bool = Form(False),
+    smart_linebreak: bool = Form(False), paragraph_indent: bool = Form(False),
+):
+    try:
+        if confirmed is not True:
+            raise ValueError("Explicit confirmation is required.")
+        declared = decisions_file.file.read(MAX_DECISION_BYTES + 1)
+        if type(declared) is not bytes or not 0 < len(declared) <= MAX_DECISION_BYTES:
+            raise ValueError("Cleaner decisions exceed the local declaration limit.")
+        payload = selected_uploaded_cleaner_copy(
+            file.file, file.filename, BytesIO(declared), confirmed=confirmed,
+            source_sha256=source_sha256, draft_utf8_sha256=draft_utf8_sha256,
+            download_receipt=download_receipt, remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+            smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent,
+        )
+    except CleanerPreviewBusy:
+        raise HTTPException(status_code=429, detail="另一份清洗正在核对，请稍后重试。") from None
+    except CleanerDraftChanged:
+        raise HTTPException(status_code=409, detail="原稿、选项或预览已变化，请重新核对。") from None
+    except (OSError, ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="未能生成副本：请核对决定、确认状态和单行替换范围。") from None
+    digest = sha256(payload).hexdigest()
+    filename = f"cleaner-selected-copy-{digest[:12]}.txt"
+    if file.filename and file.filename.casefold() == filename:
+        filename = f"copy-{filename}"
+    return Response(content=payload, media_type="text/plain", headers={
+        "Cache-Control": "no-store",
+        "Content-Length": str(len(payload)),
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Content-Type-Options": "nosniff",
+        "X-Cleaner-Copy-State": "reviewed-selected-copy",
+        "X-Source-SHA256": source_sha256,
+        "X-Draft-SHA256": draft_utf8_sha256,
+        "X-Decisions-SHA256": sha256(declared).hexdigest(),
+        "X-Selected-Copy-SHA256": digest,
     })
 
 

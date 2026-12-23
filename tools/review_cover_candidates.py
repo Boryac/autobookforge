@@ -60,6 +60,9 @@ def evaluate(brief, decision=None):
             "below-declared-ppi-on-one-or-both-axes", "placement-aspect-differs-from-image",
             "exif-orientation-check-placement", "unknown-exif-orientation-check-placement",
         }]
+        alpha_range = inspection["image"]["alpha"]["range"]
+        if alpha_range is not None and alpha_range[1] == 0:
+            holds.append("fully-transparent-cover-image")
         evidence[row["id"]] = {
             **row, "pixels": inspection["measured_pixels"], "effective_ppi": inspection["effective_ppi"],
             "technical_holds": holds, "advisories": inspection["advisories"],

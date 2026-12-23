@@ -60,3 +60,47 @@ class CoverReviewTest(unittest.TestCase):
             brief.write_text(json.dumps(data), encoding="utf8")
             with self.assertRaisesRegex(ValueError, "cannot fully decode"):
                 review(brief)
+
+    def test_fully_transparent_exact_size_pngs_cannot_receive_acceptance(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            candidates = []
+            for key in ("clear-rgba", "clear-palette", "partial-alpha"):
+                path = folder / (key + ".png")
+                if key == "clear-palette":
+                    with Image.new("P", (600, 900), 0) as cover:
+                        cover.putpalette([255, 0, 0] + [0] * 765)
+                        cover.save(path, transparency=0)
+                else:
+                    with Image.new("RGBA", (600, 900), (255, 0, 0, 0)) as cover:
+                        if key == "partial-alpha":
+                            cover.putpixel((0, 0), (255, 0, 0, 255))
+                        cover.save(path)
+                candidates.append(dict(id=key, png=path.name, sha256=sha256(path.read_bytes()).hexdigest(),
+                                       source_label="Synthetic local proof"))
+            brief = folder / "brief.json"
+            brief.write_text(json.dumps(dict(schema="autobookforge.cover-candidates.v1", intended_use="Private proof",
+                                              width_mm="50.8", height_mm="76.2", target_ppi=300,
+                                              candidates=candidates)), encoding="utf8")
+            report = review(brief)
+            for row in report["candidates"]:
+                self.assertEqual(row["effective_ppi"], {"horizontal": "300.00", "vertical": "300.00"})
+                self.assertIn("nonopaque-pixels-proof-on-intended-paper", row["advisories"])
+                self.assertEqual(row["technical_holds"], [] if row["id"] == "partial-alpha" else
+                                 ["fully-transparent-cover-image"])
+
+            def decide(candidate, action, output):
+                name = "decision.json"
+                (folder / name).write_text(json.dumps(dict(
+                    schema="autobookforge.cover-decision.v1", brief_sha256=report["brief_sha256"],
+                    candidate_id=candidate["id"], candidate_sha256=candidate["sha256"], decision=action,
+                    reviewer="Synthetic reviewer", reason="Exact decoded alpha control")), encoding="utf8")
+                return review(brief, decision=name, output=output)
+
+            for candidate in candidates[:2]:
+                with self.subTest(candidate=candidate["id"]):
+                    with self.assertRaisesRegex(ValueError, "technical holds"):
+                        decide(candidate, "accept", "refused.json")
+                    self.assertFalse((folder / "refused.json").exists())
+            self.assertEqual(decide(candidates[0], "veto", "veto.json")["human_record"]["decision"], "veto")
+            self.assertFalse(decide(candidates[2], "accept", "partial.json")["publication_approved"])
