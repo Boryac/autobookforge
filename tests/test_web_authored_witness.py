@@ -51,7 +51,9 @@ def endpoint(directory):
 
     env = dict(globals(), Form=lambda d: d, File=lambda d: d, UploadFile=SimpleNamespace,
                manager=manager, UPLOAD_DIR=source_dir, OUTPUT_DIR=output_dir, _ensure_runtime_dirs=ensure)
-    exec(compile(ast.Module(body=[upload], type_ignores=[]), str(path), "exec"), env)
+    styles = next(n for n in tree.body if isinstance(n, ast.Assign)
+                  and getattr(n.targets[0], "id", None) == "_CLI_ONLY_STYLES")
+    exec(compile(ast.Module(body=[styles, upload], type_ignores=[]), str(path), "exec"), env)
     return env["upload"], manager
 
 

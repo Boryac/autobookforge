@@ -98,6 +98,8 @@ from .reference_table_upload import read_uploaded_reference_table
 from .system_panel_upload import read_uploaded_system_panel
 from .upload_storage import WEB_SOURCE_LIMIT_BYTES, UploadCapacityError, UploadSourceTooLarge, stage_uploaded_manuscript
 
+_CLI_ONLY_STYLES = frozenset({"teacherfolio", "castfolio", "stanzapair"})
+
 router = APIRouter(prefix="/api")
 _CONVERSION_BUSY = "已有转书任务正在处理，请稍后重试。"
 
@@ -184,8 +186,8 @@ def get_config() -> dict:
     cfg = load_config()
     return {
         "version": __version__,
-        "styles": sorted(alias for alias in STYLE_ALIASES if normalize_style(alias) != "teacherfolio"),
-        "style_choices": style_choices(),
+        "styles": sorted(alias for alias in STYLE_ALIASES if normalize_style(alias) not in _CLI_ONLY_STYLES),
+        "style_choices": [item for item in style_choices() if item["id"] not in _CLI_ONLY_STYLES],
         "fonts": list_font_options(),
         "indent_modes": list(INDENT_MODES),
         "ornament_modes": list(ORNAMENT_MODES),
@@ -286,6 +288,9 @@ def upload(
     style_id = normalize_style(style)
     if style_id == "teacherfolio":
         raise HTTPException(status_code=400, detail="讲席只用于命令行教师用册，不参与普通 Web 转换。")
+
+    if style_id in _CLI_ONLY_STYLES:
+        raise HTTPException(status_code=400, detail="此版式需要命令行提供作者声明清单，暂不支持 Web 上传。")
 
     requested_formats = [fmt.strip().lower() for fmt in formats.split(",") if fmt.strip()]
     script = verse = note = table = panel = chat = glossary = self_check = timeline = lesson = history = annal = letter = epigraph = bibliography = procedure = sidenote = figure = parallel = None

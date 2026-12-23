@@ -11,14 +11,18 @@ _UPLOAD_BYTES = WEB_SOURCE_LIMIT_BYTES + 256 * 1024
 _FIXED_PREFLIGHT_BYTES = 12 * 1024 * 1024 + 256 * 1024
 _COMPARE_BYTES = EPUB_RECEIPT_LIMIT + 64 * 1024
 _REVIEW_BYTES = 2 * REVIEW_CARD_LIMIT + 16 * 1024
-_JOB_ROUTE = re.compile(r"/api/jobs/[^/]+/(artifact-compare|artifact-compare-spines|artifact-compare-chapters|artifact-review-response)\Z")
+_JOB_ROUTE = re.compile(r"/api/jobs/[^/]+/(artifact-compare|artifact-compare-spines|artifact-compare-chapters|artifact-compare-anchor|artifact-review-response)\Z")
 _TOO_LARGE = '{"detail":"上传请求体超过此接口的大小限制。"}'.encode("utf-8")
 _INVALID_LENGTH = '{"detail":"请求体长度标头无效。"}'.encode("utf-8")
 
 
 def _path_limit(path):
     path = path.rstrip("/")
-    if path == "/api/upload":
+    if path in {
+        "/api/upload", "/api/cleaner-preview", "/api/cleaner-preview/protected",
+        "/api/cleaner-preview/protected/draft", "/api/cleaner-preview/draft",
+        "/api/cleaner-preview/selected-copy", "/api/cleaner-preview/epub",
+    }:
         return _UPLOAD_BYTES
     if path == "/api/fixed-layout-preflight":
         return _FIXED_PREFLIGHT_BYTES

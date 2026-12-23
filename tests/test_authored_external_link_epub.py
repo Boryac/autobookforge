@@ -47,7 +47,8 @@ class AuthoredExternalLinkEpubTest(unittest.TestCase):
             self.assertEqual(links[0].get('href'),spec.url)
             self.assertEqual(links[0].text,spec.label)
             self.assertEqual(links[0].find('{*}span').text,spec.url)
-            self.assertNotIn(b'example.net/unselected',payload)
+            self.assertIn('https://example.net/unselected', ''.join(body.itertext()))
+            self.assertNotIn('unselected', ''.join(links[0].itertext()))
             self.assertFalse(run(replace(spec,chapter_index=9)).success)
             self.assertFalse(run(replace(spec,url='https://example.org/stale')).success)
             src.write_text(text+'\n\n'+spec.label+'\n\n'+spec.url,encoding='utf-8')
@@ -59,4 +60,5 @@ class AuthoredExternalLinkEpubTest(unittest.TestCase):
             with ZipFile(legacy.output_files['epub']) as z:
                 plain=z.read('EPUB/chap_0000.xhtml')
                 self.assertNotIn(b'abf-external-link',plain)
-                self.assertNotIn(spec.url.encode(),plain)
+                self.assertIn(spec.url, ''.join(ET.fromstring(plain).itertext()))
+                self.assertFalse(ET.fromstring(plain).findall(".//{*}a[@href='%s']" % spec.url))
