@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, PngImagePlugin
 
 from prepare_asset_contact_sheet import prepare
 
@@ -50,7 +51,15 @@ class ContactSheetTest(unittest.TestCase):
             self.assertFalse(dest.exists())
             evidence.write_bytes(original)
             before = {file: file.read_bytes() for file in d.iterdir()}
-            receipt = prepare(registry, selection.name, dest.name)
+            real_load = PngImagePlugin.PngImageFile.load
+            decodes = []
+            def track_decoding(image, *args, **kwargs):
+                if image.tile:
+                    decodes.append(image.size)
+                return real_load(image, *args, **kwargs)
+            with patch.object(PngImagePlugin.PngImageFile, "load", track_decoding):
+                receipt = prepare(registry, selection.name, dest.name)
+            self.assertEqual(decodes, [(90, 60), (240, 420)])
             self.assertEqual([row["asset_id"] for row in receipt["assets"]], ["little", "tall"])
             self.assertEqual(receipt["assets"][1]["credit"], entries["tall"]["credit"])
             self.assertFalse(receipt["publication_approved"])
@@ -70,3 +79,18 @@ class ContactSheetTest(unittest.TestCase):
             self.assertEqual(prepare(registry, selection.name, "second")["sheet_sha256"], receipt["sheet_sha256"])
             with self.assertRaises(FileExistsError):
                 prepare(registry, selection.name, dest.name)
+
+            # Pin corrupt bytes as a new input rather than relying on the digest check.
+            broken = d / entries["little"]["png"]
+            data = bytearray(broken.read_bytes())
+            offset = data.index(b"IDAT")
+            count = int.from_bytes(data[offset-4:offset], "big")
+            data[offset+4+count] ^= 1
+            broken.write_bytes(data)
+            new_pin = sha256(data).hexdigest()
+            entries["little"]["png_sha256"] = new_pin
+            registry.write_text(json.dumps({"schema": "autobookforge.local-assets.v1", "assets": entries}), encoding="utf8")
+            plan(assets=[{**picks[0], "png_sha256": new_pin}, picks[1]])
+            with self.assertRaisesRegex(ValueError, "invalid-png"):
+                prepare(registry, selection.name, "corrupt")
+            self.assertFalse((d / "corrupt").exists())

@@ -126,6 +126,8 @@ let cleanerExcerptController = null;
 let cleanerDecisionCount = 0;
 let cleanerSelectedCopyController = null;
 let cleanerProtectedController = null;
+let cleanerProtectedDraftController = null;
+let cleanerProtectedDraftReceipt = null;
 
 function canExportWholeCleanerDraft(selected) {
   return selected && !selected.truncated && selected.sourceSha !== selected.draftSha && !cleanerDecisionCount;
@@ -358,13 +360,21 @@ function protectedCleanerTerms() {
 
 function refreshProtectedCleanerPreview() {
   const file = state.file;
-  $('#btnCleanerProtectedPreview').disabled = !!cleanerProtectedController || !file
+  $('#btnCleanerProtectedPreview').disabled = !!cleanerProtectedController || !!cleanerProtectedDraftController || !file
     || file.size < 1 || file.size > 512 * 1024 || !protectedCleanerTerms();
+  const confirm = $('#cleanerProtectedDraftConfirmed');
+  confirm.disabled = !cleanerProtectedDraftReceipt || !!cleanerProtectedController || !!cleanerProtectedDraftController;
+  $('#btnCleanerProtectedDraft').disabled = confirm.disabled || !confirm.checked;
 }
 
 function resetProtectedCleanerPreview(clearTerms = false) {
   cleanerProtectedController?.abort();
   cleanerProtectedController = null;
+  cleanerProtectedDraftController?.abort();
+  cleanerProtectedDraftController = null;
+  cleanerProtectedDraftReceipt = null;
+  $('#cleanerProtectedDraftConfirmed').checked = false;
+  $('#cleanerProtectedDraftStatus').textContent = '';
   if (clearTerms) $('#cleanerProtectedTerms').value = '';
   $('#cleanerProtectedResult').hidden = true;
   $('#cleanerProtectedStatus').textContent = '';
@@ -383,9 +393,80 @@ function bindProtectedCleanerPreview(formFor,valuesNow) {
   const abort = () => resetProtectedCleanerPreview();
   textarea.addEventListener('input',abort);
   textarea.addEventListener('change',abort);
+  const confirm = $('#cleanerProtectedDraftConfirmed');
+  const download = $('#btnCleanerProtectedDraft');
+  const downloadStatus = $('#cleanerProtectedDraftStatus');
+  confirm.addEventListener('change',refreshProtectedCleanerPreview);
+  download.addEventListener('click',async () => {
+    const selected = cleanerProtectedDraftReceipt;
+    if (!selected || cleanerProtectedDraftController || !confirm.checked || selected.file !== state.file
+        || selected.literal !== textarea.value || !selected.values.every((value,i) => value === valuesNow()[i])) return;
+    confirm.checked = false;
+    const controller = new AbortController();
+    cleanerProtectedDraftController = controller;
+    const current = () => cleanerProtectedDraftController === controller && !controller.signal.aborted
+      && selected === cleanerProtectedDraftReceipt && selected.file === state.file
+      && selected.literal === textarea.value && selected.values.every((value,i) => value === valuesNow()[i]);
+    refreshProtectedCleanerPreview();
+    downloadStatus.textContent = '正在重新核对这份未审核保护草稿。';
+    try {
+      const form = formFor(selected.file,selected.values);
+      form.append('whitelist_file',new File([selected.scope],'cleaner-literal-whitelist.json',{type:'application/json'}));
+      form.append('source_sha256',selected.sourceSha);
+      form.append('scope_sha256',selected.scopeSha);
+      form.append('draft_utf8_sha256',selected.draftSha);
+      form.append('protected_download_receipt',selected.tag);
+      form.append('confirmed','true');
+      const response = await fetch('/api/cleaner-preview/protected/draft',
+        {method:'POST',body:form,cache:'no-store',signal:controller.signal});
+      const headers = response.headers;
+      if (!current() || !response.ok || headers?.get('X-Cleaner-Draft-State') !== 'protected-unapproved'
+          || headers.get('X-Source-SHA256') !== selected.sourceSha || headers.get('X-Scope-SHA256') !== selected.scopeSha
+          || headers.get('X-Draft-SHA256') !== selected.draftSha || headers.get('Content-Length') !== String(selected.bytes)
+          || !/^text\/plain(?:;|$)/i.test(headers.get('Content-Type') || '') || !response.body?.getReader) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error('invalid protected draft response');
+      }
+      const bytes = new Uint8Array(selected.bytes);
+      const reader = response.body.getReader();
+      let done = false, offset = 0;
+      try {
+        while (current()) {
+          const chunk = await reader.read();
+          if (chunk.done) { done = true; break; }
+          if (chunk.value.byteLength > bytes.length - offset) throw new Error('protected draft exceeds receipt');
+          bytes.set(chunk.value,offset);
+          offset += chunk.value.byteLength;
+        }
+      } finally {
+        if (!done) void reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+      if (!current()) return;
+      if (offset !== bytes.length || await cleanerFingerprint(bytes) !== selected.draftSha) throw new Error('draft mismatch');
+      if (!current()) return;
+      const href = URL.createObjectURL(new Blob([bytes],{type:'text/plain;charset=utf-8'}));
+      const link = document.createElement('a');
+      const filename = 'cleaner-protected-draft-unapproved-' + selected.draftSha.slice(0,12) + '.txt';
+      link.href = href;
+      link.download = selected.file.name.toLowerCase() === filename ? 'copy-' + filename : filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href),1000);
+      downloadStatus.textContent = '已下载未审核的保护草稿 TXT；原稿未修改。';
+    } catch {
+      if (current()) downloadStatus.textContent = '未下载。请重新核对原稿和白名单。';
+    } finally {
+      if (cleanerProtectedDraftController === controller) {
+        cleanerProtectedDraftController = null;
+        refreshProtectedCleanerPreview();
+      }
+    }
+  });
   button.addEventListener('click',async () => {
     const file = state.file, terms = protectedCleanerTerms();
-    if (cleanerProtectedController || !file || file.size < 1 || file.size > 512 * 1024 || !terms) return;
+    if (cleanerProtectedController || cleanerProtectedDraftController || !file || file.size < 1 || file.size > 512 * 1024 || !terms) return;
     const literal = textarea.value, values = valuesNow();
     resetProtectedCleanerPreview();
     const controller = new AbortController();
@@ -435,6 +516,9 @@ function bindProtectedCleanerPreview(formFor,valuesNow) {
           || !Array.isArray(report.protected_row_mapping) || report.protected_row_mapping.length !== matches.length) {
         throw new Error('invalid protected review');
       }
+      const token = data.protected_draft_download_receipt;
+      if (token !== null && token !== undefined && (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)
+          || report.truncated !== false || sourceSha === report.draft_utf8_sha256)) throw new Error('invalid protected receipt');
       const count = report.changed_span_count, groups = report.changed_spans;
       const range = (span, bound) => Number.isSafeInteger(span?.first_line) && span.first_line >= 1
         && Number.isSafeInteger(span.end_line_exclusive) && span.end_line_exclusive >= span.first_line
@@ -477,7 +561,9 @@ function bindProtectedCleanerPreview(formFor,valuesNow) {
       $('#cleanerProtectedChangeSummary').textContent = '共 ' + count + ' 处对齐变化'
         + (report.truncated ? '，仅列出前 64 处' : '') + '；不是规则命中或已批准修改。';
       $('#cleanerProtectedResult').hidden = false;
-      status.textContent = '只显示已核对的保护位置，不修改或导出原稿。';
+      if (token) cleanerProtectedDraftReceipt = {file,literal,values,scope,sourceSha,scopeSha,
+        draftSha:report.draft_utf8_sha256,bytes:data.draft_bytes,tag:token};
+      status.textContent = '已核对保护位置；不会自动下载或修改原稿。';
     } catch {
       if (current()) status.textContent = '未能核对保护位置。请确认原稿和白名单精确匹配。';
     } finally {

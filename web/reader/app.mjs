@@ -2538,19 +2538,23 @@ function render(focus=false) {
       currentChapterLink=anchor;
     }
     listItem.append(anchor); chapterItems.append(listItem);
-    chapterEntries.push({row:listItem,picture:item.picture_pages.length>0,audio,
+    chapterEntries.push({row:listItem,ordinal:ordinal+1,title:item.title.toLowerCase(),picture:item.picture_pages.length>0,audio,
       translation:!!(item.public_translation||item.public_translations?.length)});
   }
   const pictureChapters=chapterEntries.some(entry=>entry.picture);
   const translatedChapters=chapterEntries.some(entry=>entry.translation);
   const audioChapters=chapterEntries.some(entry=>entry.audio);
   const chapterFilter=pictureChapters||translatedChapters||audioChapters?node('select',null,{id:'reader-chapter-filter'}):null;
-  const chapterFilterStatus=chapterFilter?node('p',null,{role:'status'}):null;
+  const chapterSearch=chapterEntries.length>1?node('input',null,{type:'search',maxlength:'200',id:'reader-chapter-search'}):null;
+  const chapterFilterStatus=chapterFilter||chapterSearch?node('p',null,{role:'status'}):null;
   function filterChapters(){
-    const kind=chapterFilter.value;
+    const kind=chapterFilter?.value;
+    const query=(chapterSearch?.value??'').trim().slice(0,200).toLowerCase();
+    const ordinal=/^[0-9]+$/.test(query)?Number(query):null;
     let shown=0;
     for(const entry of chapterEntries){
-      const include=!kind||entry[kind]===true;
+      const matches=!query||(ordinal===null?entry.title.includes(query):entry.ordinal===ordinal);
+      const include=matches&&(!kind||entry[kind]===true);
       entry.row.hidden=!include;
       if(include)shown++;
     }
@@ -2562,8 +2566,13 @@ function render(focus=false) {
     if(translatedChapters)chapterFilter.append(node('option','\u542b\u516c\u5f00\u8bd1\u6587',{value:'translation'}));
     if(audioChapters)chapterFilter.append(node('option',audioLabel,{value:'audio'}));
     chapterFilter.addEventListener('change',filterChapters);
-    contents.append(node('label','\u7b5b\u9009\u672c\u7248\u7ae0\u8282',{for:chapterFilter.id}),chapterFilter,chapterFilterStatus);
+    contents.append(node('label','\u7b5b\u9009\u672c\u7248\u7ae0\u8282',{for:chapterFilter.id}),chapterFilter);
   }
+  if(chapterSearch){
+    chapterSearch.addEventListener('input',filterChapters);
+    contents.append(node('label','输入章名或章序',{for:chapterSearch.id}),chapterSearch);
+  }
+  if(chapterFilterStatus){contents.append(chapterFilterStatus);filterChapters();}
   const tocPosition=node('p',null,{class:'toc-position'});
   const returnToText=node('button','返回阅读位置',{type:'button',id:'reader-return-text',class:'button'});
   returnToText.addEventListener('click',()=>{
@@ -2652,8 +2661,9 @@ function render(focus=false) {
   locateContents.addEventListener('click',()=>{
     pager.rememberChapterEnd();
     contents.open=true;
-    if(chapterFilter&&currentChapterLink.parentElement.hidden){
-      chapterFilter.value='';
+    if(currentChapterLink.parentElement.hidden){
+      if(chapterFilter)chapterFilter.value='';
+      if(chapterSearch)chapterSearch.value='';
       filterChapters();
     }
     currentChapterLink.focus();

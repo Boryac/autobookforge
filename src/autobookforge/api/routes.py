@@ -58,7 +58,7 @@ from .artifact_public_sample import PUBLIC_SAMPLE_REQUEST_LIMIT, decode_public_s
 from .cleaner_export_upload import export_uploaded_reviewed_cleaner
 from .cleaner_preview_upload import (
     CleanerDraftChanged, CleanerPreviewBusy, download_uploaded_cleaner, preview_uploaded_cleaner,
-    preview_uploaded_literal_whitelist, selected_uploaded_cleaner_copy,
+    download_uploaded_literal_whitelist_draft, preview_uploaded_literal_whitelist, selected_uploaded_cleaner_copy,
 )
 from .artifact_accessibility import advise_epub_accessibility, advise_epub_spine_language
 from .artifact_navigation import inspect_epub_toc
@@ -1060,6 +1060,43 @@ def get_protected_cleaner_preview(
         raise HTTPException(status_code=429, detail="另一份清洗正在核对，请稍后重试。") from None
     except (OSError, ValueError, RecursionError):
         raise HTTPException(status_code=400, detail="未能核对保护预览，请确认原稿、字面白名单和大小限制。") from None
+
+
+@router.post("/cleaner-preview/protected/draft")
+def download_protected_cleaner_draft(
+    file: UploadFile = File(...), whitelist_file: UploadFile = File(...),
+    source_sha256: str = Form(...), scope_sha256: str = Form(...), draft_utf8_sha256: str = Form(...),
+    protected_download_receipt: str = Form(...), confirmed: bool = Form(False),
+    remove_ads: bool = Form(False), normalize_spaces: bool = Form(False),
+    smart_linebreak: bool = Form(False), paragraph_indent: bool = Form(False),
+):
+    try:
+        draft = download_uploaded_literal_whitelist_draft(
+            file.file, file.filename, whitelist_file.file, confirmed=confirmed,
+            source_sha256=source_sha256, scope_sha256=scope_sha256, draft_utf8_sha256=draft_utf8_sha256,
+            protected_download_receipt=protected_download_receipt,
+            remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+            smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent,
+        )
+    except CleanerPreviewBusy:
+        raise HTTPException(status_code=429, detail="另一份清洗正在核对，请稍后重试。") from None
+    except CleanerDraftChanged:
+        raise HTTPException(status_code=409, detail="原稿、白名单或保护草稿已变化，请重新预览。") from None
+    except (OSError, ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="未能核对保护草稿，请检查确认状态和白名单。") from None
+    filename = f"cleaner-protected-draft-unapproved-{draft_utf8_sha256[:12]}.txt"
+    if file.filename and file.filename.casefold() == filename:
+        filename = f"copy-{filename}"
+    return Response(content=draft, media_type="text/plain", headers={
+        "Cache-Control": "no-store",
+        "Content-Length": str(len(draft)),
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Content-Type-Options": "nosniff",
+        "X-Cleaner-Draft-State": "protected-unapproved",
+        "X-Source-SHA256": source_sha256,
+        "X-Scope-SHA256": scope_sha256,
+        "X-Draft-SHA256": draft_utf8_sha256,
+    })
 
 
 @router.post("/cleaner-preview/draft")

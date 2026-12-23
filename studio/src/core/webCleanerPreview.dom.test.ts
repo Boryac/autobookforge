@@ -659,7 +659,12 @@ it('only requests an explicit source-bound literal whitelist preview and never e
   const text='\ufeff原稿\r\n  PRIVATE[A.*] 补注  \r尾行';
   const source=sourceFixture(text,'private.txt');
   const rawSha=pin(toBytes(text));
-  const draftSha=pin(toBytes('\ufeff原稿\n  PRIVATE[A.*] 补注  \n尾行'));
+  const candidate='\ufeff原稿\n  PRIVATE[A.*] 补注  \n尾行';
+  const draftSha=pin(toBytes(candidate)), token='1'.repeat(64);
+  const copyPosted:FormData[]=[];
+  const copySignals:AbortSignal[]=[];
+  const copyPending:Array<(value:unknown)=>void>=[];
+  const clicked:string[]=[];
   const posted:FormData[]=[];
   const signals:AbortSignal[]=[];
   const pending:Array<(value:unknown)=>void>=[];
@@ -671,8 +676,18 @@ it('only requests an explicit source-bound literal whitelist preview and never e
       if(options?.type==='application/json') declared.push(String(parts[0]));
     }
   });
-  const open=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+  const NativeURL=URL;
+  vi.stubGlobal('URL',class extends NativeURL {
+    static createObjectURL=vi.fn(()=> 'blob:protected-copy');
+    static revokeObjectURL=vi.fn();
+  });
+  const open=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){clicked.push(this.download);});
   vi.stubGlobal('fetch',vi.fn(async (url:string,options?:RequestInit)=>{
+    if(url==='/api/cleaner-preview/protected/draft'){
+      copyPosted.push(options!.body as FormData);
+      copySignals.push(options!.signal!);
+      return new Promise(resolve=>copyPending.push(resolve));
+    }
     if(url==='/api/cleaner-preview/protected'){
       posted.push(options!.body as FormData);
       signals.push(options!.signal!);
@@ -681,8 +696,8 @@ it('only requests an explicit source-bound literal whitelist preview and never e
     return {ok:true,json:async()=>({})};
   }));
   const response=(index:number,scopeSha=pin(toBytes(declared[index])),badSpan=false)=>({ok:true,json:async()=>({
-    schema:'autobookforge.web-cleaner-protected-preview.v1',source_bytes:source.size,draft_bytes:source.size,
-    export_created:false,llm_used:false,report:{
+    schema:'autobookforge.web-cleaner-protected-preview.v1',source_bytes:source.size,draft_bytes:toBytes(candidate).byteLength,
+    protected_draft_download_receipt:token, export_created:false,llm_used:false,report:{
       schema:'autobookforge.cleaner-literal-whitelist-review.v1',source_sha256:rawSha,scope_sha256:scopeSha,
       draft_utf8_sha256:draftSha,protected_source_rows:[2],protected_row_mapping:[{source_row:2,draft_row:2}],
       candidate_transport_bom:true,publication_approved:false,
@@ -729,7 +744,34 @@ it('only requests an explicit source-bound literal whitelist preview and never e
     expect(result.textContent).not.toContain('补注');
     expect(el('btnCleanerDraft').hidden).toBe(true);
     expect(open).not.toHaveBeenCalled();
+    const confirm=el<HTMLInputElement>('cleanerProtectedDraftConfirmed');
+    const download=el<HTMLButtonElement>('btnCleanerProtectedDraft');
+    expect(download.disabled).toBe(true);
+    download.dispatchEvent(new Event('click',{bubbles:true}));await flush();
+    expect(copyPosted).toHaveLength(0);
+    const protectedCopy=(payload=candidate)=>({ok:true,headers:new Headers({
+      'Content-Type':'text/plain','Content-Length':String(toBytes(candidate).byteLength),
+      'X-Cleaner-Draft-State':'protected-unapproved','X-Source-SHA256':rawSha,
+      'X-Scope-SHA256':pin(toBytes(declared[2])),'X-Draft-SHA256':draftSha,
+      'Content-Disposition':'attachment; filename="unsafe.epub"',
+    }),body:new ReadableStream<Uint8Array>({start(controller){
+      controller.enqueue(new Uint8Array(toBytes(payload)));controller.close();
+    }})});
+    confirm.click();download.click();await flush();
+    expect(copyPosted[0].get('protected_download_receipt')).toBe(token);
+    expect(copyPosted[0].get('scope_sha256')).toBe(pin(toBytes(declared[2])));
+    expect(copyPosted[0].get('confirmed')).toBe('true');
+    expect(declared[3]).toBe(declared[2]);
+    copyPending[0](protectedCopy(candidate.replace('尾行','替换')));await flush();
+    expect(clicked).toHaveLength(0);
+    confirm.click();download.click();await flush();
+    copyPending[1](protectedCopy());await flush();
+    expect(clicked).toEqual(['cleaner-protected-draft-unapproved-'+draftSha.slice(0,12)+'.txt']);
+    confirm.click();download.click();await flush();
     document.querySelector<HTMLInputElement>('#cleanerPreview input[name=remove_ads]')!.click();
+    expect(copySignals[2].aborted).toBe(true);
+    copyPending[2](protectedCopy());await flush();
+    expect(clicked).toHaveLength(1);
     expect(result.hidden).toBe(true);
     expect(el('cleanerProtectedDraftSha').textContent).toBe('');
     Object.defineProperty(sourceInput,'files',{value:[sourceFixture('OTHER','private.txt')],configurable:true});
@@ -742,7 +784,7 @@ it('only requests an explicit source-bound literal whitelist preview and never e
     const ad=document.querySelector<HTMLInputElement>('#cleanerPreview input[name=remove_ads]')!;
     ad.click();
     type('补注');button.click();await flush();
-    pending[3](response(3,pin(toBytes(declared[3])),true));await flush();
+    pending[3](response(6,pin(toBytes(declared[6])),true));await flush();
     expect(result.hidden).toBe(true);
     expect(el('cleanerProtectedChanges').textContent).toBe('');
   }finally{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}

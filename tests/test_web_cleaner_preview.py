@@ -43,6 +43,8 @@ def route(adapter,path="/cleaner-preview"):
                    sha256=sha256, BytesIO=BytesIO, MAX_DECISION_BYTES=MAX_DECISION_BYTES)
     if path == "/cleaner-preview/protected":
         env.update(preview_uploaded_literal_whitelist=adapter.preview_uploaded_literal_whitelist)
+    if path == "/cleaner-preview/protected/draft":
+        env.update(download_uploaded_literal_whitelist_draft=adapter.download_uploaded_literal_whitelist_draft)
     exec(compile(ast.Module(body=[endpoint],type_ignores=[]),str(source),"exec"),env)
     return env[endpoint.name],HTTPException
 
@@ -112,7 +114,8 @@ class WebCleanerPreviewTest(unittest.TestCase):
         self.assertEqual(report["protected_row_mapping"], [{"source_row": 2, "draft_row": 2}])
         self.assertFalse(response["export_created"])
         self.assertFalse(response["llm_used"])
-        for secret in ("私密[A.*]", "必须保留", "example.com", "private-source.txt", "private-scope.json", "draft_download_receipt"):
+        self.assertNotIn("draft_download_receipt", response)
+        for secret in ("私密[A.*]", "必须保留", "example.com", "private-source.txt", "private-scope.json"):
             self.assertNotIn(secret, json.dumps(response, ensure_ascii=False))
         for invalid_source, invalid_scope in (
             (source(raw.replace("尾段".encode(), "另段".encode())), scope()),
@@ -126,6 +129,108 @@ class WebCleanerPreviewTest(unittest.TestCase):
             endpoint(source(), scope(), remove_ads=True)
         self.assertEqual(busy.exception.status_code, 429)
 
+
+
+    def test_explicit_protected_draft_is_purpose_bound_and_deterministically_replayed(self):
+        from autobookforge.api import cleaner_preview_upload as adapter
+        from test_cleaner_literal_whitelist import declaration, BOM
+
+        raw = BOM + "原稿\r\n  私密[A.*] 必须保留  \r广告外的尾段。".encode("utf8")
+        scope = declaration(raw, ["私密[A.*]"])
+        preview = adapter.preview_uploaded_literal_whitelist(BytesIO(raw), "fixture.txt", BytesIO(scope))
+        report = preview["report"]
+        token = preview["protected_draft_download_receipt"]
+        self.assertRegex(token, "^[0-9a-f]{64}$")
+        self.assertNotIn("draft_download_receipt", preview)
+        args = {
+            "source_sha256": report["source_sha256"], "scope_sha256": report["scope_sha256"],
+            "draft_utf8_sha256": report["draft_utf8_sha256"], "protected_download_receipt": token,
+        }
+        def download(body=raw, name="fixture.txt", terms=scope, confirmed=True, **overrides):
+            return adapter.download_uploaded_literal_whitelist_draft(
+                BytesIO(body), name, BytesIO(terms), confirmed=confirmed,
+                **{**args, **overrides},
+            )
+        output = download()
+        self.assertEqual(output, BOM + "原稿\n  私密[A.*] 必须保留  \n广告外的尾段。".encode("utf8"))
+        self.assertEqual(sha256(output).hexdigest(), report["draft_utf8_sha256"])
+        ordinary = adapter.preview_uploaded_cleaner(BytesIO(raw), "fixture.txt")
+        same_terms_different_json = json.dumps(json.loads(scope), ensure_ascii=False, indent=2).encode("utf8")
+        other = declaration(raw, ["必须保留"])
+        self.assertEqual(adapter.preview_uploaded_literal_whitelist(BytesIO(raw), "fixture.txt", BytesIO(other))
+                         ["report"]["draft_utf8_sha256"], report["draft_utf8_sha256"])
+        for overrides in (
+            {"body": raw.replace("尾段".encode(), "另段".encode())},
+            {"name": "fixture-rename.txt"}, {"terms": other}, {"terms": same_terms_different_json},
+            {"normalize_spaces": True}, {"protected_download_receipt": ordinary["draft_download_receipt"]},
+            {"protected_download_receipt": "0" * 64}, {"scope_sha256": "0" * 64},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises((ValueError, adapter.CleanerDraftChanged)):
+                download(**overrides)
+        with self.assertRaises(ValueError):
+            download(confirmed=False)
+        with patch.object(adapter, "_DOWNLOAD_KEY", b"synthetic restart"), self.assertRaises(adapter.CleanerDraftChanged):
+            download()
+        with self.assertRaises(adapter.CleanerDraftChanged):
+            adapter.verify_uploaded_cleaner(
+                BytesIO(raw), "fixture.txt", source_sha256=ordinary["report"]["source_sha256"],
+                draft_utf8_sha256=ordinary["report"]["draft_utf8_sha256"], download_receipt=token,
+            )
+
+    def test_protected_preview_never_issues_download_receipt_for_no_change_or_truncated(self):
+        from autobookforge.api import cleaner_preview_upload as adapter
+        from test_cleaner_literal_whitelist import declaration
+
+        same = b"ORIGINAL"
+        report = adapter.preview_uploaded_literal_whitelist(
+            BytesIO(same), "fixture.txt", BytesIO(declaration(same, ["ORIGINAL"])),
+        )
+        self.assertEqual(report["report"]["source_sha256"], report["report"]["draft_utf8_sha256"])
+        self.assertIsNone(report["protected_draft_download_receipt"])
+        long = ("\n".join(line for n in range(70) for line in (f"  DRAFT_{n:02}  ", f"ANCHOR_{n:02}"))
+                + "\n HOLD ME ").encode()
+        report = adapter.preview_uploaded_literal_whitelist(
+            BytesIO(long), "fixture.txt", BytesIO(declaration(long, ["HOLD ME"])),
+        )
+        self.assertTrue(report["report"]["truncated"])
+        self.assertIsNone(report["protected_draft_download_receipt"])
+
+
+
+    def test_protected_draft_route_serves_only_confirmed_exact_unapproved_txt(self):
+        from test_cleaner_literal_whitelist import declaration, BOM
+
+        adapter = load()
+        endpoint, error = route(adapter, "/cleaner-preview/protected/draft")
+        raw = BOM + "原稿\r\n  私密[P] 校改保护  \r尾行".encode()
+        manifest = declaration(raw, ["私密[P]"])
+        source = lambda: SimpleNamespace(file=BytesIO(raw),filename="private.txt")
+        scope = lambda: SimpleNamespace(file=BytesIO(manifest),filename="private-scope.json")
+        preview = adapter.preview_uploaded_literal_whitelist(BytesIO(raw), "private.txt", BytesIO(manifest))
+        report = preview["report"]
+        receipt = {
+            "source_sha256": report["source_sha256"], "scope_sha256": report["scope_sha256"],
+            "draft_utf8_sha256": report["draft_utf8_sha256"],
+            "protected_download_receipt": preview["protected_draft_download_receipt"],
+        }
+        response = endpoint(source(),scope(),confirmed=True,**receipt)
+        expected = BOM + "原稿\n  私密[P] 校改保护  \n尾行".encode()
+        self.assertEqual(response.content,expected)
+        self.assertEqual(response.media_type,"text/plain")
+        self.assertEqual(response.headers["Cache-Control"],"no-store")
+        self.assertEqual(response.headers["Content-Length"],str(len(expected)))
+        self.assertEqual(response.headers["X-Cleaner-Draft-State"],"protected-unapproved")
+        self.assertEqual(response.headers["X-Source-SHA256"],receipt["source_sha256"])
+        self.assertEqual(response.headers["X-Scope-SHA256"],receipt["scope_sha256"])
+        self.assertEqual(response.headers["X-Draft-SHA256"],sha256(expected).hexdigest())
+        self.assertNotIn("private",response.headers["Content-Disposition"])
+        self.assertNotIn(receipt["protected_download_receipt"],str(response.headers))
+        with self.assertRaises(error) as held:
+            endpoint(source(),scope(),**receipt)
+        self.assertEqual(held.exception.status_code,400)
+        with self.assertRaises(error) as held:
+            endpoint(source(),scope(),confirmed=True,**{**receipt,"scope_sha256":"0"*64})
+        self.assertEqual(held.exception.status_code,409)
 
 
     def test_exact_route_uses_same_bounded_report_without_files_or_echo(self):

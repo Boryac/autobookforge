@@ -51,22 +51,33 @@ def _label(entry, key):
     return value if line(value,512) else None
 
 
-def _inspect_png(data, budget):
+def _open_verified_png(data, budget):
     try:
         with Image.open(BytesIO(data), formats=("PNG",)) as probe:
             width,height=probe.size
             pixels=width*height
             if max(width,height)>8192 or pixels>16_000_000 or probe.is_animated or probe.get_format_mimetype()=="image/apng":
-                return "unsupported-png-bounds-or-animation",None
+                return "unsupported-png-bounds-or-animation", None, None
             if pixels>budget.pixels:
-                return "page-pixel-budget",None
+                return "page-pixel-budget", None, None
             budget.pixels-=pixels
             probe.verify()
-        with Image.open(BytesIO(data),formats=("PNG",)) as complete:
+        complete = Image.open(BytesIO(data), formats=("PNG",))
+        try:
             complete.load()
-    except (OSError,SyntaxError,ValueError,Image.DecompressionBombError):
-        return "invalid-png",None
-    return None,[width,height]
+        except BaseException:
+            complete.close()
+            raise
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return "invalid-png", None, None
+    return None, [width, height], complete
+
+
+def _inspect_png(data, budget):
+    issue, size, complete = _open_verified_png(data, budget)
+    if complete is not None:
+        complete.close()
+    return issue, size
 
 
 def _inspect(asset_id, entry, directory, budget, scope):

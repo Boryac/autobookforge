@@ -178,3 +178,38 @@ it('withdraws just one review decision and revokes the old copy and download app
     vi.unstubAllGlobals();
   }
 });
+
+it('holds explicit fences, pipe tables and paired formula rows before offering edits', () => {
+  const exact = nav + '\r\n', expanded = alternate + '\r\n';
+  const asciiPair = ascii + '\r\n' + continuation + '\r\n';
+  const code = '\uFEFF\x60\x60\x60\x60text\r\n' + exact + asciiPair +
+    '\x60\x60\x60\r\n' + exact + '~~~~\r\n' + exact + '\x60\x60\x60\x60 \r\n';
+  const table = '字段 | 值\r\n--- | ---\r\n' + exact + '\r\n';
+  const math = '  \\[\t\r\n' + exact + asciiPair + '  \\]\r\n';
+  const unpaired = '\\[\r\n';
+  const falseFence = '\x60\x60\x60text\x60bad\r\n';
+  const openTail = '~~~text\r\n' + exact + asciiPair;
+  const gap = '\r\n';
+  const source = code + exact + gap + table + expanded + math + asciiPair + unpaired + exact + falseFence + exact + openTail;
+  const deep = previewStudioCleaning(source, 'deep');
+  expect(deep.edits.map(edit => [edit.start, edit.before, edit.rule])).toEqual([
+    [code.length, exact, 'nav-exact'],
+    [(code + exact + gap + table).length, expanded, 'nav-expanded'],
+    [(code + exact + gap + table + expanded + math).length, asciiPair, 'ascii-reflow'],
+    [(code + exact + gap + table + expanded + math + asciiPair + unpaired).length, exact, 'nav-exact'],
+    [(code + exact + gap + table + expanded + math + asciiPair + unpaired + exact + falseFence).length, exact, 'nav-exact'],
+  ]);
+  expect(applyStudioCleaning(source, deep.edits, new Set(deep.edits.map(edit => edit.id))))
+    .toBe(code + gap + table + math + ascii + ' ' + continuation + '\r\n' + unpaired + falseFence + openTail);
+});
+
+it('does not carry an unmatched formula across a structural barrier or beyond its bound', () => {
+  const exact = nav + '\n';
+  const barrier = 'x | y\n--|--\n';
+  const body = '\\[\n' + barrier + exact + '\\]\n';
+  // Blank separation makes this navigation row independent of the table.
+  const across = body.replace(barrier, barrier + '\n');
+  expect(previewStudioCleaning(across, 'standard').edits.map(e => e.before)).toEqual([exact]);
+  const large = '\\[\n' + '🪶'.repeat(4100) + '\n' + exact + '\\]\n';
+  expect(previewStudioCleaning(large, 'standard').edits.map(e => e.before)).toEqual([exact]);
+});

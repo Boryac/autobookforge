@@ -167,21 +167,21 @@ pub fn accessibility_report(book: &Book, tokens: &DesignTokens, lang: &str) -> A
     checks.push(check(
         "navigation.toc",
         "导航目录",
-        if book.chapters.is_empty() { "fail" } else { "pass" },
+        if book.chapters.is_empty() { "fail" } else { "warn" },
         if book.chapters.is_empty() {
             "无正文可加入导航目录"
         } else {
-            "EPUB 导出器按章节顺序生成目录（epub:type=\"toc\"）"
+            "仅检查了原稿结构；请核验实际 EPUB 的目录与跳转目标。"
         },
     ));
     checks.push(check(
         "navigation.landmarks",
         "阅读地标",
-        if book.chapters.is_empty() { "fail" } else { "pass" },
+        if book.chapters.is_empty() { "fail" } else { "warn" },
         if book.chapters.is_empty() {
             "没有正文起点"
         } else {
-            "EPUB 导出模板提供正文起点和 main 地标；请在目标阅读器中验收"
+            "仅检查了原稿结构；请核验实际 EPUB 的阅读地标及其目标。"
         },
     ));
     checks.push(check(
@@ -368,6 +368,25 @@ mod tests {
         assert!(report.checks.iter().any(|c| c.id == "media.images" && c.status == "warn"));
         assert!(!report.compliant);
         assert!(render_a11y_markdown("样书", &report).contains("不证明符合 EAA"));
+    }
+
+    #[test]
+    fn source_only_report_does_not_pass_uninspected_artifact_navigation() {
+        let book = sample();
+        let mut tokens = DesignTokens::from_preset("simple");
+        tokens.color_muted = "#767676".into();
+        let report = accessibility_report(&book, &tokens, "zh-CN");
+        let md = render_a11y_markdown(&book.meta.title, &report);
+
+        for id in ["navigation.toc", "navigation.landmarks"] {
+            let row = report.checks.iter().find(|check| check.id == id).unwrap();
+            assert_eq!(row.status, "warn");
+            assert!(row.detail.contains("EPUB"));
+            assert!(md.lines().any(|line| line.contains(id) && line.contains("改进")));
+        }
+        assert_eq!(report.warnings, report.checks.iter().filter(|c| c.status == "warn").count());
+        assert_eq!(report.failures, 0);
+        assert!(report.compliant);
     }
 
     #[test]

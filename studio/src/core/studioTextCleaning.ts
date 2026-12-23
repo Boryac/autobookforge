@@ -52,11 +52,66 @@ function canReflow(left: string, right: string) {
     !/^[A-Z ]+$/.test(left);
 }
 
+// Match the native literal-block scope: no semantic classification or rewriting.
+function protectedStructureRows(text: string, lines: readonly SourceLine[]) {
+  const protectedRows = new Uint8Array(lines.length);
+  const fencePattern = /^ {0,3}(\x60{3,}|~{3,})(.*)$/s;
+  const rowBody = (index: number) => index === 0 ? lines[index].body.replace(/^\uFEFF/, '') : lines[index].body;
+  let fence = '', tableStart = -1, tableSeparator = false;
+  function flushTable(end: number) {
+    if (tableStart >= 0 && tableSeparator) protectedRows.fill(1, tableStart, end);
+    tableStart = -1;
+    tableSeparator = false;
+  }
+  for (let index = 0; index < lines.length; index++) {
+    const body = rowBody(index);
+    const marker = fencePattern.exec(body);
+    if (fence) {
+      protectedRows[index] = 1;
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^[ \t]*(?![\s\S])/.test(marker[2])) fence = '';
+    } else if (marker && (marker[1][0] !== '\x60' || !marker[2].includes('\x60'))) {
+      flushTable(index);
+      fence = marker[1];
+      protectedRows[index] = 1;
+    } else if (body.includes('|')) {
+      if (tableStart < 0) tableStart = index;
+      const compact = body.replace(/\p{White_Space}/gu, '');
+      tableSeparator ||= /^[|:\-+]+$/.test(compact) && compact.includes('-');
+    } else flushTable(index);
+  }
+  flushTable(lines.length);
+
+  if (!text.includes('\\[') || !text.includes('\\]')) return protectedRows;
+  const maxMathRows = 64, maxMathBytes = 16 * 1024;
+  const encoder = new TextEncoder();
+  let start = -1, content = false;
+  for (let index = 0; index < lines.length; index++) {
+    if (protectedRows[index]) { start = -1; continue; }
+    // UTF-16 unit count is a lower bound for UTF-8 bytes. Bound the candidate
+    // before encoding, and use the exact byte count only at its trial close.
+    if (start >= 0 && (index - start >= maxMathRows || lines[index].end - lines[start].start > maxMathBytes)) start = -1;
+    const body = rowBody(index);
+    if (/^ {0,3}\\\[[ \t]*(?![\s\S])/.test(body)) {
+      start = index;
+      content = false;
+    } else if (/^ {0,3}\\\][ \t]*(?![\s\S])/.test(body)) {
+      if (start >= 0 && content && encoder.encode(text.slice(lines[start].start, lines[index].end)).byteLength <= maxMathBytes) {
+        protectedRows.fill(1, start, index + 1);
+      }
+      start = -1;
+    } else if (start >= 0 && body.trim()) content = true;
+  }
+  return protectedRows;
+}
+
 export function previewStudioCleaning(text: string, mode: CleaningProfile,
   config: { custom?: readonly CleaningRule[]; protection?: readonly string[] } = {}) {
+  if (text.length > CLEANING_TXT_MAX) return { edits: [] as CleaningEdit[], limited: true };
   const rules = mode === 'custom' ? config.custom ?? [] : presets[mode];
   const protectedLine = (body: string) => config.protection?.some(term => term && body.includes(term));
   const lines = sourceLines(text);
+  if (lines.length > MAX_LINES) return { edits: [] as CleaningEdit[], limited: true };
+  const protectedRows = protectedStructureRows(text, lines);
   const edits: CleaningEdit[] = [];
   let limited = false;
   function add(index: number, last: number, start: number, after: string, kind: CleaningEdit['kind'], rule: CleaningRule) {
@@ -67,13 +122,13 @@ export function previewStudioCleaning(text: string, mode: CleaningProfile,
   for (let index = 0; index < lines.length; index++) {
     const row = lines[index], bom = index === 0 && row.body.startsWith('\ufeff');
     const body = bom ? row.body.slice(1) : row.body;
-    if (protectedLine(body)) continue;
+    if (protectedRows[index] || protectedLine(body)) continue;
     if (rules.includes('nav-exact') && strictNav.test(body)) {
       add(index, index, row.start + Number(bom), '', 'navigation', 'nav-exact');
     } else if (rules.includes('nav-expanded') && additionalNav.test(body)) {
       add(index, index, row.start + Number(bom), '', 'navigation', 'nav-expanded');
     } else if (rules.includes('ascii-reflow') && index + 1 < lines.length &&
-        !protectedLine(lines[index + 1].body) && canReflow(body, lines[index + 1].body)) {
+        !protectedRows[index + 1] && !protectedLine(lines[index + 1].body) && canReflow(body, lines[index + 1].body)) {
       const following = lines[index + 1];
       add(index, index + 1, row.start + Number(bom), body + ' ' + following.body + following.eol, 'reflow', 'ascii-reflow');
       index++;

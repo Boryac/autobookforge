@@ -127,6 +127,37 @@ it('drops obsolete directory approvals and async evidence and copies only a fres
     expect(audit.mock.calls).toEqual([[3]]);
     expect(host.textContent).toContain('Spine documents: 2');
     expect(host.textContent).toContain('This is not certification');
+    expect(host.querySelector('summary')?.textContent).not.toBe('Review archived findings');
+    const summary = { spine_documents: 2, findings_total: 4, broken_targets: 1, image_alt_missing: 1,
+      image_alt_empty_needs_review: 1, heading_level_jump_advisories: 1, publication_approved: false as const };
+    const image = { code: 'image_alt_missing', spine_index: 1, occurrence: 0 };
+    const toc = { code: 'broken_toc_target', spine_index: null, occurrence: 1 };
+    const packageFinding = { code: 'package_language_missing_or_invalid', spine_index: null, occurrence: null };
+    const details = () => [...host.querySelectorAll('details')].find(node =>
+      node.querySelector('summary')?.textContent === 'Review archived findings');
+    audit.mockResolvedValueOnce({ ...summary, findings: [image, toc, packageFinding, image] });
+    await click('Check retained EPUB accessibility');
+    expect(details()?.textContent).toContain('Missing image alt text · Archived spine document 2 · Item 1 of this kind');
+    expect(details()?.textContent).toContain('Broken table of contents target · Item 2 of this kind');
+    expect(details()?.textContent).toContain('Missing or invalid package language');
+    audit.mockResolvedValueOnce({ ...summary, findings_total: 99, findings: Array(96).fill(image) });
+    await click('Check retained EPUB accessibility');
+    expect(details()?.querySelectorAll('li')).toHaveLength(96);
+    expect(details()?.textContent).toContain('Showing 96 of 99 observations.');
+    for (const findings of [[{ ...image, spine_index: 2 }, toc, packageFinding, image],
+      [{ ...image, code: 'untrusted raw message' }, toc, packageFinding, image], Array(97).fill(image)]) {
+      audit.mockResolvedValueOnce({ ...summary, findings });
+      await click('Check retained EPUB accessibility');
+      expect(details()).toBeUndefined();
+      expect(host.textContent).toContain('Spine documents: 2');
+    }
+    let resolveAudit!: (value: typeof summary & { findings: unknown }) => void;
+    audit.mockImplementationOnce(() => new Promise(resolve => { resolveAudit = resolve; }));
+    await click('Check retained EPUB accessibility');
+    await click('Cancel');
+    await act(() => resolveAudit({ ...summary, findings: [image, toc, packageFinding, image] }));
+    expect(details()).toBeUndefined();
+    await click('Inspect recovery');
     expect(copy).toHaveBeenCalledTimes(1);
     copy.mockResolvedValueOnce({ folder: 'B/wrong-sibling', files: ['book.epub'] });
     await click('Confirm copy');

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, __version__ as PILLOW_VERSION
 
-from catalog_registered_assets import EVIDENCE_BYTES, PNG_BYTES, _Budget, _entry_valid, _inspect_png
+from catalog_registered_assets import EVIDENCE_BYTES, PNG_BYTES, _Budget, _entry_valid, _open_verified_png
 from check_publisher_asset import unique_fields
 from prepare_asset_derivatives import _fit_size
 from prepare_registered_figure import DIGEST, KEY, leaf, line, load_registry, read_regular
@@ -22,13 +22,20 @@ def _card(canvas, draw, fonts, index, folder, entry, choice, budget):
     png = budget.read(folder / filename, PNG_BYTES)
     if sha256(png).hexdigest() != choice["png_sha256"]:
         raise ValueError(f"{asset}: PNG digest mismatch")
-    issue, size = _inspect_png(png, budget)
+    issue, size, decoded = _open_verified_png(png, budget)
     if issue is not None:
         raise ValueError(f"{asset}: {issue}")
-    evidence = budget.read(folder / entry["evidence"], EVIDENCE_BYTES)
-    if sha256(evidence).hexdigest() != entry["evidence_sha256"]:
-        raise ValueError(f"{asset}: separate evidence digest mismatch")
+    try:
+        evidence = budget.read(folder / entry["evidence"], EVIDENCE_BYTES)
+        if sha256(evidence).hexdigest() != entry["evidence_sha256"]:
+            raise ValueError(f"{asset}: separate evidence digest mismatch")
+        return _draw_card(canvas, draw, fonts, index, entry, choice, size, decoded)
+    finally:
+        decoded.close()
 
+
+def _draw_card(canvas, draw, fonts, index, entry, choice, size, decoded):
+    asset, filename = choice["asset_id"], entry["png"]
     x = MARGIN + (index % 2) * (PANEL_WIDTH + GAP)
     y = TOP + (index // 2) * ROW_HEIGHT
     draw.rounded_rectangle((x, y, x + PANEL_WIDTH - 1, y + ROW_HEIGHT - GAP), radius=8, fill=CARD)
@@ -43,12 +50,11 @@ def _card(canvas, draw, fonts, index, folder, entry, choice, budget):
     draw.rectangle((view_x, view_y, view_x + view_w - 1, view_y + IMAGE_HEIGHT - 1), fill=MATTE)
     w, h = _fit_size(*size, view_w - 12, IMAGE_HEIGHT - 12)
     left, top = view_x + (view_w - w) // 2, view_y + (IMAGE_HEIGHT - h) // 2
-    with Image.open(BytesIO(png), formats=("PNG",)) as decoded:
-        if decoded.getexif().get(274, 1) != 1:
-            raise ValueError(f"{asset}: use a pinned upright derivative")
-        with decoded.convert("RGBA") as rgba, rgba.resize((w, h), Image.Resampling.LANCZOS) as preview:
-            with preview.getchannel("A") as alpha:
-                canvas.paste(preview, (left, top), alpha)
+    if decoded.getexif().get(274, 1) != 1:
+        raise ValueError(f"{asset}: use a pinned upright derivative")
+    with decoded.convert("RGBA") as rgba, rgba.resize((w, h), Image.Resampling.LANCZOS) as preview:
+        with preview.getchannel("A") as alpha:
+            canvas.paste(preview, (left, top), alpha)
     draw.rectangle((left - 1, top - 1, left + w, top + h), outline=RULE)
     rest, row = filename, 0
     while rest:

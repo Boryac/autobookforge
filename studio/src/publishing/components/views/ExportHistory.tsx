@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStudio } from '../../state/store';
 import { api, isTauri } from '../../ipc';
 import { EditionLineagePanel } from './EditionLineagePanel';
-import { recoveryReceiptMatches, reviewMatchesHistory } from '../../core/exportHistory';
+import { archivedEpubFindings, recoveryReceiptMatches, reviewMatchesHistory } from '../../core/exportHistory';
 import type { ExportHistoryEntry, RecoveryPreview, RecoveryResult, RetainedEpubAudit } from '../../core/exportHistory';
 
 type HistoryProps = { outDir: string; busy: boolean };
@@ -22,6 +22,7 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<{ result: RecoveryResult; preview: RecoveryPreview } | null>(null);
   const [audit, setAudit] = useState<RetainedEpubAudit | null>(null);
+  const findings = audit ? archivedEpubFindings(audit) : [];
   const desktop = isTauri();
   const [historyRevision, setHistoryRevision] = useState(0);
   const [indexedSnapshots, setIndexedSnapshots] = useState<ReadonlySet<string> | null>(null);
@@ -206,6 +207,18 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
             <li>{t('标题层级跳跃', 'Heading level jumps')}: {audit.heading_level_jump_advisories}</li>
           </ul>
         </div>}
+        {findings.length > 0 && <details>
+          <summary>{t('查看归档待复核项', 'Review archived findings')}</summary>
+          <p>{t('序号只对应此归档 EPUB 内的位置，不对应可编辑书稿。', 'Positions refer only to this retained EPUB, not the editable manuscript.')}</p>
+          {audit && findings.length < audit.findings_total && <p>
+            {t(`显示 ${audit.findings_total} 项中的前 ${findings.length} 项。`, `Showing ${findings.length} of ${audit.findings_total} observations.`)}
+          </p>}
+          <ol>{findings.map(({ labels, documentNumber, itemNumber }, index) => <li key={index}>
+            {t(...labels)}
+            {documentNumber !== null && ' · ' + t(`归档正文文档 ${documentNumber}`, `Archived spine document ${documentNumber}`)}
+            {itemNumber !== null && ' · ' + t(`第 ${itemNumber} 个同类项目`, `Item ${itemNumber} of this kind`)}
+          </li>)}</ol>
+        </details>}
         <button className="btn-secondary" onClick={discard}>{t('取消', 'Cancel')}</button>{' '}
         <button className="btn-vermilion" disabled={pending || busy} onClick={() => void recover()}>{t('确认复制', 'Confirm copy')}</button>
       </section>}

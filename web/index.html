@@ -62,7 +62,7 @@
           </fieldset>
           <details aria-label="本书字面白名单预览">
             <summary>本书字面白名单预览（只核对保护位置）</summary>
-            <p>每行一个词（最多 20 个、每个 120 字符），按原样区分大小写。不执行正则，不下载草稿，也不改变上面的普通清洗。</p>
+            <p>每行一个词（最多 20 个、每个 120 字符），按原样区分大小写。不执行正则，不会自动下载，也不改变普通清洗。需另行确认才可下载未审核的保护草稿。</p>
             <label for="cleanerProtectedTerms">需要保护的字面词</label>
             <textarea id="cleanerProtectedTerms" rows="3" maxlength="5000" autocomplete="off" spellcheck="false"></textarea>
             <button type="button" class="chip" id="btnCleanerProtectedPreview" disabled>仅核对保护位置</button>
@@ -72,6 +72,9 @@
               <p>白名单 SHA-256：<code id="cleanerProtectedScopeSha" style="overflow-wrap:anywhere"></code></p>
               <p>保护草稿 SHA-256：<code id="cleanerProtectedDraftSha" style="overflow-wrap:anywhere"></code></p>
               <ol id="cleanerProtectedRows"></ol>
+              <label><input type="checkbox" id="cleanerProtectedDraftConfirmed" disabled> 仅保存未审核的保护草稿 TXT，不修改原稿</label>
+              <button type="button" class="chip" id="btnCleanerProtectedDraft" disabled>下载未审核保护草稿</button>
+              <p id="cleanerProtectedDraftStatus" role="status"></p>
               <details>
                 <summary>保护后变化范围（只显示行号）</summary>
                 <p id="cleanerProtectedChangeSummary"></p>
