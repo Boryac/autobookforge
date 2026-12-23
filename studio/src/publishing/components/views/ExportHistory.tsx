@@ -214,7 +214,7 @@ function DirectoryExportHistory({ outDir, busy }: HistoryProps) {
             {t(`显示 ${audit.findings_total} 项中的前 ${findings.length} 项。`, `Showing ${findings.length} of ${audit.findings_total} observations.`)}
           </p>}
           <ol>{findings.map(({ labels, documentNumber, itemNumber }, index) => <li key={index}>
-            {t(...labels)}
+            {t(labels[0], labels[1])}
             {documentNumber !== null && ' · ' + t(`归档正文文档 ${documentNumber}`, `Archived spine document ${documentNumber}`)}
             {itemNumber !== null && ' · ' + t(`第 ${itemNumber} 个同类项目`, `Item ${itemNumber} of this kind`)}
           </li>)}</ol>

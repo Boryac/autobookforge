@@ -81,6 +81,7 @@ it.each([false, true])('downloads exact interview rows and rejects stale source 
       expect(panel().textContent).toContain('未生成访谈清单');
     }
     await verify(multi ? [...opening, title, ...rows] : rows);
+    await vi.waitFor(() => expect(choice()).not.toBeNull());
     await act(() => select(0, '1'));
     await act(() => select(1, '2'));
     expect(panel().querySelector('[aria-label="访谈清单预览"]')).toBeNull();

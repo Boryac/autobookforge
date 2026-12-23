@@ -239,7 +239,7 @@ function ProofreadCanvasBody() {
   const proposed = activeItem?.status === 'Proposed';
   const start = activeItem ? (proposed ? currentProofStart(ast, activeItem) : exactStart(activeItem)) : null;
   const canApprove = proposed && start !== null;
-  const terms = <ProofTermsPanel suggestion={canApprove ? activeItem?.to : undefined} />;
+  const terms = <ProofTermsPanel suggestion={canApprove ? (activeItem?.to ?? undefined) : undefined} />;
 
   const [stamp, setStamp] = useState<{ status: Exclude<ProofStatus, 'Proposed'>; key: number } | null>(null);
   const stampRef = useRef<HTMLDivElement>(null);

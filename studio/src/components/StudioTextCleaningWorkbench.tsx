@@ -30,6 +30,7 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
   const [customRules, setCustomRules] = useState<CleaningRule[]>([]);
   const [protectedTerms, setProtectedTerms] = useState('');
   const [filter, setFilter] = useState('all'), [showReport, setShowReport] = useState(false);
+  const [reviewFilter, setReviewFilter] = useState('all');
   const [choices, setChoices] = useState<Record<number, Decision>>({});
   const [applied, setApplied] = useState<ReadonlySet<number>>(new Set());
   const [status, setStatus] = useState(''), [exportConfirmed, setExportConfirmed] = useState(false);
@@ -42,7 +43,11 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
   const newName = source?.name.toLowerCase() === 'abf-cleaned-copy.txt' ? 'abf-reviewed-cleaned-copy.txt' : 'abf-cleaned-copy.txt';
   const exportable = source && copy !== null && copy !== source.text && applied.size > 0;
   const chosen = preview?.edits.filter(edit => choices[edit.id] === 'accept') ?? [];
-  const visible = preview?.edits.filter(edit => filter === 'all' || filter === edit.kind || filter === edit.rule) ?? [];
+  const visible = preview?.edits.filter(edit =>
+    (filter === 'all' || filter === edit.kind || filter === edit.rule) &&
+    (reviewFilter === 'all' || reviewFilter === (choices[edit.id] ?? 'unreviewed'))
+  ) ?? [];
+  const undecided = visible.filter(edit => choices[edit.id] === undefined);
   const ignored = preview?.edits.filter(edit => choices[edit.id] === 'ignore').length ?? 0;
 
   const report = source && preview ? JSON.stringify({
@@ -52,7 +57,7 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
       decision: choices[edit.id] ?? 'unreviewed', applied: applied.has(edit.id) })),
   }, null, 2) : null;
 
-  function resetReview() { setChoices({}); setApplied(new Set()); setShowReport(false); setExportConfirmed(false); setStatus(''); }
+  function resetReview() { setFilter('all'); setReviewFilter('all'); setChoices({}); setApplied(new Set()); setShowReport(false); setExportConfirmed(false); setStatus(''); }
   async function load(file?: File) {
     const generation = ++token.current;
     setSource(null); resetReview();
@@ -90,7 +95,6 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
     withdrawAppliedCopy();
   }
   function decideRemaining(decision: Decision) {
-    const undecided = visible.filter(edit => choices[edit.id] === undefined);
     if (undecided.length === 0) return;
     setChoices({ ...choices, ...Object.fromEntries(undecided.map(edit => [edit.id, decision])) });
     withdrawAppliedCopy();
@@ -139,7 +143,7 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
       }} /></label>
       <label>清洗模式 <select name="cleaning-profile" value={profile} onChange={event => {
         const next = CLEANING_PROFILES.find(value => value === event.currentTarget.value);
-        if (next && next !== profile) { setProfile(next); setFilter('all'); resetReview(); }
+        if (next && next !== profile) { setProfile(next); resetReview(); }
       }}>
         {CLEANING_PROFILES.map(item => <option key={item} value={item}>{labels[item]}</option>)}
       </select></label>
@@ -177,9 +181,17 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
             <option value="navigation">网页导航</option><option value="reflow">硬换行重排</option>
             {CLEANING_RULES.map(rule => <option key={rule} value={rule}>{ruleLabels[rule]}</option>)}
           </select></label>
-          {filter !== 'all' && <p>当前筛选 {visible.length} 项。批量决定仅作用于当前筛选。</p>}
-          <button type="button" onClick={() => decideRemaining('accept')}>接受其余候选</button>
-          <button type="button" onClick={() => decideRemaining('ignore')}>忽略其余候选</button>
+          <label>审阅状态 <select name="cleaning-review-filter" value={reviewFilter} onChange={event => setReviewFilter(event.currentTarget.value)}>
+            <option value="all">全部状态</option>
+            <option value="unreviewed">待审阅</option>
+            <option value="accept">已接受</option>
+            <option value="ignore">已忽略</option>
+          </select></label>
+          {(filter !== 'all' || reviewFilter !== 'all') && <p role="status">
+            当前筛选 {visible.length} 项，批量操作仅处理其中 {undecided.length} 项待审阅建议。应用时包含全稿已接受的 {chosen.length} 项。
+          </p>}
+          <button type="button" disabled={!undecided.length} onClick={() => decideRemaining('accept')}>接受其余候选</button>
+          <button type="button" disabled={!undecided.length} onClick={() => decideRemaining('ignore')}>忽略其余候选</button>
           <ol>{visible.map(edit => <li key={edit.id}>
             <details>
               <summary>第 {edit.first}{edit.last === edit.first ? '' : '–' + edit.last} 行：{ruleLabels[edit.rule]}，

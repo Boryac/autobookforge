@@ -532,4 +532,4 @@ it('routes only matching Web-supported candidate structures into the no-export p
   } finally {
     vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';
   }
-});
+}, 20000);

@@ -61,7 +61,22 @@ it('isolates the file snapshot, separates decisions from applied edits, and rest
     await act(async () => { select.value = 'standard'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     const first = host.querySelector<HTMLElement>('details')!;
     await act(async () => button('忽略此项', first).click());
+    const reviewFilter = () => host.querySelector<HTMLSelectElement>('[name=cleaning-review-filter]')!;
+    const setReview = (value: string) => act(async () => {
+      reviewFilter().value = value;
+      reviewFilter().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await setReview('ignore');
+    expect(host.querySelectorAll('details')).toHaveLength(1);
+    expect(host.querySelector('summary')?.textContent).toContain('第 1 行');
+    expect(button('接受其余候选').disabled).toBe(true);
+    await setReview('unreviewed');
+    expect(host.querySelector('summary')?.textContent).toContain('第 3 行');
     await act(async () => button('接受其余候选').click());
+    expect(host.querySelectorAll('details')).toHaveLength(0);
+    expect(host.textContent).toContain('应用时包含全稿已接受的 1 项');
+    await setReview('accept');
+    expect(host.querySelector('summary')?.textContent).toContain('第 3 行');
     expect(result()).toContain(alternate);
     expect(clipboard).not.toHaveBeenCalled();
     await act(async () => button('应用已接受项到工作副本').click());
@@ -70,6 +85,7 @@ it('isolates the file snapshot, separates decisions from applied edits, and rest
     await act(async () => button('复制工作副本').click());
     expect(clipboard).toHaveBeenCalledWith(text.replace(alternate + '\r\n', ''));
     await act(async () => button('恢复原稿快照').click());
+    expect(reviewFilter().value).toBe('all');
     await act(async () => button('复制工作副本').click());
     expect(clipboard).toHaveBeenLastCalledWith(text);
     expect(host.textContent).toContain('已复制当前工作副本');
@@ -98,6 +114,12 @@ it('isolates the file snapshot, separates decisions from applied edits, and rest
     const visibleCandidate = () => Array.from(host.querySelectorAll<HTMLElement>('details'))
       .find(row => row.querySelector('button[aria-pressed=true]'))!;
     await act(async () => consent()!.click());
+    await setReview('unreviewed');
+    expect(host.querySelectorAll('details')).toHaveLength(0);
+    expect(button('忽略其余候选').disabled).toBe(true);
+    await setReview('accept');
+    expect(host.querySelectorAll('details')).toHaveLength(1);
+    await setReview('all');
     await act(async () => visibleCandidate().querySelector<HTMLButtonElement>('button[aria-pressed=true]')!.click());
     expect(consent()?.checked).toBe(true);
     await act(async () => button('忽略其余候选').click());

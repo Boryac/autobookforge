@@ -473,7 +473,7 @@ it('downloads only a confirmed, current selected TXT copy with exact decision an
   const downloads:string[]=[];
   const NativeFile=File;
   vi.stubGlobal('File',class extends NativeFile {
-    constructor(parts:FilePart[],name:string,options?:FilePropertyBag) {
+    constructor(parts:BlobPart[],name:string,options?:FilePropertyBag) {
       super(parts,name,options);
       if(options?.type==='application/json') declarations.push(String(parts[0]));
     }
@@ -572,7 +572,7 @@ it('allows only explicitly enabled singleton ad deletion shapes and leaves eligi
   const downloads:string[]=[];
   const NativeFile=File;
   vi.stubGlobal('File',class extends NativeFile {
-    constructor(parts:FilePart[],name:string,options?:FilePropertyBag) {
+    constructor(parts:BlobPart[],name:string,options?:FilePropertyBag) {
       super(parts,name,options);
       if(options?.type==='application/json') declarations.push(String(parts[0]));
     }
