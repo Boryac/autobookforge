@@ -1,7 +1,10 @@
 //! Explicit opt-in ATX chapter interpretation. Default import is unchanged.
 use crate::{atx_note_relink::{AtxNoteRelinkHost, MAX_PINNED}, book_to_ast, BookAst};
 use std::collections::BTreeMap;
-use abf_ingest::structure::{reconstruct_with_heading_policy, HeadingPolicy};
+use abf_ingest::structure::{
+    reconstruct_with_heading_policy, reconstruct_with_heading_policy_and_ordinal_review,
+    ChapterOrdinalKind, ChapterOrdinalReview, HeadingPolicy,
+};
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, OpenOptions}, io::Read, path::{Component, Path}};
 
@@ -65,6 +68,12 @@ fn ordinary_file(path: &Path) -> Result<std::fs::File, String> {
 }
 
 fn read_atx_markdown(path: &str) -> Result<abf_ir::Book, String> {
+    read_atx_markdown_with_review(path, false).map(|(book, _)| book)
+}
+
+fn read_atx_markdown_with_review(
+    path: &str, review_ordinals: bool,
+) -> Result<(abf_ir::Book, Option<ChapterOrdinalReview>), String> {
     let path = Path::new(path);
     let file = ordinary_file(path)?;
     let mut bytes = Vec::new();
@@ -76,16 +85,22 @@ fn read_atx_markdown(path: &str) -> Result<abf_ir::Book, String> {
     {
         return Err("ATX import requires BOM-free UTF-8 Markdown with LF or CRLF endings.".into());
     }
-    let (book, _) = reconstruct_with_heading_policy(source, abf_ir::BookMeta {
+    let meta = abf_ir::BookMeta {
         title: path.file_stem().and_then(|s| s.to_str()).unwrap_or("Markdown").into(),
         ..Default::default()
-    }, HeadingPolicy::MarkdownAtxHierarchy)
-        .map_err(|e| format!("ATX heading import: {e}"))?;
+    };
+    let policy = HeadingPolicy::MarkdownAtxHierarchy;
+    let (book, review) = if review_ordinals {
+        reconstruct_with_heading_policy_and_ordinal_review(source, meta, policy)
+            .map(|(book, _, review)| (book, Some(review)))
+    } else {
+        reconstruct_with_heading_policy(source, meta, policy).map(|(book, _)| (book, None))
+    }.map_err(|e| format!("ATX heading import: {e}"))?;
     if book.chapters.len() > MAX_ATX_CHAPTERS
         || book.chapters.iter().map(|ch| ch.blocks.len()).sum::<usize>() > MAX_ATX_BLOCKS {
         return Err("Markdown exceeds the ATX import chapter or block limit.".into());
     }
-    Ok(book)
+    Ok((book, review))
 }
 
 fn markdown_ast(book: &abf_ir::Book) -> BookAst {
@@ -132,10 +147,73 @@ pub fn inspect_atx_markdown_notes_for_relink(
     read_atx_note_intake(path, Some((host, generation)))
 }
 
+/// Wire-compatible extension of the existing note/relink intake. Each source
+/// location addresses the same strict UTF-8 capture used for this manuscript.
+#[derive(Serialize)]
+pub struct AtxReviewIntake {
+    #[serde(flatten)]
+    pub notes: AtxNoteIntake,
+    pub ordinal_review: AtxOrdinalReview,
+}
+
+#[derive(Serialize)]
+pub struct AtxOrdinalReview {
+    pub total: usize,
+    pub findings: Vec<AtxOrdinalFinding>,
+}
+
+#[derive(Serialize)]
+pub struct AtxOrdinalFinding {
+    pub source_chapter_index: usize,
+    pub kind: AtxOrdinalKind,
+    pub previous: u32,
+    pub current: u32,
+    pub source_utf8: abf_ir::Span,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AtxOrdinalKind {
+    Gap,
+    Duplicate,
+    Backstep,
+}
+
+pub fn inspect_atx_markdown_notes_and_ordinals_for_relink(
+    path: &str, host: &AtxNoteRelinkHost, generation: u32,
+) -> Result<AtxReviewIntake, String> {
+    let (book, review) = read_atx_markdown_with_review(path, true)?;
+    let review = review.ok_or("Cannot verify ATX chapter ordinal review.")?;
+    let mut headings = book.chapters.iter().enumerate().filter_map(|(index, chapter)| {
+        chapter.blocks.first().and_then(|heading| heading.span).map(|span| (index, span))
+    });
+    let findings = review.findings.into_iter().map(|finding| {
+        let (source_chapter_index, source_utf8) = headings.find(|&(_, span)| span == finding.span)
+            .ok_or("Could not locate the ATX chapter ordinal in this manuscript.")?;
+        let kind = match finding.kind {
+            ChapterOrdinalKind::Gap => AtxOrdinalKind::Gap,
+            ChapterOrdinalKind::Duplicate => AtxOrdinalKind::Duplicate,
+            ChapterOrdinalKind::Backstep => AtxOrdinalKind::Backstep,
+        };
+        Ok(AtxOrdinalFinding {
+            source_chapter_index, kind, previous: finding.previous, current: finding.current, source_utf8,
+        })
+    }).collect::<Result<Vec<_>, &str>>()?;
+    let ordinal_review = AtxOrdinalReview { total: review.total, findings };
+    let notes = atx_note_intake(&book, Some((host, generation)))?;
+    Ok(AtxReviewIntake { notes, ordinal_review })
+}
+
 fn read_atx_note_intake(
     path: &str, session: Option<(&AtxNoteRelinkHost, u32)>,
 ) -> Result<AtxNoteIntake, String> {
     let book = read_atx_markdown(path)?;
+    atx_note_intake(&book, session)
+}
+
+fn atx_note_intake(
+    book: &abf_ir::Book, session: Option<(&AtxNoteRelinkHost, u32)>,
+) -> Result<AtxNoteIntake, String> {
     let settings = abf_layout::LayoutSettings::default();
     let mut chapters_to_pin = BTreeMap::new();
     let mut note_review = AtxNoteReview {
@@ -174,7 +252,7 @@ fn read_atx_note_intake(
             note_review.relink_generation = Some(generation);
         }
     }
-    Ok(AtxNoteIntake { manuscript: markdown_ast(&book), note_review })
+    Ok(AtxNoteIntake { manuscript: markdown_ast(book), note_review })
 }
 
 #[cfg(test)]
@@ -262,6 +340,41 @@ mod tests {
         assert_ne!(generation, host.begin_import().unwrap());
         assert!(host.preview(generation, choice, current).is_err());
         assert_eq!(std::fs::read(&path.0).unwrap(), source.as_bytes());
+    }
+
+    #[test]
+    fn ordinal_review_shares_exact_strict_atx_snapshot_with_note_relink_intake() {
+        let path = Fixture(std::env::temp_dir().join(format!("abf-studio-atx-ordinals-{}.md", std::process::id())));
+        let source = concat!(
+            "# 第３章 Opening\r\n\r\n正文📚 First[^9].\r\n\r\n",
+            "[^4]: Existing same-chapter note.\r\n\r\n",
+            "## 第99章 Subhead only\r\n\r\nDetails.\r\n\r\n",
+            "# 第五章 Next\r\n\r\nSecond body.\r\n"
+        );
+        std::fs::write(&path.0, source).unwrap();
+        let host = AtxNoteRelinkHost::default();
+        let generation = host.begin_import().unwrap();
+        let file = path.0.to_str().unwrap();
+        let reviewed = inspect_atx_markdown_notes_and_ordinals_for_relink(file, &host, generation).unwrap();
+        let wire = serde_json::to_value(reviewed).unwrap();
+        assert_eq!(wire["manuscript"]["source_encoding"], "UTF-8");
+        assert_eq!(wire["manuscript"]["chapters"].as_array().unwrap().len(), 2);
+        assert_eq!(wire["manuscript"]["chapters"][1]["title"], "第五章 Next");
+        assert_eq!(wire["note_review"]["relink_generation"], generation);
+        assert_eq!(wire["note_review"]["chapters"][0]["relink_target_ids"], serde_json::json!([4]));
+        assert_eq!(wire["ordinal_review"]["total"], 1);
+        let heading = "# 第五章 Next";
+        let start = source.find(heading).unwrap();
+        assert_eq!(wire["ordinal_review"]["findings"], serde_json::json!([{
+            "source_chapter_index": 1, "kind": "gap", "previous": 3, "current": 5,
+            "source_utf8": {"start": start, "end": start + heading.len()}
+        }]));
+        assert_eq!(std::fs::read(&path.0).unwrap(), source.as_bytes());
+
+        let invalid = [0xff, 0xfe, 0x48, 0];
+        std::fs::write(&path.0, invalid).unwrap();
+        assert!(inspect_atx_markdown_notes_and_ordinals_for_relink(file, &host, host.begin_import().unwrap()).is_err());
+        assert_eq!(std::fs::read(&path.0).unwrap().as_slice(), &invalid);
     }
 
     #[test]

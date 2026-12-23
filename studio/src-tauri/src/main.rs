@@ -473,6 +473,14 @@ fn studio_workbench_approve_selected(
 }
 
 #[tauri::command]
+fn studio_workbench_preview_structure(
+    window: tauri::WebviewWindow, request: core::StudioWorkbenchRollbackRequest, host: EditorialState<'_>,
+) -> Result<core::BookAst, String> {
+    if window.label() != "main" { return Err("文本清洗仅可在 Studio 主窗口使用。".into()); }
+    host.lock().map_err(|_| "本地文本清洗会话不可用。".to_string())?.preview_workbench_structure(request)
+}
+
+#[tauri::command]
 fn studio_workbench_rollback_last(
     window: tauri::WebviewWindow, request: core::StudioWorkbenchRollbackRequest, host: EditorialState<'_>,
 ) -> Result<core::StudioEditorialResult, String> {
@@ -560,6 +568,7 @@ fn main() {
             studio_editorial_rollback_last,
             studio_workbench_preview,
             studio_workbench_approve_selected,
+            studio_workbench_preview_structure,
             studio_workbench_rollback_last,
             proofread_text,
             apply_proof_patches,

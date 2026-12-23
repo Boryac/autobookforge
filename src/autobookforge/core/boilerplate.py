@@ -342,6 +342,16 @@ def _strip_unprotected_inline(s: str, cfg: AdConfig) -> str:
     return s
 
 
+def is_explicit_navigation_or_promotion_line(s: str) -> bool:
+    """Recognize a standalone default-rule navigation or promo row, not an ornament."""
+    cfg = AdConfig()
+    s = s.strip()
+    if not 0 < len(s) <= 320 or is_protected_watermark_line(s, cfg):
+        return False
+    candidate = _unwrap_ui(unicodedata.normalize("NFKC", s).casefold())
+    return _is_navigation(candidate) or _is_explicit_promotion(candidate, cfg)
+
+
 def looks_like_watermark(s: str, cfg: AdConfig) -> bool:
     """Remove only whole standalone navigation, watermark, or explicit promo lines."""
     return bool(s and not is_protected_watermark_line(s, cfg) and _looks_like_unprotected_watermark(s, cfg))

@@ -2,6 +2,7 @@ import { useStudio, type DraftImportOrigin } from '../state/store';
 
 const originLabels: Record<DraftImportOrigin, string> = {
   'desktop-local': '桌面本地文件导入',
+  'native-cleaned': '桌面原生清洗稿（未覆盖源文件）',
   'browser-demo': '浏览器演示载入（未读取本地源文件）',
   builtin: '内置示例',
   portable: '打开 Studio 草稿副本',

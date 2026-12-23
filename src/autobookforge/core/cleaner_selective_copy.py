@@ -3,6 +3,7 @@ from collections import Counter
 from hashlib import sha256
 import json
 
+from .boilerplate import fenced_code_rows, is_explicit_navigation_or_promotion_line
 from .cleaner_fidelity import MAX_GROUPS, MAX_SOURCE, line_view
 
 
@@ -30,6 +31,47 @@ def _unique_fields(items):
 def _pinned_location(location, expected):
     return (type(location) is dict and location.keys() == _RANGE_KEYS
             and all(type(location[key]) is int and location[key] == expected[key] for key in _RANGE_KEYS))
+
+
+def _quoted_context_rows(rows):
+    # Conservative state over physical source rows; never approve a deletion inside
+    # a recognized multi-line quotation, even if the underlying cleaner dropped it.
+    pairs = {"“": "”", "‘": "’", "「": "」", "『": "』"}
+    closers = set(pairs.values())
+    stack = []
+    uncertain = False
+    for index, row in enumerate(rows):
+        if stack or uncertain:
+            yield index
+        for char in row:
+            if char == '"':
+                if stack and stack[-1] == '"':
+                    stack.pop()
+                else:
+                    stack.append('"')
+            elif char in pairs:
+                stack.append(pairs[char])
+            elif char in closers:
+                if not stack or stack[-1] != char:
+                    uncertain = True
+                else:
+                    stack.pop()
+
+
+def _has_exact_deletion_neighbors(source, draft, source_counts, draft_counts, i, j):
+    if len(source) <= 1:
+        return False
+    for a, b in ((i - 1, j - 1), (i + 1, j)):
+        if a < 0 or a == len(source):
+            if b not in (-1, len(draft)):
+                return False
+        elif not 0 <= b < len(draft):
+            return False
+        else:
+            text = source[a]
+            if not text.strip() or text != draft[b] or source_counts[text] != 1 or draft_counts[text] != 1:
+                return False
+    return True
 
 
 def materialize_selected_copy(raw: bytes, report: dict, draft: bytes, declared: bytes, *, confirmed: bool) -> bytes:
@@ -82,25 +124,43 @@ def materialize_selected_copy(raw: bytes, report: dict, draft: bytes, declared: 
     source_rows, source_positions = line_view(source)
     draft_rows, _ = line_view(candidate)
     source_counts, draft_counts = Counter(source_rows), Counter(draft_rows)
+    protected = set()
+    if any(group["alignment"] == "delete" for group in accepted):
+        protected.update(fenced_code_rows(row.replace("\ufeff", "") for row in source_rows))
+        protected.update(_quoted_context_rows(source_rows))
     edits = []
     previous = 0
     output_bytes = len(raw)
     for group in accepted:
         old, new = group["source"], group["draft"]
         i, j = old["first_line"] - 1, new["first_line"] - 1
-        if (group["alignment"] != "replace" or old["end_line_exclusive"] != i + 2
-                or new["end_line_exclusive"] != j + 2
-                or not 0 <= i < len(source_rows) or not 0 <= j < len(draft_rows)):
-            raise ValueError("Only unambiguous single-line replacements can be selected.")
-        before, after = source_rows[i], draft_rows[j]
+        if old["end_line_exclusive"] != i + 2 or not 0 <= i < len(source_rows):
+            raise ValueError("Only unambiguous single-line changes can be selected.")
+        before = source_rows[i]
         start, end = source_positions[i]
-        if (not before or not after or before == after or start < previous
-                or source_counts[before] != 1 or draft_counts[after] != 1):
-            raise ValueError("Ambiguous or overlapping cleaner replacement.")
+        if not before or start < previous or source_counts[before] != 1:
+            raise ValueError("Ambiguous or overlapping cleaner change.")
+        if (group["alignment"] == "replace" and new["end_line_exclusive"] == j + 2
+                and 0 <= j < len(draft_rows)):
+            after = draft_rows[j]
+            if not after or after == before or draft_counts[after] != 1:
+                raise ValueError("Ambiguous cleaner replacement.")
+        elif (group["alignment"] == "delete" and new["end_line_exclusive"] == j + 1
+                and 0 <= j <= len(draft_rows)):
+            if (options["remove_ads"] is not True or i in protected or before in draft_counts
+                    or not is_explicit_navigation_or_promotion_line(before)
+                    or not _has_exact_deletion_neighbors(source_rows, draft_rows, source_counts, draft_counts, i, j)):
+                raise ValueError("Unconfirmed or protected standalone navigation/promo deletion.")
+            after = ""
+            end = source_positions[i + 1][0] if i + 1 < len(source_positions) else len(source)
+            if start > 0 and source[start - 1] == "\r" and source[end:end + 1] == "\n":
+                raise ValueError("Deletion would merge retained line terminators.")
+        else:
+            raise ValueError("Only supported single-line changes can be selected.")
         edits.append((start, end, after))
-        output_bytes += len(after.encode("utf-8")) - len(before.encode("utf-8"))
+        output_bytes += len(after.encode("utf-8")) - len(source[start:end].encode("utf-8"))
         previous = end
-    if not 0 < output_bytes <= MAX_COPY_BYTES:
+    if not len(prefix) < output_bytes <= MAX_COPY_BYTES:
         raise ValueError("Selected cleaner copy exceeds the local output limit.")
     parts = [prefix]
     previous = 0

@@ -2,8 +2,12 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { api, isTauri } from '../publishing/ipc';
 import type { CleaningProfile, CleaningRule } from '../core/studioTextCleaning';
 import type { WorkbenchPreview, WorkbenchPreviewRequest } from '../publishing/core/workbenchEditorial';
+import type { BookAst } from '../types';
 
-type Props = { source: string; profile: CleaningProfile; customRules: CleaningRule[]; protection: string[] | null };
+export type BeginNativeStructure = (current: () => boolean) => {
+  stage: (book: BookAst) => boolean; invalidate: () => void; release: () => void;
+} | null;
+type Props = { source: string; profile: CleaningProfile; customRules: CleaningRule[]; protection: string[] | null; beginStructure?: BeginNativeStructure };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const hold = '原生复核未完成。请重新预览；不会改用浏览器结果。';
@@ -66,10 +70,12 @@ export function StudioNativeNavigationReview(props: Props) {
   if (!mode || !props.protection) return <p>当前设置不支持原生导航复核。请选择保守、标准或仅含导航规则的自定义模式。</p>;
   const raw = encoder.encode(props.source);
   if (!raw.length || raw.length > 128_000) return <p>原生导航复核需要不超过 128,000 字节的完整 TXT；不会截断原文。</p>;
-  return <NativeSession raw={raw} source={props.source} settings={{ mode, protection: props.protection }} />;
+  return <NativeSession raw={raw} source={props.source} settings={{ mode, protection: props.protection }} beginStructure={props.beginStructure} />;
 }
 
-function NativeSession({ raw, source, settings }: { raw: Uint8Array; source: string; settings: WorkbenchPreviewRequest['settings'] }) {
+function NativeSession({ raw, source, settings, beginStructure }: {
+  raw: Uint8Array; source: string; settings: WorkbenchPreviewRequest['settings']; beginStructure?: BeginNativeStructure;
+}) {
   const [draftId] = useState(() => 'navigation-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''));
   const request = { draft_id: draftId, source, scope: { start: 0, end: raw.length }, settings };
   const [offer, setOffer] = useState<WorkbenchPreview>();
@@ -80,7 +86,14 @@ function NativeSession({ raw, source, settings }: { raw: Uint8Array; source: str
   const [locked, setLocked] = useState(false);
   const generation = useRef(0);
   const inFlight = useRef(false);
-  useLayoutEffect(() => () => { generation.current++; }, []);
+  const structure = useRef<ReturnType<BeginNativeStructure>>(null);
+  function invalidateStructure() {
+    const pending = structure.current;
+    structure.current = null;
+    pending?.invalidate();
+    pending?.release();
+  }
+  useLayoutEffect(() => () => { generation.current++; invalidateStructure(); }, []);
 
   async function perform(task: (current: () => boolean) => Promise<void>) {
     if (inFlight.current || locked) return;
@@ -124,10 +137,29 @@ function NativeSession({ raw, source, settings }: { raw: Uint8Array; source: str
     });
   }
 
+  function previewStructure() {
+    const revision = result?.undoRevision;
+    if (revision === undefined || !beginStructure) return;
+    void perform(async current => {
+      invalidateStructure();
+      const pending = beginStructure(current);
+      if (!pending) { setMessage('请先结束已有的导入或预览。'); return; }
+      structure.current = pending;
+      try {
+        const book = await api.workbenchPreviewStructure({ draft_id: draftId, source, scope: request.scope, current_revision: revision });
+        if (!current()) return;
+        if (!pending.stage(book)) { setMessage('清洗稿未进入预览，请检查当前书稿或重试。'); return; }
+        setMessage('只生成了章节预览，尚未替换当前书稿。');
+      } catch { if (current()) setMessage('无法预览当前清洗稿。未修改任何文件。'); }
+      finally { pending.release(); }
+    });
+  }
+
   function rollback() {
     const revision = result?.undoRevision;
     if (revision === undefined) return;
     void perform(async current => {
+      invalidateStructure();
       setResult(undefined); setMessage('');
       try {
         const rolled = await api.workbenchRollbackLast({ draft_id: draftId, source, scope: request.scope, current_revision: revision });
@@ -141,7 +173,7 @@ function NativeSession({ raw, source, settings }: { raw: Uint8Array; source: str
   }
 
   return <section aria-label="原生导航复核" aria-busy={busy}>
-    <p>原生导航复核只检查整行网页导航，不重排正文，不修改或导入文件。</p>
+    <p>原生导航复核只检查整行网页导航，不修改源文件。应用后可在导入面板单独预览章节。</p>
     <button type="button" name="native-navigation-preview" disabled={busy || locked || result?.undoRevision !== undefined} onClick={preview}>预览原生建议</button>
     {!!offer?.patches.length && <>
       <fieldset disabled={busy}><legend>勾选要移除的导航行</legend>{offer.patches.map(patch =>
@@ -155,6 +187,7 @@ function NativeSession({ raw, source, settings }: { raw: Uint8Array; source: str
       <button type="button" name="native-navigation-apply" disabled={busy || !selected.size} onClick={apply}>仅应用勾选项到内存副本</button>
     </>}
     {result && <label>原生复核内存副本<textarea name="native-navigation-result" readOnly rows={6} value={result.text} /></label>}
+    {beginStructure && result?.undoRevision !== undefined && <button type="button" name="native-navigation-preview-structure" disabled={busy} onClick={previewStructure}>预览清洗稿章节</button>}
     {result?.undoRevision !== undefined && <button type="button" name="native-navigation-rollback" disabled={busy} onClick={rollback}>撤销本次原生应用</button>}
     {message && <p role="status">{message}</p>}
   </section>;

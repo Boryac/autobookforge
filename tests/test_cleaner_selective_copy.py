@@ -100,6 +100,78 @@ class SelectiveCleanerCopyTest(unittest.TestCase):
             self.assertEqual(copy, raw.replace(" 甲😀  ".encode("utf8"), "甲😀".encode("utf8"), 1))
 
 
+    def test_explicit_selected_deletions_preserve_bom_and_other_raw_separators_at_all_edges(self):
+        from io import BytesIO
+
+        from autobookforge.api import cleaner_preview_upload as adapter
+
+        source_text = (
+            "上一章 目录 下一章\r\n甲😀原文\r"
+            "请记住本站域名：www.example.com\n乙段原文\r\n"
+            "返回目录"
+        )
+        raw = BOM + source_text.encode("utf8")
+        opts = {"remove_ads": True}
+        report, draft = evaluate(raw, "fixture.txt", **opts)
+        self.assertEqual(
+            [(group["alignment"], group["source"]["first_line"]) for group in report["changed_spans"]],
+            [("delete", 1), ("delete", 3), ("delete", 5)],
+        )
+        manifest = encode(review_manifest(report, ["accept", "reject", "accept"]))
+        preview = adapter.preview_uploaded_cleaner(BytesIO(raw), "fixture.txt", **opts)
+        stream = BytesIO(raw)
+        actual = adapter.selected_uploaded_cleaner_copy(
+            stream, "fixture.txt", BytesIO(manifest), confirmed=True, **opts,
+            source_sha256=report["source_sha256"], draft_utf8_sha256=report["draft_utf8_sha256"],
+            download_receipt=preview["draft_download_receipt"],
+        )
+        self.assertEqual(actual, BOM + "甲😀原文\r请记住本站域名：www.example.com\n乙段原文\r\n".encode("utf8"))
+        self.assertEqual(stream.getvalue(), raw)
+        manifest = encode(review_manifest(report, ["reject", "accept", "pending"]))
+        self.assertEqual(materialize_selected_copy(raw, report, draft, manifest, confirmed=True),
+                         BOM + "上一章 目录 下一章\r\n甲😀原文\r乙段原文\r\n返回目录".encode("utf8"))
+
+    def test_selected_deletion_holds_repeated_row_weak_neighbor_ornament_and_metadata(self):
+        cases = (
+            ("甲原文\n返回目录\n乙原文\n返回目录\n丙原文", "返回目录"),
+            ("甲原文\n返回目录\n乙原文\n甲原文", "返回目录"),
+            ("甲原文\r返回目录\r\n\n乙原文", "返回目录"),
+            ("甲原文\n--------------------\n乙原文", "--------------------"),
+            ("作者：示例作者\n甲原文继续阅读\n乙原文继续阅读", "作者：示例作者"),
+        )
+        for body, removed in cases:
+            raw = body.encode("utf8")
+            report, draft = evaluate(raw, "fixture.txt", remove_ads=True)
+            rows = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            chosen = [group["alignment"] == "delete"
+                      and rows[group["source"]["first_line"]-1] == removed
+                      for group in report["changed_spans"]]
+            with self.subTest(body=body):
+                self.assertIn(True, chosen)
+                manifest = encode(review_manifest(report, ["accept" if select else "pending" for select in chosen]))
+                with self.assertRaises(ValueError):
+                    materialize_selected_copy(raw, report, draft, manifest, confirmed=True)
+
+    def test_explicit_removal_does_not_reclassify_protected_text_or_adjacency(self):
+        raw = (
+            "甲原文\r\n```txt\r\n返回目录\r\n```\r\n乙原文\r\n"
+            "“返回目录”\r\n第一章 返回目录\r\nhttps://example.org\r\n正文继续。"
+        ).encode("utf8")
+        report, draft = evaluate(raw, "fixture.txt", remove_ads=True)
+        for text in ("返回目录", "“返回目录”", "第一章 返回目录", "https://example.org"):
+            self.assertIn(text.encode("utf8"), draft)
+        self.assertFalse(any(row["alignment"] == "delete" for row in report["changed_spans"]))
+
+
+    def test_selected_deletion_holds_inside_a_multiline_dialogue_even_if_alignment_deletes_it(self):
+        raw = "甲说：“这是一段话。\r\n返回目录\n还未结束。”\r乙段原文".encode("utf8")
+        report, draft = evaluate(raw, "fixture.txt", remove_ads=True)
+        self.assertEqual([(row["alignment"], row["source"]["first_line"]) for row in report["changed_spans"]],
+                         [("delete", 2)])
+        with self.assertRaisesRegex(ValueError, "protected"):
+            materialize_selected_copy(raw, report, draft, encode(review_manifest(report, ["accept"])), confirmed=True)
+
+
     def test_selected_upload_replays_signed_source_once_and_returns_only_new_bytes(self):
         from io import BytesIO
         from unittest.mock import patch

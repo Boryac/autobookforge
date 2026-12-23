@@ -6,7 +6,7 @@ import { StudioLongBookCleanerReview } from './StudioLongBookCleanerReview';
 import { StudioCommunityCleaningReview } from './StudioCommunityCleaningReview';
 import { StudioAuthoredRegexPreview } from './StudioAuthoredRegexPreview';
 import { StudioProductionCleanerReview } from './StudioProductionCleanerReview';
-import { StudioNativeNavigationReview } from './StudioNativeNavigationReview';
+import { StudioNativeNavigationReview, type BeginNativeStructure } from './StudioNativeNavigationReview';
 import { useMemo, useRef, useState } from 'react';
 import { applyStudioCleaning, CLEANING_PROFILES, CLEANING_TXT_MAX, CLEANING_RULES, decodeStudioCleaningSource, parseCleaningProtection, previewStudioCleaning,
   type CleaningProfile, type CleaningRule } from '../core/studioTextCleaning';
@@ -21,7 +21,9 @@ const profileNotes: Record<CleaningProfile, string> = {
   custom: '从内置固定规则中选择。作者正则可单独请求只读定位，不参与应用。',
 };
 
-export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重排', fromImport = false }: { entryLabel?: string; fromImport?: boolean } = {}) {
+export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重排', fromImport = false, beginNativeStructure }: {
+  entryLabel?: string; fromImport?: boolean; beginNativeStructure?: BeginNativeStructure;
+} = {}) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<{ name: string; text: string; sha: string } | null>(null);
   const [profile, setProfile] = useState<CleaningProfile>('conservative');
@@ -151,7 +153,7 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
       {<StudioCommunityCleaningReview key={source ? 'community:' + source.sha : 'community'} original={source ?? undefined} />}
       {source && <>
         <StudioNativeNavigationReview key={JSON.stringify([token.current, profile, customRules, protection])}
-          source={source.text} profile={profile} customRules={customRules} protection={protection} />
+          source={source.text} profile={profile} customRules={customRules} protection={protection} beginStructure={beginNativeStructure} />
         <StudioProductionCleanerReview key={source.name + ':' + source.sha} original={source} />
         <StudioAuthorProtectedTxt key={'literal:' + source.name + ':' + source.sha} original={source} />
         <StudioConfiguredCleanerReview key={'cfg:' + source.name + ':' + source.sha} original={source} />

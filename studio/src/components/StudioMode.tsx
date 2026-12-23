@@ -29,6 +29,7 @@ import { PreviewPane } from './PreviewPane';
 import { PortableStudioDraft } from './PortableStudioDraft';
 import { StudioStrictUtf8Intake } from './StudioStrictUtf8Intake';
 import { StudioTextCleaningWorkbench } from './StudioTextCleaningWorkbench';
+import type { BeginNativeStructure } from './StudioNativeNavigationReview';
 import { StudioExerciseEdition } from './StudioExerciseEdition';
 import { StudioPublicEditionHistory } from './StudioPublicEditionHistory';
 import { StudioFontIntakeReview } from './StudioFontIntakeReview';
@@ -226,6 +227,38 @@ export function StudioMode() {
     setSelectedChapter(book.chapters[0]?.id ?? null);
   }
 
+  const beginNativeStructure: BeginNativeStructure = childCurrent => {
+    if (!mounted.current || busy || pendingImport.current || pendingMarkdownImport.current?.current() ||
+      pendingImportConfirmation.current?.current()) return null;
+    const request = beginStudioImport();
+    if (!request) return null;
+    pendingImport.current = request;
+    const workspaceCurrent = captureStudioBuild();
+    const revision = importPathRevision.current;
+    const previewCurrent = () => mounted.current && childCurrent() && workspaceCurrent() && importPathRevision.current === revision;
+    let staged: StagedImport | null = null;
+    return {
+      stage(book) {
+        if (!previewCurrent() || pendingImport.current !== request || !request.current() ||
+          book?.source_kind !== 'txt' || !Array.isArray(book.chapters) || !book.chapters.length) return false;
+        staged = { book, origin: 'native-cleaned', current: previewCurrent };
+        pendingMarkdownImport.current = staged;
+        setMarkdownImport(staged);
+        return true;
+      },
+      invalidate() {
+        if (staged && pendingMarkdownImport.current === staged) {
+          pendingMarkdownImport.current = null;
+          if (mounted.current) setMarkdownImport(null);
+        }
+      },
+      release() {
+        if (pendingImport.current === request) pendingImport.current = null;
+        request.release();
+      },
+    };
+  };
+
   function clearImportConfirmation() {
     pendingImportConfirmation.current = null;
     setImportConfirmation(null);
@@ -378,10 +411,17 @@ export function StudioMode() {
           updateImportPath('');
           importPathInput.current?.focus();
         }} />
-        <StudioTextCleaningWorkbench fromImport entryLabel={staged?.book.source_kind === 'txt' ? '核对原始 TXT 后清洗' : '导入前清洗 TXT'} />
-        {staged && <section aria-label={staged.book.source_kind === 'epub' ? 'EPUB 导入预览' :
+        <StudioTextCleaningWorkbench fromImport beginNativeStructure={beginNativeStructure} entryLabel={staged?.book.source_kind === 'txt' ? '核对原始 TXT 后清洗' : '导入前清洗 TXT'} />
+        {staged && <section aria-label={staged.origin === 'native-cleaned' ? '原生清洗稿章节预览' : staged.book.source_kind === 'epub' ? 'EPUB 导入预览' :
           staged.book.source_kind === 'txt' ? 'TXT 导入预览' : 'Markdown 目录预览'} style={{ overflowWrap: 'anywhere' }}>
-          {staged.book.source_kind === 'epub' ? <EpubImportDetails book={staged.book} /> :
+          {staged.origin === 'native-cleaned' ? <>
+            <h3>原生清洗稿章节预览</h3>
+            <p>《{trimOutlineLabel(staged.book.title)}》，解析到 {staged.book.chapters.length} 章；源文件不会被覆盖。</p>
+            {dirty && <p>应用后将替换当前稿件，未保存的修改会丢失。</p>}
+            <ol>{staged.book.chapters.slice(0, 8).map((chapter, index) =>
+              <li key={index}>{trimOutlineLabel(chapter.title)}</li>)}</ol>
+            {staged.book.chapters.length > 8 && <p>仅显示前 8 章。</p>}
+          </> : staged.book.source_kind === 'epub' ? <EpubImportDetails book={staged.book} /> :
             staged.book.source_kind === 'txt' ? <>
               <h3>TXT 导入预览</h3>
               <p>《{trimOutlineLabel(staged.book.title)}》，解析到 {staged.book.chapters.length} 章；未替换当前书稿。</p>

@@ -34,6 +34,19 @@ fn ascii_word_continuation(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+fn adjacent_latin_word_char(c: char) -> bool {
+    if c.is_ascii() {
+        return ascii_word_continuation(c);
+    }
+    // Deliberately narrower than universal word segmentation: keep Han
+    // and Kana adjacency valid, but do not cut a Latin letter/mark/number.
+    static WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let mut utf8 = [0; 4];
+    WORD.get_or_init(|| regex::Regex::new(r"\A[\p{M}\p{Nd}[\p{Latin}&&\p{L}]]\z")
+        .expect("static scholarly index boundary pattern"))
+        .is_match(c.encode_utf8(&mut utf8))
+}
+
 impl PreparedIndex {
     pub(super) fn new(book: &Book, settings: &LayoutSettings) -> Result<Self, ExportError> {
         let plan = compile_scholarly(book).map_err(|e| ExportError::Layout(e.to_string()))?;
@@ -87,10 +100,10 @@ impl PreparedIndex {
                             };
                             let right_continues = matches!(
                                 compiled.source.get(run_index + 1),
-                                Some(Run::Text(right)) if right.starts_with(ascii_word_continuation)
+                                Some(Run::Text(right)) if right.starts_with(adjacent_latin_word_char)
                             );
                             if (term.starts_with(ascii_word_continuation)
-                                && prefix.ends_with(ascii_word_continuation))
+                                && prefix.ends_with(adjacent_latin_word_char))
                                 || (term.ends_with(ascii_word_continuation) && right_continues)
                             {
                                 return Err(layout_error("marked ASCII term must be a complete word or phrase"));
@@ -207,6 +220,12 @@ mod tests {
             "Wind[[idx:Wind]]_mill.",
             "_Wind[[idx:Wind]].",
             "IceWind[[idx:Wind]].",
+            "pr\u{e9}print[[idx:print]].",
+            "Wind[[idx:Wind]]\u{e9}.",
+            "e\u{301}print[[idx:print]].",
+            "Wind[[idx:Wind]]\u{301}.",
+            "\u{ff11}Wind[[idx:Wind]].",
+            "Wind[[idx:Wind]]\u{ff11}.",
         ] {
             let original = fixture(text);
             assert!(PreparedIndex::new(&original, &settings).is_err(), "{text:?}");
@@ -214,6 +233,8 @@ mod tests {
         }
         for text in [
             "Wind[[idx:Wind]], and a second reference.",
+            "\u{4e00}Wind[[idx:Wind]]\u{4e8c}.",
+            "\u{30ab}Wind[[idx:Wind]]\u{30ca}." ,
             "A Wind force[[idx:Wind force]] description.",
             "古松风[[idx:松风]]入窗。",
         ] {

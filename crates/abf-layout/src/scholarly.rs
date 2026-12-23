@@ -345,6 +345,11 @@ pub fn compile_scholarly(book: &Book) -> Result<ScholarlyBook, ScholarlyError> {
         let mut blocks = Vec::new();
         for (at, target, source, translation) in raw_chapter {
             let source = compiler.compile(source, at)?;
+            if target.is_some()
+                && !source.iter().any(|run| matches!(run, Run::Text(text) if !text.trim().is_empty()))
+            {
+                return Err(error(at, "target requires literal authored source text"));
+            }
             let translation = if let Some(translated) = translation {
                 if translated.trim_start().starts_with("{#") {
                     return Err(error(
@@ -468,6 +473,37 @@ mod tests {
             Err(ScholarlyError::InvalidMarker { .. })
         ));
     }
+
+    #[test]
+    fn scholarly_target_requires_literal_source_caption_after_marker_parsing() {
+        for caption in [
+            "{#sec:intro} [[idx:Wind]]",
+            "{#sec:intro} [[ref:fig:signal]]",
+            "{#sec:intro} [[idx:Wind]] \u{3000} [[ref:fig:signal]]",
+        ] {
+            let mut book = fixture();
+            book.chapters[0].blocks[0] = Block::heading(2, caption)
+                .with_translation("A translated caption cannot replace source text.");
+            let original = book.clone();
+            assert!(matches!(
+                compile_scholarly(&book),
+                Err(ScholarlyError::InvalidMarker { at: Location { chapter: 0, block: 0 }, .. })
+            ), "{caption:?}");
+            assert_eq!(book, original);
+        }
+
+        let mut book = fixture();
+        book.chapters[0].blocks[0] = Block::heading(
+            2, r"{#sec:intro} \[[literal]] and [[ref:fig:signal]][[idx:Wind]]",
+        );
+        let result = compile_scholarly(&book).unwrap();
+        let target = &result.chapters[0][0];
+        assert_eq!(target.target.as_ref().unwrap().anchor, "abf-xref-sec-intro");
+        assert!(matches!(target.source.as_slice(), [
+            Run::Text(literal), Run::Reference(_), Run::IndexMarker(_)
+        ] if literal == "[[literal]] and "));
+    }
+
 
     #[test]
     fn escaped_inline_markup_remains_literal() {

@@ -556,3 +556,98 @@ it('downloads only a confirmed, current selected TXT copy with exact decision an
     expect(el<HTMLElement>('cleanerReviewedExport').hidden).toBe(true);
   }finally{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
 });
+
+it('allows only explicitly enabled singleton ad deletion shapes and leaves eligibility to the signed service', async () => {
+  document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+  vi.useFakeTimers();
+  const pin=await shaFixture();
+  const old='\ufeff甲正文\r\n返回目录\r乙正文\n可疑甲\r\n可疑乙\n末段';
+  const draft='甲正文\n乙正文\n末段';
+  const exact='\ufeff甲正文\r\n乙正文\n可疑甲\r\n可疑乙\n末段';
+  const source=sourceFixture(old,'private.txt');
+  const before=pin(toBytes(old)), after=pin(toBytes(draft)), selectedSha=pin(toBytes(exact));
+  const pending:Array<(r:unknown)=>void>=[];
+  const posted:FormData[]=[];
+  const declarations:string[]=[];
+  const downloads:string[]=[];
+  const NativeFile=File;
+  vi.stubGlobal('File',class extends NativeFile {
+    constructor(parts:FilePart[],name:string,options?:FilePropertyBag) {
+      super(parts,name,options);
+      if(options?.type==='application/json') declarations.push(String(parts[0]));
+    }
+  });
+  const NativeURL=URL;
+  vi.stubGlobal('URL',class extends NativeURL {
+    static createObjectURL=vi.fn(()=> 'blob:exact-copy');
+    static revokeObjectURL=vi.fn();
+  });
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){downloads.push(this.download);});
+  vi.stubGlobal('fetch',vi.fn(async (url:string,options?:RequestInit)=>{
+    const form=options?.body as FormData;
+    if(url==='/api/cleaner-preview/selected-copy'){
+      posted.push(form);
+      return new Promise(resolve=>pending.push(resolve));
+    }
+    return {ok:true,json:async()=>({
+      schema:'autobookforge.web-cleaner-preview.v1',source_bytes:source.size,draft_bytes:toBytes(draft).byteLength,
+      export_created:false,llm_used:false,draft_download_receipt:'b'.repeat(64),
+      report:{kind:'cleaner-fidelity-review-v1',source_sha256:before,draft_utf8_sha256:after,
+        disposition:'human_review_required_no_source_changes_or_approved_deletions',
+        options:{remove_ads:form?.get('remove_ads')==='true',normalize_spaces:false,smart_linebreak:false,paragraph_indent:false},
+        changed_span_count:2,truncated:false,changed_spans:[
+          {alignment:'delete',source:{first_line:2,end_line_exclusive:3},draft:{first_line:2,end_line_exclusive:2}},
+          {alignment:'delete',source:{first_line:4,end_line_exclusive:6},draft:{first_line:3,end_line_exclusive:3}},
+        ]},
+    })};
+  }));
+  try{
+    new Function('document',script+'\nbind();')(document);
+    const el=<T extends HTMLElement>(id:string)=>document.querySelector<T>('#'+id)!;
+    const input=el<HTMLInputElement>('fileInput');
+    Object.defineProperty(input,'files',{value:[source],configurable:true});
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+    const flush=()=>vi.advanceTimersByTimeAsync(0);
+    const preview=el<HTMLButtonElement>('btnCleanerPreview');
+    const confirm=el<HTMLInputElement>('cleanerSelectedCopyConfirmed');
+    const copy=el<HTMLButtonElement>('btnCleanerSelectedCopy');
+    const choose=(index:number,value:string)=>{
+      const select=document.querySelectorAll<HTMLSelectElement>('#cleanerPreviewChanges select')[index];
+      select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    preview.click();await flush();
+    choose(0,'accept');expect(confirm.disabled).toBe(true);
+    copy.dispatchEvent(new Event('click',{bubbles:true}));await flush();
+    expect(posted).toHaveLength(0);
+    document.querySelector<HTMLInputElement>('#cleanerPreview input[name=remove_ads]')!.click();
+    preview.click();await flush();
+    choose(0,'accept');
+    choose(1,'accept');expect(confirm.disabled).toBe(true);
+    copy.dispatchEvent(new Event('click',{bubbles:true}));await flush();
+    expect(posted).toHaveLength(0);
+    choose(1,'reject');expect(confirm.disabled).toBe(false);
+    expect(copy.disabled).toBe(true);
+    expect(el('cleanerReviewedExport').hidden).toBe(true);
+    confirm.click();copy.click();await flush();
+    expect(posted).toHaveLength(1);
+    expect(posted[0].get('remove_ads')).toBe('true');
+    expect(posted[0].get('confirmed')).toBe('true');
+    const chosen=JSON.parse(declarations[0]);
+    expect(chosen.decisions.map((row:{alignment:string;decision:string})=>[row.alignment,row.decision]))
+      .toEqual([['delete','accept'],['delete','reject']]);
+    pending[0]({ok:false,status:400,headers:new Headers(),body:null});await flush();
+    expect(downloads).toHaveLength(0);
+    expect(confirm.checked).toBe(false);
+    confirm.click();copy.click();await flush();
+    pending[1]({ok:true,headers:new Headers({
+      'Content-Type':'text/plain','Content-Length':String(toBytes(exact).byteLength),
+      'X-Cleaner-Copy-State':'reviewed-selected-copy','X-Source-SHA256':before,'X-Draft-SHA256':after,
+      'X-Decisions-SHA256':pin(toBytes(declarations[1])),'X-Selected-Copy-SHA256':selectedSha,
+    }),body:new ReadableStream<Uint8Array>({start(controller){
+      controller.enqueue(new Uint8Array(toBytes(exact)));controller.close();
+    }})});
+    await flush();
+    expect(downloads).toEqual(['cleaner-selected-copy-'+selectedSha.slice(0,12)+'.txt']);
+    expect(el('cleanerReviewedExport').hidden).toBe(true);
+  }finally{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
+});

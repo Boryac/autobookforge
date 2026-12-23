@@ -480,6 +480,83 @@ pub fn reconstruct_with_heading_policy(
     Ok(reconstruct_inner(text, meta, policy))
 }
 
+/// An observed discontinuity between two comparable authored chapter labels.
+/// A backstep may be an intentional reset, not proof of an ordering error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChapterOrdinalKind {
+    Gap,
+    Duplicate,
+    Backstep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChapterOrdinalFinding {
+    pub kind: ChapterOrdinalKind,
+    pub previous: u32,
+    pub current: u32,
+    /// The original heading line body in decoded UTF-8, excluding its terminator.
+    pub span: Span,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ChapterOrdinalReview {
+    /// Exact advisory count, including entries beyond the retained location cap.
+    pub total: usize,
+    pub findings: Vec<ChapterOrdinalFinding>,
+}
+
+/// Opt-in review of actual chapter headings. Does not reorder, reclassify, or
+/// modify the manuscript, and does not infer missing chapters before a run.
+pub fn reconstruct_with_heading_policy_and_ordinal_review(
+    text: &str, meta: BookMeta, policy: HeadingPolicy,
+) -> Result<(Book, StructureStats, ChapterOrdinalReview), MarkdownHierarchyError> {
+    let (book, stats) = reconstruct_with_heading_policy(text, meta, policy)?;
+    let mut review = ChapterOrdinalReview::default();
+    let mut previous = None;
+    for chapter in &book.chapters {
+        let current = chapter.blocks.first()
+            .filter(|block| matches!(block.kind, BlockKind::Heading { .. }) && block.text == chapter.title)
+            .and_then(|block| block.span)
+            .filter(|span| chapter.span.is_some_and(|ch| ch.start == span.start) && span.slice(text).is_some())
+            .and_then(|span| positional_chapter_ordinal(&chapter.title).map(|label| (label, span)));
+        if let (Some((previous_family, previous_number)), Some(((family, number), span))) = (previous, current) {
+            let kind = if family != previous_family {
+                None
+            } else if number == previous_number {
+                Some(ChapterOrdinalKind::Duplicate)
+            } else if number < previous_number {
+                Some(ChapterOrdinalKind::Backstep)
+            } else if number - previous_number > 1 {
+                Some(ChapterOrdinalKind::Gap)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                review.total += 1;
+                if review.findings.len() < 64 {
+                    review.findings.push(ChapterOrdinalFinding { kind, previous: previous_number, current: number, span });
+                }
+            }
+        }
+        previous = current.map(|(label, _)| label);
+    }
+    Ok((book, stats, review))
+}
+
+fn positional_chapter_ordinal(title: &str) -> Option<(char, u32)> {
+    let title = title.strip_prefix('第')?;
+    let index = title.find(['章', '回'])?;
+    let token = &title[..index];
+    if !(1..=8).contains(&token.chars().take(9).count()) {
+        return None;
+    }
+    let ordinal = token.chars().try_fold(0, |number, ch| Some(number * 10 + episode_digit(ch)?))?;
+    let mut rest = title[index..].chars();
+    let family = rest.next()?;
+    let separator = |ch: char| ch.is_whitespace() || matches!(ch, ':' | '：' | '、' | '.' | '．' | '-' | '—');
+    (ordinal != 0 && rest.next().is_none_or(separator)).then_some((family, ordinal))
+}
+
 fn reconstruct_inner(text: &str, meta: BookMeta, policy: HeadingPolicy) -> (Book, StructureStats) {
     let mut book = Book::new(meta);
     let mut stats = StructureStats::default();
@@ -790,6 +867,61 @@ fn build_chapter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chapter_ordinal_review_reports_only_adjacent_exact_source_headings() {
+        let raw = concat!(
+            "Preface.\r\n\r\n~~~text\r\n第99章 Fenced example\r\n~~~\r\n\r\n",
+            "第7章 First observed\r\n\r\nBody.\r\n",
+            "第９章 Jump\r\n\r\nBody.\r\n",
+            "第〇九章 Same ordinal\r\n\r\nBody.\r\n",
+            "第8章 Backstep\r\n\r\nBody.\r\n",
+            "第1卷 New volume\r\n\r\nBody.\r\n",
+            "第2章 First in this volume\r\n\r\nBody.\r\n",
+            "第4回 Changed family\r\n\r\nBody.\r\n",
+            "第6回 Second jump\r\n\r\nBody.\r\n",
+            "第十百回 Ambiguous numeral\r\n\r\nBody.\r\n",
+            "第9回 No inference across ambiguous title\r\n\r\nBody.\r\n"
+        );
+        let (ordinary, ordinary_stats) = reconstruct(raw, "Fixture");
+        let (book, stats, review) = reconstruct_with_heading_policy_and_ordinal_review(
+            raw, BookMeta { title: "Fixture".into(), ..Default::default() }, HeadingPolicy::Legacy,
+        ).unwrap();
+        assert_eq!(book.chapters.iter().map(|ch| (&ch.title, ch.span)).collect::<Vec<_>>(),
+            ordinary.chapters.iter().map(|ch| (&ch.title, ch.span)).collect::<Vec<_>>());
+        assert_eq!((stats.chapters, stats.headings, stats.paragraphs),
+            (ordinary_stats.chapters, ordinary_stats.headings, ordinary_stats.paragraphs));
+        assert_eq!(review.total, 4);
+        assert_eq!(review.findings.len(), 4);
+        for (finding, (kind, previous, current, heading)) in review.findings.iter().zip([
+            (ChapterOrdinalKind::Gap, 7, 9, "第９章 Jump"),
+            (ChapterOrdinalKind::Duplicate, 9, 9, "第〇九章 Same ordinal"),
+            (ChapterOrdinalKind::Backstep, 9, 8, "第8章 Backstep"),
+            (ChapterOrdinalKind::Gap, 4, 6, "第6回 Second jump"),
+        ]) {
+            assert_eq!((finding.kind, finding.previous, finding.current), (kind, previous, current));
+            assert_eq!(finding.span.slice(raw), Some(heading));
+        }
+    }
+
+    #[test]
+    fn chapter_ordinal_review_skips_atx_subheads_and_caps_locations() {
+        let raw = "# 第1章 A\r\n\r\n## 第4章 Section only\r\n\r\nBody.\r\n\r\n# 第2章 B\r\n\r\nBody.";
+        let (_, _, review) = reconstruct_with_heading_policy_and_ordinal_review(
+            raw, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy,
+        ).unwrap();
+        assert_eq!(review.total, 0);
+        assert!(review.findings.is_empty());
+
+        let repeated = "# 第1章 A\n\nBody.\n\n".repeat(81);
+        let (_, _, review) = reconstruct_with_heading_policy_and_ordinal_review(
+            &repeated, BookMeta::default(), HeadingPolicy::MarkdownAtxHierarchy,
+        ).unwrap();
+        assert_eq!(review.total, 80);
+        assert_eq!(review.findings.len(), 64);
+        assert!(review.findings.iter().all(|finding| finding.kind == ChapterOrdinalKind::Duplicate));
+        assert_eq!(review.findings[0].span.start, "# 第1章 A\n\nBody.\n\n".len());
+    }
     use abf_ir::BlockKind;
 
     #[test]

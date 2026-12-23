@@ -113,3 +113,57 @@ test('continue reading resumes the last chapter only for its edition and active 
     }
   }
 });
+
+test('single-chapter trial distinguishes starting from page one and resuming the saved page', {
+  skip: jsdom ? false : 'requires the existing Studio jsdom development dependency',
+},async t=>{
+  const {JSDOM}=requireStudio(jsdom);
+  const fixture={version:1,authors:[{id:'author',name:'Author'}],works:[
+    {id:'book',title:'Book',author:'author',editions:[{id:'trial',label:'Trial',format:'web',sample:true,
+      chapters:[{id:'solo',title:'Only Chapter',paragraphs:['x'.repeat(450)+' Last page.']}]}]},
+  ]};
+  const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{
+    url:'https://reader.test/#read/book/trial/solo',
+  });
+  const {document}=window;
+  t.after(()=>window.close());
+  for(const [key,value] of Object.entries({
+    window,document,localStorage:window.localStorage,fetch:async()=>new Response(JSON.stringify(fixture)),
+  })){
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];});
+  }
+  Object.defineProperty(window.HTMLElement.prototype,'scrollIntoView',{value(){}});
+  const find=selector=>document.querySelector(selector);
+  const rendered=(selector,action)=>new Promise(resolve=>{
+    const check=()=>{if(find(selector)){observer.disconnect();resolve(find(selector));}};
+    const observer=new window.MutationObserver(check);
+    observer.observe(find('#view'),{childList:true,subtree:true});
+    action?.();
+    check();
+  });
+  const ready=rendered('.pager select');
+  await import('./app.mjs?first-chapter-start-vs-resume');
+  const mode=await ready;
+  mode.value='compact';
+  mode.dispatchEvent(new window.Event('change'));
+  const next=[...document.querySelectorAll('.pager button')].find(button=>button.textContent==='下一页');
+  assert.ok(next);
+  next.click();
+  assert.match(find('.prose').textContent,/Last page\./u);
+  const work=()=>rendered('#view > .edition-list',()=>{window.location.hash='#work/book';});
+  await work();
+  const actions=()=>[...find('#view > .edition-list').querySelectorAll('a')];
+  assert.deepEqual(actions().map(link=>link.textContent),['开始试读','继续阅读：Only Chapter']);
+  assert.deepEqual(actions().map(link=>link.hash),['#read/book/trial/solo','#read/book/trial/solo']);
+  document.addEventListener('click',event=>event.preventDefault(),{once:true});
+  actions()[0].dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true}));
+  await rendered('.prose',()=>actions()[1].click());
+  assert.match(find('.prose').textContent,/Last page\./u,'modified Start must not erase the saved position');
+  await work();
+  await rendered('.prose',()=>actions()[0].click());
+  assert.doesNotMatch(find('.prose').textContent,/Last page\./u,'Start opens the first page');
+  await work();
+  assert.deepEqual(actions().map(link=>link.textContent),['开始试读'],'do not duplicate an initial position');
+});

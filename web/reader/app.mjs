@@ -2405,13 +2405,22 @@ function render(focus=false) {
     const privacyHint=hasPosition?node('p','忘记位置只清除当前标签页中本版的续读位置，不会清除批注、统计或浏览器历史。',{id:'reader-session-position-hint'}):null;
     for (const edition of work.editions) {
       const item = node('li');
-      const start=link(edition.sample ? '开始试读' : '开始阅读',readLink(work,edition,edition.chapters[0].id),'button');
-      item.append(node('strong',edition.label),node('span',edition.sample ? '试读' : '完整正文',{class:'badge'}),start);
+      const first=edition.chapters[0];
       const scope=work.id+'/'+edition.id;
+      const firstKey=scope+'/'+first.id;
+      const start=link(edition.sample ? '开始试读' : '开始阅读',readLink(work,edition,first.id),'button');
+      start.addEventListener('click',event=>{
+        if(!start.isConnected||catalog!==originCatalog||window.location.hash!==originHash||
+          event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+        pagePositions.delete(firstKey);
+      });
+      item.append(node('strong',edition.label),node('span',edition.sample ? '试读' : '完整正文',{class:'badge'}),start);
       const lastRead=lastReadChapters.get(scope);
       if(lastRead){
-        const resume=lastRead.id===edition.chapters[0].id?null:
-          link('继续阅读：'+lastRead.title,readLink(work,edition,lastRead.id),'button');
+        const firstPosition=pagePositions.get(firstKey);
+        const firstHasProgress=firstPosition&&(firstPosition.paragraph>1||firstPosition.offset>0);
+        const resume=lastRead.id!==first.id||firstHasProgress?
+          link('继续阅读：'+lastRead.title,readLink(work,edition,lastRead.id),'button'):null;
         if(resume)item.append(resume);
         const forget=node('button','忘记本版阅读位置',{
           type:'button',class:'button','data-reader-forget-position':'',

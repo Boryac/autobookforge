@@ -457,9 +457,12 @@ function bindCleanerPreview() {
     });
     const copyEligible = () => {
       const accepted = groups.filter((_,i) => selects[i].value === 'accept');
-      return active() && accepted.length > 0 && accepted.every(row => row.alignment === 'replace'
-        && row.source.end_line_exclusive === row.source.first_line + 1
-        && row.draft.end_line_exclusive === row.draft.first_line + 1);
+      const removeAds = selected.values[CLEANER_PREVIEW_FIELDS.indexOf('remove_ads')] === true;
+      return active() && accepted.length > 0 && accepted.every(row =>
+        row.source.end_line_exclusive === row.source.first_line + 1 && (
+          (row.alignment === 'replace' && row.draft.end_line_exclusive === row.draft.first_line + 1)
+          || (removeAds && row.alignment === 'delete' && row.draft.end_line_exclusive === row.draft.first_line)
+        ));
     };
     const refreshCopy = () => {
       confirmCopy.disabled = !copyEligible() || !!cleanerSelectedCopyController;
@@ -538,7 +541,7 @@ function bindCleanerPreview() {
       cleanerSelectedCopyController = controller;
       const current = () => !controller.signal.aborted && cleanerSelectedCopyController === controller && active();
       refreshCopy();
-      copyStatus.textContent = '正在核对原稿与所选替换。';
+      copyStatus.textContent = '正在核对原稿与所选单行修改。';
       try {
         const manifest = JSON.stringify(decision,null,2);
         const manifestSha = await cleanerFingerprint(new TextEncoder().encode(manifest));
@@ -589,9 +592,9 @@ function bindCleanerPreview() {
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(href),1000);
-        copyStatus.textContent = '已下载选中替换的 TXT 副本，原稿未修改。';
+        copyStatus.textContent = '已下载选中修改的 TXT 副本，原稿未修改。';
       } catch {
-        if (current()) copyStatus.textContent = '未下载。请重新核对所选替换，或确认是否含有不支持的变更。';
+        if (current()) copyStatus.textContent = '未下载。请核对是否仅选了单行替换或独立广告、导航单行删除。';
       } finally {
         if (cleanerSelectedCopyController === controller) {
           cleanerSelectedCopyController = null;

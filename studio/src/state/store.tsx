@@ -24,7 +24,7 @@ export const DEFAULT_OPTIONS: BuildOptions = {
   out_dir: 'output',
 };
 
-export type DraftImportOrigin = 'desktop-local' | 'browser-demo' | 'builtin' | 'portable' | 'authored' | 'unrecorded';
+export type DraftImportOrigin = 'desktop-local' | 'native-cleaned' | 'browser-demo' | 'builtin' | 'portable' | 'authored' | 'unrecorded';
 
 export type BookMetadataEdit = Pick<BookAst, 'title' | 'author' | 'language'>;
 

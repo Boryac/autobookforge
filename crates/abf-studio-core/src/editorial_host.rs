@@ -319,6 +319,34 @@ impl StudioEditorialHost {
         }
     }
 
+    /// Preview the structure of the currently applied Workbench snapshot without
+    /// touching the original text or consuming the available rollback.
+    pub fn preview_workbench_structure(&self, r: StudioWorkbenchRollbackRequest) -> Result<crate::BookAst, String> {
+        let active = self.workbench_slot.as_ref().ok_or("没有可预览的原生清洗稿。")?;
+        if active.scope != r.scope
+            || active.scope != Span::new(0, active.source.len())
+            || !active.matches(&r.draft_id, &r.source, r.current_revision)
+            || !active.session.can_rollback()
+        {
+            return Err("请先应用完整原文的原生清洗建议，再预览当前版本。".into());
+        }
+        let effective = active.session.effective_text().map_err(|error| error.to_string())?;
+        // Both source and overlay are already strict UTF-8 Rust text; only the
+        // structural reading view consumes a leading BOM. Rollback stays exact.
+        let text = effective.strip_prefix('\u{feff}').unwrap_or(&effective);
+        if text.trim().is_empty() {
+            return Err("清洗稿没有可导入的内容。".into());
+        }
+        let (book, _) = abf_ingest::structure::reconstruct(text, "清洗稿");
+        let ast = crate::book_to_ast(&book, "txt", Some("UTF-8".into()), None);
+        if !ast.chapters.iter().flat_map(|chapter| chapter.blocks.iter())
+            .any(|block| !matches!(block.kind.as_str(), "heading" | "separator") && !block.text.trim().is_empty())
+        {
+            return Err("清洗稿没有可导入的正文。".into());
+        }
+        Ok(ast)
+    }
+
     pub fn rollback_workbench(&mut self, r: StudioWorkbenchRollbackRequest) -> StudioEditorialResult {
         let Some(active) = self.workbench_slot.as_mut() else { return stale() };
         if active.scope != r.scope || !active.matches(&r.draft_id, &r.source, r.current_revision) { return stale() }
@@ -376,5 +404,54 @@ mod workbench_host_tests {
         }), StudioEditorialResult::RolledBack {
             revision: p.revision + 2, effective_text: source.into(), rollback_available: false,
         });
+    }
+}
+
+
+#[cfg(test)]
+mod workbench_structure_tests {
+    use super::*;
+
+    #[test]
+    fn structure_preview_requires_current_applied_full_snapshot_and_does_not_consume_rollback() {
+        let mut host = StudioEditorialHost::default();
+        let nav = "上一章 | 目录 | 下一章\r\n";
+        let source = format!("\u{feff}第一章 夜雨\r\n\r\n{nav}甲段正文。\r\n\r\n第二章 晨光\r\n\r\n乙段正文。\r\n");
+        let scope = Span::new(0, source.len());
+        let settings = || WorkbenchSettings { mode: WorkbenchMode::Conservative, protection: vec![] };
+        let identity = |revision| StudioWorkbenchRollbackRequest {
+            draft_id: "draft".into(), source: source.clone(), scope, current_revision: revision,
+        };
+        let preview = host.preview_workbench(StudioWorkbenchPreviewRequest {
+            draft_id: "draft".into(), source: source.clone(), scope, settings: settings(),
+        }).unwrap();
+        assert!(host.preview_workbench_structure(identity(preview.revision)).is_err());
+        assert_eq!(preview.patches.len(), 1);
+        let applied = host.approve_workbench(StudioWorkbenchApprovalRequest {
+            draft_id: "draft".into(), source: source.clone(), scope, settings: settings(),
+            current_revision: preview.revision, preview_id: preview.preview_id, patch_ids: vec![preview.patches[0].id],
+        });
+        let StudioEditorialResult::Applied { revision, effective_text, .. } = applied else { panic!("expected applied revision") };
+        assert_eq!(effective_text, source.replace(nav, ""));
+        assert!(host.preview_workbench_structure(identity(revision - 1)).is_err());
+        let changed_source = StudioWorkbenchRollbackRequest { source: effective_text.clone(), ..identity(revision) };
+        assert!(host.preview_workbench_structure(changed_source).is_err());
+        let changed_scope = StudioWorkbenchRollbackRequest { scope: Span::new(3, source.len()), ..identity(revision) };
+        assert!(host.preview_workbench_structure(changed_scope).is_err());
+        let ast = host.preview_workbench_structure(identity(revision)).unwrap();
+        assert_eq!(ast.source_kind, "txt");
+        assert_eq!(ast.chapters.len(), 2);
+        assert!(ast.chapters[0].title.contains("夜雨"));
+        assert!(ast.chapters[1].title.contains("晨光"));
+        let text: Vec<_> = ast.chapters.iter().flat_map(|ch| ch.blocks.iter().map(|block| block.text.as_str())).collect();
+        assert!(text.contains(&"甲段正文。"));
+        assert!(text.contains(&"乙段正文。"));
+        assert!(!text.iter().any(|block| block.contains("下一章")));
+        assert!(host.preview_workbench_structure(identity(revision)).is_ok());
+        assert_eq!(host.rollback_workbench(identity(revision)), StudioEditorialResult::RolledBack {
+            revision: revision + 1, effective_text: source.clone(), rollback_available: false,
+        });
+        assert!(host.preview_workbench_structure(identity(revision)).is_err());
+        assert!(host.preview_workbench_structure(identity(revision + 1)).is_err());
     }
 }
