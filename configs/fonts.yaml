@@ -1,6 +1,6 @@
 # AutoBookForge 字体配置
 # ---------------------------------------------------------------
-# 字体资源全部位于项目根的 ttf/ 目录。扫描器会自动发现新放入的
+# 扫描项目根的 ttf/ 和已登记的随附字体目录。扫描器会自动发现新放入的
 # .ttf / .otf 文件并读取其 name 表得到家族名，**新增字体无需改代码**。
 # 本文件只做三件事：给稳定 id、给显示标签、定角色映射。
 #
@@ -11,6 +11,8 @@
 discovery:
   roots:
     - ttf
+    - assets/fonts/noto-serif-cjk-sc
+    - assets/fonts/zhuque-fangsong
   # 忽略的目录名（macOS 压缩包残留）
   ignore_dirs:
     - __MACOSX
@@ -25,6 +27,13 @@ discovery:
 # ---- 稳定 id 登记（按相对 ttf/ 的路径匹配；未登记者自动发现）----
 fonts:
   # ============ 宋体系（正文首选）============
+  - id: noto-serif-cjk-sc
+    file: noto-serif-cjk-sc/NotoSerifCJKsc-Regular.otf
+    label: Noto 宋体简体中文
+    family: "Noto Serif CJK SC"
+    style: normal
+    weight: 400
+    role: body
   - id: source-han-serif
     file: source-han-serif/SourceHanSerifCN-Regular.otf
     label: 思源宋体

@@ -94,12 +94,15 @@ class ReviewedCoverExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source, brief, _ = self.fixture(root)
-            for fault in ("wrong-image", "hidden-image", "missing-landmark"):
+            for fault in ("wrong-image", "hidden-image", "missing-landmark", "img-srcset", "picture-source"):
                 with self.subTest(fault=fault):
                     def mutate_staged(*args, **kwargs):
                         staged = Path(build_epub(*args, **kwargs))
                         sink = BytesIO()
                         mutations = 0
+                        package_mutations = 0
+                        responsive = fault in {"img-srcset", "picture-source"}
+                        alternate = (root / "paper.png").read_bytes() if responsive else None
                         with ZipFile(staged) as original, ZipFile(sink, "w") as altered:
                             for entry in original.infolist():
                                 content = original.read(entry)
@@ -108,15 +111,34 @@ class ReviewedCoverExportTest(unittest.TestCase):
                                         content, mutations = re.subn(rb'src="cover\.png"', b'src="style/main.css"', content)
                                     elif fault == "hidden-image":
                                         content, mutations = re.subn(rb"<img(?=[\s>])", b'<img aria-hidden="true"', content)
+                                    elif fault == "img-srcset":
+                                        content, mutations = re.subn(rb"<img(?=[\s>])",
+                                                                     b'<img srcset="alternate.png 1x"', content)
+                                    elif fault == "picture-source":
+                                        content, mutations = re.subn(rb'<img\b[^>]*src="cover\.png"[^>]*/>',
+                                                                     rb'<picture><source srcset="alternate.png" />\g<0></picture>',
+                                                                     content)
+                                elif entry.filename == "EPUB/content.opf" and responsive:
+                                    content, package_mutations = re.subn(
+                                        rb'</(?P<prefix>(?:[\w.-]+:)?)manifest>',
+                                        rb'<\g<prefix>item id="cover-alternate" href="alternate.png" media-type="image/png" />\g<0>',
+                                        content)
                                 elif entry.filename == "EPUB/nav.xhtml" and fault == "missing-landmark":
                                     content, mutations = re.subn(rb'<nav[^>]+epub:type="landmarks"[^>]*>.*?</nav>',
                                                                  b"", content, flags=re.S)
                                 altered.writestr(entry, content)
+                            if responsive:
+                                altered.writestr("EPUB/alternate.png", alternate)
                         data = sink.getvalue()
                         self.assertEqual(mutations, 1)
+                        self.assertEqual(package_mutations, int(responsive))
                         self.assertTrue(inspect_epub_spine(data, sha256(data).hexdigest())["spine"])
                         with ZipFile(sink) as altered:
                             self.assertEqual(altered.read("EPUB/cover.png"), (root / "ink.png").read_bytes())
+                            if responsive:
+                                self.assertEqual(altered.read("EPUB/alternate.png"), alternate)
+                                self.assertNotEqual(alternate, altered.read("EPUB/cover.png"))
+                                self.assertIn(b'src="cover.png"', altered.read("EPUB/cover.xhtml"))
                         staged.write_bytes(data)
                         return str(staged)
 

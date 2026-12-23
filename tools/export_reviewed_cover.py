@@ -83,6 +83,8 @@ def _check_cover_delivery(epub, digest, cover, *, title, author, language):
         page, body = xhtml("cover.xhtml", "cover page")
         pictures = body.findall(f".//{_XHTML}img")
         if (len(pictures) != 1 or pictures[0].get("src") != "cover.png"
+                or any("srcset" in node.attrib or node.tag in {_XHTML + "picture", _XHTML + "source"}
+                       for node in body.iter())
                 or not _displayed_in_markup(pictures[0], page)):
             raise ValueError("The approved cover page does not show the exact local PNG in its markup.")
 

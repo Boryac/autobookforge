@@ -46,6 +46,10 @@ def _opaque_matte(render, color):
     return result
 
 
+def _mode_context(image, mode):
+    return nullcontext(image) if image.mode == mode else image.convert(mode)
+
+
 def _render(row, original, pixels_left):
     fit = "operation" in row
     flatten = row.get("operation") == "flatten-fit"
@@ -93,12 +97,8 @@ def _render(row, original, pixels_left):
             if flatten and not use_alpha:
                 raise ValueError("flatten-fit requires a source with actual transparency.")
             mode = "RGBA" if use_alpha else "RGB"
-            if fit:
-                region = image.convert(mode)
-            else:
-                with image.crop(tuple(box)) as cropped:
-                    region = cropped.convert(mode)
-            with region:
+            region_context = nullcontext(image) if fit else image.crop(tuple(box))
+            with region_context as source, _mode_context(source, mode) as region:
                 if flatten:
                     with region.getchannel("A") as alpha:
                         if alpha.getextrema()[0] == 255:

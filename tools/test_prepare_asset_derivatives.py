@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from PIL import Image
@@ -15,6 +16,48 @@ from prepare_registered_figure import prepare as select
 
 
 class AssetDerivativeTest(unittest.TestCase):
+    def test_matching_mode_reuses_raster_and_keeps_legacy_bytes_and_required_conversion(self):
+        from prepare_asset_derivatives import _render
+
+        cases = (
+            ("RGB", (79, 135, 125), "sample.png", "PNG", "RGB"),
+            ("RGBA", (79, 135, 125, 140), "sample.png", "PNG", "RGBA"),
+            ("P", 0, "sample.png", "PNG", "RGBA"),
+            ("LA", (130, 170), "sample.png", "PNG", "RGBA"),
+            ("CMYK", (0, 76, 145, 20), "sample.jpg", "JPEG", "RGB"),
+        )
+        real_convert = Image.Image.convert
+        for source_mode, color, name, fmt, target in cases:
+            with Image.new(source_mode, (64, 32), color) as image, BytesIO() as stream:
+                if source_mode == "P":
+                    image.putpalette([79, 135, 125, 180, 110, 65] + [0] * 762)
+                    image.paste(1, (0, 0, 16, 16))
+                    image.save(stream, format=fmt, transparency=0)
+                else:
+                    image.save(stream, format=fmt)
+                raw = stream.getvalue()
+            for options, source_size in (
+                ({"operation": "fit", "fit_box": [28, 16]}, (64, 32)),
+                ({"crop": [8, 5, 48, 29], "resize_width": 20}, (40, 24)),
+            ):
+                with self.subTest(mode=source_mode, options=options):
+                    row = {"source": name, **options}
+                    calls = []
+                    def track_convert(image, mode=None, *args, **kwargs):
+                        if image.size == source_size and mode == target:
+                            calls.append(image.mode)
+                        return real_convert(image, mode, *args, **kwargs)
+
+                    with patch.object(Image.Image, "convert", track_convert):
+                        rendered, metadata = _render(row, raw, 100_000)
+                    self.assertEqual(calls, [] if source_mode == target else [source_mode])
+                    with patch("prepare_asset_derivatives._mode_context",
+                               side_effect=lambda image, mode: image.convert(mode)):
+                        legacy = _render(row, raw, 100_000)
+                    self.assertEqual((rendered, metadata), legacy)
+                    with Image.open(BytesIO(rendered)) as result:
+                        self.assertEqual(result.mode, target)
+
     def test_batch_preflights_then_exports_pinned_derivatives_through_registry(self):
         from autobookforge.core.chapter_figure import load_inline_figure
         from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
