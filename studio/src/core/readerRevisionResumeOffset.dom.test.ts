@@ -39,7 +39,9 @@ it('resumes inside one exact unchanged long paragraph without accepting an ambig
     const revision = document.querySelector<HTMLInputElement>('input[type=file][aria-label]')!;
     const selectPatch = async (patch: unknown) => {
       const data = JSON.stringify(patch);
-      Object.defineProperty(revision,'files',{configurable:true,value:[{size:data.length,text:async()=>data}]});
+      revision.closest('details')!.open=true;
+      const bytes=new TextEncoder().encode(data);
+      Object.defineProperty(revision,'files',{configurable:true,value:[{size:bytes.byteLength,arrayBuffer:async()=>bytes.buffer}]});
       revision.dispatchEvent(new Event('change'));
       await vi.waitFor(()=>expect(document.querySelector('[data-revision-resume]')).not.toBeNull());
       return document.querySelector<HTMLButtonElement>('[data-revision-resume]')!;

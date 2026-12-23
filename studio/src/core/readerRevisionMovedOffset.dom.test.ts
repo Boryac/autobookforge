@@ -38,7 +38,9 @@ it('asks before following a uniquely moved paragraph from a removed chapter at t
     const go=()=>document.querySelector<HTMLButtonElement>('[data-revision-go-moved]')!;
     const stage=async (patch:unknown)=>{
       const data=JSON.stringify(patch);
-      Object.defineProperty(input,'files',{configurable:true,value:[{size:data.length,text:async()=>data}]});
+      input.closest('details')!.open=true;
+      const bytes=new TextEncoder().encode(data);
+      Object.defineProperty(input,'files',{configurable:true,value:[{size:bytes.byteLength,arrayBuffer:async()=>bytes.buffer}]});
       input.dispatchEvent(new Event('change'));
       await vi.waitFor(()=>expect(find()).not.toBeNull());
     };

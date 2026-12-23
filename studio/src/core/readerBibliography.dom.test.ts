@@ -40,7 +40,7 @@ it('previews and saves only public bibliographic metadata for one explicitly sel
     panel().open=true;
     const select=panel().querySelector<HTMLSelectElement>('select')!;
     const preview=panel().querySelector<HTMLElement>('[data-reader-bibliography-preview]')!;
-    const save=panel().querySelector<HTMLButtonElement>('button')!;
+    const save=panel().querySelector<HTMLButtonElement>('[data-reader-bibliography-save]')!;
     save.click();expect(blobs).toHaveLength(0);
     function choose(id:string){
       select.value=id;select.dispatchEvent(new Event('change'));

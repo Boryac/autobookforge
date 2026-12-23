@@ -29,8 +29,12 @@ async function harness(t,tag,nextChapters,{stage=true,startingCatalog=base,withD
   }
   Object.defineProperty(window.HTMLElement.prototype,'scrollIntoView',{value(){}});
   const query=selector=>document.querySelector(selector);
-  const wait=predicate=>predicate()?Promise.resolve():new Promise(resolve=>{
-    const watcher=new window.MutationObserver(()=>{if(predicate()){watcher.disconnect();resolve();}});
+  const wait=predicate=>predicate()?Promise.resolve():new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{
+      watcher.disconnect();
+      reject(new Error(`Timed out waiting for ${predicate}: ${query("[data-revision-import-status]")?.textContent}`));
+    },5000);
+    const watcher=new window.MutationObserver(()=>{if(predicate()){clearTimeout(timer);watcher.disconnect();resolve();}});
     watcher.observe(query('#view'),{childList:true,subtree:true});
   });
   const ready=wait(()=>!!query('.pager select'));
@@ -61,6 +65,56 @@ async function harness(t,tag,nextChapters,{stage=true,startingCatalog=base,withD
 }
 
 const options={skip:jsdom?false:'requires the existing Studio jsdom development dependency'};
+
+test('revision review rejects ambiguous JSON and discards closed or explicitly cancelled staging',options,async t=>{
+  const chapters=[{id:'main',title:'New chapter',paragraphs:[header,alpha,beta,'NEW CANDIDATE PROSE']}];
+  const {window,document,query,wait,input,select,patch}=await harness(t,'discard-stale',chapters,{stage:false});
+  const panel=input.closest('details');
+  const status=panel.querySelector('[data-revision-import-status]');
+  const choices=panel.querySelector('[data-revision-import-choices]');
+  const discard=panel.querySelector('[data-revision-discard]');
+  assert.ok(status&&choices&&discard);
+  const previous=query('.prose');
+  const full=JSON.stringify(rawRelease('v2',chapters));
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  for(const ambiguous of [
+    full.replace('"version":1','"version":1,"version":1'),
+    full.replace('"label":"v2"','"label":"v2","label":"v2"'),
+    JSON.stringify(patch).replace('{"type":','{"version":1,"type":'),
+  ]){
+    select(new Blob([ambiguous]));
+    await flush();
+    assert.match(status.textContent,/重复字段/u);
+    assert.equal(choices.children.length,0);
+  }
+  select(new Blob([full]));
+  await wait(()=>choices.children.length===1);
+  const switchButton=choices.querySelector('button');
+  discard.click();
+  assert.equal(choices.children.length,0);
+  assert.equal(document.activeElement,input);
+  switchButton.click();
+  assert.equal(window.location.hash,'#read/book/v1/main');
+
+  const bytes=new TextEncoder().encode(full);
+  let finish;
+  select({size:bytes.byteLength,arrayBuffer:()=>new Promise(resolve=>{finish=resolve;})});
+  assert.equal(typeof finish,'function');
+  panel.open=false;
+  panel.dispatchEvent(new window.Event('toggle'));
+  panel.open=true;
+  finish(bytes.buffer);
+  await flush();
+  assert.equal(choices.children.length,0,'close invalidates a file read even after reopening');
+  assert.equal(status.textContent,'');
+  assert.equal(query('.prose'),previous);
+
+  select(new Blob([full]));
+  await wait(()=>choices.children.length===1);
+  choices.querySelector('button').click();
+  await wait(()=>!previous.isConnected);
+  assert.equal(window.location.hash,'#read/book/v2/main');
+});
 
 test('staged same-chapter delta resumes exact searched paragraph and offset, not the page start',options,async t=>{
   const {window,document,query,wait,find}=await harness(t,'same',[
@@ -107,8 +161,8 @@ test('revision import rejects malformed UTF-8 in both full catalogs and digest-b
   const authored='Literal \uFFFD character in an updated paragraph.';
   const chapters=[{id:'main',title:'New chapter',paragraphs:[header,authored,alpha,beta]}];
   const {window,query,wait,input,select,patch}=await harness(t,'strict-encoding',chapters,{stage:false});
-  const status=input.nextElementSibling;
-  const choices=status.nextElementSibling;
+  const status=input.closest('details').querySelector('[data-revision-import-status]');
+  const choices=input.closest('details').querySelector('[data-revision-import-choices]');
   const originalProse=query('.prose');
   for(const value of [rawRelease('v2',chapters),patch]){
     const text=JSON.stringify(value);
@@ -150,8 +204,8 @@ test('staged full successor exposes public translation continuity before explici
   });
   const oldProse=query('.prose');
   const oldText=oldProse.textContent;
-  const status=input.nextElementSibling;
-  const choices=status.nextElementSibling;
+  const status=input.closest('details').querySelector('[data-revision-import-status]');
+  const choices=input.closest('details').querySelector('[data-revision-import-choices]');
   const candidate=()=>rawRelease('v2',[nextChapter]);
   const wrongAuthor=candidate();
   wrongAuthor.authors=[{id:'other',name:'Other Author'}];

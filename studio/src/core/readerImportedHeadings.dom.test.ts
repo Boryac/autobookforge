@@ -94,6 +94,7 @@ it('renders complete imported headings and keeps split heading anchors, notes an
     expect(notes).toBe(1);
     expect(fragments.filter(fragment => fragment.includes(targetEmoji))).toHaveLength(1);
     const search = document.querySelector<HTMLInputElement>('#edition-search')!;
+    search.closest('details')!.open = true;
     search.value = targetEmoji;
     search.form!.dispatchEvent(new Event('submit', { cancelable: true }));
     search.closest('details')!.querySelector<HTMLButtonElement>('ol button')!.click();

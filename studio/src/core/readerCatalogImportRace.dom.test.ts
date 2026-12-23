@@ -37,20 +37,20 @@ it('keeps the newest local catalog and status when an earlier selection finishes
   class ControlledFileReader extends EventTarget {
     static LOADING = 1;
     readyState = 0;
-    result: string | null = null;
+    result: ArrayBuffer | null = null;
     error: Error | null = null;
     onload: (() => void) | null = null;
     onerror: (() => void) | null = null;
     onabort: (() => void) | null = null;
     private file!: FixtureFile;
-    readAsText(file: FixtureFile) {
+    readAsArrayBuffer(file: FixtureFile) {
       this.file = file;
       this.readyState = 1;
       reads.push(file);
       void file.text().then(value => {
         if (this.readyState !== 1) return;
         this.readyState = 2;
-        this.result = value;
+        this.result = new TextEncoder().encode(value).buffer;
         this.onload?.();
       }, error => {
         if (this.readyState !== 1) return;

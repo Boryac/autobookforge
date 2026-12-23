@@ -24,7 +24,9 @@ it('shows only explicitly requested anchored public revision excerpts and keeps 
     window.dispatchEvent(new Event('hashchange'));
     const revision=[...document.querySelectorAll<HTMLInputElement>('input[type=file]')].find(input=>input.getAttribute('aria-label')?.includes('修订'))!;
     const data=JSON.stringify(catalog(edition('next','Visible <img> new','old')));
-    Object.defineProperty(revision,'files',{configurable:true,value:[{size:data.length,text:async()=>data}]});
+    revision.closest('details')!.open=true;
+    const bytes=new TextEncoder().encode(data);
+    Object.defineProperty(revision,'files',{configurable:true,value:[{size:bytes.byteLength,arrayBuffer:async()=>bytes.buffer}]});
     revision.dispatchEvent(new Event('change'));
     await vi.waitFor(()=>expect(document.querySelector('[data-revision-text-compare]')).not.toBeNull());
     const panel=document.querySelector<HTMLDetailsElement>('[data-revision-text-compare]')!;

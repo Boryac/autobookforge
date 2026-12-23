@@ -8,6 +8,7 @@ import {stageRevisions, applyRevision, resumeRevisionParagraph, movedRevisionPub
 import {makeReadingBookmark,verifyReadingBookmark,MAX_READING_BOOKMARK_BYTES} from './revisions.mjs';
 import { createNoteSession, MAX_NOTE_BACKUP_BYTES, makeVerifiedNoteBackup, verifyNoteBackup } from './notes.mjs';
 import { validateCatalog, parseReaderInput, routeFor, readView, settingsFor, findEditionText, findEditionPictureText, printableChapter, findCatalogWorks, sourceLanguagesInChapter, readerEditionBibliography, verifyReaderEditionBibliography, MAX_READER_BIBLIOGRAPHY_BYTES, readerChapterHeadings, approvedTranslationLanguages, publicTranslationAt, MAX_CATALOG_INPUT_BYTES, isIssueCatalogBinding, readVerifiedBundledCatalog } from './catalog.mjs';
+import {parseUniqueJson} from './catalog.mjs';
 
 const stage = document.querySelector('#view');
 const status = document.querySelector('#status');
@@ -1557,19 +1558,34 @@ function revisionPanel(view,currentResumeAnchor) {
     panel.append(node('p','\u5f53\u524d\u6ca1\u6709\u53ef\u7528\u7684\u540c\u8303\u56f4\u540e\u7eed\u7248\u3002'));
   }
   const input=node('input',null,{type:'file',accept:'.json,application/json','aria-label':'选择修订版清单或增量 JSON'});
-  const status=node('p',null,{role:'status'});
-  const choices=node('ul',null,{class:'edition-list'});
-  panel.append(node('p','选择修订版清单或经过基线校验的增量。确认切换前，当前版本和批注不变。'),input,status,choices);
+  const status=node('p',null,{role:'status','data-revision-import-status':''});
+  const choices=node('ul',null,{class:'edition-list','data-revision-import-choices':''});
+  const discard=node('button','取消本次修订预审',{type:'button',class:'button','data-revision-discard':''});
+  discard.disabled=true;
+  panel.append(node('p','选择修订版清单或经过基线校验的增量。确认切换前，当前版本和批注不变。'),input,discard,status,choices);
   let selection=0;
-  input.addEventListener('change',async()=>{
-    const file=input.files[0];
-    if (!file) return;
-    const origin=catalog;
-    const hash=window.location.hash;
-    const ticket=++selection;
-    const isCurrent=()=>ticket===selection&&panel.isConnected&&origin===catalog&&hash===window.location.hash;
+  function clearSelection(){
+    selection++;
+    input.value='';
     choices.replaceChildren();
     status.textContent='';
+    discard.disabled=true;
+  }
+  panel.addEventListener('toggle',()=>{if(!panel.open)clearSelection();});
+  discard.addEventListener('click',()=>{
+    if(!panel.isConnected||!panel.open||discard.disabled)return;
+    clearSelection();
+    input.focus();
+  });
+  input.addEventListener('change',async()=>{
+    const file=input.files[0];
+    clearSelection();
+    if (!file||!panel.open||!panel.isConnected) return;
+    const origin=catalog;
+    const hash=window.location.hash;
+    const ticket=selection;
+    const isCurrent=()=>ticket===selection&&panel.isConnected&&panel.open&&origin===catalog&&hash===window.location.hash;
+    discard.disabled=false;
     try {
       if (file.size > maxInputBytes) throw new Error('书库文件大于 8 MB。');
       const bytes=await file.arrayBuffer();
@@ -1578,7 +1594,8 @@ function revisionPanel(view,currentResumeAnchor) {
       let text;
       try { text=new TextDecoder('utf-8',{fatal:true}).decode(bytes); }
       catch { throw new Error('\u4fee\u8ba2\u6587\u4ef6\u4e0d\u662f\u6709\u6548 UTF-8\u3002'); }
-      const raw=JSON.parse(text);
+      const raw=parseUniqueJson(text,{maxDepth:32,maxKeys:4096,
+        duplicateError:()=>Error('修订清单 JSON 包含重复字段。')});
       const digestBound=raw?.type===DELTA_TYPE;
       const incoming=digestBound
         ? await prepareRevisionCatalog(origin,raw,routeFor(hash))
