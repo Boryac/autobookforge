@@ -7,6 +7,26 @@ use std::{
 
 #[test]
 fn review_over_l1_capacity_leaves_no_output_or_receipt() {
+    assert_review_capacity_refuses(
+        "L1",
+        &format!("# Harbor\n\nSafe line {}.\n", "\u{200B}".repeat(4097)),
+    );
+}
+
+#[test]
+fn review_over_l2_capacity_leaves_no_output_or_receipt() {
+    assert_review_capacity_refuses("L2", &format!("# Harbor\n\n{}\n", "甲！！乙。".repeat(4097)));
+}
+
+#[test]
+fn review_over_shared_capacity_leaves_no_output_or_receipt() {
+    assert_review_capacity_refuses(
+        "L1,L2",
+        &format!("# Harbor\n\nSafe line \u{200B}.\n\n{}\n", "甲！！乙。".repeat(4096)),
+    );
+}
+
+fn assert_review_capacity_refuses(levels: &str, source: &str) {
     let root = std::env::temp_dir().join(format!(
         "abf-review-capacity-{}-{}",
         std::process::id(),
@@ -16,11 +36,10 @@ fn review_over_l1_capacity_leaves_no_output_or_receipt() {
     let input = root.join("chapter.md");
     let output = root.join("output");
     fs::create_dir(&output).unwrap();
-    let source = format!("# Harbor\n\nSafe line {}.\n", "\u{200B}".repeat(4097));
-    fs::write(&input, &source).unwrap();
+    fs::write(&input, source).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_abf"))
         .current_dir(&root)
-        .args(["review", "chapter.md", "--levels", "L1", "--out", "output/review.html", "--json"])
+        .args(["review", "chapter.md", "--levels", levels, "--out", "output/review.html", "--json"])
         .output()
         .unwrap();
     let input_after = fs::read(&input).unwrap();

@@ -376,7 +376,7 @@ fn reviews(book: &Book, levels: &str) -> Result<(Vec<ReviewNote>, Vec<Option<Rev
         levels: ProofreadConfig::parse_levels(levels),
         ..Default::default()
     };
-    let result = ProofreadEngine::run_offline_with_l1_capacity(
+    let result = ProofreadEngine::run_offline_with_proposal_capacity(
         &AuthorSource::new(text), &config, MAX_NOTES, MAX_NOTE_BYTES,
     ).map_err(|_| "review annotation output exceeds capacity")?;
     let mut notes = Vec::new();

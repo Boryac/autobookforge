@@ -636,7 +636,8 @@ fn build_book_internal(
         sample::watermark_cover(&mut cover_svg, req.cover_w, req.cover_h);
     }
     let cover_path = out_dir.join(format!("{base}.cover.svg"));
-    let destination = std::fs::canonicalize(out_dir)?;
+    // 每次精校的缓存已按运行目录隔离，快照标识只绑定稳定的导出根目录。
+    let destination = std::fs::canonicalize(&req.out_dir)?;
     let epub = need_epub.then_some(epub_path.as_path());
     let pdf = need_pdf.then_some(pdf_path.as_path());
     let prefix = export_cache_key::request_prefix(

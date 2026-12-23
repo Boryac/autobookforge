@@ -1973,6 +1973,7 @@ mod tests {
         let mut ast = sample_ast();
         // Punctuation advice is informational and must not block a real export.
         ast.chapters[0].blocks[1].text = "这是,第一段。".into();
+        let original = ast.clone();
         let out = std::env::temp_dir().join(format!("abf_studio_build_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
         let opts = BuildOptions {
@@ -1998,7 +1999,7 @@ mod tests {
         assert_eq!(quality.designed_chapters, ast.chapters.len());
         assert!(std::path::Path::new(quality.audit_path.as_ref().unwrap()).is_file());
         assert_ne!(standard, std::fs::read(enriched.epub.unwrap()).unwrap());
-        assert_eq!(ast, sample_ast());
+        assert_eq!(ast, original);
         let _ = std::fs::remove_dir_all(&out);
     }
 

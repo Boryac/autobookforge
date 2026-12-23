@@ -227,12 +227,22 @@ fn attr(r: &NsReader<&[u8]>, e: &BytesStart, ns: Option<&[u8]>, name: &[u8]) -> 
     None
 }
 
+const MAX_LANGUAGE_BYTES: usize = 64;
+
 fn lang_shape(s: &str) -> bool {
-    if s.len() > 64 { return false; }
+    if s.len() > MAX_LANGUAGE_BYTES { return false; }
     let mut parts = s.trim().split('-');
     let first = parts.next().unwrap_or_default();
     (2..=8).contains(&first.len()) && first.bytes().all(|b| b.is_ascii_alphabetic())
         && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn append_package_language(value: &mut String, valid: &mut bool, chunk: Option<&str>) {
+    if !*valid { return; }
+    match chunk {
+        Some(chunk) if chunk.len() <= MAX_LANGUAGE_BYTES - value.len() => value.push_str(chunk),
+        _ => *valid = false,
+    }
 }
 
 fn tokens(s: Option<String>, token: &str) -> bool {
@@ -265,7 +275,7 @@ fn parse_pkg(bytes: &[u8], dir: &str) -> Result<Package, IngestError> {
     let mut manifest = false;
     let mut spine = false;
     let mut metadata = false;
-    let mut reading_language = false;
+    let mut language: Option<(String, bool)> = None;
     let mut language_present = false;
     let mut ids = BTreeMap::new();
     let mut reading = Vec::new();
@@ -277,6 +287,9 @@ fn parse_pkg(bytes: &[u8], dir: &str) -> Result<Package, IngestError> {
                 let (Event::Start(e) | Event::Empty(e)) = event else { unreachable!() };
                 let (namespace, name) = reader.resolve_element(e.name());
                 if attr(&reader, &e, Some(XML), b"base").is_some() { return Err(issue("EPUB audit does not follow xml:base")); }
+                if depth >= 3 {
+                    if let Some((_, valid)) = &mut language { *valid = false; }
+                }
                 if depth == 0 {
                     if root || !bound(namespace, OPF) || name.as_ref() != b"package" { return Err(issue("invalid OPF root")); }
                     root = true;
@@ -286,7 +299,7 @@ fn parse_pkg(bytes: &[u8], dir: &str) -> Result<Package, IngestError> {
                     metadata = name.as_ref() == b"metadata";
                 } else if depth == 2 {
                     if metadata && start && bound(namespace.clone(), DC) && name.as_ref() == b"language" {
-                        reading_language = true;
+                        language = Some((String::with_capacity(MAX_LANGUAGE_BYTES), true));
                     }
                     if manifest && bound(namespace.clone(), OPF) && name.as_ref() == b"item" {
                         let id = attr(&reader, &e, None, b"id").ok_or_else(|| issue("missing OPF item ID"))?;
@@ -312,11 +325,22 @@ fn parse_pkg(bytes: &[u8], dir: &str) -> Result<Package, IngestError> {
             }
             Ok(Event::End(_)) => {
                 depth = depth.checked_sub(1).ok_or_else(|| issue("unbalanced OPF XML"))?;
-                if depth <= 2 { reading_language = false; }
+                if depth == 2 {
+                    if let Some((value, valid)) = language.take() {
+                        language_present |= valid && lang_shape(&value);
+                    }
+                }
                 if depth <= 1 { manifest = false; spine = false; metadata = false; }
             }
-            Ok(Event::Text(t)) if depth == 3 && reading_language => {
-                language_present |= t.unescape().ok().is_some_and(|s| lang_shape(&s));
+            Ok(Event::Text(t)) if depth == 3 => {
+                if let Some((value, valid)) = &mut language {
+                    if *valid { append_package_language(value, valid, t.unescape().ok().as_deref()); }
+                }
+            }
+            Ok(Event::CData(t)) if depth == 3 => {
+                if let Some((value, valid)) = &mut language {
+                    append_package_language(value, valid, std::str::from_utf8(t.as_ref()).ok());
+                }
             }
             Ok(Event::DocType(_)) => return Err(issue("EPUB package audit refuses DTD declarations")),
             Ok(Event::Eof) => break,
@@ -927,16 +951,20 @@ mod tests {
     }
 
     fn archive_with_images(name: &str, nav: &str, spine: &str, images: &[(&str, &[u8])]) -> std::path::PathBuf {
+        archive_with_metadata(name, nav, spine, images, "<dc:language>en</dc:language>")
+    }
+
+    fn archive_with_metadata(name: &str, nav: &str, spine: &str, images: &[(&str, &[u8])], metadata: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("abf-real-epub-audit-{}-{name}.epub", std::process::id()));
         let mut z = zip::ZipWriter::new(File::create(&p).unwrap());
         let container = "<container><rootfiles><rootfile full-path=\"OPS/book.opf\"/></rootfiles></container>";
-        let opf = r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <metadata><dc:language>en</dc:language></metadata>
+        let opf = format!(r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <metadata>{metadata}</metadata>
           <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
                     <item id="ch" href="pages/one.xhtml" media-type="application/xhtml+xml"/></manifest>
-          <spine><itemref idref="ch"/></spine></package>"#;
+          <spine><itemref idref="ch"/></spine></package>"#);
         for (path, data) in [("mimetype", "application/epub+zip"), ("META-INF/container.xml", container),
-            ("OPS/book.opf", opf), ("OPS/nav.xhtml", nav), ("OPS/pages/one.xhtml", spine)] {
+            ("OPS/book.opf", opf.as_str()), ("OPS/nav.xhtml", nav), ("OPS/pages/one.xhtml", spine)] {
             z.start_file(path, SimpleFileOptions::default()).unwrap();
             z.write_all(data.as_bytes()).unwrap();
         }
@@ -946,6 +974,33 @@ mod tests {
         }
         z.finish().unwrap();
         p
+    }
+
+    #[test]
+    fn audits_each_complete_direct_opf_language_declaration() {
+        let oversize = format!("<dc:language>en<!-- -->{}</dc:language>", " ".repeat(63));
+        let exact = format!("<dc:language>en<!-- -->{}</dc:language>", " ".repeat(62));
+        for (i, (metadata, expected)) in [
+            ("<dc:language>en<!-- -->_US</dc:language>", false),
+            ("<dc:language>en<!-- -->-US</dc:language>", true),
+            ("<dc:language><![CDATA[zh-Hans]]></dc:language>", true),
+            ("<dc:language>e<![CDATA[n]]></dc:language>", true),
+            ("<dc:language>en<dc:title/>-US</dc:language>", false),
+            ("<dc:language>en<dc:title>US</dc:title></dc:language>", false),
+            (exact.as_str(), true),
+            (oversize.as_str(), false),
+            ("<dc:language>&#101;n</dc:language>", true),
+            ("<dc:language>en<!-- -->_US</dc:language><dc:language>fr</dc:language>", true),
+        ].into_iter().enumerate() {
+            let p = archive_with_metadata(&format!("full-language-{i}"), NAV, SPINE, &[], metadata);
+            let result = inspect_accessibility(&p);
+            std::fs::remove_file(p).unwrap();
+            let audit = result.unwrap();
+            assert_eq!(audit.package_language_present, expected, "{metadata:?}");
+            assert_eq!(audit.documents_with_language, 1);
+            assert_eq!(audit.findings.iter().any(|f| f.code == "package_language_missing_or_invalid"),
+                       !expected, "{metadata:?}");
+        }
     }
 
     #[test]
