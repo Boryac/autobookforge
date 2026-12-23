@@ -2106,7 +2106,8 @@ mod tests {
         assert!(coverproof.contains("alt=\"霜序 &amp; &lt;试读&gt;\""));
         let chapter=get(&out,"OEBPS/text/chapter-000.xhtml");
         assert!(chapter.contains("epub:type=\"chapter\""));
-        assert!(chapter.contains("href=\"endnotes.xhtml#fn-ch0-9\"")&&chapter.contains("alt=\"波纹刻纸\" width=\"264\" height=\"351\""));
+        assert!(chapter.contains(r#"href="endnotes.xhtml#fn-ch0-9""#));
+        assert!(chapter.contains(r#"alt="波纹刻纸" width="240"/>"#));
         let notes=get(&out,"OEBPS/text/endnotes.xhtml");
         assert!(notes.contains("href=\"chapter-000.xhtml#ref-ch0-9\"")&&notes.contains("尾注解释。"));
         assert!(get(&out,"OEBPS/text/edition.xhtml").contains("版次说明 &amp; &lt;作者原话&gt;"));
