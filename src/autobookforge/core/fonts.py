@@ -435,6 +435,11 @@ class FontRegistry:
         """风格默认角色 -> 用户覆盖。overrides 中值为 None 表示显式取消该角色。"""
         sd = (self.config.get("style_defaults") or {}).get(style or "")
         merged = dict(self.roles) if sd is None else dict(sd)
+        substitutes = self.config.get("role_substitutes") or {}
+        for role, preferred in merged.items():
+            alternate = substitutes.get(preferred)
+            if alternate and self.get(preferred) is None and self.get(alternate) is not None:
+                merged[role] = alternate
         for k, v in (overrides or {}).items():
             if v is None:
                 merged.pop(k, None)

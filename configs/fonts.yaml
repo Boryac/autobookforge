@@ -203,3 +203,7 @@ fallbacks:
   sans: "Noto Sans CJK SC, PingFang SC, Microsoft YaHei, Heiti SC, sans-serif"
   kai: "Kaiti SC, STKaiti, KaiTi, Noto Serif CJK SC, serif"
   fangsong: "STFangsong, FangSong, Noto Serif CJK SC, serif"
+
+# 仅补足默认角色，用户显式选择与禁用优先。
+role_substitutes:
+  source-han-serif: noto-serif-cjk-sc

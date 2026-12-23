@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 import zipfile
 
 import pytest
@@ -111,7 +113,10 @@ def test_font_registry_discovers_ttf_dir():
 def test_roles_for_style_overrides():
     reg = FontRegistry.load()
     g = reg.roles_for_style("guoxue")
-    assert g.get("body") == "source-han-serif"
+    expected = "source-han-serif" if reg.get("source-han-serif") else "noto-serif-cjk-sc"
+    assert g.get("body") == expected
+    assert reg.roles_for_style("guoxue", {"body": "source-han-serif"})["body"] == "source-han-serif"
+    assert "body" not in reg.roles_for_style("guoxue", {"body": None})
     assert g.get("title") == "source-han-serif-bold"
     minimal = reg.roles_for_style("minimal")
     assert minimal.get("body") is None      # 走系统无衬线
@@ -317,11 +322,18 @@ def test_build_epub_titlepage_and_vertical(tmp_path):
 @pytest.mark.skipif(not fonttools_available(), reason="未安装 fontTools")
 def test_build_epub_with_fonts(tmp_path):
     reg = FontRegistry.load()
+    root = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+    manifest = json.loads((root / "staged-manifest.json").read_bytes())
+    font = next(f for f in manifest["fonts"] if f["id"] == "zhuque-fangsong")
+    notice = root / font["license"]["path"]
+    evidence = {"font_id": font["id"], "source_sha256": font["files"][0]["sha256"],
+                "notice_path": str(notice), "notice_sha256": font["license"]["sha256"]}
     plan = reg.plan(
         ["卷一 风起", "第一章 试炼", "第一章正文。" * 20],
         level="body+title",
         fmt="woff2",
-        roles=reg.roles_for_style("guoxue"),
+        roles=reg.roles_for_style("guoxue", {"body": font["id"]}),
+        notice_evidence={"body": evidence},
         tmp_dir=str(tmp_path),
     )
     out = str(tmp_path / "fonts.epub")
@@ -334,8 +346,8 @@ def test_build_epub_with_fonts(tmp_path):
         typo = zf.read("EPUB/style/typography.css").decode("utf-8")
         assert "@font-face" in typo
         assert "fonts/" in typo
-        names = zf.namelist()
-        assert any(n.endswith("OFL.txt") for n in names)
+        member = "EPUB/fonts/OFL-" + evidence["notice_sha256"] + ".txt"
+        assert zf.read(member) == notice.read_bytes()
 
 
 def test_check_epub_structure_reports_missing(tmp_path):
