@@ -13,6 +13,13 @@ class ScholarlyNote:
     note: str
 
 
+def validate_bibliography_note_rows(
+    bibliography_blocks: dict[int, dict[int, str]], note: ScholarlyNote, note_blocks: dict[int, str],
+) -> None:
+    if note_blocks.keys() & bibliography_blocks.get(note.chapter_index, {}).keys():
+        raise ValueError("Bibliography and scholarly note cannot use the same manuscript row.")
+
+
 def prepare_scholarly_note(book: BookSplit, spec: ScholarlyNote) -> tuple[dict[int, str], str]:
     chapters = [ch for ch in book.chapters if ch.index == spec.chapter_index]
     if type(spec.chapter_index) is not int or len(chapters) != 1:

@@ -15,7 +15,7 @@ use abf_visual::offline_cover::{
 use abf_visual::{render_cover, CoverOptions, CoverPalette};
 use serde_json::{json, Value};
 
-use super::{editorial_figures, Stage};
+use super::editorial_figures;
 use crate::authoring_io::{self as io, Result};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -634,7 +634,7 @@ pub(crate) fn run(action: Action) -> Result<()> {
                 .map_err(|errors| format!("cannot compile default styles: {errors:?}"))?;
             let language = book.meta.language.as_deref().unwrap_or("und");
             let exp = EpubExporter::new(style.css, style.body_class, settings, language);
-            let stage = Stage::new(out.parent().ok_or("missing whole-book EPUB parent")?)?;
+            let stage = io::EpubStage::new(out.parent().ok_or("missing whole-book EPUB parent")?)?;
             let file = stage.path();
             if let Some(turns) = &manifest.dialogue_reading_turns {
                 exp.export_with_dialogue_reading_turns(&book, cover.as_deref(), &rendition, turns, &file)?;

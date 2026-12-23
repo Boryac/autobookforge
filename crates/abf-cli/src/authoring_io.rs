@@ -84,3 +84,34 @@ pub(crate) fn object(value: &Value, keys: &[&str]) -> Result<()> {
     }
     Ok(())
 }
+
+pub(crate) struct EpubStage(PathBuf);
+
+impl EpubStage {
+    pub(crate) fn new(parent: &Path) -> Result<Self> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        for _ in 0..32 {
+            let path = parent.join(format!(
+                ".abf-editorial-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err("unable to reserve editorial EPUB staging directory".into())
+    }
+    pub(crate) fn path(&self) -> PathBuf {
+        self.0.join("edition.epub")
+    }
+}
+impl Drop for EpubStage {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.path());
+        let _ = fs::remove_dir(&self.0);
+    }
+}

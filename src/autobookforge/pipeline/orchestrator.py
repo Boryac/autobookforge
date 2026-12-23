@@ -45,7 +45,7 @@ from ..core.illustrated_lesson import IllustratedLesson, prepare_illustrated_les
 from ..core.authored_bibliography import AuthoredBibliography, prepare_bibliography, validate_bibliography_source
 from ..core.authored_glossary import AuthoredGlossary, prepare_glossary
 from ..core.authored_epigraph import AuthoredEpigraph, prepare_epigraph
-from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note
+from ..core.scholarly_note import ScholarlyNote, prepare_scholarly_note, validate_bibliography_note_rows
 from ..core.authored_verse import AuthoredVerse, prepare_verse
 from ..core.annals import AnnalRecord, prepare_annal
 from ..core.boilerplate import AdConfig
@@ -562,7 +562,8 @@ class AutoBookPipeline:
             return PipelineResult(False, input_path, "", "", message="系统面板仅支持离线单独导出横排 EPUB。")
         if opts.authored_bibliography is not None and (
             [fmt.strip().lower() for fmt in opts.formats] != ["epub"] or opts.vertical or opts.llm
-            or any(layout is not None for layout in (*attached_with_composition, opts.authored_system_panel))
+            or any(layout is not None and layout is not opts.scholarly_note
+                   for layout in (*attached_with_composition, opts.authored_system_panel))
             or opts.page_ornament == "segment"
         ):
             return PipelineResult(False, input_path, "", "", message="参考文献仅支持无其他章内结构声明的离线横排 EPUB。")
@@ -952,6 +953,7 @@ class AutoBookPipeline:
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"剧本选段无法导出：{exc}")
 
+        note_blocks = None
         if opts.authored_verse is not None and opts.scholarly_note is not None:
             try:
                 prepare_verse_and_note(book, opts.authored_verse, opts.scholarly_note)
@@ -965,7 +967,7 @@ class AutoBookPipeline:
 
         elif opts.scholarly_note is not None:
             try:
-                prepare_scholarly_note(book, opts.scholarly_note)
+                note_blocks, _ = prepare_scholarly_note(book, opts.scholarly_note)
             except ValueError as exc:
                 return PipelineResult(False, input_path, title, author, message=f"章末注释无法导出：{exc}")
 
@@ -977,7 +979,9 @@ class AutoBookPipeline:
 
         if opts.authored_bibliography is not None:
             try:
-                prepare_bibliography(book, opts.authored_bibliography)
+                bibliography_blocks, _ = prepare_bibliography(book, opts.authored_bibliography)
+                if opts.scholarly_note is not None and note_blocks is not None:
+                    validate_bibliography_note_rows(bibliography_blocks, opts.scholarly_note, note_blocks)
             except ValueError as exc:
                 return PipelineResult(False, input_path, "", "", message=f"参考文献无法导出：{exc}")
         if opts.authored_glossary is not None:

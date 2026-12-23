@@ -21,6 +21,7 @@ mod package_credits;
 mod package_assets;
 mod pdf_endnotes;
 mod pdf_interior_proof;
+mod scholarly_epub_proof;
 mod picture_book;
 mod publisher;
 mod review_package;
@@ -234,6 +235,8 @@ enum Cmd {
     PdfEndnotes(pdf_endnotes::Args),
     /// Export a fresh offline Typst interior proof (not print certification).
     PdfInteriorProof(pdf_interior_proof::Args),
+    /// 从经核对的 TXT 或 Markdown 生成带跨章引用和术语索引的学术 EPUB 校样。
+    ScholarlyEpubProof(scholarly_epub_proof::Args),
     /// Preview or publish a chapter-routed editorial EPUB edition.
     #[command(subcommand)]
     EditorialEdition(editorial_edition::Action),
@@ -821,6 +824,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Cmd::EpubArtBundle(args) => epub_art_bundle::run(args)?,
         Cmd::PdfEndnotes(args) => pdf_endnotes::run(args)?,
         Cmd::PdfInteriorProof(args) => pdf_interior_proof::run(args)?,
+        Cmd::ScholarlyEpubProof(args) => scholarly_epub_proof::run(args)?,
         Cmd::EditorialEdition(args) => editorial_edition::run(args)?,
         Cmd::Glossary(args) => glossary::run(args)?,
         Cmd::WholeBook(args) => editorial_edition::whole_book::run(args)?,

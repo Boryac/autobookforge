@@ -10,13 +10,89 @@ from autobookforge.core.authored_bibliography import (
     prepare_bibliography,
     validate_bibliography_source,
 )
-from autobookforge.core.epub_builder import normalize_style, style_choices
+from autobookforge.core.epub_builder import build_epub, normalize_style, style_choices
 from autobookforge.core.public_edition_history import EditionEntry, PublicEditionHistory
+from autobookforge.core.scholarly_note import ScholarlyNote
 from autobookforge.core.splitter import BookSplit, Chapter
 from autobookforge.pipeline.orchestrator import AutoBookPipeline, PipelineOptions
 
 
 class AuthoredBibliographyTest(unittest.TestCase):
+    def test_real_epub_combines_disjoint_authored_note_and_bibliography(self):
+        note_row = "An independent observation <exact>."
+        citation_row = "Several limits & concerns [R]."
+        label = "Author note"
+        note_text = "Preserve author wording <exact> & complete."
+        reference = "Author & editor. Record <exact>."
+        note = ScholarlyNote(0, note_row, label, note_text)
+        overlap = ScholarlyNote(0, citation_row, label, note_text)
+        bibliography = parse_authored_bibliography(json.dumps({
+            "schema": "autobookforge.authored-bibliography.v1", "entries": [
+                {"marker": "[R]", "reference": reference,
+                 "citations": [{"chapter_index": 0, "paragraph": citation_row}]},
+            ],
+        }).encode())
+        raw = ("\u7b2c\u4e00\u7ae0 Field\r\n\r\n" + note_row + "\r\n\r\n" + citation_row).encode()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "field.txt"
+            source.write_bytes(raw)
+            pipeline = AutoBookPipeline(cache_dir=str(root / "cache"))
+
+            def export(selected_note, folder):
+                return pipeline.run(str(source), PipelineOptions(
+                    output_dir=str(folder), cover=False, llm=False, correct_level=0,
+                    font_embed="none", use_cache=False, style="referencefolio",
+                    scholarly_note=selected_note, authored_bibliography=bibliography,
+                ))
+
+            out = root / "output"
+            result = export(note, out)
+            self.assertTrue(result.success, result.message)
+            self.assertTrue(result.epub_check["ok"])
+            path = Path(result.output_files["epub"])
+            accepted = path.read_bytes()
+            with ZipFile(path) as package:
+                chapter = ET.fromstring(package.read("EPUB/chap_0000.xhtml"))
+                bib = ET.fromstring(package.read("EPUB/abf-bibliography.xhtml"))
+                nav = ET.fromstring(package.read("EPUB/nav.xhtml"))
+            body = chapter.find(".//{*}div[@class='chapter-body']")
+            footnote_link = body.find(".//*[@role='doc-noteref']")
+            footnote = body.find("./*[@role='doc-footnote']")
+            citation = body.find(".//*[@role='doc-biblioref']")
+            note_paragraph = next(row for row in body if row.find(".//*[@role='doc-noteref']") is not None)
+            citation_paragraph = next(row for row in body if row.find(".//*[@role='doc-biblioref']") is not None)
+            self.assertEqual(note_paragraph.text, note_row + " ")
+            self.assertEqual(footnote_link.text, label)
+            self.assertEqual(footnote_link.get("href"), "#" + footnote.get("id"))
+            self.assertEqual(footnote[0][0].text, label)
+            self.assertEqual(footnote[0][0].tail, " " + note_text)
+            self.assertEqual(footnote.find(".//{*}a").get("href"), "#" + footnote_link.get("id"))
+            self.assertEqual("".join(citation_paragraph.itertext()), citation_row)
+            self.assertLess(list(body).index(note_paragraph), list(body).index(citation_paragraph))
+            self.assertIs(body[-1], footnote)
+            href, fragment = citation.get("href").split("#")
+            self.assertEqual(href, "abf-bibliography.xhtml")
+            entry = bib.find(f".//*[@id='{fragment}']")
+            self.assertEqual(entry.findtext("{*}p/{*}span[@class='abf-bibliography-text']"), reference)
+            self.assertEqual(entry.find(".//{*}a").get("href"), "chap_0000.xhtml#" + citation.get("id"))
+            self.assertEqual([link.get("href") for link in nav.findall(".//{*}a")][-2:],
+                             ["chap_0000.xhtml", href])
+
+            rejected = export(overlap, out)
+            self.assertFalse(rejected.success)
+            self.assertIn("same manuscript row", rejected.message)
+            held = root / "held"
+            self.assertFalse(export(overlap, held).success)
+            self.assertFalse(held.exists())
+            self.assertEqual(path.read_bytes(), accepted)
+            direct = BookSplit("Research", [Chapter(0, "Field", note_row + "\n" + citation_row)])
+            with self.assertRaisesRegex(ValueError, "same manuscript row"):
+                build_epub(direct, str(path), style="referencefolio",
+                           scholarly_note=overlap, authored_bibliography=bibliography)
+            self.assertEqual(path.read_bytes(), accepted)
+            self.assertEqual(source.read_bytes(), raw)
+
     def fixture(self):
         paragraphs = ["Visible prose <before> and [R1] after.",
                       "Different study [R2] at dusk.", "Unselected lookalike [R1].",

@@ -208,7 +208,7 @@ pub(crate) fn run(args: Action) -> Result<()> {
             .map_err(|errors| format!("cannot compile default styles: {errors:?}"))?;
         let language = book.meta.language.as_deref().unwrap_or("zh-CN");
         let exporter = EpubExporter::new(style.css, style.body_class, settings, language);
-        let stage = Stage::new(out.parent().ok_or("missing EPUB parent")?)?;
+        let stage = io::EpubStage::new(out.parent().ok_or("missing EPUB parent")?)?;
         let file = stage.path();
         let edition = edition.ok_or("build requires a recipe")?;
         if let Some(id) = layout_profile.as_deref() {
@@ -325,35 +325,4 @@ fn parse_recipe(path: &Path, digest: &str, book: &Book) -> Result<(EditorialEdit
         edition,
         json!({"dialogue":raw["dialogue"],"system":raw["system"],"chapters":mapped}),
     ))
-}
-
-struct Stage(PathBuf);
-
-impl Stage {
-    fn new(parent: &Path) -> Result<Self> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        for _ in 0..32 {
-            let path = parent.join(format!(
-                ".abf-editorial-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err("unable to reserve editorial EPUB staging directory".into())
-    }
-    fn path(&self) -> PathBuf {
-        self.0.join("edition.epub")
-    }
-}
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(self.path());
-        let _ = fs::remove_dir(&self.0);
-    }
 }

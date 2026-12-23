@@ -52,7 +52,7 @@ from .authored_bibliography import (AuthoredBibliography, BIBLIOGRAPHY_CSS, BIBL
                                      BIBLIOGRAPHY_TITLE, prepare_bibliography)
 from .authored_glossary import AuthoredGlossary, GLOSSARY_CSS, GLOSSARY_PATH, GLOSSARY_TITLE, prepare_glossary
 from .authored_epigraph import AuthoredEpigraph, EPIGRAPH_CSS, prepare_epigraph
-from .scholarly_note import ScholarlyNote, prepare_scholarly_note
+from .scholarly_note import ScholarlyNote, prepare_scholarly_note, validate_bibliography_note_rows
 from .authored_verse import AuthoredVerse, VERSE_CSS, prepare_verse
 from .annals import ANNALS_CSS, AnnalRecord, prepare_annal
 from .chapter_figure import InlineFigureCollection, InlineFigureSpec, figures_are_openers, prepare_figures
@@ -602,7 +602,7 @@ def build_epub(
     bibliography_blocks, bibliography_markup = {}, ""
     if authored_bibliography is not None:
         if vertical or page_ornament == "segment" or any(extra is not None for extra in (
-            inline_figure, annal_record, parallel_text, dramatic_script, authored_verse, scholarly_note,
+            inline_figure, annal_record, parallel_text, dramatic_script, authored_verse,
             authored_epigraph, authored_glossary, illustrated_lesson, reference_table, chapter_watermark,
             authored_procedure, authored_timeline, authored_chat, magazine_feature, authored_self_check,
             authored_sidenote, authored_external_link, authored_letter, authored_composition,
@@ -786,6 +786,8 @@ def build_epub(
     else:
         prepared_note = prepare_scholarly_note(book, scholarly_note) if scholarly_note is not None else None
         prepared_verse = prepare_verse(book, authored_verse) if authored_verse is not None else None
+    if authored_bibliography is not None and scholarly_note is not None and prepared_note is not None:
+        validate_bibliography_note_rows(bibliography_blocks, scholarly_note, prepared_note[0])
     prepared_script = prepare_script(book, dramatic_script) if dramatic_script is not None else None
     prepared_parallel = prepare_parallel_selection(book, parallel_text) if parallel_text is not None else {}
     prepared_annal = prepare_annal(book, annal_record) if annal_record is not None else None
