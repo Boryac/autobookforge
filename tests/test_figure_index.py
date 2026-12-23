@@ -14,7 +14,7 @@ from autobookforge.core.figure_index import (
 from autobookforge.core.splitter import BookSplit, Chapter
 
 
-def test_png(color):
+def make_png(color):
     with BytesIO() as output, Image.new("RGB", (24, 16), color) as image:
         image.save(output, "PNG")
         return output.getvalue()
@@ -24,7 +24,7 @@ def make_fixture():
     chapters = [Chapter(i, f"第{i+1}章 <卷>", "带图正文。\n原文不要更改。") for i in range(4)]
     specs = []
     for i, color in enumerate(((38,70,81),(78,110,90),(118,90,66))):
-        png = test_png(color)
+        png = make_png(color)
         specs.append(InlineFigureSpec(i, None, png, sha256(png).hexdigest(),
             f"原图 {i+1} <替代文字>", f"图 {i+1} & 原始署名", chapter_title=chapters[i].title))
     return BookSplit("图录", chapters), tuple(specs)

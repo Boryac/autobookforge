@@ -190,7 +190,7 @@ def test_settings_active_requires_all():
 
 
 def test_settings_mask_and_task_on():
-    assert mask_key("sk-test-placeholder-0000") == "sk-a****5678"
+    assert mask_key("sk-test-placeholder-0000") == "sk-t****0000"
     assert mask_key("") == ""
     s = _settings()
     assert s.task_on("proofread") is True
