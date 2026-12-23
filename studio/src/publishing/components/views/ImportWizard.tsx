@@ -3,10 +3,10 @@ import { EpubArtworkPanel } from './EpubArtworkPanel';
 import { ImportNoteReviewPanel } from './ImportNoteReviewPanel';
 import { ImportExtractedBlockReader } from './ImportExtractedBlockReader';
 import { checkedEpubNoteReview, type EpubDuplicateNoteReview } from '../../core/epubDuplicateNotes';
-import { matchesNoteRelinkPreview, verifiedRelinkText, type AtxNoteReview, type NoteLocator,
+import { matchesNoteRelinkPreview, previewImportOrdinalReview, verifiedRelinkText, type AtxNoteReview, type AtxOrdinalReview, type NoteLocator,
   type ImportNoteRelinkChoice, type ImportNoteRelinkPreview } from '../../core/importNoteReview';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { applyImportReview, chapterImportPreview, importChapterIssues, importReview, isDraftLanguageTag, moveReviewedChapter, reviewedChapterIndices, supportedImportPath, type ImportReview } from '../../core/importReview';
+import { applyImportReview, chapterImportPreview, importChapterIssues, importReview, isDraftLanguageTag, moveReviewedChapter, moveReviewedChapterToPosition, reviewedChapterIndices, supportedImportPath, type ImportReview } from '../../core/importReview';
 import { useFileDrop } from '../../filedrop';
 import { api, isTauri } from '../../ipc';
 import { useStudio } from '../../state/store';
@@ -27,7 +27,7 @@ export function ImportWizard() {
   const [epubBlockFocus, setEpubBlockFocus] = useState<{ chapterIndex: number; blockIndex: number; serial: number } | null>(null);
   const [useAtxHeadings, setUseAtxHeadings] = useState(false);
   const [includeNoteReview, setIncludeNoteReview] = useState(false);
-  const [noteReview, setNoteReview] = useState<{ report: AtxNoteReview | null } | null>(null);
+  const [noteReview, setNoteReview] = useState<{ report: AtxNoteReview | null; ordinal?: AtxOrdinalReview } | null>(null);
   const [notePosition, setNotePosition] = useState<NoteLocator | null>(null);
   const [noteTarget, setNoteTarget] = useState('');
   const [stagedRelink, setStagedRelink] = useState<{
@@ -40,6 +40,7 @@ export function ImportWizard() {
   const [draft, setDraft] = useState<ImportReview | null>(null);
   const [previewIndex, setPreviewIndex] = useState(0);
   const issues = useMemo(() => parsed ? importChapterIssues(parsed) : null, [parsed]);
+  const ordinalReview = useMemo(() => parsed ? previewImportOrdinalReview(parsed, noteReview?.ordinal) : null, [parsed, noteReview]);
   const invalidIds = !!issues && !!(issues.blankId.total || issues.duplicateId.total);
   const previewPicker = useRef<HTMLSelectElement>(null);
   const previewChapter = parsed?.chapters[previewIndex];
@@ -52,6 +53,11 @@ export function ImportWizard() {
   const reviewOrder = useMemo(() => parsed && draft ? reviewedChapterIndices(parsed, draft) : [], [parsed, draft]);
   const canReorder = !!parsed && !!draft && !invalidIds && !restoredStyle && !parsed.studio_volumes?.length && reviewOrder.length > 1;
   const draftPosition = reviewOrder.indexOf(previewIndex);
+  const [moveTarget, setMoveTarget] = useState('');
+  const directPosition = /^[1-9][0-9]{0,7}$/.test(moveTarget) ? Number(moveTarget) : 0;
+  const directAvailable = canReorder && draftPosition >= 0 && directPosition > 0
+    && directPosition <= reviewOrder.length && directPosition !== draftPosition + 1;
+  useLayoutEffect(() => { setMoveTarget(''); }, [parsed, previewIndex, draftPosition]);
   const freshEpub = parsed?.source_kind === 'epub' && !restoredStyle;
   const languageOverride = draft?.draftLanguage?.trim();
   const invalidLanguage = !!(freshEpub && languageOverride && !isDraftLanguageTag(languageOverride));
@@ -72,6 +78,11 @@ export function ImportWizard() {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  function moveDirectly() {
+    if (!parsed || !draft || !directAvailable || pending || busy || scanLock.current) return;
+    setDraft(moveReviewedChapterToPosition(parsed, draft, previewIndex, directPosition));
+  }
 
   async function scan(candidate: string) {
     if (busy || scanLock.current) return;
@@ -136,7 +147,7 @@ export function ImportWizard() {
       setIncludeArtwork(false);
       setUseAtxHeadings(false);
       setIncludeNoteReview(false);
-      setNoteReview(wantsNoteReview ? { report: noteIntake?.note_review ?? null } : null);
+      setNoteReview(wantsNoteReview ? { report: noteIntake?.note_review ?? null, ordinal: noteIntake?.ordinal_review } : null);
       setReviewedAtxHeadings(atxHeadings);
       setDraft(importReview(book));
       setStage('review');
@@ -307,7 +318,7 @@ export function ImportWizard() {
             </label>}
             {markdownPath(path) && useAtxHeadings && <label style={{ display: 'block', marginTop: 8 }}>
               <input id="import-atx-note-review" type="checkbox" checked={includeNoteReview} onChange={e => setIncludeNoteReview(e.target.checked)} disabled={pending} />{' '}
-              {copy('\u540c\u65f6\u6838\u5bf9\u6570\u5b57\u6ce8\u91ca\u5f15\u7528\uff08\u53ea\u8bfb\uff09', 'Also review numeric note references (read-only)')}
+              {copy('同时核对数字注释和章节编号（只读）', 'Also review numeric notes and chapter numbering (read-only)')}
             </label>}
             <button type="submit" className="btn-secondary" style={{ marginTop: 8 }} disabled={pending || busy}>{pending ? copy('解析中…', 'Parsing…') : copy('解析或打开书稿', 'Parse or open manuscript')}</button>
           </form>
@@ -317,6 +328,24 @@ export function ImportWizard() {
         <div>
           <p>{parsed.source_kind.toUpperCase()} {parsed.source_encoding ? ` · ${parsed.source_encoding}` : ''} · {copy(`${parsed.chapters.length} 章 / ${parsed.total_blocks} 个内容块`, `${parsed.chapters.length} chapters / ${parsed.total_blocks} blocks`)}</p>
           {reviewedAtxHeadings && <p>{copy('\u5df2\u6309 # \u5206\u7ae0\uff1b## \u53ca\u66f4\u6df1\u6807\u9898\u4fdd\u7559\u5728\u7ae0\u5185\u3002', 'Parsed with # as chapters; ## and deeper headings remain in their chapter.')}</p>}
+          {ordinalReview && <section id="import-atx-ordinal-review" aria-labelledby="import-atx-ordinal-title">
+            <h3 id="import-atx-ordinal-title">{copy('原稿章节编号核对', 'Source chapter numbering review')}</h3>
+            <p>{copy(`发现 ${ordinalReview.total} 处编号变化。此提示不判定缺章，也不修改或重排书稿。`,
+              `${ordinalReview.total} numbering observations. This does not establish missing chapters or change or reorder the manuscript.`)}</p>
+            {ordinalReview.total > ordinalReview.findings.length && <p>{copy('只列出前 64 处原稿位置。', 'Only the first 64 source locations are listed.')}</p>}
+            {ordinalReview.findings.length > 0 && <ul>{ordinalReview.findings.map(row => <li key={row.source_chapter_index}>
+              <button type="button" className="btn-secondary" aria-controls="import-chapter-preview" disabled={pending || busy} onClick={() => {
+                if (scanLock.current) return;
+                setPreviewIndex(row.source_chapter_index);
+                setNotePosition(null); setEpubBlockFocus(null);
+                previewPicker.current?.focus();
+              }}>{copy(`定位原稿第 ${row.source_chapter_index + 1} 章`, `Locate source chapter ${row.source_chapter_index + 1}`)}</button>{' '}
+              {row.kind === 'gap' ? copy('编号跳跃', 'Numbering gap') : row.kind === 'duplicate'
+                ? copy('编号重复', 'Repeated number') : copy('编号回退（也可能是重置）', 'Number steps back (possibly a reset)')}{' '}
+              {row.previous} → {row.current}{' '}
+              <code>UTF-8 [{row.source_utf8.start}, {row.source_utf8.end})</code>
+            </li>)}</ul>}
+          </section>}
           {artwork && <EpubArtworkPanel inventory={artwork} copy={copy} />}
           {noteReview && <ImportNoteReviewPanel book={parsed} report={noteReview.report} copy={copy} locate={position => {
             if (scanLock.current) return;
@@ -439,6 +468,15 @@ export function ImportWizard() {
                 onClick={() => setDraft(moveReviewedChapter(parsed, draft, previewIndex, -1))}>{copy('\u4e0a\u79fb\u672c\u7ae0', 'Move chapter earlier')}</button>
               <button id="import-chapter-move-later" type="button" className="btn-secondary" disabled={pending || busy || draftPosition < 0 || draftPosition >= reviewOrder.length - 1}
                 onClick={() => setDraft(moveReviewedChapter(parsed, draft, previewIndex, 1))}>{copy('\u4e0b\u79fb\u672c\u7ae0', 'Move chapter later')}</button>
+              <label htmlFor="import-chapter-move-position">{copy('移至第几章', 'Move to chapter position')}
+                <input id="import-chapter-move-position" type="text" inputMode="numeric" maxLength={8}
+                  value={moveTarget} disabled={pending || busy} aria-describedby="import-chapter-move-range"
+                  onChange={event => setMoveTarget(event.currentTarget.value)}
+                  onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); moveDirectly(); } }} />
+              </label>
+              <button id="import-chapter-move-direct" type="button" className="btn-secondary" disabled={pending || busy || !directAvailable}
+                onClick={moveDirectly}>{copy('移动到指定位置', 'Move to position')}</button>
+              <span id="import-chapter-move-range">{copy('范围：1–' + reviewOrder.length, 'Range: 1–' + reviewOrder.length)}</span>
             </div>}
             {draft.chapterOrder && <p role="status">{copy('\u4ec5\u8c03\u6574\u5f85\u786e\u8ba4\u7684\u8349\u7a3f\u987a\u5e8f\u3002\u539f\u4e66\u3001\u5bfc\u5165\u95ee\u9898\u4e0e\u56fe\u7247\u4f4d\u7f6e\u4e0d\u53d8\u3002',
               'Order changed in this draft review only. The source, import issue positions, and artwork locations are unchanged.')}</p>}

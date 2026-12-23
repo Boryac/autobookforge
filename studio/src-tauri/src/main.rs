@@ -34,7 +34,7 @@ async fn inspect_epub_duplicate_notes(
 #[serde(untagged)]
 enum ImportIngestReply {
     Manuscript(BookAst),
-    AtxNoteReview(core::markdown_import::AtxNoteIntake),
+    AtxNoteReview(core::markdown_import::AtxReviewIntake),
 }
 
 #[tauri::command]
@@ -67,7 +67,7 @@ fn ingest_book(
                 }
             }
             if notes {
-                core::markdown_import::inspect_atx_markdown_notes_for_relink(&path, &relink, generation)
+                core::markdown_import::inspect_atx_markdown_notes_and_ordinals_for_relink(&path, &relink, generation)
                     .map(ImportIngestReply::AtxNoteReview)
             } else {
                 core::markdown_import::ingest_atx_markdown(&path).map(ImportIngestReply::Manuscript)

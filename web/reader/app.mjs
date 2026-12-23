@@ -5,6 +5,7 @@ import { readingProfile, paginateChapter, compareParagraphPages, pageAnchor, pag
 import { createPicturePlayback, visiblePanels } from './pictures.mjs';
 import { inlineFigureSource } from './inlineFigure.mjs';
 import {stageRevisions, applyRevision, resumeRevisionParagraph, movedRevisionPublicAnchor, compareAnchoredRevisionChapter, compareRetainedPublicTranslations, localEditionLineage, knownLocalRevisions, knownLocalPredecessor, loadedRevisionContinuation} from './revisions.mjs';
+import {makeReadingBookmark,verifyReadingBookmark,MAX_READING_BOOKMARK_BYTES} from './revisions.mjs';
 import { createNoteSession, MAX_NOTE_BACKUP_BYTES, makeVerifiedNoteBackup, verifyNoteBackup } from './notes.mjs';
 import { validateCatalog, parseReaderInput, routeFor, readView, settingsFor, findEditionText, findEditionPictureText, printableChapter, findCatalogWorks, sourceLanguagesInChapter, readerEditionBibliography, verifyReaderEditionBibliography, MAX_READER_BIBLIOGRAPHY_BYTES, readerChapterHeadings, approvedTranslationLanguages, publicTranslationAt, MAX_CATALOG_INPUT_BYTES, isIssueCatalogBinding, readVerifiedBundledCatalog } from './catalog.mjs';
 
@@ -1424,6 +1425,65 @@ function revisionTranslationPanel(view,offer,isCurrent){
   return panel;
 }
 
+function readingBookmarkPanel(view,binding,pager){
+  const origin=catalog,hash=window.location.hash;
+  const panel=node('details',null,{class:'contents','data-reader-bound-bookmark':''});
+  const input=node('input',null,{id:'reader-bookmark-file',type:'file',accept:'.json,application/json'});
+  const save=node('button','导出本章阅读位置',{type:'button',class:'button','data-reader-bookmark-export':''});
+  const apply=node('button','跳到书签位置',{type:'button',class:'button','data-reader-bookmark-apply':''});
+  const status=node('p',null,{role:'status'});
+  let generation=0,staged=null;
+  const current=()=>panel.isConnected&&panel.open&&catalog===origin&&window.location.hash===hash;
+  function clear(){
+    generation++;
+    staged=null;
+    apply.disabled=true;
+    input.value='';
+    status.textContent='';
+  }
+  clear();
+  panel.append(node('summary','本地阅读书签'),
+    node('p','在分页模式下，可保存或恢复本章的位置。书签只适用于同一份已核对的书库，不包含正文或批注。'),
+    save,node('label','选择本章书签 JSON',{for:input.id}),input,apply,status);
+  panel.addEventListener('toggle',()=>{if(!panel.open)clear();});
+  save.addEventListener('click',()=>{
+    if(!current())return;
+    const anchor=pager.currentResumeAnchor();
+    if(!anchor){status.textContent='请先切换到分页模式。';return;}
+    try{
+      const result=makeReadingBookmark(origin,binding,view,anchor);
+      const url=URL.createObjectURL(new Blob([JSON.stringify(result)+'\n'],{type:'application/json'}));
+      const link=node('a',null,{href:url,download:'abf-reading-bookmark.json',hidden:''});
+      try{panel.append(link);link.click();}
+      finally{link.remove();setTimeout(URL.revokeObjectURL.bind(URL,url),1000);}
+      status.textContent='已请求本地保存；不会上传。';
+    }catch{status.textContent='无法导出当前书签。';}
+  });
+  input.addEventListener('change',async()=>{
+    const file=input.files?.[0];
+    clear();
+    const ticket=generation;
+    if(!file||!current())return;
+    try{
+      if(!file.size||file.size>MAX_READING_BOOKMARK_BYTES)throw Error();
+      const bytes=await file.arrayBuffer();
+      if(ticket!==generation||!current())return;
+      if(bytes.byteLength!==file.size)throw Error();
+      staged=verifyReadingBookmark(bytes,origin,binding,view);
+      apply.disabled=false;
+      status.textContent='已核对本章第 '+staged.paragraph+' 段的位置；尚未跳转。';
+    }catch{if(ticket===generation&&current())status.textContent='未找到与本章匹配的有效书签。';}
+  });
+  apply.addEventListener('click',()=>{
+    if(!current()||!staged)return;
+    if(!pager.currentResumeAnchor()){status.textContent='请先切换到分页模式。';return;}
+    const {paragraph,offset}=staged;
+    clear();
+    if(pager.locateParagraph(paragraph,offset))status.textContent='已跳到本章的书签位置。';
+  });
+  return panel;
+}
+
 function revisionPanel(view,currentResumeAnchor) {
   const panel=node('details',null,{class:'contents'});
   const revisionRoute=routeFor(window.location.hash);
@@ -2583,6 +2643,7 @@ function render(focus=false) {
   }
   const search=editionSearchPanel(view,moveToMatch,clearSearchReturn);
   const panels = [link('返回'+work.title,'#work/'+work.id,'back'),contents,search.panel,revisionPanel(view,pager.currentResumeAnchor)];
+  if(hasProse&&exactBinding?.edition===edition)panels.push(readingBookmarkPanel(view,exactBinding,pager));
   const sections=chapterSectionNavigation(chapter,text,pager);
   if(sections)panels.splice(2,0,sections);
   if(hasProse)panels.push(pager.section);

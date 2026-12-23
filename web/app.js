@@ -125,6 +125,7 @@ let cleanerDraftReceipt = null;
 let cleanerExcerptController = null;
 let cleanerDecisionCount = 0;
 let cleanerSelectedCopyController = null;
+let cleanerProtectedController = null;
 
 function canExportWholeCleanerDraft(selected) {
   return selected && !selected.truncated && selected.sourceSha !== selected.draftSha && !cleanerDecisionCount;
@@ -348,6 +349,146 @@ function resetCleanerPreview() {
   $('#cleanerPreviewExcerpt').replaceChildren();
 }
 
+function protectedCleanerTerms() {
+  const terms = $('#cleanerProtectedTerms').value.split('\n').filter(Boolean);
+  return terms.length >= 1 && terms.length <= 20 && new Set(terms).size === terms.length
+    && terms.every(term => term.trim() && Array.from(term).length <= 120 && !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(term))
+    ? terms : null;
+}
+
+function refreshProtectedCleanerPreview() {
+  const file = state.file;
+  $('#btnCleanerProtectedPreview').disabled = !!cleanerProtectedController || !file
+    || file.size < 1 || file.size > 512 * 1024 || !protectedCleanerTerms();
+}
+
+function resetProtectedCleanerPreview(clearTerms = false) {
+  cleanerProtectedController?.abort();
+  cleanerProtectedController = null;
+  if (clearTerms) $('#cleanerProtectedTerms').value = '';
+  $('#cleanerProtectedResult').hidden = true;
+  $('#cleanerProtectedStatus').textContent = '';
+  for (const id of ['cleanerProtectedSourceSha','cleanerProtectedScopeSha','cleanerProtectedDraftSha'])
+    $('#' + id).textContent = '';
+  $('#cleanerProtectedRows').replaceChildren();
+  $('#cleanerProtectedChanges').replaceChildren();
+  $('#cleanerProtectedChangeSummary').textContent = '';
+  refreshProtectedCleanerPreview();
+}
+
+function bindProtectedCleanerPreview(formFor,valuesNow) {
+  const textarea = $('#cleanerProtectedTerms');
+  const button = $('#btnCleanerProtectedPreview');
+  const status = $('#cleanerProtectedStatus');
+  const abort = () => resetProtectedCleanerPreview();
+  textarea.addEventListener('input',abort);
+  textarea.addEventListener('change',abort);
+  button.addEventListener('click',async () => {
+    const file = state.file, terms = protectedCleanerTerms();
+    if (cleanerProtectedController || !file || file.size < 1 || file.size > 512 * 1024 || !terms) return;
+    const literal = textarea.value, values = valuesNow();
+    resetProtectedCleanerPreview();
+    const controller = new AbortController();
+    cleanerProtectedController = controller;
+    const current = () => cleanerProtectedController === controller && !controller.signal.aborted
+      && file === state.file && literal === textarea.value && values.every((value,i) => value === valuesNow()[i]);
+    refreshProtectedCleanerPreview();
+    status.textContent = '正在核对保护位置。';
+    try {
+      const raw = await file.arrayBuffer();
+      const source = new TextDecoder('utf-8',{fatal:true}).decode(raw);
+      if (raw.byteLength !== file.size || source.includes('\0')) throw new Error('invalid source');
+      const rows = source.split(/\r\n|\r|\n/);
+      if (rows.at(-1) === '') rows.pop();
+      if (rows.length > 2400) throw new Error('too many rows');
+      const matches = [], used = new Set();
+      for (let i=0;i<rows.length;i++) {
+        let hit = false;
+        for (const term of terms) if (rows[i].includes(term)) { used.add(term);hit = true; }
+        if (hit) matches.push(i+1);
+      }
+      if (!matches.length || matches.length > 256 || used.size !== terms.length) throw new Error('invalid protected scope');
+      const sourceSha = await cleanerFingerprint(raw);
+      if (!current()) return;
+      const scope = JSON.stringify({schema:'autobookforge.cleaner-literal-whitelist.v1',source_sha256:sourceSha,terms});
+      const scopeBytes = new TextEncoder().encode(scope);
+      if (scopeBytes.length > 32 * 1024) throw new Error('scope too large');
+      const scopeSha = await cleanerFingerprint(scopeBytes);
+      if (!current()) return;
+      const form = formFor(file,values);
+      form.append('whitelist_file',new File([scope],'cleaner-literal-whitelist.json',{type:'application/json'}));
+      const response = await fetch('/api/cleaner-preview/protected',
+        {method:'POST',body:form,cache:'no-store',signal:controller.signal});
+      const data = await response.json(), report = data?.report;
+      if (!current()) return;
+      if (!response.ok || data?.schema !== 'autobookforge.web-cleaner-protected-preview.v1'
+          || data.export_created !== false || data.llm_used !== false || 'draft_download_receipt' in data
+          || data.source_bytes !== file.size || !Number.isSafeInteger(data.draft_bytes)
+          || data.draft_bytes < 1 || data.draft_bytes > 528 * 1024
+          || report?.schema !== 'autobookforge.cleaner-literal-whitelist-review.v1'
+          || report.source_sha256 !== sourceSha || report.scope_sha256 !== scopeSha
+          || typeof report.draft_utf8_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(report.draft_utf8_sha256)
+          || report.publication_approved !== false || typeof report.candidate_transport_bom !== 'boolean'
+          || !CLEANER_PREVIEW_FIELDS.every((key,i) => report.options?.[key] === values[i])
+          || !Array.isArray(report.protected_source_rows) || report.protected_source_rows.length !== matches.length
+          || !matches.every((row,i) => report.protected_source_rows[i] === row)
+          || !Array.isArray(report.protected_row_mapping) || report.protected_row_mapping.length !== matches.length) {
+        throw new Error('invalid protected review');
+      }
+      const count = report.changed_span_count, groups = report.changed_spans;
+      const range = (span, bound) => Number.isSafeInteger(span?.first_line) && span.first_line >= 1
+        && Number.isSafeInteger(span.end_line_exclusive) && span.end_line_exclusive >= span.first_line
+        && span.end_line_exclusive <= bound;
+      const labels = {replace:'变化',delete:'移除',insert:'加入'};
+      if (!Number.isSafeInteger(count) || count < 0 || count > 4800 || report.truncated !== (count > 64)
+          || !Array.isArray(groups) || groups.length !== Math.min(count,64)) throw new Error('invalid change count');
+      const changed = [];
+      let oldEnd = 0, newEnd = 0;
+      const describe = ({first_line:first,end_line_exclusive:end}) =>
+        end === first ? '第 ' + first + ' 行前' : end === first+1 ? '第 ' + first + ' 行' : '第 ' + first + ' 至 ' + (end-1) + ' 行';
+      for (const group of groups) {
+        if (!Object.hasOwn(labels,group?.alignment) || !range(group.source,rows.length+1) || !range(group.draft,2401)
+            || group.source.first_line <= oldEnd || group.draft.first_line <= newEnd
+            || (group.source.first_line === group.source.end_line_exclusive) !== (group.alignment === 'insert')
+            || (group.draft.first_line === group.draft.end_line_exclusive) !== (group.alignment === 'delete')) {
+          throw new Error('invalid change location');
+        }
+        oldEnd = group.source.end_line_exclusive;
+        newEnd = group.draft.end_line_exclusive;
+        const li = document.createElement('li');
+        li.textContent = labels[group.alignment] + '：原稿' + describe(group.source) + ' → 草稿' + describe(group.draft);
+        changed.push(li);
+      }
+      const locators = [];
+      let previous = 0;
+      for (const [index,item] of report.protected_row_mapping.entries()) {
+        if (item?.source_row !== matches[index] || !Number.isSafeInteger(item.draft_row)
+            || item.draft_row <= previous || item.draft_row > 2400) throw new Error('invalid location');
+        previous = item.draft_row;
+        const line = document.createElement('li');
+        line.textContent = '原稿第 ' + item.source_row + ' 行 → 草稿第 ' + item.draft_row + ' 行';
+        locators.push(line);
+      }
+      $('#cleanerProtectedSourceSha').textContent = sourceSha;
+      $('#cleanerProtectedScopeSha').textContent = scopeSha;
+      $('#cleanerProtectedDraftSha').textContent = report.draft_utf8_sha256;
+      $('#cleanerProtectedRows').replaceChildren(...locators);
+      $('#cleanerProtectedChanges').replaceChildren(...changed);
+      $('#cleanerProtectedChangeSummary').textContent = '共 ' + count + ' 处对齐变化'
+        + (report.truncated ? '，仅列出前 64 处' : '') + '；不是规则命中或已批准修改。';
+      $('#cleanerProtectedResult').hidden = false;
+      status.textContent = '只显示已核对的保护位置，不修改或导出原稿。';
+    } catch {
+      if (current()) status.textContent = '未能核对保护位置。请确认原稿和白名单精确匹配。';
+    } finally {
+      if (cleanerProtectedController === controller) {
+        cleanerProtectedController = null;
+        refreshProtectedCleanerPreview();
+      }
+    }
+  });
+}
+
 function bindCleanerPreview() {
   const panel = $('#cleanerPreview');
   const button = $('#btnCleanerPreview');
@@ -355,7 +496,10 @@ function bindCleanerPreview() {
   const download = $('#btnCleanerDraft');
   const draftStatus = $('#cleanerDraftStatus');
   const checkboxes = CLEANER_PREVIEW_FIELDS.map(key => panel.querySelector('input[name="' + key + '"]'));
-  for (const checkbox of checkboxes) checkbox.addEventListener('change',resetCleanerPreview);
+  for (const checkbox of checkboxes) checkbox.addEventListener('change',() => {
+    resetCleanerPreview();
+    resetProtectedCleanerPreview();
+  });
   const valuesNow = () => checkboxes.map(checkbox => checkbox.checked);
   const formFor = (file, values) => {
     const form = new FormData();
@@ -363,6 +507,7 @@ function bindCleanerPreview() {
     CLEANER_PREVIEW_FIELDS.forEach((key,i) => form.append(key,String(values[i])));
     return form;
   };
+  bindProtectedCleanerPreview(formFor,valuesNow);
   async function showExcerpt(group,selected) {
     const active = () => selected === cleanerDraftReceipt && selected.file === state.file
       && selected.revision === cleanerPreviewRevision;
@@ -748,6 +893,7 @@ function acceptFile(file) {
   invalidateAuthoredPreflight();
   state.file = file;
   resetCleanerPreview();
+  resetProtectedCleanerPreview(true);
   $('#uploadHint').textContent = `已选择：${file.name}　${(file.size / 1024).toFixed(1)} KB`;
   setSteps(0, -1);
   setStatus('文件已就绪', false);
@@ -3768,6 +3914,7 @@ function bind() {
     ++previewOperation;
     invalidateJob();
     state.file = null;
+    resetProtectedCleanerPreview(true);
     state.result = null;
     resetCleanerPreview();
     $('#uploadHint').textContent = '尚未选择文件';

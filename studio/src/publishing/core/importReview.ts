@@ -98,6 +98,24 @@ export function moveReviewedChapter(parsed: BookAst, draft: ImportReview, source
   };
 }
 
+/** Move the selected original chapter to an explicit final position (one-based). */
+export function moveReviewedChapterToPosition(
+  parsed: BookAst, draft: ImportReview, sourceIndex: number, position: number,
+): ImportReview {
+  if (!Number.isSafeInteger(position) || position < 1 || position > parsed.chapters.length
+      || parsed.studio_volumes?.length || !uniqueImportChapterIds(parsed)) return draft;
+  const order = reviewedChapterIndices(parsed, draft);
+  const index = order.indexOf(sourceIndex);
+  const target = position - 1;
+  if (index < 0 || index === target) return draft;
+  order.splice(index, 1);
+  order.splice(target, 0, sourceIndex);
+  return {
+    ...draft,
+    chapterOrder: order.every((i, index) => i === index) ? undefined : order.map(i => parsed.chapters[i].id),
+  };
+}
+
 /** Never change the parsed source, IDs, or bodies while correcting metadata and explicit draft order. */
 export function applyImportReview(parsed: BookAst, draft: ImportReview): BookAst {
   if (!uniqueImportChapterIds(parsed)) throw new Error('CHAPTER_IDENTITY_AMBIGUOUS');

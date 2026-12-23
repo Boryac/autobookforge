@@ -60,6 +60,25 @@
             <label><input type="checkbox" name="smart_linebreak"> 合并普通正文硬换行</label>
             <label><input type="checkbox" name="paragraph_indent"> 添加段首缩进</label>
           </fieldset>
+          <details aria-label="本书字面白名单预览">
+            <summary>本书字面白名单预览（只核对保护位置）</summary>
+            <p>每行一个词（最多 20 个、每个 120 字符），按原样区分大小写。不执行正则，不下载草稿，也不改变上面的普通清洗。</p>
+            <label for="cleanerProtectedTerms">需要保护的字面词</label>
+            <textarea id="cleanerProtectedTerms" rows="3" maxlength="5000" autocomplete="off" spellcheck="false"></textarea>
+            <button type="button" class="chip" id="btnCleanerProtectedPreview" disabled>仅核对保护位置</button>
+            <p id="cleanerProtectedStatus" role="status"></p>
+            <div id="cleanerProtectedResult" hidden>
+              <p>原稿 SHA-256：<code id="cleanerProtectedSourceSha" style="overflow-wrap:anywhere"></code></p>
+              <p>白名单 SHA-256：<code id="cleanerProtectedScopeSha" style="overflow-wrap:anywhere"></code></p>
+              <p>保护草稿 SHA-256：<code id="cleanerProtectedDraftSha" style="overflow-wrap:anywhere"></code></p>
+              <ol id="cleanerProtectedRows"></ol>
+              <details>
+                <summary>保护后变化范围（只显示行号）</summary>
+                <p id="cleanerProtectedChangeSummary"></p>
+                <ol id="cleanerProtectedChanges"></ol>
+              </details>
+            </div>
+          </details>
           <button type="button" class="chip" id="btnCleanerPreview" disabled>检查当前 TXT</button>
           <p id="cleanerPreviewStatus" role="status"></p>
           <div id="cleanerPreviewResult" hidden>

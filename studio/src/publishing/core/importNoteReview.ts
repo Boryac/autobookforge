@@ -33,9 +33,21 @@ export interface AtxNoteReview {
   }[];
 }
 
+export interface AtxOrdinalReview {
+  total: number;
+  findings: {
+    source_chapter_index: number;
+    kind: 'gap' | 'duplicate' | 'backstep';
+    previous: number;
+    current: number;
+    source_utf8: { start: number; end: number };
+  }[];
+}
+
 export interface AtxNoteIntake {
   manuscript: BookAst;
   note_review?: AtxNoteReview;
+  ordinal_review?: AtxOrdinalReview;
 }
 
 export interface NoteLocator {
@@ -51,6 +63,36 @@ export interface NoteLocator {
 
 const MAX_LOCATORS = 24;
 const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
+
+// This is a receipt from the same native capture as the staged AST, not an
+// independent reparse of chapter titles or a map into editable draft text.
+export function previewImportOrdinalReview(book: BookAst, report: AtxOrdinalReview | undefined) {
+  const limit = 64;
+  const sourceLimit = 8 * 1024 * 1024;
+  const validNumber = (n: number) => integer(n) && n > 0 && n <= 99_999_999;
+  if (book.source_kind !== 'markdown' || book.source_encoding !== 'UTF-8'
+      || !report || !integer(report.total) || report.total >= book.chapters.length
+      || !Array.isArray(report.findings) || report.findings.length !== Math.min(limit, report.total)) return null;
+  let chapterIndex = 0;
+  let previousEnd = 0;
+  for (const item of report.findings) {
+    const index = item?.source_chapter_index;
+    if (!integer(index) || index <= chapterIndex || index >= book.chapters.length) return null;
+    const chapter = book.chapters[index];
+    const heading = chapter?.blocks?.[0];
+    const span = item.source_utf8;
+    if (heading?.kind !== 'heading' || heading.level !== 1 || heading.text !== chapter.title
+        || !span || !integer(span.start) || !integer(span.end) || span.start < previousEnd
+        || span.end <= span.start || span.end > sourceLimit
+        || !validNumber(item.previous) || !validNumber(item.current)) return null;
+    const relation = item.current - item.previous;
+    const expected = relation === 0 ? 'duplicate' : relation < 0 ? 'backstep' : relation > 1 ? 'gap' : null;
+    if (expected === null || item.kind !== expected) return null;
+    chapterIndex = index;
+    previousEnd = span.end;
+  }
+  return report;
+}
 
 interface DuplicateDefinition {
   sourceChapterIndex: number;

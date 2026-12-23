@@ -331,3 +331,82 @@ it('shows only exact native duplicate definition positions as read-only evidence
     scope.IS_REACT_ACT_ENVIRONMENT = false;
   }
 });
+
+it.each(['exact', 'legacy', 'invalid-index', 'over-cap'] as const)(
+  'treats fenced-off ATX ordinal evidence as read-only, and preserves dirty confirmation (%s)',
+  async variant => {
+    const scope = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const priorAct = scope.IS_REACT_ACT_ENVIRONMENT;
+    scope.IS_REACT_ACT_ENVIRONMENT = true;
+    const previousRuntime = Object.getOwnPropertyDescriptor(window, '__TAURI_INTERNALS__');
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+    const book: BookAst = { ...manuscript, source_encoding: 'UTF-8', total_blocks: 4,
+      chapters: manuscript.chapters.map((chapter, index) => {
+        const title = index === 0 ? '第３章 Opening' : '第五章 Next';
+        return { ...chapter, title, blocks: [{ kind: 'heading', level: 1, text: title }, ...chapter.blocks] };
+      }),
+    };
+    const original = JSON.stringify(book);
+    const finding = { source_chapter_index: 1, kind: 'gap', previous: 3, current: 5, source_utf8: { start: 100, end: 116 } };
+    const ordinal_review = variant === 'legacy' ? undefined
+      : variant === 'over-cap' ? { total: 65, findings: Array.from({ length: 65 }, () => finding) }
+      : { total: 1, findings: [variant === 'invalid-index' ? { ...finding, source_chapter_index: 2 } : finding] };
+    const call = vi.mocked(invoke);
+    call.mockResolvedValue({ manuscript: book, note_review, ...(ordinal_review ? { ordinal_review } : {}) });
+    function DirtyHarness() {
+      const { ast, setAst, loadAst, setLang, dirty } = useStudio();
+      useEffect(() => { setLang('en'); loadAst({ ...manuscript, title: 'Old active manuscript' }); }, [setLang, loadAst]);
+      return <><ImportWizard />
+        <button id="change-active" onClick={() => setAst({ ...manuscript, title: 'Keep the unsaved manuscript' })}>Make an edit</button>
+        <output id="ordinal-active-title">{ast?.title ?? ''}</output>
+        <output id="ordinal-active-dirty">{String(dirty)}</output>
+        <output id="ordinal-active-order">{ast?.chapters.map(chapter => chapter.title).join('|') ?? ''}</output>
+      </>;
+    }
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    try {
+      await act(() => root.render(<StudioProvider><DirtyHarness /></StudioProvider>));
+      await act(() => host.querySelector<HTMLButtonElement>('#change-active')!.click());
+      expect(host.querySelector('#ordinal-active-dirty')?.textContent).toBe('true');
+      await act(() => {
+        const field = host.querySelector<HTMLInputElement>('form input')!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'C:/fixtures/ordinals.md');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(() => host.querySelector<HTMLInputElement>('#import-atx-headings')!.click());
+      await act(() => host.querySelector<HTMLInputElement>('#import-atx-note-review')!.click());
+      await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+      expect(call.mock.calls.filter(([cmd]) => cmd === 'ingest_book')).toEqual([['ingest_book',
+        { path: 'C:/fixtures/ordinals.md', headingPolicy: 'markdown_atx_hierarchy', includeNoteReview: true }]]);
+      const panel = host.querySelector('#import-atx-ordinal-review');
+      if (variant === 'exact') {
+        expect(panel?.textContent).toContain('3 → 5');
+        expect(panel?.textContent).toContain('[100, 116)');
+        const locator = panel?.querySelector<HTMLButtonElement>('button[aria-controls="import-chapter-preview"]')!;
+        await act(() => locator.click());
+        expect(host.querySelector<HTMLSelectElement>('#import-preview-chapter')?.value).toBe('1');
+        expect(document.activeElement?.id).toBe('import-preview-chapter');
+      } else {
+        expect(panel?.querySelector('button[aria-controls="import-chapter-preview"]') ?? null).toBeNull();
+        expect(panel?.textContent ?? '').not.toContain('[100, 116)');
+      }
+      expect(host.querySelector('#ordinal-active-title')?.textContent).toBe('Keep the unsaved manuscript');
+      expect(host.querySelector('#ordinal-active-order')?.textContent).toBe('First|Second');
+      expect(host.querySelector('#ordinal-active-dirty')?.textContent).toBe('true');
+      const confirm = [...host.querySelectorAll('button')].find(button => button.textContent === 'Confirm and open in Studio')!;
+      await act(async () => confirm.click());
+      expect(host.querySelector('#ordinal-active-title')?.textContent).toBe(book.title);
+      expect(host.querySelector('#ordinal-active-order')?.textContent).toBe('第３章 Opening|第五章 Next');
+      expect(JSON.stringify(book)).toBe(original);
+      expect(call.mock.calls.some(([name]) => name === 'save_studio_draft' || name === 'confirm_import_note_relink')).toBe(false);
+    } finally {
+      await act(() => root.unmount());
+      if (previousRuntime) Object.defineProperty(window, '__TAURI_INTERNALS__', previousRuntime);
+      else Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+      call.mockReset();
+      host.remove();
+      scope.IS_REACT_ACT_ENVIRONMENT = priorAct;
+    }
+  },
+);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyImportReview, importReview, moveReviewedChapter, reviewedChapterIndices, supportedImportPath } from './importReview';
+import { applyImportReview, importReview, moveReviewedChapter, moveReviewedChapterToPosition, reviewedChapterIndices, supportedImportPath } from './importReview';
 import type { BookAst } from '../types';
 
 const parsed: BookAst = {
@@ -42,6 +42,33 @@ describe('import review', () => {
     expect(() => applyImportReview(grouped, moved)).toThrow('IMPORT_CHAPTER_ORDER_INVALID');
     expect(applyImportReview(grouped, { ...draft, title: 'Renamed' }).title).toBe('Renamed');
   });
+
+  it('moves one stable source chapter directly to a final position without changing other review metadata', () => {
+    const source: BookAst = { ...parsed, chapters: Array.from({ length: 120 }, (_, index) => ({
+      ...parsed.chapters[0], id: 'ch-' + index, title: 'Chapter ' + (index + 1),
+    })) };
+    const original = JSON.stringify(source);
+    const draft = importReview(source);
+    draft.author = 'Reviewed author';
+    draft.chapters['ch-119'] = 'Reviewed ending';
+    const review = moveReviewedChapterToPosition(source, draft, 119, 3);
+    const expected = [0, 1, 119, ...Array.from({ length: 117 }, (_, index) => index + 2)];
+    expect(reviewedChapterIndices(source, review)).toEqual(expected);
+    expect(applyImportReview(source, review)).toMatchObject({
+      author: 'Reviewed author', chapters: expected.map((index) => index === 119
+        ? { ...source.chapters[index], title: 'Reviewed ending' } : source.chapters[index]),
+    });
+    expect(moveReviewedChapterToPosition(source, review, 119, 120).chapterOrder).toBeUndefined();
+    for (const target of [0, 121, 2.5, Number.NaN]) {
+      expect(moveReviewedChapterToPosition(source, review, 119, target)).toBe(review);
+    }
+    expect(moveReviewedChapterToPosition(source, review, 120, 3)).toBe(review);
+    expect(moveReviewedChapterToPosition(source, review, 119, 3)).toBe(review);
+    const grouped = { ...source, studio_volumes: [{ id: 'one', name: 'Volume', chapter_ids: ['ch-119'] }] };
+    expect(moveReviewedChapterToPosition(grouped, draft, 119, 3)).toBe(draft);
+    expect(JSON.stringify(source)).toBe(original);
+  });
+
   it('rejects an empty manuscript or blank titles', () => {
     const draft = importReview(parsed);
     expect(() => applyImportReview(parsed, { ...draft, title: ' ' })).toThrow();

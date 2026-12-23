@@ -82,6 +82,13 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
     setChoices({ ...choices, [id]: decision });
     withdrawAppliedCopy();
   }
+  function withdrawDecision(id: number) {
+    if (choices[id] === undefined) return;
+    const next = { ...choices };
+    delete next[id];
+    setChoices(next);
+    withdrawAppliedCopy();
+  }
   function decideRemaining(decision: Decision) {
     const undecided = visible.filter(edit => choices[edit.id] === undefined);
     if (undecided.length === 0) return;
@@ -183,6 +190,7 @@ export function StudioTextCleaningWorkbench({ entryLabel = '文本清洗与重�
               </div>
               <button type="button" aria-pressed={choices[edit.id] === 'accept'} onClick={() => decide(edit.id, 'accept')}>接受此项</button>
               <button type="button" aria-pressed={choices[edit.id] === 'ignore'} onClick={() => decide(edit.id, 'ignore')}>忽略此项</button>
+              {choices[edit.id] !== undefined && <button type="button" onClick={() => withdrawDecision(edit.id)}>撤回此项审阅决定</button>}
             </details>
           </li>)}</ol>
           <button type="button" onClick={() => {

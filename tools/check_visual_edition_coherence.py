@@ -13,7 +13,7 @@ from autobookforge.api.artifact_receipt import EPUB_RECEIPT_LIMIT
 from autobookforge.api.artifact_spine import _OPF, _XHTML, _open_epub_package, _read_xml
 from editorial_proposal import read_bounded, write_new
 from preflight_community_cleanup_rules import _decode
-from prepare_cover_promos import FORMATS, HERO_FORMAT, _fit
+from prepare_cover_promos import FORMATS, HERO_FORMAT, STORY_FORMAT, _fit, _story_crops
 
 
 SCHEMA = "autobookforge.visual-edition-witness.v1"
@@ -131,21 +131,22 @@ def _check_patch(image, xy, color):
     return all(image.getpixel((u, v)) == color for u in range(x, x+3) for v in range(y, y+3))
 
 
-def evaluate(epub, cover, promo_receipt, raw_policy, load_promo):
-    if (not 0 < len(epub) <= EPUB_RECEIPT_LIMIT or not 0 < len(cover) <= MAX_IMAGE
-        or not 0 < len(promo_receipt) <= MAX_RECEIPT):
-        raise ValueError("visual edition exceeds its input bounds")
-    policy = _policy(raw_policy)
-    if any(digest(data) != policy[key] for key, data in (("epub_sha256", epub), ("cover_sha256", cover),
-                                                       ("promo_receipt_sha256", promo_receipt))):
-        raise ValueError("visual edition evidence is stale for the exact design declaration")
-    _check_chapter_and_cover(epub, cover, policy)
-    receipt = _decode(promo_receipt)
+def _check_promo_outputs(cover, receipt, policy, load_promo):
     if (not isinstance(receipt, dict) or receipt.get("schema") != "autobookforge.cover-promo.v1"
         or receipt.get("source_sha256") != policy["cover_sha256"] or receipt.get("added_copy") is not False
         or receipt.get("publication_approved") is not False or not isinstance(receipt.get("outputs"), list)
-        or len(receipt["outputs"]) not in (2, 3)):
+        or not 2 <= len(receipt["outputs"]) <= 4):
         raise ValueError("promo receipt does not identify the exact same edition cover")
+    outputs = receipt["outputs"]
+    choices = (*FORMATS, HERO_FORMAT, STORY_FORMAT)
+    by_name = {fmt[0]: fmt for fmt in choices}
+    if not all(isinstance(row, dict) and isinstance(row.get("file"), str) for row in outputs):
+        raise ValueError("promo receipt contains an unexpected local format")
+    names = tuple(row["file"] for row in outputs)
+    baseline = tuple(fmt[0] for fmt in FORMATS)
+    hero, story = HERO_FORMAT[0], STORY_FORMAT[0]
+    if names[:len(baseline)] != baseline or names[len(baseline):] not in ((), (hero,), (story,), (hero, story)):
+        raise ValueError("promo receipt contains an unexpected local format order")
     checked = []
     with Image.open(BytesIO(cover), formats=("PNG",)) as source:
         if (source.mode != "RGB" or getattr(source, "is_animated", False) or source.width * source.height > 12_000_000
@@ -154,15 +155,21 @@ def evaluate(epub, cover, promo_receipt, raw_policy, load_promo):
         for sample in policy["cover_swatches"].values():
             if not _check_patch(source, sample["xy"], _rgb(sample["hex"])):
                 raise ValueError("actual cover pixels do not match the selected design swatch")
-        formats = (*FORMATS, HERO_FORMAT)[:len(receipt["outputs"])]
-        for (filename, canvas, fit_box), row in zip(formats, receipt["outputs"], strict=True):
+        for filename, row in zip(names, outputs, strict=True):
+            _, canvas, fit_box = by_name[filename]
+            fields = {"file", "canvas_pixels", "cover_rect_xywh", "sha256"}
+            if filename == story:
+                fields.add("verified_center_crops")
             w, h = _fit(*source.size, *fit_box)
             x, y = (canvas[0]-w)//2, (canvas[1]-h)//2
-            if (not isinstance(row, dict) or row.keys() != {"file", "canvas_pixels", "cover_rect_xywh", "sha256"}
+            if (row.keys() != fields
                 or row["file"] != filename or row["canvas_pixels"] != list(canvas)
                 or row["cover_rect_xywh"] != [x, y, w, h] or not isinstance(row["sha256"], str)
                 or not PIN.fullmatch(row["sha256"])):
                 raise ValueError("promo receipt contains an unexpected local format or fitted cover rectangle")
+            crops = _story_crops(canvas, [x, y, w, h]) if filename == story else None
+            if crops is not None and row["verified_center_crops"] != crops:
+                raise ValueError("promo Story center crop evidence differs from checked geometry")
             data = load_promo(filename, MAX_IMAGE)
             if not 0 < len(data) <= MAX_IMAGE or digest(data) != row["sha256"]:
                 raise ValueError("promo artifact differs from its pinned receipt")
@@ -174,7 +181,23 @@ def evaluate(epub, cover, promo_receipt, raw_policy, load_promo):
                 with image.crop((x, y, x+w, y+h)) as positioned, source.resize((w, h), Image.Resampling.LANCZOS) as fitted:
                     if positioned.tobytes() != fitted.tobytes():
                         raise ValueError("promo does not preserve precisely the fitted edition cover pixels")
-            checked.append({"file": filename, "sha256": row["sha256"]})
+            artifact = {"file": filename, "sha256": row["sha256"]}
+            if crops is not None:
+                artifact["verified_center_crops"] = crops
+            checked.append(artifact)
+    return checked
+
+
+def evaluate(epub, cover, promo_receipt, raw_policy, load_promo):
+    if (not 0 < len(epub) <= EPUB_RECEIPT_LIMIT or not 0 < len(cover) <= MAX_IMAGE
+        or not 0 < len(promo_receipt) <= MAX_RECEIPT):
+        raise ValueError("visual edition exceeds its input bounds")
+    policy = _policy(raw_policy)
+    if any(digest(data) != policy[key] for key, data in (("epub_sha256", epub), ("cover_sha256", cover),
+                                                       ("promo_receipt_sha256", promo_receipt))):
+        raise ValueError("visual edition evidence is stale for the exact design declaration")
+    _check_chapter_and_cover(epub, cover, policy)
+    checked = _check_promo_outputs(cover, _decode(promo_receipt), policy, load_promo)
     return {"schema": REPORT, "state": "matched_declared_scope", "design_id": policy["design_id"],
             "declaration_sha256": digest(raw_policy), "epub_sha256": policy["epub_sha256"],
             "cover_sha256": policy["cover_sha256"], "chapter": policy["chapter"],

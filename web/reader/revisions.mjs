@@ -1,4 +1,35 @@
-import {readView,publicTranslationAt} from './catalog.mjs';
+import {readView,publicTranslationAt,isIssueCatalogBinding,parseUniqueJson} from './catalog.mjs';
+
+export const MAX_READING_BOOKMARK_BYTES=1024;
+const bookmarkType='abf-reader-bound-bookmark';
+
+export function makeReadingBookmark(catalog,binding,view,anchor){
+  const {work,edition,chapter}=view;
+  const paragraph=anchor?.paragraph,offset=anchor?.offset;
+  if(!isIssueCatalogBinding(binding,catalog)||binding.edition!==edition||
+    !catalog.works.includes(work)||!work.editions.includes(edition)||!edition.chapters.includes(chapter)||
+    !Number.isSafeInteger(paragraph)||paragraph<1||paragraph>chapter.paragraphs.length||
+    !Number.isSafeInteger(offset)||offset<0)
+    throw Error('书签不是当前已核对版本中的有效位置。');
+  const text=chapter.paragraphs[paragraph-1];
+  if(offset>=text.length||(offset>0&&/^[\uDC00-\uDFFF]$/u.test(text[offset])&&
+    /^[\uD800-\uDBFF]$/u.test(text[offset-1])))
+    throw Error('书签不在有效的正文字符位置。');
+  return {type:bookmarkType,version:1,catalog_sha256:binding.sha256,scope:edition.sample?'trial':'full',
+    work_id:work.id,edition_id:edition.id,chapter_id:chapter.id,paragraph,offset};
+}
+
+export function verifyReadingBookmark(bytes,catalog,binding,view){
+  if(!(bytes instanceof ArrayBuffer)||!bytes.byteLength||bytes.byteLength>MAX_READING_BOOKMARK_BYTES)
+    throw Error('书签必须是 1 KiB 以内的 UTF-8 JSON。');
+  const data=parseUniqueJson(new TextDecoder('utf-8',{fatal:true}).decode(bytes),{maxDepth:1,maxKeys:9});
+  if(!data||typeof data!=='object'||Array.isArray(data))throw Error('无效书签。');
+  const expected=makeReadingBookmark(catalog,binding,view,data);
+  if(Object.keys(data).length!==Object.keys(expected).length||
+    Object.entries(expected).some(([key,value])=>!Object.hasOwn(data,key)||data[key]!==value))
+    throw Error('书签与当前书库、版本或章节不匹配。');
+  return {paragraph:expected.paragraph,offset:expected.offset};
+}
 
 const chapterLabel = ({id,title}) => ({id,title});
 

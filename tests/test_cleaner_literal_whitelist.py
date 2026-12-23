@@ -42,6 +42,27 @@ class CleanerLiteralWhitelistTest(unittest.TestCase):
         report_text = json.dumps(result, ensure_ascii=False)
         self.assertNotIn("Literal[a.*]", report_text)
         self.assertNotIn("私密文本", report_text)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["changed_span_count"], len(result["changed_spans"]))
+        self.assertTrue(any(group["source"]["first_line"] <= 5 < group["source"]["end_line_exclusive"]
+                            for group in result["changed_spans"]))
+        self.assertFalse(any(group["source"]["first_line"] <= 2 < group["source"]["end_line_exclusive"]
+                             for group in result["changed_spans"]))
+        self.assertTrue(all(set(group["source"]) == {"first_line", "end_line_exclusive"}
+                            and set(group["draft"]) == {"first_line", "end_line_exclusive"}
+                            for group in result["changed_spans"]))
+
+    def test_alignment_summary_is_capped_but_keeps_truthful_total(self):
+        raw = ("\n".join(line for n in range(70) for line in (f"  DRAFT_{n:02}  ", f"ANCHOR_{n:02}"))
+               + "\n HOLD ME ").encode("utf8")
+        result, _ = evaluate_literal_whitelist(raw, "fixture.txt", declaration(raw, ["HOLD ME"]))
+        self.assertEqual(result["changed_span_count"], 70)
+        self.assertEqual(len(result["changed_spans"]), 64)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["protected_source_rows"], [141])
+        self.assertTrue(all(set(group) == {"alignment", "source", "draft"} for group in result["changed_spans"]))
+        for private in ("HOLD ME", "DRAFT_00", "ANCHOR_00"):
+            self.assertNotIn(private, json.dumps(result))
 
     def test_matching_fence_delimiter_cannot_unprotect_other_verbatim_rows(self):
         raw = (

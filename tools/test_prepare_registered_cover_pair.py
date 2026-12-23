@@ -117,3 +117,70 @@ class RegisteredCoverPairTest(unittest.TestCase):
                 self.assertEqual(result.getpixel((10, 10)), MATTE)
                 self.assertEqual(result.getpixel((10, 430)), painted[:3])
             self.assertEqual(artwork.read_bytes(), raw)
+
+    def test_opt_in_gallery_preserves_art_edges_type_and_existing_pair_bytes(self):
+        from check_registered_cover_title import check
+        from prepare_registered_cover_pair import MATTE, PAPER, prepare
+
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            artwork = folder / "art.png"
+            top, bottom, left, right = (210, 81, 64), (27, 85, 103), (145, 110, 35), (78, 110, 68)
+            with Image.new("RGB", (480, 240), (117, 159, 141)) as picture:
+                picture.paste(top, (0, 0, 480, 6))
+                picture.paste(bottom, (0, 234, 480, 240))
+                picture.paste(left, (0, 6, 6, 234))
+                picture.paste(right, (474, 6, 480, 234))
+                picture.save(artwork)
+            raw = artwork.read_bytes()
+            evidence = folder / "evidence.txt"
+            evidence.write_bytes(b"Original synthetic fixture for local proof only")
+            entry = dict(png=artwork.name, png_sha256=sha256(raw).hexdigest(), evidence=evidence.name,
+                         evidence_sha256=sha256(evidence.read_bytes()).hexdigest(), source_label="Synthetic art",
+                         credit="Synthetic author", human_use_scope="Local cover proof")
+            registry = folder / "registry.json"
+            registry.write_text(json.dumps({"schema": "autobookforge.local-assets.v1", "assets": {"art": entry}}),
+                                encoding="utf8")
+            title, author = "\u5c71\u96fe\u624b\u8bb0", "\u793a\u4f8b\u4f5c\u8005"
+            selection = folder / "selection.json"
+            selection.write_text(json.dumps(dict(
+                schema="autobookforge.registered-cover-pair.v1", asset_id="art", scope=entry["human_use_scope"],
+                source_sha256=entry["png_sha256"], evidence_sha256=entry["evidence_sha256"],
+                title=title, author=author, panel_crop=[0, 0, 480, 225],
+                width_mm="81.28", height_mm="130.048", target_ppi=300)), encoding="utf8")
+
+            pair = prepare(registry, selection.name, "pair")
+            self.assertEqual([row["id"] for row in pair["candidates"]], ["contained-plate", "full-width-panel"])
+            trio = prepare(registry, selection.name, "gallery", include_gallery_colophon=True)
+            self.assertEqual(trio["candidates"][:2], pair["candidates"])
+            for row in pair["candidates"]:
+                self.assertEqual((folder / "gallery" / row["png"]).read_bytes(),
+                                 (folder / "pair" / row["png"]).read_bytes())
+            gallery = trio["candidates"][2]
+            self.assertEqual(gallery["id"], "gallery-colophon")
+            self.assertEqual(gallery["source_crop"], [0, 0, 480, 240])
+            x, y, w, h = gallery["art_rect"]
+            self.assertEqual((x, y, w, h), (240, 430, 480, 240))
+            cover = folder / "gallery" / gallery["png"]
+            self.assertEqual(sha256(cover.read_bytes()).hexdigest(), gallery["sha256"])
+            with Image.open(cover) as image:
+                self.assertEqual(image.size, (960, 1536))
+                for point, color in (((x + w//2, y), top), ((x + w//2, y + h - 1), bottom),
+                                     ((x, y + h//2), left), ((x + w - 1, y + h//2), right)):
+                    self.assertEqual(image.getpixel(point), color)
+                self.assertEqual(image.getpixel((x - 1, y + 18)), MATTE)
+                self.assertEqual(image.getpixel((80, 1290)), PAPER)
+            brief = cover.parent / "brief.json"
+            review = evaluate(brief)
+            self.assertEqual(review["book"], {"title": title, "author": author})
+            self.assertEqual(review["candidates"][2]["sha256"], gallery["sha256"])
+            self.assertEqual(review["candidates"][2]["technical_holds"], [])
+            self.assertIsNone(review["human_record"])
+            self.assertFalse(review["publication_approved"])
+            measure = check(brief, review["brief_sha256"], gallery["id"], title, 5, byline_margin_mm=5)
+            self.assertEqual(measure["status"], "MEASURED")
+            self.assertFalse(measure["title_ocr_verified"])
+            self.assertEqual(measure["byline"]["bound_intended_author"], author)
+            self.assertLess(y + h, measure["title_ink_box_px"][1])
+            self.assertLess(measure["title_ink_box_px"][3], measure["byline"]["ink_box_px"][1])
+            self.assertEqual(artwork.read_bytes(), raw)

@@ -132,3 +132,49 @@ it('isolates the file snapshot, separates decisions from applied edits, and rest
     vi.unstubAllGlobals();
   }
 });
+
+it('withdraws just one review decision and revokes the old copy and download approval', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('crypto', { subtle: { digest: async (_: string, bytes: ArrayBuffer) =>
+    Uint8Array.from(createHash('sha256').update(new Uint8Array(bytes)).digest()).buffer } });
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  const button = (label: string, parent: ParentNode = host) =>
+    [...parent.querySelectorAll('button')].find(control => control.textContent === label)!;
+  const copy = () => host.querySelector<HTMLTextAreaElement>('[name="cleaning-result"]')!.value;
+  const consent = () => host.querySelector<HTMLInputElement>('[name="cleaning-export-consent"]');
+  const readDecisions = () => JSON.parse(host.querySelector<HTMLTextAreaElement>('[name="cleaning-report"]')!.value)
+    .changes.map(({ decision, applied }: { decision: string; applied: boolean }) => [decision, applied]);
+  try {
+    await act(async () => root.render(createElement(StudioTextCleaningWorkbench)));
+    await act(async () => button('文本清洗与重排').click());
+    const input = host.querySelector<HTMLInputElement>('[name="cleaning-source"]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'story.txt', size: raw.byteLength, arrayBuffer: async () => raw }] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    const profile = host.querySelector<HTMLSelectElement>('[name="cleaning-profile"]')!;
+    await act(async () => { profile.value = 'standard'; profile.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => button('接受其余候选').click());
+    await act(async () => button('应用已接受项到工作副本').click());
+    await act(async () => button('查看或隐藏清洗报告').click());
+    await act(async () => consent()!.click());
+    expect(copy()).not.toContain(alternate);
+    expect(readDecisions()).toEqual([['accept', true], ['accept', true]]);
+    const first = [...host.querySelectorAll('details')].find(row => row.querySelector('summary')?.textContent?.startsWith('第 1 行'))!;
+    const withdraw = button('撤回此项审阅决定', first);
+    expect(withdraw).toBeDefined();
+    await act(async () => withdraw.click());
+    expect(first.querySelector('summary')?.textContent).toContain('待审阅');
+    expect(button('撤回此项审阅决定', first)).toBeUndefined();
+    expect(copy()).toBe(text.replace(/\r\n/g, '\n'));
+    expect(consent()).toBeNull();
+    expect(readDecisions()).toEqual([['unreviewed', false], ['accept', false]]);
+    await act(async () => button('应用已接受项到工作副本').click());
+    expect(copy().startsWith('\uFEFF' + nav + '\n')).toBe(true);
+    expect(copy()).not.toContain(alternate);
+    expect(readDecisions()).toEqual([['unreviewed', false], ['accept', true]]);
+    expect(consent()?.checked).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

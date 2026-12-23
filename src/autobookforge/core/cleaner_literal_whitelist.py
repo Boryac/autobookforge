@@ -88,5 +88,14 @@ def evaluate_literal_whitelist(
         "protected_row_mapping": [row for row in fidelity["protected_literal_rows"]
                                   if row["source_row"] - 1 in hits],
         "options": options,
+        "changed_span_count": fidelity["changed_span_count"],
+        "truncated": fidelity["truncated"],
+        "changed_spans": [
+            {"alignment": group["alignment"], **{
+                side: {key: group[side][key] for key in ("first_line", "end_line_exclusive")}
+                for side in ("source", "draft")
+            }}
+            for group in fidelity["changed_spans"]
+        ],
         "publication_approved": False,
     }, draft

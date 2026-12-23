@@ -226,6 +226,30 @@ fn prefix(
     Ok((Some(target_key(tag, at)?), caption.trim_start()))
 }
 
+fn normalized_index_term(value: &str) -> Option<String> {
+    const MAX_SCALARS: usize = 80;
+    // Collapsed whitespace occupies at most its original byte length.
+    let mut term = String::with_capacity(value.len().min(MAX_SCALARS * 4));
+    let mut count = 0;
+    for word in value.split_whitespace() {
+        if !term.is_empty() {
+            if count == MAX_SCALARS {
+                return None;
+            }
+            term.push(' ');
+            count += 1;
+        }
+        for ch in word.chars() {
+            if count == MAX_SCALARS || ch.is_control() {
+                return None;
+            }
+            term.push(ch);
+            count += 1;
+        }
+    }
+    (!term.is_empty()).then_some(term)
+}
+
 struct InlineCompiler<'a> {
     targets: &'a BTreeMap<String, Target>,
     index: BTreeMap<String, IndexEntry>,
@@ -266,13 +290,9 @@ impl InlineCompiler<'_> {
                     .ok_or_else(|| ScholarlyError::UnknownTarget { anchor, at })?;
                 out.push(Run::Reference(target.clone()));
             } else {
-                let term = value.split_whitespace().collect::<Vec<_>>().join(" ");
-                if term.is_empty()
-                    || term.chars().count() > 80
-                    || term.chars().any(char::is_control)
-                {
+                let Some(term) = normalized_index_term(value) else {
                     return Err(error(at, "index term must contain 1–80 visible characters"));
-                }
+                };
                 self.occurrence_count += 1;
                 let occurrence = IndexOccurrence {
                     anchor: format!("abf-index-{}", self.occurrence_count),
@@ -504,6 +524,34 @@ mod tests {
         ] if literal == "[[literal]] and "));
     }
 
+
+    #[test]
+    fn index_term_cap_counts_normalized_unicode_scalars() {
+        let compile_with = |term: &str| {
+            let mut book = Book::new(BookMeta::default());
+            let mut chapter = Chapter::new("first", "First");
+            chapter.push(Block::paragraph(format!("Text [[idx:{term}]].")));
+            book.push(chapter);
+            compile_scholarly(&book)
+        };
+        let prefix = "\u{98a8}".repeat(78);
+        let raw = format!("\t{prefix}\u{3000}\nX\u{2003}");
+        let result = compile_with(&raw).unwrap();
+        assert_eq!(result.index[0].term, format!("{prefix} X"));
+        assert_eq!(result.index[0].term.chars().count(), 80);
+
+        for invalid in [
+            format!("{prefix}\u{3000}XY"),
+            "a ".repeat(65_536),
+            "\t \n\u{3000}".into(),
+            "valid\u{0001}word".into(),
+        ] {
+            assert!(matches!(
+                compile_with(&invalid),
+                Err(ScholarlyError::InvalidMarker { at: Location { chapter: 0, block: 0 }, .. })
+            ));
+        }
+    }
 
     #[test]
     fn escaped_inline_markup_remains_literal() {

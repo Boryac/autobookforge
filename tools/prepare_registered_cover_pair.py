@@ -1,4 +1,4 @@
-"""Render a pair of local cover candidates from one exact human-recorded artwork."""
+"""Render local cover candidates from one exact human-recorded artwork."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -33,7 +33,7 @@ def _fit_art(canvas, art, rect):
 
 
 def _cover(art, crop, title, author, style):
-    with Image.new("RGB", (WIDTH, HEIGHT), PAPER if style == "contained-plate" else DARK) as canvas:
+    with Image.new("RGB", (WIDTH, HEIGHT), DARK if style == "full-width-panel" else PAPER) as canvas:
         draw = ImageDraw.Draw(canvas)
         def text(value, region, high, low, *, center, kind, ink, lines):
             _paint(draw, load_font, value, region=region, start_size=high, min_size=low, centered=center,
@@ -49,6 +49,15 @@ def _cover(art, crop, title, author, style):
             _fit_art(canvas, art, rect)
             text(author, (118, 1160, 724, 150), 46, 25, center=True, kind="regular", ink=SUB, lines=2)
             draw.line((322, 1354, 638, 1354), fill=RULE, width=2)
+        elif style == "gallery-colophon":
+            w, h = _fit_size(*art.size, 820, 920)
+            rect = [(WIDTH - w) // 2, 90 + (920 - h) // 2, w, h]
+            x, y, _, _ = rect
+            draw.rectangle((x-8, y-8, x+w+7, y+h+7), fill=MATTE, outline=RULE, width=1)
+            _fit_art(canvas, art, rect)
+            text(title, (84, 1054, 792, 202), 108, 40, center=False, kind="serif", ink=INK, lines=3)
+            draw.line((84, 1312, 369, 1312), fill=RULE, width=2)
+            text(author, (84, 1354, 792, 90), 46, 23, center=False, kind="regular", ink=SUB, lines=2)
         else:
             canvas.paste(MATTE, (0, 0, WIDTH, PANEL_H))
             rect = [0, 0, WIDTH, PANEL_H]
@@ -67,7 +76,7 @@ def _cover(art, crop, title, author, style):
             return stream.getvalue(), rect
 
 
-def prepare(registry, selection, output):
+def prepare(registry, selection, output, *, include_gallery_colophon=False):
     folder, entries = load_registry(registry)
     if (not leaf(selection) or not selection.lower().endswith(".json")
             or not isinstance(output, str) or not KEY.fullmatch(output)):
@@ -115,7 +124,10 @@ def prepare(registry, selection, output):
         if picture.getexif().get(274, 1) != 1:
             raise ValueError("source is not upright; explicitly pin an upright derivative")
         with picture.convert("RGBA") as art:
-            for style in ("contained-plate", "full-width-panel"):
+            styles = ("contained-plate", "full-width-panel")
+            if include_gallery_colophon:
+                styles += ("gallery-colophon",)
+            for style in styles:
                 data, rect = _cover(art, crop, spec["title"], spec["author"], style)
                 if len(data) > PNG_BYTES:
                     raise ValueError("cover candidate exceeds 8 MiB")
@@ -151,6 +163,8 @@ def main():
     parser.add_argument("registry")
     parser.add_argument("selection", help="adjacent selection JSON filename")
     parser.add_argument("output", help="new adjacent output directory")
+    parser.add_argument("--include-gallery-colophon", action="store_true",
+                        help="add an artwork-first third candidate without changing the default pair")
     try:
         print(json.dumps(prepare(**vars(parser.parse_args()))))
     except (OSError, ValueError, RecursionError) as exc:

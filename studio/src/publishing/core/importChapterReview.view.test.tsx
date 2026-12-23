@@ -302,3 +302,59 @@ it('lets the author review the final extracted block and both sides of a long Un
     scope.IS_REACT_ACT_ENVIRONMENT = false;
   }
 });
+
+it('moves a selected far chapter by keyboard in the review without opening or mutating the source', async () => {
+  const scope = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const priorAct = scope.IS_REACT_ACT_ENVIRONMENT;
+  scope.IS_REACT_ACT_ENVIRONMENT = true;
+  const chapters = Array.from({ length: 24 }, (_, index) => chapter('ch-' + index, 'Source chapter ' + (index + 1), 'Body ' + (index + 1)));
+  const intake = { ...parsed, chapters, total_blocks: chapters.length };
+  const sourceBefore = JSON.stringify(intake);
+  const ingest = vi.spyOn(api, 'ingestBook').mockResolvedValue(intake);
+  const save = vi.spyOn(api, 'saveStudioDraft');
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const setText = (input: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  try {
+    await act(() => root.render(<StudioProvider><Harness /></StudioProvider>));
+    const activeBefore = host.querySelector('#active-book')?.textContent;
+    await act(() => setText(host.querySelector<HTMLInputElement>('form input')!, 'C:/fixtures/long.epub'));
+    await act(async () => { host.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    const picker = host.querySelector<HTMLSelectElement>('#import-preview-chapter')!;
+    await act(() => {
+      picker.value = '23'; picker.dispatchEvent(new Event('change', { bubbles: true }));
+      setText(host.querySelector<HTMLInputElement>('input[aria-label="第 24 章标题"]')!, 'Edited title for the same chapter');
+    });
+    const destination = host.querySelector<HTMLInputElement>('#import-chapter-move-position')!;
+    const move = host.querySelector<HTMLButtonElement>('#import-chapter-move-direct')!;
+    await act(() => { destination.focus(); setText(destination, '2.5'); });
+    expect(move.disabled).toBe(true);
+    await act(() => {
+      setText(destination, '3');
+    });
+    expect(move.disabled).toBe(false);
+    await act(() => destination.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    const expected = [0, 1, 23, ...Array.from({ length: 21 }, (_, index) => index + 2)];
+    expect([...picker.options].map(option => Number(option.value))).toEqual(expected);
+    expect(picker.value).toBe('23');
+    expect(picker.selectedOptions[0]?.textContent).toContain('Edited title for the same chapter');
+    expect(host.querySelector('#import-chapter-preview')?.textContent).toContain('Body 24');
+    expect(host.querySelector('#active-book')?.textContent).toBe(activeBefore);
+    expect(JSON.stringify(intake)).toBe(sourceBefore);
+    await act(() => host.querySelector<HTMLButtonElement>('button.btn-vermilion')!.click());
+    const opened = JSON.parse(host.querySelector('#active-book')!.textContent!);
+    expect(opened.chapters).toEqual(expected.map(index => index === 23
+      ? { ...chapters[index], title: 'Edited title for the same chapter' } : chapters[index]));
+    expect(save).not.toHaveBeenCalled();
+    expect(JSON.stringify(intake)).toBe(sourceBefore);
+  } finally {
+    await act(() => root.unmount());
+    ingest.mockRestore();
+    save.mockRestore();
+    host.remove();
+    scope.IS_REACT_ACT_ENVIRONMENT = priorAct;
+  }
+});

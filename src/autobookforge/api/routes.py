@@ -58,7 +58,7 @@ from .artifact_public_sample import PUBLIC_SAMPLE_REQUEST_LIMIT, decode_public_s
 from .cleaner_export_upload import export_uploaded_reviewed_cleaner
 from .cleaner_preview_upload import (
     CleanerDraftChanged, CleanerPreviewBusy, download_uploaded_cleaner, preview_uploaded_cleaner,
-    selected_uploaded_cleaner_copy,
+    preview_uploaded_literal_whitelist, selected_uploaded_cleaner_copy,
 )
 from .artifact_accessibility import advise_epub_accessibility, advise_epub_spine_language
 from .artifact_navigation import inspect_epub_toc
@@ -1042,6 +1042,24 @@ def get_cleaner_preview(
         raise HTTPException(status_code=429, detail="另一份清洗预览正在核对，请稍后重试。") from None
     except (OSError, ValueError):
         raise HTTPException(status_code=400, detail="请选择 UTF-8 TXT：不超过 512 KiB 和 2400 行。") from None
+
+
+@router.post("/cleaner-preview/protected")
+def get_protected_cleaner_preview(
+    file: UploadFile = File(...), whitelist_file: UploadFile = File(...),
+    remove_ads: bool = Form(False), normalize_spaces: bool = Form(False),
+    smart_linebreak: bool = Form(False), paragraph_indent: bool = Form(False),
+):
+    try:
+        return preview_uploaded_literal_whitelist(
+            file.file, file.filename, whitelist_file.file,
+            remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+            smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent,
+        )
+    except CleanerPreviewBusy:
+        raise HTTPException(status_code=429, detail="另一份清洗正在核对，请稍后重试。") from None
+    except (OSError, ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="未能核对保护预览，请确认原稿、字面白名单和大小限制。") from None
 
 
 @router.post("/cleaner-preview/draft")

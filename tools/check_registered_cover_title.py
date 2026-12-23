@@ -11,11 +11,13 @@ from prepare_registered_figure import read_regular, line
 from review_cover_candidates import evaluate
 
 ZONES = {"contained-plate": ((100, 126, 860, 412), PAPER, INK),
-         "full-width-panel": ((106, 646, 852, 1056), DARK, LIGHT)}
+         "full-width-panel": ((106, 646, 852, 1056), DARK, LIGHT),
+         "gallery-colophon": ((80, 1050, 880, 1260), PAPER, INK)}
 
 
 BYLINE_ZONES = {"contained-plate": ((114, 1156, 846, 1314), PAPER, SUB),
-                "full-width-panel": ((112, 1186, 846, 1339), DARK, LIGHT)}
+                "full-width-panel": ((112, 1186, 846, 1339), DARK, LIGHT),
+                "gallery-colophon": ((80, 1350, 880, 1450), PAPER, SUB)}
 
 
 def _luminance(rgb):

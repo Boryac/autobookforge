@@ -651,3 +651,99 @@ it('allows only explicitly enabled singleton ad deletion shapes and leaves eligi
     expect(el('cleanerReviewedExport').hidden).toBe(true);
   }finally{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
 });
+
+it('only requests an explicit source-bound literal whitelist preview and never exposes protected text', async () => {
+  document.body.innerHTML=new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+  vi.useFakeTimers();
+  const pin=await shaFixture();
+  const text='\ufeff原稿\r\n  PRIVATE[A.*] 补注  \r尾行';
+  const source=sourceFixture(text,'private.txt');
+  const rawSha=pin(toBytes(text));
+  const draftSha=pin(toBytes('\ufeff原稿\n  PRIVATE[A.*] 补注  \n尾行'));
+  const posted:FormData[]=[];
+  const signals:AbortSignal[]=[];
+  const pending:Array<(value:unknown)=>void>=[];
+  const declared:string[]=[];
+  const NativeFile=File;
+  vi.stubGlobal('File',class extends NativeFile {
+    constructor(parts:BlobPart[],name:string,options?:FilePropertyBag) {
+      super(parts,name,options);
+      if(options?.type==='application/json') declared.push(String(parts[0]));
+    }
+  });
+  const open=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+  vi.stubGlobal('fetch',vi.fn(async (url:string,options?:RequestInit)=>{
+    if(url==='/api/cleaner-preview/protected'){
+      posted.push(options!.body as FormData);
+      signals.push(options!.signal!);
+      return new Promise(resolve=>pending.push(resolve));
+    }
+    return {ok:true,json:async()=>({})};
+  }));
+  const response=(index:number,scopeSha=pin(toBytes(declared[index])),badSpan=false)=>({ok:true,json:async()=>({
+    schema:'autobookforge.web-cleaner-protected-preview.v1',source_bytes:source.size,draft_bytes:source.size,
+    export_created:false,llm_used:false,report:{
+      schema:'autobookforge.cleaner-literal-whitelist-review.v1',source_sha256:rawSha,scope_sha256:scopeSha,
+      draft_utf8_sha256:draftSha,protected_source_rows:[2],protected_row_mapping:[{source_row:2,draft_row:2}],
+      candidate_transport_bom:true,publication_approved:false,
+      options:{remove_ads:false,normalize_spaces:false,smart_linebreak:false,paragraph_indent:false},
+      changed_span_count:1,truncated:false,changed_spans:[{alignment:'replace',
+        source:{first_line:3,end_line_exclusive:badSpan?5:4},draft:{first_line:3,end_line_exclusive:4},
+        private:'PRIVATE[A.*] 补注'}],
+      extra_untrusted_prose:'PRIVATE[A.*] 补注',
+    },
+  })});
+  try{
+    new Function('document',script+'\nbind();')(document);
+    const el=<T extends HTMLElement>(id:string)=>document.querySelector<T>('#'+id)!;
+    const sourceInput=el<HTMLInputElement>('fileInput');
+    Object.defineProperty(sourceInput,'files',{value:[source],configurable:true});
+    sourceInput.dispatchEvent(new Event('change',{bubbles:true}));
+    const terms=el<HTMLTextAreaElement>('cleanerProtectedTerms');
+    const button=el<HTMLButtonElement>('btnCleanerProtectedPreview');
+    const result=el<HTMLElement>('cleanerProtectedResult');
+    const type=(value:string)=>{terms.value=value;terms.dispatchEvent(new Event('input',{bubbles:true}));};
+    const flush=()=>vi.advanceTimersByTimeAsync(0);
+    expect(button.disabled).toBe(true);
+    type('PRIVATE[A.*]\nPRIVATE[A.*]');expect(button.disabled).toBe(true);
+    type('PRIVATE[A.*]');await flush();expect(posted).toHaveLength(0);
+    button.click();await flush();
+    expect(posted[0].get('file')).toBe(source);
+    expect(posted[0].get('whitelist_file')).toBeInstanceOf(File);
+    expect(JSON.parse(declared[0])).toEqual({
+      schema:'autobookforge.cleaner-literal-whitelist.v1',source_sha256:rawSha,terms:['PRIVATE[A.*]'],
+    });
+    type('补注');expect(signals[0].aborted).toBe(true);
+    pending[0](response(0));await flush();expect(result.hidden).toBe(true);
+    button.click();await flush();pending[1](response(1,'0'.repeat(64)));await flush();
+    expect(result.hidden).toBe(true);
+    button.click();await flush();pending[2](response(2));await flush();
+    expect(result.hidden).toBe(false);
+    expect(el('cleanerProtectedSourceSha').textContent).toBe(rawSha);
+    expect(el('cleanerProtectedScopeSha').textContent).toBe(pin(toBytes(declared[2])));
+    expect(el('cleanerProtectedDraftSha').textContent).toBe(draftSha);
+    expect(el('cleanerProtectedRows').textContent).toContain('2');
+    expect(el('cleanerProtectedChanges').textContent).toContain('3');
+    expect(el('cleanerProtectedChangeSummary').textContent).toContain('1');
+    expect(result.textContent).not.toContain('PRIVATE[A.*]');
+    expect(result.textContent).not.toContain('补注');
+    expect(el('btnCleanerDraft').hidden).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    document.querySelector<HTMLInputElement>('#cleanerPreview input[name=remove_ads]')!.click();
+    expect(result.hidden).toBe(true);
+    expect(el('cleanerProtectedDraftSha').textContent).toBe('');
+    Object.defineProperty(sourceInput,'files',{value:[sourceFixture('OTHER','private.txt')],configurable:true});
+    sourceInput.dispatchEvent(new Event('change',{bubbles:true}));
+    expect(terms.value).toBe('');
+    expect(button.disabled).toBe(true);
+    expect(posted).toHaveLength(3);
+    Object.defineProperty(sourceInput,'files',{value:[source],configurable:true});
+    sourceInput.dispatchEvent(new Event('change',{bubbles:true}));
+    const ad=document.querySelector<HTMLInputElement>('#cleanerPreview input[name=remove_ads]')!;
+    ad.click();
+    type('补注');button.click();await flush();
+    pending[3](response(3,pin(toBytes(declared[3])),true));await flush();
+    expect(result.hidden).toBe(true);
+    expect(el('cleanerProtectedChanges').textContent).toBe('');
+  }finally{vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();document.body.innerHTML='';}
+});

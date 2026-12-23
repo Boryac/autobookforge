@@ -41,6 +41,8 @@ def route(adapter,path="/cleaner-preview"):
         from autobookforge.core.cleaner_selective_copy import MAX_DECISION_BYTES
         env.update(selected_uploaded_cleaner_copy=adapter.selected_uploaded_cleaner_copy,
                    sha256=sha256, BytesIO=BytesIO, MAX_DECISION_BYTES=MAX_DECISION_BYTES)
+    if path == "/cleaner-preview/protected":
+        env.update(preview_uploaded_literal_whitelist=adapter.preview_uploaded_literal_whitelist)
     exec(compile(ast.Module(body=[endpoint],type_ignores=[]),str(source),"exec"),env)
     return env[endpoint.name],HTTPException
 
@@ -87,6 +89,43 @@ class WebCleanerPreviewTest(unittest.TestCase):
         with (lock := BoundedSemaphore(1)), patch.object(adapter, "_SLOT", lock), self.assertRaises(error) as held:
             endpoint(file(), decisions(), confirmed=True, **options)
         self.assertEqual(held.exception.status_code, 429)
+
+
+    def test_protected_preview_route_exact_whitelist_metadata_only_and_shared_slot(self):
+        from test_cleaner_literal_whitelist import declaration
+
+        adapter = load()
+        endpoint, error = route(adapter, "/cleaner-preview/protected")
+        raw = ("\ufeff原稿\r\n  私密[A.*] 必须保留  \r"
+               "请记住本站域名：www.example.com\n尾段。").encode("utf8")
+        stated = declaration(raw, ["私密[A.*]"])
+        source = lambda body=raw: SimpleNamespace(file=BytesIO(body), filename="private-source.txt")
+        scope = lambda body=stated: SimpleNamespace(file=BytesIO(body), filename="private-scope.json")
+        response = endpoint(source(), scope(), remove_ads=True)
+        report = response["report"]
+        self.assertEqual(response["schema"], "autobookforge.web-cleaner-protected-preview.v1")
+        self.assertEqual(response["source_bytes"], len(raw))
+        self.assertGreater(response["draft_bytes"], 0)
+        self.assertEqual(report["source_sha256"], sha256(raw).hexdigest())
+        self.assertEqual(report["scope_sha256"], sha256(stated).hexdigest())
+        self.assertEqual(report["protected_source_rows"], [2])
+        self.assertEqual(report["protected_row_mapping"], [{"source_row": 2, "draft_row": 2}])
+        self.assertFalse(response["export_created"])
+        self.assertFalse(response["llm_used"])
+        for secret in ("私密[A.*]", "必须保留", "example.com", "private-source.txt", "private-scope.json", "draft_download_receipt"):
+            self.assertNotIn(secret, json.dumps(response, ensure_ascii=False))
+        for invalid_source, invalid_scope in (
+            (source(raw.replace("尾段".encode(), "另段".encode())), scope()),
+            (source(), scope(b"x" * (32 * 1024 + 1))),
+        ):
+            with self.assertRaises(error) as held:
+                endpoint(invalid_source, invalid_scope, remove_ads=True)
+            self.assertEqual(held.exception.status_code, 400)
+            self.assertNotIn("私密", str(held.exception))
+        with (lock := BoundedSemaphore(1)), patch.object(adapter,"_SLOT",lock), self.assertRaises(error) as busy:
+            endpoint(source(), scope(), remove_ads=True)
+        self.assertEqual(busy.exception.status_code, 429)
+
 
 
     def test_exact_route_uses_same_bounded_report_without_files_or_echo(self):

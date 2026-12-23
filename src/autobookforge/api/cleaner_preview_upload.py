@@ -7,6 +7,7 @@ from threading import BoundedSemaphore
 from typing import BinaryIO
 
 from ..core.cleaner_fidelity import MAX_SOURCE, evaluate
+from ..core.cleaner_literal_whitelist import MAX_WHITELIST_BYTES, evaluate_literal_whitelist
 from ..core.cleaner_selective_copy import MAX_DECISION_BYTES, materialize_selected_copy
 
 
@@ -60,6 +61,30 @@ def preview_uploaded_cleaner(stream: BinaryIO, filename: str | None, *, remove_a
             "source_bytes": len(raw), "draft_bytes": len(draft), "report": report,
             "export_created": False, "llm_used": False,
             "draft_download_receipt": _download_receipt(report) if draft else None}
+
+
+def preview_uploaded_literal_whitelist(
+    stream: BinaryIO, filename: str | None, whitelist_stream: BinaryIO, *,
+    remove_ads: bool = False, normalize_spaces: bool = False, smart_linebreak: bool = False,
+    paragraph_indent: bool = False,
+) -> dict:
+    """Return only exact protected review metadata; no downloadable receipt or body."""
+    if not _SLOT.acquire(blocking=False):
+        raise CleanerPreviewBusy("A cleaner preview is already in progress.")
+    try:
+        declared = whitelist_stream.read(MAX_WHITELIST_BYTES + 1)
+        if type(declared) is not bytes or not 0 < len(declared) <= MAX_WHITELIST_BYTES:
+            raise ValueError("Literal whitelist exceeds the local declaration limit.")
+        raw = stream.read(MAX_SOURCE + 1)
+        report, draft = evaluate_literal_whitelist(
+            raw, filename, declared, remove_ads=remove_ads, normalize_spaces=normalize_spaces,
+            smart_linebreak=smart_linebreak, paragraph_indent=paragraph_indent,
+        )
+        return {"schema": "autobookforge.web-cleaner-protected-preview.v1",
+                "source_bytes": len(raw), "draft_bytes": len(draft), "report": report,
+                "export_created": False, "llm_used": False}
+    finally:
+        _SLOT.release()
 
 
 def _verify_uploaded_snapshot(stream: BinaryIO, filename: str | None, *, source_sha256: str,
